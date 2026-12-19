@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fuzzfetch
-Version: 16.1.0
+Version: 16.2.0
 Summary: Downloader for firefox/jsshell builds.
 Home-page: https://github.com/MozillaSecurity/fuzzfetch
 Maintainer: Mozilla Fuzzing Team
@@ -23,7 +23,7 @@ Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Requires-Dist: tox; extra == "dev"
 Provides-Extra: sentry
-Requires-Dist: sentry-fuzzing-config@ git+https://github.com/MozillaSecurity/sentry#egg=sentry-fuzzing-config ; extra == "sentry"
+Requires-Dist: mozsec-sentry>=1.0.0; extra == "sentry"
 Dynamic: license-file
 
 [![Python CI](https://github.com/MozillaSecurity/fuzzfetch/actions/workflows/ci.yml/badge.svg)](https://github.com/MozillaSecurity/fuzzfetch/actions/workflows/ci.yml)
@@ -66,8 +66,8 @@ options:
 Target:
   --target [TARGET ...]
                         Specify the build artifacts to download. Valid
-                        options: firefox js common gtest mozharness searchfox
-                        thunderbird (default: firefox)
+                        options: firefox js common gtest llvm-symbolizer
+                        mozharness searchfox thunderbird (default: firefox)
   --os {Android,Darwin,Linux,Windows}
                         Specify the target system. (default: Linux)
   --cpu {AMD64,ARM64,aarch64,arm,arm64,i686,x64,x86,x86_64}
@@ -123,6 +123,11 @@ fuzzfetch -a --fuzzing
 To retrieve the latest build from mozilla-central built with `--enable-debug`, you can use the following:
 ```
 fuzzfetch --target js -d
+```
+
+To also retrieve the latest `llvm-symbolizer` toolchain from Taskcluster, add the `llvm-symbolizer` target. It is placed in the top level of the download directory, replacing any `llvm-symbolizer` already there. To use it with an executable in another location (e.g. `dist/bin/js`, or inside a macOS `.app`), set `ASAN_SYMBOLIZER_PATH` to that copy:
+```
+fuzzfetch --fuzzing -d --target firefox llvm-symbolizer
 ```
 
 To retrieve a specific revision from mozilla-central, you can use the following:

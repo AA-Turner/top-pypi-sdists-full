@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import orjson
 import pytest
+from pytest import param
 
 from aiperf.common.accumulator_protocols import ExportContext, SummaryContext
 from aiperf.common.constants import NANOS_PER_SECOND
@@ -30,6 +31,10 @@ from aiperf.metrics.types.min_request_metric import MinRequestTimestampMetric
 from aiperf.metrics.types.request_count_metric import RequestCountMetric
 from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
 from aiperf.metrics.types.request_throughput_metric import RequestThroughputMetric
+from aiperf.metrics.types.usage_cache_metrics import UsagePromptCacheWriteTokensMetric
+from aiperf.metrics.types.usage_total_metrics import (
+    TotalUsagePromptCacheWriteTokensMetric,
+)
 from tests.unit.post_processors.conftest import (
     create_accumulator_with_metrics,
     create_metric_metadata,
@@ -39,6 +44,36 @@ from tests.unit.post_processors.conftest import (
 
 class TestMetricsAccumulator:
     """Test cases for MetricsAccumulator."""
+
+    @pytest.mark.parametrize(
+        "values,expected",
+        [
+            param((3, None, 0, 5), 8, id="sum-reported-only"),
+            param((0, None), 0, id="reported-zero"),
+            param((None, None), None, id="all-unknown"),
+        ],
+    )  # fmt: skip
+    @pytest.mark.asyncio
+    async def test_cache_write_total_preserves_unknown_and_zero(
+        self, mock_run, values: tuple[int | None, ...], expected: int | None
+    ) -> None:
+        accumulator = MetricsAccumulator(mock_run)
+        for index, value in enumerate(values):
+            await accumulator.process_record(
+                create_metric_records_data(
+                    x_request_id=f"cache-write-{index}",
+                    session_num=index,
+                    results=[]
+                    if value is None
+                    else [{UsagePromptCacheWriteTokensMetric.tag: value}],
+                )
+            )
+        summary = await accumulator.summarize()
+        tag = TotalUsagePromptCacheWriteTokensMetric.tag
+        if expected is None:
+            assert tag not in summary.results
+        else:
+            assert summary.results[tag].avg == expected
 
     def test_initialization(self, mock_metric_registry: Mock, mock_run) -> None:
         """Test processor initialization sets up necessary data structures."""
@@ -1224,8 +1259,18 @@ class TestTimesliceRaggedIndex:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "overlap_kwargs",
+        [
+            param({"include_timeslices": True}, id="overlapping-timeslice-summary"),
+            param(
+                {"include_timeslices": False, "include_sweeps": False},
+                id="overlapping-live-summary",
+            ),
+        ],
+    )  # fmt: skip
     async def test_summary_overlapping_timeslice_export_keeps_its_own_values(
-        self, mock_run
+        self, mock_run, overlap_kwargs: dict[str, bool]
     ) -> None:
         mock_run.cfg.artifacts.slice_duration = 1.0
         accumulator = MetricsAccumulator(mock_run)
@@ -1233,24 +1278,19 @@ class TestTimesliceRaggedIndex:
         warmup = ExportContext(phase=CreditPhase.WARMUP)
         profiling = ExportContext(phase=CreditPhase.PROFILING)
         expected_warmup = self._dump(await accumulator.export_results(warmup))
-        expected_profiling = self._dump(
-            accumulator._summarize_for_export_context(
-                profiling, include_timeslices=False
-            )
-        )
+        expected_profiling = await accumulator.export_results(profiling)
 
         compute_results = MetricsAccumulator._compute_results
         pending = [profiling]
         overlapped: list[AccumulatorMetricsSummary] = []
 
         def summarize_mid_slice(self, *args, **kwargs):
-            # The realtime summary runs on the event loop while the export's
-            # slice loop runs in a worker thread.
+            # A second summary runs on the event loop while the export's slice
+            # loop runs in a worker thread. The live tick passes summarize()'s
+            # headless flags; summarize() itself is async and cannot run here.
             if kwargs.get("is_timeslice") and pending:
                 overlapped.append(
-                    self._summarize_for_export_context(
-                        pending.pop(), include_timeslices=False
-                    )
+                    self._summarize_for_export_context(pending.pop(), **overlap_kwargs)
                 )
             return compute_results(self, *args, **kwargs)
 
@@ -1264,7 +1304,19 @@ class TestTimesliceRaggedIndex:
 
         assert overlapped
         assert self._dump(exported) == expected_warmup
-        assert self._dump(overlapped[0]) == expected_profiling
+        if overlap_kwargs["include_timeslices"]:
+            assert self._dump(overlapped[0]) == self._dump(expected_profiling)
+        else:
+            live = overlapped[0]
+            assert live.timeslices is None
+            assert live.results.keys() <= expected_profiling.results.keys()
+            assert {
+                tag: result.model_dump(mode="json")
+                for tag, result in live.results.items()
+            } == {
+                tag: expected_profiling.results[tag].model_dump(mode="json")
+                for tag in live.results
+            }
 
 
 class TestMetricsSummary:

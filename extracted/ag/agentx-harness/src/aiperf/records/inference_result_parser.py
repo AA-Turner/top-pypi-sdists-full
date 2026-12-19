@@ -79,6 +79,10 @@ class InferenceResultParser(CommunicationMixin):
         # _warn_once.
         self._spec_decode_warned: set[str] = set()
         self.tokenizer_lock: asyncio.Lock = asyncio.Lock()
+        # Pod-local tokenizer bundles advertised by the WorkerGroupManager.
+        # Populated in Kubernetes; empty elsewhere, where the configured name
+        # is loaded directly.
+        self._tokenizer_bundles: dict[str, str] = {}
         self.model_endpoint: ModelEndpointInfo = ModelEndpointInfo.from_run(run)
         EndpointClass = plugins.get_class(
             PluginType.ENDPOINT, self.model_endpoint.endpoint.type
@@ -122,7 +126,10 @@ class InferenceResultParser(CommunicationMixin):
             for model in self.model_endpoint.models.models:
                 self.tokenizers[model.name] = await asyncio.to_thread(
                     Tokenizer.from_pretrained,
-                    tokenizer_config.get_tokenizer_name_for_model(model.name),
+                    self._tokenizer_source(
+                        model.name,
+                        tokenizer_config.get_tokenizer_name_for_model(model.name),
+                    ),
                     trust_remote_code=tokenizer_config.trust_remote_code,
                     revision=tokenizer_config.revision,
                     resolve_alias=tokenizer_config.should_resolve_alias,
@@ -138,6 +145,26 @@ class InferenceResultParser(CommunicationMixin):
         }
         self.info(f"Initialized tokenizers: {tokenizer_info} in {duration:.2f} seconds")
 
+    def _tokenizer_source(self, model: str, configured_name: str) -> str:
+        """Prefer a bundle the WorkerGroupManager already downloaded for this pod.
+
+        Every record processor in a pod would otherwise fetch the same
+        tokenizer from the hub independently -- N duplicate downloads, and a
+        hard failure where the WGM's copy is the only obtainable one
+        (air-gapped clusters, gated repos).
+
+        The WGM keys bundles by *tokenizer* name (``_unique_tokenizer_names``:
+        explicit ``cfg.tokenizer.name`` when set, otherwise the model names),
+        so the resolved name is the primary key. Model name is tried second
+        because alias resolution can make ``configured_name`` differ from the
+        model name the WGM used when no explicit tokenizer was configured.
+        """
+        return (
+            self._tokenizer_bundles.get(configured_name)
+            or self._tokenizer_bundles.get(model)
+            or configured_name
+        )
+
     async def get_tokenizer(self, model: str) -> Tokenizer:
         """Get the tokenizer for a given model or create it if it doesn't exist."""
         async with self.tokenizer_lock:
@@ -145,7 +172,9 @@ class InferenceResultParser(CommunicationMixin):
                 tokenizer_config = self.run.cfg.tokenizer
                 self.tokenizers[model] = await asyncio.to_thread(
                     Tokenizer.from_pretrained,
-                    tokenizer_config.get_tokenizer_name_for_model(model),
+                    self._tokenizer_source(
+                        model, tokenizer_config.get_tokenizer_name_for_model(model)
+                    ),
                     trust_remote_code=tokenizer_config.trust_remote_code,
                     revision=tokenizer_config.revision,
                     resolve_alias=tokenizer_config.should_resolve_alias,
@@ -345,10 +374,17 @@ class InferenceResultParser(CommunicationMixin):
         else:
             token_counts = TokenCounts()
 
+        # Stripped payload bytes leave no inputs; the worker counted the
+        # sequences before stripping them.
+        ctx = request_record.request_info
+        if inputs is not None:
+            num_choices = inputs.num_choices
+        elif ctx is not None and ctx.num_choices is not None:
+            num_choices = ctx.num_choices
+        else:
+            num_choices = 1
         spec_decode_acceptance = self._extract_spec_decode_acceptance(
-            resp,
-            self._spec_decode_warned,
-            num_choices=inputs.num_choices if inputs is not None else 1,
+            resp, self._spec_decode_warned, num_choices=num_choices
         )
         # A record exists only for a request that speculated. vLLM sends a
         # payload even when no verify step ran (max_tokens: 1, EOS first, an
@@ -395,13 +431,16 @@ class InferenceResultParser(CommunicationMixin):
         Returns zero-step records as adapted; ``process_valid_record`` drops
         them engine-neutrally, so no adapter has to repeat that rule.
 
-        Suppresses the record for any ``n > 1`` request: the per-request record
-        can't attribute request-level ``completion_tokens`` to a single
-        sequence, so a mixed record is worse than none. ``num_choices`` is the
-        request's own ``n`` and is the primary guard -- a sibling that never
-        drafted carries no payload, so counting payloads alone would let an
-        ``n = 2`` stream through with one. More than one response carrying
-        stats is still refused as a backstop for callers without the request.
+        Suppresses the record for any request that generates more than one
+        sequence: the per-request record can't attribute request-level
+        ``completion_tokens`` to a single sequence, so a mixed record is worse
+        than none. ``num_choices`` counts every sequence the request generates
+        (``n`` times the number of batched completions prompts) and is the
+        primary guard -- a sibling that never drafted carries no payload, and
+        SGLang reports only the first prompt's details for a batched ``n = 1``
+        request, so counting payloads alone would let either through with one.
+        More than one response carrying stats is still refused as a backstop
+        for callers without the request.
 
         Counts payloads by truthiness (not ``is not None``) to match the
         adapter's ``find_spec_decode_payload``: an empty ``{}`` is treated as
@@ -582,6 +621,7 @@ class InferenceResultParser(CommunicationMixin):
                 messages,
                 tokenize=True,
                 add_generation_prompt=True,
+                return_dict=False,
             )
         except Exception as exc:  # noqa: BLE001 - best-effort; fall back to bare encode
             self.debug(

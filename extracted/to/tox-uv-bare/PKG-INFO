@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tox-uv-bare
-Version: 1.40.0
+Version: 1.40.1
 Import-Name: tox_uv
 Summary: Integration of uv with tox (bare package, bring your own uv).
 Project-URL: Changelog, https://github.com/tox-dev/tox-uv/blob/main/CHANGELOG.md
@@ -248,6 +248,10 @@ Note that when using `uv-venv-lock-runner`, _all_ dependencies will come from th
 Therefore, options like `deps` are ignored (and all others
 [enumerated here](https://tox.wiki/en/stable/config.html#python-run) as Python run flags).
 
+If `pyproject.toml` and `uv.lock` live in a subdirectory, set `package_root = sub` (or `setupdir = sub`) in `[tox]`. The
+lock runner runs `uv sync` in that directory. Relative paths start at `tox_root`. Set `package_root = .` in an
+environment to use the lock file at the root instead.
+
 Pass tox's `--skip-env-install` to reuse an existing environment without running `uv sync`.
 
 ### `package`
@@ -423,8 +427,9 @@ with `dependency_groups`.
 
 tox-uv records a curated set of `UV_*` environment variables, `uv_resolution`, and `pip_pre` with the environment. When
 any of them changes, via `set_env` or in the environment tox passes through, the environment is recreated so that uv
-resolves with the new settings; `uv pip install` keeps installed versions that still satisfy the requirements.
-Credentials in index URLs are ignored, so a rotated token does not recreate the environment. The tracked variables are:
+resolves with the new settings; `uv pip install` keeps installed versions that still satisfy the requirements. tox-uv
+passes index URLs to uv unchanged but strips credentials before caching them in `.tox-info.json`. Rotating a token alone
+does not reinstall dependencies or recreate the environment. The tracked variables are:
 
 `UV_CONSTRAINT`, `UV_DEFAULT_INDEX`, `UV_EXCLUDE`, `UV_EXCLUDE_NEWER`, `UV_EXTRA_INDEX_URL`, `UV_FIND_LINKS`,
 `UV_FORK_STRATEGY`, `UV_INDEX`, `UV_INDEX_STRATEGY`, `UV_INDEX_URL`, `UV_KEYRING_PROVIDER`, `UV_NO_INDEX`,

@@ -15,10 +15,20 @@ class MuscleFactory:
     """
 
     @staticmethod
-    def interceptors() -> list:
+    def interceptors(temporal_client=None) -> list:
         """Tracing (opens the envelope), then the mission-step intent/result events (guardianhub.agents.step_events;
-        STEP_EVENTS=off disables them)."""
-        found = [TracingInterceptor()]
+        STEP_EVENTS=off disables them). Tracing is mission-aware (a mission's workflows in the mission trace,
+        mission_trace_interceptor.py) and left out when the client already brings it: a worker also runs its client's
+        worker interceptors, and two tracers wrote every span twice."""
+        from guardianhub.agents.workflows.mission_trace_interceptor import MissionTracingInterceptor, has_tracing
+        client_interceptors = []
+        try:
+            client_interceptors = list(temporal_client.config().get("interceptors") or []) if temporal_client else []
+        except Exception:
+            pass
+        found = []
+        if not has_tracing(client_interceptors):
+            found.append(MissionTracingInterceptor() if MissionTracingInterceptor is not None else TracingInterceptor())
         try:
             from guardianhub.agents.step_events import StepEventsInterceptor
             if StepEventsInterceptor is not None:
@@ -26,6 +36,26 @@ class MuscleFactory:
         except Exception as e:                      # never stop a worker over the timeline
             logger.warning(f"Step events not installed: {type(e).__name__}: {e}")
         return found
+
+    @staticmethod
+    def worker_client(temporal_client):
+        """The client the worker runs on: the agent's own, except that a plain TracingInterceptor (each agent's main.py
+        connects with one) is left out, so the worker traces once, mission-aware (interceptors() adds that). The copy
+        shares the connection; the agent keeps its client for everything else."""
+        try:
+            from temporalio.client import Client
+            from temporalio.contrib.opentelemetry import TracingInterceptor
+            from guardianhub.agents.workflows.mission_trace_interceptor import MissionTracingInterceptor
+            config = temporal_client.config()
+            interceptors = list(config.get("interceptors") or [])
+            plain = [i for i in interceptors if isinstance(i, TracingInterceptor)
+                     and not (MissionTracingInterceptor and isinstance(i, MissionTracingInterceptor))]
+            if not plain:
+                return temporal_client
+            return Client(**{**config, "interceptors": [i for i in interceptors if i not in plain]})
+        except Exception as e:                      # never stop a worker over tracing
+            logger.warning(f"Worker client not adjusted for tracing: {type(e).__name__}: {e}")
+            return temporal_client
 
     @staticmethod
     def create_worker(temporal_client, agent_instance) -> Worker:
@@ -46,13 +76,14 @@ class MuscleFactory:
 
         task_queue = settings.specialist.task_queue
         logger.info(f"Initializing worker on task queue: {task_queue}")
+        temporal_client = MuscleFactory.worker_client(temporal_client)
         worker = Worker(
             temporal_client,
             task_queue=task_queue,
             workflows=workflows,
             activities=activities,
             workflow_runner=UnsandboxedWorkflowRunner(),
-            interceptors=MuscleFactory.interceptors()
+            interceptors=MuscleFactory.interceptors(temporal_client)
         )
         logger.info(f"Worker created successfully for {agent_instance.__class__.__name__}")
         return worker

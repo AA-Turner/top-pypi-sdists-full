@@ -6,6 +6,7 @@ removed is reported, instead of refusing the upload. Links to web pages, mail ad
 places in the workbook stay.
 """
 
+import codecs
 import io
 import re
 import zipfile
@@ -13,13 +14,13 @@ from functools import partial
 from typing import NamedTuple
 from xml.sax.saxutils import unescape
 
+from excel_mcp import upload_vml
 from excel_mcp.errors import UnsafeFormulaError
 from excel_mcp.links import is_allowed_address
 from excel_mcp.refs import parse_cell
 
 _RELATIONSHIP = re.compile(r"<Relationship\b[^>]*?(?:/>|>\s*</Relationship>)", re.DOTALL)
 _ATTRIBUTE = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
-_HREF = re.compile(r"""(\s)href\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 _LINK_ELEMENTS = ("hyperlink", "hlinkClick", "hlinkHover")
 _SHOWN = 3
 _MAX_SHOWN_TARGET = 80
@@ -95,24 +96,51 @@ def _owner(rels_name: str) -> str:
     return f"{parent}/{owner}" if parent else owner
 
 
+def _decode_xml(data: bytes) -> tuple[str, str]:
+    """Decode an OOXML XML part, supporting UTF-8 (with/without BOM) and UTF-16."""
+    if data.startswith(codecs.BOM_UTF16_LE):
+        return data[len(codecs.BOM_UTF16_LE) :].decode("utf-16-le"), "utf-16-le-bom"
+    if data.startswith(codecs.BOM_UTF16_BE):
+        return data[len(codecs.BOM_UTF16_BE) :].decode("utf-16-be"), "utf-16-be-bom"
+    if data.startswith(codecs.BOM_UTF8):
+        return data.decode("utf-8-sig"), "utf-8-sig"
+    if data.startswith(b"<\x00"):
+        return data.decode("utf-16-le"), "utf-16-le"
+    if data.startswith(b"\x00<"):
+        return data.decode("utf-16-be"), "utf-16-be"
+    return data.decode("utf-8"), "utf-8"
+
+
+def _encode_xml(text: str, encoding: str) -> bytes:
+    """Re-encode an XML part using the encoding detected by `_decode_xml`."""
+    if encoding == "utf-16-le-bom":
+        return codecs.BOM_UTF16_LE + text.encode("utf-16-le")
+    if encoding == "utf-16-be-bom":
+        return codecs.BOM_UTF16_BE + text.encode("utf-16-be")
+    return text.encode(encoding)
+
+
 def _remove_from_part(parts: dict[str, bytes], rels_name: str) -> list[RemovedLink]:
     try:
-        text = parts[rels_name].decode("utf-8")
+        text, rels_encoding = _decode_xml(parts[rels_name])
     except UnicodeDecodeError:
         return []
     doomed = {m[0]: found for m in _RELATIONSHIP.finditer(text) if (found := _is_unsafe(m[0]))}
     if not doomed:
         return []
     owner = _owner(rels_name)
-    xml = parts[owner].decode("utf-8") if owner in parts else ""
+    if owner in parts:
+        xml, owner_encoding = _decode_xml(parts[owner])
+    else:
+        xml, owner_encoding = "", "utf-8"
     removed = []
     for relationship, (rel_id, target) in doomed.items():
         text = text.replace(relationship, "", 1)
         xml, where = _remove_references(xml, rel_id)
         removed.append(RemovedLink(where, target, owner))
-    parts[rels_name] = text.encode("utf-8")
+    parts[rels_name] = _encode_xml(text, rels_encoding)
     if owner in parts:
-        parts[owner] = xml.encode("utf-8")
+        parts[owner] = _encode_xml(xml, owner_encoding)
     return removed
 
 
@@ -147,17 +175,17 @@ def _drop(match: re.Match[str], *, found: list[str]) -> str:
 
 
 def _remove_from_vml(parts: dict[str, bytes], name: str) -> list[RemovedLink]:
-    text = parts[name].decode("utf-8", "ignore")
+    text = upload_vml.decode(parts[name], name)
     removed: list[RemovedLink] = []
 
     def drop(match: re.Match[str]) -> str:
-        target = unescape(match[2] if match[2] is not None else match[3])
+        target = upload_vml.target(match)
         if target.startswith("#") or is_allowed_address(target):
             return match[0]
         removed.append(RemovedLink("a legacy drawing shape", target, name))
         return ""
 
-    cleaned = _HREF.sub(drop, text)
+    cleaned = upload_vml.LINK.sub(drop, text)
     if removed:
         parts[name] = cleaned.encode("utf-8")
     return removed

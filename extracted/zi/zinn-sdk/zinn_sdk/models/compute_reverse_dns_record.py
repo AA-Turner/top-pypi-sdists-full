@@ -19,7 +19,9 @@ class ComputeReverseDnsRecord:
 
         Attributes:
             ip (str): The public address, IPv4 or IPv6, as the provider states it.
-            hostname (str): The current PTR, or `""` when the address has none.
+            hostname (str): The current PTR, or `""` when the address has none OR when it is still the supplier's own
+                default (then `leaks_supplier` is `true`). ⛔ A supplier default is never returned verbatim: show it as "not
+                set".
             leaks_supplier (bool): Whether this PTR still names the machine's **supplier** rather than the customer.
 
                 ⛔ Computed by the engine, never by pattern-matching in a client: the shape of a supplier default is a fact about

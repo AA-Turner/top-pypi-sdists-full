@@ -308,6 +308,11 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                               'context compaction or as a fresh '
                                                                               'subagent',
                                                                'type': 'boolean'},
+                                             'keys': {'items': {'type': 'string'},
+                                                      'description': 'String catalogs (i18n) only: exact '
+                                                                     'values for these keys or key prefixes '
+                                                                     '("v2.contextPage") instead of the digest',
+                                                      'type': 'array'},
                                              'include_deps': {   'description': 'Include 1-hop dependency signatures '
                                                                                 '(default true)',
                                                                  'type': 'boolean'},
@@ -560,7 +565,9 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                     'description': '0-based line offset for paging a large restore'},
                                          'limit': {'type': 'integer',
                                                    'minimum': 1,
-                                                   'description': 'maximum lines to return (omit for the rest of the block)'}},
+                                                   'description': 'maximum lines to return (omit for the rest of the block)'},
+                                         'query': {'type': 'string',
+                                                   'description': 'Only lines containing every word of this filter (case-insensitive); offset/limit then walk the matches'}},
                            'required': ['hash'],
                            'type': 'object'},
         'name': 'expand_ref'},
@@ -809,7 +816,12 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                         'replacement_file': {'type': 'string'},
                                         'allow_unread_range': {'type': 'boolean'},
                                     },
-                                    'required': ['replacement'],
+                                    # A hunk may carry its replacement in replacement_file:
+                                    # require one of the two, not 'replacement' alone
+                                    # (host rejected replacement_file-only hunks with the
+                                    # opaque 'Tool input failed inputSchema validation').
+                                    'anyOf': [{'required': ['replacement']},
+                                              {'required': ['replacement_file']}],
                                 },
                             },
                         },
@@ -1033,6 +1045,9 @@ TOOLS = [{'name': 'smart_read_file',
                                  'dep_mode': {'type': 'string', 'enum': ['signature', 'full', 'none']},
                                  'include_deps': {'type': 'boolean'},
                                  'force_full': {'type': 'boolean'},
+                                 'keys': {'type': 'array',
+                                          'items': {'type': 'string'},
+                                          'description': 'String catalogs (i18n): exact values for these keys or prefixes instead of the digest'},
                                  'if_modified_since': {'type': 'string',
                                                        'description': 'ISO timestamp, nanosecond mtime or version from a '
                                                                       'previous response; an unchanged file returns a one-line stub'},
@@ -1136,7 +1151,8 @@ TOOLS = [{'name': 'smart_read_file',
                                                                                                        'match_whitespace': {'type': 'boolean'},
                                                                                                        'replacement_file': {'type': 'string'},
                                                                                                        'allow_unread_range': {'type': 'boolean'}},
-                                                                                        'required': ['replacement']}}},
+                                                                                        'anyOf': [{'required': ['replacement']},
+                                                                                                  {'required': ['replacement_file']}]}}},
                                                      }},
                                  'path': {'type': 'string',
                                           'description': 'Single-file shorthand: fills the path of every edit '
@@ -2709,7 +2725,7 @@ def _shape_result(tool_name: str, raw: Any, tool_args: Optional[Dict[str, Any]] 
             )
     except Exception:
         pass
-    if tool_name == "smart_read_file":
+    if fget("_canonical_tool_name", _canonical_tool_name)(tool_name) == "smart_read_file":
         text = "".join(
             str(block.get("text") or "")
             for block in (shaped.get("content") or [])

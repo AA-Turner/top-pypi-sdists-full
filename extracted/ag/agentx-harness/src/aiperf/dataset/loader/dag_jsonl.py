@@ -16,7 +16,7 @@ from aiperf.common.enums import (
 )
 from aiperf.common.models import DatasetMetadata, TurnPrerequisite
 from aiperf.common.models.branch import ConversationBranchInfo
-from aiperf.common.models.dataset_models import Conversation, Turn
+from aiperf.common.models.dataset_models import Conversation, ThinkTimeSpec, Turn
 from aiperf.common.validators.orchestrator_v1 import validate_for_orchestrator_v1
 from aiperf.dataset.loader._dag_jsonl_helpers import (
     DagLoadError,
@@ -27,12 +27,14 @@ from aiperf.dataset.loader._dag_jsonl_helpers import (
     normalize_fork_entry,
     validate_branch_targets_and_collect_parents,
     validate_explicit_join_at,
+    validate_fork_targets_not_payload_isolated,
     validate_non_terminal_branches,
     validate_pre_session_spawns_disjoint_from_forks,
     validate_system_message_placement,
 )
 from aiperf.dataset.loader._delay_cap import DelayCapTracker
 from aiperf.dataset.loader.base_loader import BaseFileLoader, LoaderProbeData
+from aiperf.dataset.loader.dag_jsonl_media import DagMultimodalMaterializer
 from aiperf.dataset.loader.dag_jsonl_models import DagConversation, DagFork, DagTurn
 from aiperf.plugin.enums import DatasetSamplingStrategy
 
@@ -40,6 +42,24 @@ if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
 
 __all__ = ["DagJsonlLoader", "DagLoadError"]
+
+# ``MultiTurn`` turn keys; a file using any of them belongs to that loader.
+_MULTI_TURN_MODALITY_KEYS: frozenset[str] = frozenset(
+    {"text", "texts", "image", "images", "image_uuids", "audio", "audios", "video", "videos"}
+)  # fmt: skip
+
+
+def _is_dag_turn_probe(turn: dict[str, Any]) -> bool:
+    """Return True when ``turn`` carries a DAG-specific content or branching key."""
+    in_text_tokens = turn.get("in_text_tokens")
+    return (
+        isinstance(turn.get("messages"), list)
+        or bool(isinstance(turn.get("prompt_spans"), list) and turn["prompt_spans"])
+        or bool(isinstance(turn.get("media_segments"), list) and turn["media_segments"])
+        or (type(in_text_tokens) is int and in_text_tokens > 0)
+        or "forks" in turn
+        or "spawns" in turn
+    )
 
 
 def _resolve_delay_cap_seconds(run: BenchmarkRun | None) -> float | None:
@@ -65,7 +85,8 @@ class DagJsonlLoader(BaseFileLoader):
     """Plugin loader for DAG-shaped conversation JSONL files.
 
     One :class:`DagConversation` per line. Each turn is a :class:`DagTurn`
-    carrying a required ``messages`` array plus an explicit whitelist of
+    carrying a ``messages`` array (or ``prompt_spans`` / ``media_segments``
+    synthesized at load time) plus an explicit whitelist of
     OpenAI chat-completions fields; vendor-specific fields go in
     ``extra``. Unknown top-level keys are rejected at load time.
 
@@ -112,6 +133,8 @@ class DagJsonlLoader(BaseFileLoader):
         filename: str | Path | None = None,
         *,
         run: BenchmarkRun | None = None,
+        tokenizer: Any | None = None,
+        emit_media_uuid: bool = False,
         **kwargs: Any,
     ) -> None:
         if filename is None:
@@ -130,6 +153,11 @@ class DagJsonlLoader(BaseFileLoader):
             cap_seconds = None
         self._path = Path(filename)
         self._delay_cap_tracker = DelayCapTracker(cap_seconds=cap_seconds)
+        # Renders ``prompt_spans`` / ``media_segments`` / ``media_ref`` turns;
+        # authored ``messages`` without media pass through unchanged.
+        self._materializer = DagMultimodalMaterializer(
+            tokenizer=tokenizer, emit_media_uuid=emit_media_uuid
+        )
         self._conversations: dict[str, Conversation] = {}
         # Per-session, per-turn list of normalized DagFork objects. Bare-string
         # entries normalize to DagFork(child=s, background=False) at parse time.
@@ -153,7 +181,9 @@ class DagJsonlLoader(BaseFileLoader):
         """Return True when data looks like a DAG conversation line.
 
         DAG lines have top-level ``session_id`` and ``turns`` where at least
-        one turn carries a ``messages`` array, ``forks``, or ``spawns``.
+        one turn carries a ``messages`` array, non-empty ``prompt_spans`` /
+        ``media_segments``, positive ``in_text_tokens``, ``forks``, or
+        ``spawns``, and no turn carries ``MultiTurn`` modality keys.
         """
         if data is None:
             return False
@@ -167,14 +197,12 @@ class DagJsonlLoader(BaseFileLoader):
         turns = data.get("turns")
         if not isinstance(turns, list) or not turns:
             return False
+        has_dag_turn = False
         for t in turns:
-            if not isinstance(t, dict):
+            if not isinstance(t, dict) or not _MULTI_TURN_MODALITY_KEYS.isdisjoint(t):
                 return False
-            if isinstance(t.get("messages"), list):
-                return True
-            if "forks" in t or "spawns" in t:
-                return True
-        return False
+            has_dag_turn = has_dag_turn or _is_dag_turn_probe(t)
+        return has_dag_turn
 
     @classmethod
     def get_preferred_sampling_strategy(cls) -> DatasetSamplingStrategy:
@@ -196,7 +224,13 @@ class DagJsonlLoader(BaseFileLoader):
             self._resolve_and_validate()
             self._roots = self._compute_roots()
             for sid, conv in self._conversations.items():
-                conv.context_mode = ConversationContextMode.DELTAS_WITHOUT_RESPONSES
+                # Respect an author-declared context mode (e.g.
+                # MESSAGE_ARRAY_WITH_RESPONSES for payload-isolated turns that
+                # send each turn's authored message array as-is, with no
+                # accumulation of prior turns or live responses). Default to the
+                # accumulating multi-turn-chat mode when unset.
+                if conv.context_mode is None:
+                    conv.context_mode = ConversationContextMode.DELTAS_WITHOUT_RESPONSES
                 conv.is_root = sid in self._roots
             # v1 orchestrator capability check - surface any unsupported
             # prereq/branch shapes before any credit is issued.
@@ -244,11 +278,52 @@ class DagJsonlLoader(BaseFileLoader):
                 if not raw:
                     continue
                 self._parse_one_line(lineno, raw)
+        self._materializer.warn_if_inline_payload_large()
         if not self._conversations:
             raise DagLoadError(
                 f"DAG JSONL file '{self._path}' is empty (no conversations "
                 "parsed); supply at least one conversation line"
             )
+
+    def _build_think_time_spec(
+        self, dag_conv: DagConversation, cap_ms: float | None
+    ) -> ThinkTimeSpec | None:
+        """Build the sampled think-time spec, folding the delay cap into its
+        bounds. Both bounds are clamped so ``min <= max`` holds even when an
+        authored bound already exceeds the cap. None when no distribution."""
+        if dag_conv.think_time_sigma is None:
+            return None
+        spec_min = dag_conv.think_time_min_ms
+        spec_max = dag_conv.think_time_max_ms
+        if cap_ms is not None:
+            spec_max = cap_ms if spec_max is None else min(spec_max, cap_ms)
+            if spec_min is not None:
+                spec_min = min(spec_min, cap_ms)
+        return ThinkTimeSpec(
+            sigma=dag_conv.think_time_sigma, min_ms=spec_min, max_ms=spec_max
+        )
+
+    @staticmethod
+    def _build_round_plans(
+        dag_conv: DagConversation,
+    ) -> list[tuple[list[str], float]]:
+        """Normalize both ``rounds`` forms to a per-round ``(spawns, think_ms)``
+        plan. INT form re-fires the shared conversation-level ``spawns``; LIST
+        form authors each round's own ``spawns`` (and optional think-time)."""
+        default_think_ms = dag_conv.think_time_ms or 0.0
+        if isinstance(dag_conv.rounds, list):
+            return [
+                (
+                    list(r.spawns),
+                    r.think_time_ms
+                    if r.think_time_ms is not None
+                    else default_think_ms,
+                )
+                for r in dag_conv.rounds
+            ]
+        return [
+            (list(dag_conv.spawns), default_think_ms) for _ in range(dag_conv.rounds)
+        ]
 
     def _parse_one_line(self, lineno: int, raw: bytes) -> None:
         prefix = f"failed to parse DAG JSONL '{self._path}'"
@@ -266,11 +341,65 @@ class DagJsonlLoader(BaseFileLoader):
         turns: list[Turn] = []
         inline_forks_per_turn: list[list[DagFork]] = []
         inline_spawns_per_turn: list[list[tuple[list[str], int | None]]] = []
-        for t in dag_conv.turns:
-            turns.append(self._build_turn(t))
-            inline_forks_per_turn.append([normalize_fork_entry(e) for e in t.forks])
-            inline_spawns_per_turn.append(group_spawn_entries(t.spawns))
-        self._conversations[sid] = Conversation(session_id=sid, turns=turns)
+        # The configured inter-turn delay cap (``--inter-turn-delay-cap-seconds``)
+        # bounds orchestrator think-time exactly as it bounds trace-replay delays.
+        # Apply it at load time: fold it into the sampled distribution's clamps
+        # AND onto each stamped fixed delay below, so neither a fixed nor a
+        # sampled think-time can exceed the cap.
+        cap_seconds = self._delay_cap_tracker.cap_seconds
+        cap_ms = cap_seconds * 1000.0 if cap_seconds is not None else None
+        think_time_spec = self._build_think_time_spec(dag_conv, cap_ms)
+        if dag_conv.orchestrator and dag_conv.rounds is not None:
+            # Gated spine: N request-free rounds. Each round-k turn spawns the
+            # conversation-level ``spawns`` children with an explicit
+            # ``join_at=k+1`` so the NEXT turn AND-waits (join=all) for all of
+            # round k's branches before firing -- a chained conversation paced
+            # by per-round waiting. Turn N is a terminal request-free gate that
+            # waits on round N's branches and then completes the session. All
+            # turns are ``no_request`` (the spine sends no HTTP itself).
+            # Per-round think-time: the wait the coordinator applies before
+            # releasing each round. It rides ONLY the N spawning turns (0..N-1) --
+            # turn 0 via the normal strategy delay and turns 1..N-1 via the gated
+            # ``_release_blocked_join``. The terminal gate (turn N) spawns no
+            # further round, so it carries NO think-time: stamping it would delay
+            # session completion by one spurious think interval per spine.
+            for k, (round_spawns, round_think_ms) in enumerate(
+                self._build_round_plans(dag_conv)
+            ):
+                # Clamp the stamped (fixed / median) think-time to the delay cap.
+                capped_delay = self._delay_cap_tracker.clamp(round_think_ms)
+                turns.append(Turn(no_request=True, delay=capped_delay))
+                inline_forks_per_turn.append([])
+                inline_spawns_per_turn.append([(round_spawns, k + 1)])
+            turns.append(Turn(no_request=True))
+            inline_forks_per_turn.append([])
+            inline_spawns_per_turn.append([])
+        elif dag_conv.orchestrator:
+            # Synthesize a single no-op turn (no messages, no_request=True). Its
+            # conversation-level ``spawns`` desugar into a post-timing SPAWN
+            # branch via the normal ``_apply_spawns`` path (see _desugar_forks),
+            # so the orchestrator re-fires on every sampled iteration.
+            turns.append(Turn(no_request=True))
+            inline_forks_per_turn.append([])
+            inline_spawns_per_turn.append(group_spawn_entries(list(dag_conv.spawns)))
+        else:
+            for turn_idx, t in enumerate(dag_conv.turns):
+                try:
+                    turns.append(self._build_turn(t, fallback_key=f"{sid}:{turn_idx}"))
+                except (ValueError, RuntimeError, OSError) as e:
+                    raise DagLoadError(
+                        f"{prefix} line {lineno}: session '{sid}' turn {turn_idx}: "
+                        f"content synthesis failed: {e}"
+                    ) from e
+                inline_forks_per_turn.append([normalize_fork_entry(e) for e in t.forks])
+                inline_spawns_per_turn.append(group_spawn_entries(t.spawns))
+        self._conversations[sid] = Conversation(
+            session_id=sid,
+            turns=turns,
+            is_orchestrator=dag_conv.orchestrator,
+            think_time=think_time_spec,
+            context_mode=dag_conv.context_mode,
+        )
         self._inline_forks[sid] = inline_forks_per_turn
         self._inline_spawns[sid] = inline_spawns_per_turn
         self._inline_pre_session_spawns[sid] = self._check_pre_session_duplicates(
@@ -298,9 +427,11 @@ class DagJsonlLoader(BaseFileLoader):
             seen.add(child)
         return list(children)
 
-    def _build_turn(self, t: DagTurn) -> Turn:
+    def _build_turn(self, t: DagTurn, *, fallback_key: str) -> Turn:
         return Turn(
-            raw_messages=list(t.messages),
+            raw_messages=self._materializer.materialize_turn_messages(
+                t, fallback_key=fallback_key
+            ),
             raw_tools=list(t.tools) if t.tools is not None else None,
             model=t.model,
             max_tokens=t.max_tokens,
@@ -378,7 +509,11 @@ class DagJsonlLoader(BaseFileLoader):
                 dispatch_timing="pre",
             )
         )
-        conv.turns[0].branch_ids.append(branch_id)
+        # Orchestrator conversations have no turns; the pre-session branch lives at
+        # the conversation level only. Non-orchestrators still record turn-0 membership
+        # so the validator/dispatch turn-0 checks keep working.
+        if conv.turns:
+            conv.turns[0].branch_ids.append(branch_id)
 
     def _apply_forks(
         self,
@@ -465,6 +600,7 @@ class DagJsonlLoader(BaseFileLoader):
             self._inline_pre_session_spawns, parent_of
         )
         validate_system_message_placement(self._conversations, parent_of)
+        validate_fork_targets_not_payload_isolated(self._conversations)
         self._stamp_topology(parent_of)
 
     def _stamp_topology(self, parent_of: dict[str, tuple[str, int]]) -> None:

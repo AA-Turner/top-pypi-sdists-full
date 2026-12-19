@@ -122,6 +122,9 @@ def classify(exc: Exception) -> str:
         from ...settings.hosted import is_hosted_api
 
         return "transient" if exc.status is not None and is_hosted_api(exc.base_url) else "permanent"
+    if getattr(exc, "is_run_token_ended", False):
+        # D19b: its run token ended for good. A sign-in cannot fix it, so it never parks the login's queue.
+        return "permanent"
     if isinstance(exc, (errors.AuthError, errors.ScopeError)):
         return "auth"
     if isinstance(exc, errors.WorkspaceLimitError):

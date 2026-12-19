@@ -185,6 +185,11 @@ jobs:
               # tests/unit/validation/test_artifact_sources.py byte-compares its
               # fixture against this toolkit example.
               - 'contract-toolkit/examples/artifact-schemas/app/generated/artifact_schemas.json'
+              # tests/unit/test_rendered_fixtures.py also reads contract-toolkit/src
+              # (through tests/regen_fixtures.py). That path is deliberately NOT
+              # listed here: contract-toolkit-reusable.yaml runs that one test on
+              # every `toolkit` change instead, so a toolkit-source PR checks its
+              # rendered SDK fixtures without the full unit matrix (FND-6477).
               # NOTE: do NOT add '!**/*.md' here. dorny/paths-filter passes '!'
               # patterns straight to picomatch, which interprets '!**/*.md' as
               # "match any file that is not a .md file" — a near-catch-all that
@@ -252,8 +257,10 @@ jobs:
               - '.github/scripts/build_conformance_args.py'
               - '.github/scripts/probe_code_scanning.py'
               # Toolkit examples the K-series tests read in place
-              # (test_generated_freshness.py, test_manifest_contract_legacy_aliases.py).
+              # (test_generated_freshness.py, test_manifest_contract_legacy_aliases.py,
+              # test_sdr_input_package_dir.py).
               - 'contract-toolkit/examples/bundle/**'
+              - 'contract-toolkit/examples/hyphenated-entrypoint/**'
               - 'contract-toolkit/examples/system-app/**'
               - 'contract-toolkit/examples/system-handler/**'
             # The api DISTRIBUTION (packages/api: its file list, build hook and
@@ -379,7 +386,7 @@ jobs:
       # `test` extra would see.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       - name: Check that uv.lock resolves
         env:
@@ -501,7 +508,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       - name: Import every module of application_sdk in a fresh interpreter
         run: |

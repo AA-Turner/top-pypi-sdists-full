@@ -45,7 +45,7 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         """Get endpoint headers (auth + user custom). Override to customize."""
         cfg = self.model_endpoint.endpoint
         headers = dict(cfg.headers) if cfg.headers else {}
-        if cfg.api_key:
+        if cfg.api_key and not cfg.auth_type:
             headers["Authorization"] = f"Bearer {cfg.api_key}"
         return headers
 
@@ -60,6 +60,28 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
 
         Uses request_info.turns[0] as the turn data (currently hardcoded to first turn).
         """
+
+    @staticmethod
+    def _reject_raw_messages(request_info: RequestInfo) -> None:
+        """Fail loudly on endpoints that cannot place ``raw_messages`` on the wire.
+
+        Endpoints that build their payload from ``turn.texts`` / ``images`` /
+        ``audios`` never read ``raw_messages``, so authored messages would be
+        dropped without any error. A turn that also carries text or media is
+        fine: loaders such as the accuracy loader fill both, so that each kind
+        of endpoint can use the form it reads.
+        """
+        if not any(
+            turn.raw_messages
+            and not (turn.texts or turn.images or turn.audios or turn.videos)
+            for turn in request_info.turns
+        ):
+            return
+        endpoint_type = request_info.model_endpoint.endpoint.type
+        raise ValueError(
+            f"{endpoint_type} endpoint does not support raw_messages; author the "
+            "prompt as text, or use a chat-style endpoint such as --endpoint-type chat"
+        )
 
     @abstractmethod
     def parse_response(
@@ -95,6 +117,39 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         """
         return None
 
+    def is_truncated(self, record: RequestRecord) -> bool:
+        """True when the server reports the response stopped because it hit the
+        output-token cap (``max_tokens``).
+
+        Endpoints without a stop-reason signal return False.
+        """
+        return False
+
+    @staticmethod
+    def _choices_finish_reason_is_length(record: RequestRecord) -> bool:
+        """OpenAI ``choices[0].finish_reason == "length"`` check, shared by the
+        Chat Completions and Completions endpoints.
+
+        Walks responses in reverse so a stream is decided by its last
+        finish-bearing chunk (the trailing usage-only chunk has empty
+        ``choices`` and is skipped) without scanning every token chunk.
+        """
+        for response in reversed(record.responses):
+            json_obj = response.get_json()
+            if not isinstance(json_obj, dict):
+                continue
+            choices = json_obj.get("choices")
+            if (
+                not isinstance(choices, list)
+                or not choices
+                or not isinstance(choices[0], dict)
+            ):
+                continue
+            finish_reason = choices[0].get("finish_reason")
+            if finish_reason is not None:
+                return finish_reason == "length"
+        return False
+
     def process_responses(
         self,
         record: RequestRecord,
@@ -118,7 +173,7 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
     def extract_spec_decode_stats(json_obj: dict[str, Any]) -> dict[str, Any] | None:
         """Capture the raw speculative-decoding payload, wherever the engine put it.
 
-        Two placements are recognized, because the engines genuinely differ:
+        Three placements are recognized:
 
         - **Response root** ``metrics.speculative_decoding`` (vLLM), on the body
           non-streaming or on the trailing usage chunk (empty ``choices``)
@@ -128,13 +183,19 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
           the body non-streaming or on the terminal chunk's choice (the one
           carrying ``finish_reason``) streaming, when the server sets
           ``per_request_spec_decode_stats``.
+        - **Response extension** ``sglext.spec_tokens_details`` (SGLang),
+          on the body or a separate streaming chunk with empty ``choices``,
+          when the request sets ``return_spec_tokens_details: true``.
+          Multi-sequence responses use a list, which is excluded.
 
-        Root wins when both somehow appear. Captured verbatim and uninterpreted
-        so a ``SpecDecodeAdapterProtocol`` owns the engine-specific
+        Root wins when multiple placements appear. Captured verbatim and
+        uninterpreted so a ``SpecDecodeAdapterProtocol`` owns the engine-specific
         interpretation downstream; None when absent.
 
-        A response with more than one choice is an ``n > 1`` non-streaming
-        request; its per-choice payload is suppressed because a single
+        A response with more than one choice is an ``n > 1`` or multi-prompt
+        non-streaming request; its per-choice and SGLang payloads are
+        suppressed (SGLang reports only the first prompt's details as an
+        object when ``n == 1``) because a single
         per-request record cannot attribute request-level usage to one sequence
         -- reporting one choice's acceptance alongside all choices' token count
         would be a mixed, misleading record. (``n > 1`` streaming is suppressed
@@ -150,9 +211,18 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
                 return stats
 
         choices = json_obj.get("choices")
+        if isinstance(choices, list) and len(choices) > 1:
+            return None
+
+        sglext = json_obj.get("sglext")
+        if isinstance(sglext, dict):
+            stats = sglext.get("spec_tokens_details")
+            if isinstance(stats, dict):
+                return stats
+
         if (
             not isinstance(choices, list)
-            or len(choices) != 1
+            or not choices
             or not isinstance(choices[0], dict)
         ):
             return None

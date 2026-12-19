@@ -1,12 +1,12 @@
 //! The project's variables for the published target, and the nodes that read them.
 
 use crate::bindings::_helpers::change_selection::fingerprints::{VARS_ATTRIBUTE, referenced_vars};
+use dagnet_core::json::main::dumps::dumps;
+use dagnet_core::json::models::{JsonDialect, StdlibJsonOptions};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyResult};
 use pyo3::types::{PyDict, PyDictMethods, PyString};
 use serde_json::Value;
-use sqlbuild_core::json::main::dumps::dumps;
-use sqlbuild_core::json::models::{JsonDialect, StdlibJsonOptions};
 use sqlbuild_orchestration::snapshots::models::{
     PublishedVariables, SnapshotNode, VariableDeclaration,
 };
@@ -30,6 +30,9 @@ pub(crate) fn variables_document(
         .iter()
     {
         let declared: Bound<'_, PyDict> = declared.cast_into()?;
+        let Some(description) = declared.get_item("description")? else {
+            continue;
+        };
         let allowed = match declared.get_item("allowed")? {
             Some(values) if !values.is_none() => Some(
                 values
@@ -39,14 +42,10 @@ pub(crate) fn variables_document(
             ),
             _ => None,
         };
-        let description = match declared.get_item("description")? {
-            Some(text) if !text.is_none() => Some(text.extract()?),
-            _ => None,
-        };
         document.declarations.insert(
             name.extract()?,
             VariableDeclaration {
-                description,
+                description: description.extract()?,
                 allowed,
             },
         );

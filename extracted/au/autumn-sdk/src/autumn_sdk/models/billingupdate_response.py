@@ -1782,24 +1782,21 @@ class UpdateSubscriptionParams(BaseModel):
 class BillingUpdateInvoiceTypedDict(TypedDict):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
     stripe_id: str
     r"""The Stripe invoice ID."""
     total: float
     r"""The total amount of the invoice in cents."""
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
-    hosted_invoice_url: Nullable[str]
+    status: NotRequired[Nullable[str]]
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+    hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
 
 class BillingUpdateInvoice(BaseModel):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
-
     stripe_id: str
     r"""The Stripe invoice ID."""
 
@@ -1809,20 +1806,38 @@ class BillingUpdateInvoice(BaseModel):
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
 
-    hosted_invoice_url: Nullable[str]
+    status: OptionalNullable[str] = None
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+
+    hosted_invoice_url: OptionalNullable[str] = None
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["status", "hosted_invoice_url"])
+        nullable_fields = set(["status", "hosted_invoice_url"])
+        null_default_fields = set(["status", "hosted_invoice_url"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -1863,12 +1878,12 @@ class BillingUpdateResponseTypedDict(TypedDict):
 
     customer_id: str
     r"""The ID of the customer."""
-    payment_url: Nullable[str]
-    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
     entity_id: NotRequired[str]
     r"""The ID of the entity, if the plan was attached to an entity."""
     invoice: NotRequired[BillingUpdateInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    payment_url: NotRequired[Nullable[str]]
+    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
     client_secret: NotRequired[Nullable[str]]
     r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
     stripe_account_id: NotRequired[Nullable[str]]
@@ -1885,14 +1900,14 @@ class BillingUpdateResponse(BaseModel):
     customer_id: str
     r"""The ID of the customer."""
 
-    payment_url: Nullable[str]
-    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
-
     entity_id: Optional[str] = None
     r"""The ID of the entity, if the plan was attached to an entity."""
 
     invoice: Optional[BillingUpdateInvoice] = None
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+
+    payment_url: OptionalNullable[str] = None
+    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
 
     client_secret: OptionalNullable[str] = UNSET
     r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
@@ -1912,6 +1927,7 @@ class BillingUpdateResponse(BaseModel):
             [
                 "entity_id",
                 "invoice",
+                "payment_url",
                 "client_secret",
                 "stripe_account_id",
                 "stripe_publishable_key",
@@ -1926,6 +1942,7 @@ class BillingUpdateResponse(BaseModel):
                 "stripe_publishable_key",
             ]
         )
+        null_default_fields = set(["payment_url"])
         serialized = handler(self)
         m = {}
 
@@ -1934,7 +1951,10 @@ class BillingUpdateResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

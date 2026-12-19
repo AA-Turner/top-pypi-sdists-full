@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, cast
 
-import orjson
+import msgspec
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -49,6 +49,10 @@ DECLARED_SOURCES_FORMAT = 2
 VALUE_SOURCES_KEY = "value-sources"
 
 _FORMAT_KEY = "format"
+
+#: Key of a sealed configuration inside ``agent_json`` (the
+#: ``agent-json-envelope``; see :mod:`application_sdk.credentials.envelope`).
+SEALED_KEY = "agent-json-envelope"
 
 #: Keys whose presence means a payload opted into declared sources: the wire
 #: ``format`` or the normalized round-trip ``value-sources`` (either spelling).
@@ -306,8 +310,8 @@ class AgentCredentialSpec(BaseModel):
             if not data or data.strip() in ("", "{}"):
                 return {"agent-name": ""}
             try:
-                parsed = orjson.loads(data)
-            # conformance: ignore[E004] convert-and-rethrow: orjson parse failure is immediately re-raised as typed CredentialParseError
+                parsed = msgspec.json.decode(data)
+            # conformance: ignore[E004] convert-and-rethrow: msgspec parse failure is immediately re-raised as typed CredentialParseError
             except Exception as exc:
                 from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
                     CredentialParseError,
@@ -379,16 +383,43 @@ class AgentCredentialSpec(BaseModel):
         # original keys — no extra work needed.
         return d
 
+    @property
+    def sealed(self) -> dict[str, Any] | None:
+        """The sealed configuration (``agent-json-envelope``), or ``None``.
+
+        A sealed spec carries only the routing keys in the clear; everything
+        else is inside the envelope, which only activity code opens
+        (:func:`application_sdk.credentials.envelope.open_agent_spec`). Read
+        from the extra keys rather than declared as a field, so the input
+        contract every app publishes stays unchanged.
+        """
+        value = (self.model_extra or {}).get(SEALED_KEY)
+        return value if isinstance(value, dict) else None
+
     def is_populated(self) -> bool:
         """True if this spec can resolve: a name plus a fetch anchor
         (secret_path, key_type "single-key", or declared value sources).
         Rejects the name-only AE placeholder that would otherwise resolve to
         empty credentials.
+
+        A sealed spec is not populated: its anchor, if any, is inside the
+        envelope, and a sealed name-only placeholder must still fall through
+        to ``credential_guid``. Routing that cannot open it (workflow code)
+        uses :meth:`may_be_populated`; resolution opens it first
+        (:func:`application_sdk.credentials.envelope.open_agent_spec`) and
+        asks the opened spec.
         """
         return bool(self.agent_name) and (
             bool(self.secret_path)
             or self.key_type == "single-key"
             or self.value_sources is not None
+        )
+
+    def may_be_populated(self) -> bool:
+        """:meth:`is_populated`, or a sealed spec with a name, which can only
+        be decided once an activity opens it."""
+        return self.is_populated() or (
+            bool(self.agent_name) and self.sealed is not None
         )
 
     def declares_sources(self) -> bool:
@@ -404,7 +435,10 @@ class AgentCredentialSpec(BaseModel):
         cached = self.__dict__.get("_hash_cache")
         if cached is None:
             cached = hash(
-                orjson.dumps(self.model_dump(mode="json"), option=orjson.OPT_SORT_KEYS)
+                msgspec.json.encode(
+                    self.model_dump(mode="json"),
+                    order="sorted",
+                )
             )
             object.__setattr__(self, "_hash_cache", cached)
         return cached

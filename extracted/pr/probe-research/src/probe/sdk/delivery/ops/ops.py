@@ -40,6 +40,12 @@ DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
 BUNDLE_UPLOADED_KEY = "uploaded"
 #: On a dead letter set aside past the server's key life (`errors.KeyExpired`): never retried by itself.
 KEY_EXPIRED_KEY = "key_expired"
+#: On a dead letter refused because its run token ended (401 `X-Probe-Run-Token: ended`, plan O D19b): never sent again
+#: by itself, since it is pinned to that token (X5); its run's next token is minted by a person (`probe run token`).
+RUN_TOKEN_ENDED_KEY = "run_token_ended"
+#: On a queued write sent with a run token outside a run handle: its uploader slot's session (D19b), which whoever
+#: drains it beats and ends. Older drainers ignore it.
+UPLOADER_SESSION_KEY = "uploader_session"
 #: An op's `tag` (never sent) for a write a CLI command queued (`decision add`, `queue_failed_write`):
 #: its 403 is about this write, a dead letter naming why, never a parked login (`_send_http_request`).
 COMMAND_WRITE_TAG = "command_write"

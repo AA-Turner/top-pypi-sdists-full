@@ -39,6 +39,248 @@ from xdsl.utils.hints import assert_isa
 from xdsl.utils.test_value import create_ssa_value
 
 
+@pytest.mark.parametrize("ir_type", [SSAValue, Block])
+@pytest.mark.parametrize(
+    "name_spelling, ssa_expected, block_expected",
+    [
+        ("", False, False),
+        ("0", True, False),
+        ("42", True, False),
+        ("01", True, False),
+        ("42_1", False, False),
+        ("bb0", False, True),
+        ("bb1", False, True),
+        ("bb01", False, True),
+        ("bb1a", False, False),
+        ("bb1_1", False, False),
+        ("bb", False, False),
+        ("bbb0", False, False),
+        ("²", False, False),
+        ("bb²", False, False),
+        ("\u0661", False, False),
+        ("bb\u0661", False, False),
+    ],
+)
+def test_is_default_name_spelling(
+    ir_type: type[SSAValue] | type[Block],
+    name_spelling: str,
+    ssa_expected: bool,
+    block_expected: bool,
+):
+    expected = ssa_expected if ir_type is SSAValue else block_expected
+    assert ir_type.is_default_name_spelling(name_spelling) is expected
+
+
+@pytest.mark.parametrize("ir_type", [SSAValue, Block])
+@pytest.mark.parametrize(
+    "name_spelling, expected",
+    [
+        ("", False),
+        ("test", True),
+        ("-2", True),
+        ("test123", True),
+        ("kebab-case-name", True),
+        ("_", True),
+        ("$a._-9", True),
+        ("x_", True),
+        ("x_1a", True),
+        ("x_1", True),
+        ("x_1_2", True),
+        ("_0", True),
+        ("bb1", True),
+        ("&", False),
+        ("#", False),
+        ("%2", False),
+        ('"', False),
+        ("::", False),
+        ("42", True),
+        ("0", True),
+        ("01", True),
+        ("42_1", False),
+        ("1hello", False),
+        ("aé", False),
+        ("a²", False),
+        ("a_\u0661", False),
+    ],
+)
+def test_is_valid_name_spelling(
+    ir_type: type[SSAValue] | type[Block],
+    name_spelling: str,
+    expected: bool,
+):
+    assert ir_type.is_valid_name_spelling(name_spelling) is expected
+    with pytest.deprecated_call(match="is_valid_name_spelling"):
+        assert ir_type.is_valid_name(name=name_spelling) is expected  # pyright: ignore[reportDeprecated]
+
+
+@pytest.mark.parametrize("ir_type", [SSAValue, Block])
+@pytest.mark.parametrize(
+    "name_hint, ssa_expected, block_expected",
+    [
+        ("", True, True),
+        ("test", True, True),
+        ("-2", True, True),
+        ("test123", True, True),
+        ("kebab-case-name", True, True),
+        ("_", True, True),
+        ("$a._-9", True, True),
+        ("x_", True, True),
+        ("x_1a", True, True),
+        ("bb", True, True),
+        ("bb1a", True, True),
+        ("bb1_1a", True, True),
+        ("bb0", True, False),
+        ("bb1", True, False),
+        ("bb42", True, False),
+        ("bb01", True, False),
+        ("bb1_1", False, False),
+        ("&", False, False),
+        ("#", False, False),
+        ("%2", False, False),
+        ('"', False, False),
+        ("::", False, False),
+        ("42", False, False),
+        ("42_1", False, False),
+        ("1hello", False, False),
+        ("aé", False, False),
+        ("a²", False, False),
+        ("a_\u0661", False, False),
+        ("x_1", False, False),
+        ("x_1_2", False, False),
+        ("_0", False, False),
+    ],
+)
+def test_is_valid_name_hint(
+    ir_type: type[SSAValue] | type[Block],
+    name_hint: str,
+    ssa_expected: bool,
+    block_expected: bool,
+):
+    expected = ssa_expected if ir_type is SSAValue else block_expected
+    assert ir_type.is_valid_name_hint(name_hint) is expected
+    if expected:
+        ir_type.validate_name_hint(name_hint)
+    else:
+        with pytest.raises(ValueError, match=r"Invalid .* name hint"):
+            ir_type.validate_name_hint(name_hint)
+
+
+@pytest.mark.parametrize("ir_type", [SSAValue, Block])
+@pytest.mark.parametrize(
+    "name_spelling, ssa_expected, block_expected",
+    [
+        ("", "", ""),
+        ("hello", "hello", "hello"),
+        ("hello_1", "hello", "hello"),
+        ("hello_1_2", "hello", "hello"),
+        ("hello_", "hello_", "hello_"),
+        ("hello__1", "hello_", "hello_"),
+        ("hello_1a", "hello_1a", "hello_1a"),
+        ("hello_1a_2", "hello_1a", "hello_1a"),
+        ("_", "_", "_"),
+        ("_0", "", ""),
+        ("_0_1", "", ""),
+        ("0", "", ""),
+        ("42", "", ""),
+        ("01", "", ""),
+        ("bb1", "bb1", ""),
+        ("bb01", "bb01", ""),
+        ("bb1_1_2", "bb1", ""),
+        ("bb", "bb", "bb"),
+        ("bb1a_1", "bb1a", "bb1a"),
+        ("42_1", "", ""),
+        ("1hello", "", ""),
+        ("%name", "", ""),
+        ("aé", "", ""),
+        ("\u0661", "", ""),
+        ("²", "", ""),
+    ],
+)
+def test_extract_valid_name_hint(
+    ir_type: type[SSAValue] | type[Block],
+    name_spelling: str,
+    ssa_expected: str,
+    block_expected: str,
+):
+    expected = ssa_expected if ir_type is SSAValue else block_expected
+    name_hint = ir_type.extract_valid_name_hint(name_spelling)
+    assert name_hint == expected
+    assert ir_type.is_valid_name_hint(name_hint)
+    with pytest.deprecated_call(match="extract_valid_name_hint"):
+        assert ir_type.extract_valid_name(name=name_spelling) == expected  # pyright: ignore[reportDeprecated]
+
+
+@pytest.mark.parametrize("block", [Block, Block()])
+@pytest.mark.parametrize(
+    "name_spelling, expected",
+    [
+        ("bb0", True),
+        ("bb1", True),
+        ("bb1a", False),
+        ("bb", False),
+        ("bbb0", False),
+        ("", False),
+    ],
+)
+def test_is_default_block_name_deprecated(
+    block: type[Block] | Block, name_spelling: str, expected: bool
+):
+    with pytest.deprecated_call(
+        match=re.escape("Please use Block.is_default_name_spelling(name_spelling)")
+    ):
+        assert block.is_default_block_name(name_spelling) is expected  # pyright: ignore[reportDeprecated]
+
+
+@pytest.mark.parametrize("ir_type", [SSAValue, Block])
+def test_extract_none_name_hint_deprecated(ir_type: type[SSAValue] | type[Block]):
+    with pytest.deprecated_call(match="extract_valid_name_hint"):
+        assert ir_type.extract_valid_name(None) is None  # pyright: ignore[reportDeprecated]
+    with pytest.deprecated_call(match="Passing None to extract_valid_name_hint"):
+        assert ir_type.extract_valid_name_hint(None) is None  # pyright: ignore[reportDeprecated]
+
+
+@pytest.fixture(params=["result", "argument", "block"])
+def ir_with_name(request: pytest.FixtureRequest) -> SSAValue | Block:
+    if request.param == "result":
+        return create_ssa_value(i32)
+    if request.param == "argument":
+        return Block(arg_types=[i32]).args[0]
+    return Block()
+
+
+def test_name_hint(ir_with_name: SSAValue | Block):
+    assert ir_with_name.name_hint == ""
+    ir_with_name.name_hint = "named"
+    assert ir_with_name.name_hint == "named"
+    ir_with_name.name_hint = "other"
+    assert ir_with_name.name_hint == "other"
+    ir_with_name.name_hint = ""
+    assert ir_with_name.name_hint == ""
+
+
+@pytest.mark.parametrize(
+    "name_hint", ["%name", "named_1", "named_1_2", "_0", "0", "42", "01"]
+)
+def test_invalid_name_hint_preserves_previous(
+    ir_with_name: SSAValue | Block, name_hint: str
+):
+    ir_with_name.name_hint = "previous"
+    with pytest.raises(ValueError, match=r"Invalid .* name hint"):
+        ir_with_name.name_hint = name_hint
+    assert ir_with_name.name_hint == "previous"
+
+
+def test_none_name_hint_deprecated(ir_with_name: SSAValue | Block):
+    ir_with_name.name_hint = "named"
+    with pytest.warns(
+        DeprecationWarning, match="Setting name_hint to None"
+    ) as warnings:
+        ir_with_name.name_hint = None
+    assert ir_with_name.name_hint == ""
+    assert len(warnings) == 1
+    assert warnings[0].filename == __file__
+
+
 @irdl_op_definition
 class TestWithPropOp(IRDLOperation):
     name = "test.op_with_prop"
@@ -1594,3 +1836,57 @@ def test_deprecated_enum_attribute_imports_are_available():
 
     assert EnumAttribute is NewEnumAttribute
     assert EnumType is NewEnumType
+
+
+def test_is_structurally_equivalent_result_types():
+    val = create_ssa_value(i32)
+    op32 = test.TestOp.create(operands=[val], result_types=[i32])
+    op32prime = test.TestOp.create(operands=[val], result_types=[i32])
+    op64 = test.TestOp.create(operands=[val], result_types=[i64])
+    assert op32.is_structurally_equivalent(op32prime)
+    assert not op32.is_structurally_equivalent(op64)
+    assert not op64.is_structurally_equivalent(op32)
+
+
+def test_result_used_outside_its_region():
+    message = (
+        "arith.addi uses a result of arith.constant but is not inside the region "
+        "that defines it"
+    )
+
+    # A user that was never inserted anywhere
+    cst = ConstantOp.from_int_and_width(0, i32)
+    op = test.TestOp(regions=[Region(Block([cst, test.TestTermOp()]))])
+    op.verify()
+    AddiOp(cst, cst)
+    with pytest.raises(VerifyException, match=re.escape(message)):
+        op.verify()
+
+    # A user in a sibling region
+    cst = ConstantOp.from_int_and_width(0, i32)
+    op = test.TestOp(
+        regions=[
+            Region(Block([cst, test.TestTermOp()])),
+            Region(Block([AddiOp(cst, cst), test.TestTermOp()])),
+        ]
+    )
+    with pytest.raises(VerifyException, match=re.escape(message)):
+        op.verify()
+
+    # A user in a nested region is fine
+    cst = ConstantOp.from_int_and_width(0, i32)
+    inner = test.TestOp(regions=[Region(Block([AddiOp(cst, cst), test.TestTermOp()]))])
+    op = test.TestOp(regions=[Region(Block([cst, inner, test.TestTermOp()]))])
+    op.verify()
+
+
+def test_block_argument_used_outside_its_region():
+    message = (
+        "arith.addi uses a block argument but is not inside the region of its block"
+    )
+    block = Block([test.TestTermOp()], arg_types=[i32])
+    op = test.TestOp(regions=[Region(block)])
+    op.verify()
+    AddiOp(block.args[0], block.args[0])
+    with pytest.raises(VerifyException, match=re.escape(message)):
+        op.verify()

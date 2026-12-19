@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: conformance-${{ github.ref }}
+  # Only pull request runs supersede each other: a cancelled run on main marks its commit as failed.
+  group: conformance-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 
 env:
   # Pinned conformance harness package spec (passed verbatim to `npx --yes`).
-  # Bump deliberately and reconcile the three
+  # Bump deliberately and reconcile the four
   # .github/actions/conformance/expected-failures*.yml files in the same change.
   CONFORMANCE_PKG: "@modelcontextprotocol/conformance@0.2.0-alpha.11"
 
@@ -32,6 +33,9 @@ env:
 # ...), which never match a --spec-version filter. For everything else it
 # overlaps one of the pinned legs, so a failure it also sees needs its own
 # expected-failures.yml entry besides the pinned file's.
+#
+# Those legs run the auth scenarios with mcp.client.auth. The client job repeats
+# the bare leg with mcp.client.oauth, against expected-failures.oauth.yml.
 
 jobs:
   server-conformance:
@@ -41,11 +45,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          version: 0.9.5
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+          version: 0.12.24
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - run: uv sync --frozen --all-extras --package mcp-everything-server
@@ -74,7 +78,7 @@ jobs:
         # always(), not !cancelled(): a timeout-minutes kill is a cancellation,
         # and that is when the partial results matter most.
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-conformance-results
           path: conformance-results/
@@ -87,11 +91,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          version: 0.9.5
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+          version: 0.12.24
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       # --compile-bytecode: without it, ~40 concurrently spawned interpreters
@@ -130,12 +134,20 @@ jobs:
           --timeout 60000
           --expected-failures ./.github/actions/conformance/expected-failures.yml
           --output-dir conformance-results/client-all
+      - name: Run client conformance (all suite, default wire, mcp.client.oauth)
+        run: >-
+          ./.github/actions/conformance/run-client.sh
+          --command '.venv/bin/python .github/actions/conformance/oauth_client.py'
+          --suite all
+          --timeout 60000
+          --expected-failures ./.github/actions/conformance/expected-failures.oauth.yml
+          --output-dir conformance-results/client-oauth
       - name: Upload conformance results
         # The log has only summary counts; per-check data is in checks.json.
         # always(), not !cancelled(): a timeout-minutes kill is a cancellation,
         # and that is when the partial results matter most.
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-conformance-results
           path: conformance-results/

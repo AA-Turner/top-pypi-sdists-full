@@ -425,18 +425,22 @@ class ToolRename:
         return renamed
 
     def get_call_hint(self) -> str:
-        """The call to make instead, as the MCP's refusal names it."""
-        views = "|".join(f'"{view}"' for view in self.views.values())
-        new_names = dict.fromkeys(new for renames in self.arguments.values() for new in renames.values())
-        parts = ([f"view={views}"] if views else []) + [f"{name}=..." for name in new_names]
-        return f"{self.tool}({', '.join(parts)})" if parts else self.tool
+        """The call to make instead, as the MCP's refusal names it: each new view and argument beside the old one it
+        replaces, since a renamed view can reuse another's old word (`episodes` view `list` is `samples` `episodes`,
+        and `samples` `list` is the old `branches`): a caller keeping its old view would read other rows, unrefused."""
+        views = ", ".join(f'"{new}" for old "{old}"' for old, new in self.views.items())
+        renamed = dict.fromkeys((old, new) for renames in self.arguments.values() for old, new in renames.items())
+        parts = ([f"view={views}"] if views else []) + [f"{new}=... for old {old}=..." for old, new in renamed]
+        return f"{self.tool}({'; '.join(parts)})" if parts else self.tool
 
 
-#: Old MCP tool name -> its rename, the one table. 2026-11-30 (RL agent reads PR1): the Episodes page's words.
+#: Old MCP tool name -> its rename, the one table. 2026-12-18 (Samples tab B4): `episodes` is `samples`, in the
+#: Samples tab's words. Its 11-30 entry (`samples` -> `episodes`) left: `samples` is a tool again, and its old views
+#: (`list`, `show`, `task_samples`, argument `sample`) read the same under it.
 RENAMED_TOOLS: dict[str, ToolRename] = {
-    "samples": ToolRename(
-        tool="episodes",
-        views={"list": "branches", "show": "branch", "turns": "live_turns", "task_samples": "task_branches"},
-        arguments={"": {"sample": "branch"}, "turns": {"sample": "rollout"}},
+    "episodes": ToolRename(
+        tool="samples",
+        views={"list": "episodes", "branches": "list", "branch": "show", "task_branches": "task_samples"},
+        arguments={"": {"branch": "sample"}},
     ),
 }

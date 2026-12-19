@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, con
 
 class Kind(Enum):
     """
-    Kind of code unit. databaseObject = SQL-defined object (table, view, procedure); script = single-file imperative code unit (BTEQ, FastLoad, SQL*Plus); etl = multi-artifact pipeline (SSIS, Informatica, DataStage); parameterizedReference = synthesized stub for a parameterized name reference, carrying ${NAME} / <% NAME %> tokens in source/target slots.
+    Kind of code unit. databaseObject = SQL-defined object (table, view, procedure); script = single-file imperative code unit (BTEQ, FastLoad, SQL*Plus); etl = multi-artifact pipeline (SSIS, Informatica, DataStage); parameterizedReference = synthesized stub for a parameterized name reference, carrying ${NAME} / <% NAME %> tokens in source/target slots; custom = project-defined unit named by customKind; bi = business-intelligence artifact (e.g. a Power BI template), identified like a script by source.platform/format and files.source.path.
     """
 
     databaseObject = 'databaseObject'
@@ -19,6 +19,7 @@ class Kind(Enum):
     etl = 'etl'
     parameterizedReference = 'parameterizedReference'
     custom = 'custom'
+    bi = 'bi'
 
 
 class ArtifactsEntry(BaseModel):
@@ -183,7 +184,7 @@ class Dependency(BaseModel):
 
 class ObjectType(Enum):
     """
-    Type of database object. extension, foreignServer, foreignTable, collation, rule, operator, and cast are PostgreSQL source-only types.
+    Type of database object. extension, foreignServer, foreignTable, collation, rule, operator, and cast are PostgreSQL source-only types. report is a business-intelligence report (kind=bi).
     """
 
     database = 'database'
@@ -236,6 +237,7 @@ class ObjectType(Enum):
     rule = 'rule'
     operator = 'operator'
     cast = 'cast'
+    report = 'report'
 
 
 class PostgresTypeForm(Enum):
@@ -291,6 +293,7 @@ class SourcePlatform(Enum):
     oracle = 'oracle'
     pentaho = 'pentaho'
     postgres = 'postgres'
+    powerBI = 'powerBI'
     redshift = 'redshift'
     snowflake = 'snowflake'
     spark = 'spark'
@@ -311,6 +314,7 @@ class SourceFormat(Enum):
     fload = 'fload'
     hql = 'hql'
     mload = 'mload'
+    pbit = 'pbit'
     plsql = 'plsql'
     sql = 'sql'
     sqlPlus = 'sqlPlus'
@@ -328,6 +332,7 @@ class TargetFormat(Enum):
     dbt = 'dbt'
     java = 'java'
     javascriptInSnowflakeSQL = 'javascriptInSnowflakeSQL'
+    pbit = 'pbit'
     python = 'python'
     scala = 'scala'
     snowflakeSQL = 'snowflakeSQL'
@@ -874,7 +879,7 @@ class CodeUnit(BaseModel):
     )
     kind: Kind | None = Field(
         None,
-        description='Kind of code unit. databaseObject = SQL-defined object (table, view, procedure); script = single-file imperative code unit (BTEQ, FastLoad, SQL*Plus); etl = multi-artifact pipeline (SSIS, Informatica, DataStage); parameterizedReference = synthesized stub for a parameterized name reference, carrying ${NAME} / <% NAME %> tokens in source/target slots.',
+        description='Kind of code unit. databaseObject = SQL-defined object (table, view, procedure); script = single-file imperative code unit (BTEQ, FastLoad, SQL*Plus); etl = multi-artifact pipeline (SSIS, Informatica, DataStage); parameterizedReference = synthesized stub for a parameterized name reference, carrying ${NAME} / <% NAME %> tokens in source/target slots; custom = project-defined unit named by customKind; bi = business-intelligence artifact (e.g. a Power BI template), identified like a script by source.platform/format and files.source.path.',
         title='Kind',
     )
     id: str | None = Field(

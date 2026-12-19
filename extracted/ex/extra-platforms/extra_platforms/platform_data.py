@@ -70,6 +70,14 @@ ANDROID = Platform("android", "Android", "🤖", "https://android.com")
 
 ARCH = Platform("arch", "Arch Linux", "🎗️", "https://archlinux.org")
 
+ARCHARM = Platform("archarm", "Arch Linux ARM", "🦾", "https://archlinuxarm.org")
+"""
+```{note}
+The ribbon of {data}`~extra_platforms.ARCH` stays with Arch Linux, so this
+platform takes a mechanical arm, for ARM.
+```
+"""
+
 ARTIX = Platform("artix", "Artix Linux", "⟁", "https://artixlinux.org")
 
 BUILDROOT = Platform("buildroot", "Buildroot", "⛑️", "https://buildroot.org")
@@ -107,6 +115,14 @@ FREEBSD = Platform("freebsd", "FreeBSD", "😈", "https://freebsd.org")
 GENERIC_LINUX = Platform("generic_linux", "Generic Linux", "🥚", "https://kernel.org")
 
 GENTOO = Platform("gentoo", "Gentoo Linux", "🗜️", "https://gentoo.org")
+
+GRAVITY = Platform("gravity", "Gravity Linux", "🪐", "https://gravitylinux.org")
+"""
+```{note}
+The Gravity Linux logo is an apple, the icon {data}`~extra_platforms.MACOS`
+already uses, so this platform takes a planet for gravity instead.
+```
+"""
 
 GUIX = Platform("guix", "Guix System", "🐃", "https://guix.gnu.org")
 

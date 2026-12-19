@@ -28,6 +28,7 @@ INFERENCEX_AGENTX_MVP = ScenarioSpec(
         "semianalysis_cc_traces_weka_062126_256k",
         "weka_trace",
         "weka_hf",
+        "mooncake_trace",
     ),
     min_benchmark_duration_seconds=900,
     default_benchmark_duration_seconds=1800,
@@ -64,13 +65,8 @@ AGENTX = INFERENCEX_AGENTX_MVP.model_copy(
             "DATASET": {"CONFIGURATION_TIMEOUT": 1800},
             "SERVICE": {"PROFILE_CONFIGURE_TIMEOUT": 1800},
             "UI": {"REALTIME_METRICS_ENABLED": True},
-            # 1.0.x keeps 1.0.9's request headers: no X-Session-Affinity.
-            "HTTP": {
-                "TCP_USER_TIMEOUT": 900000,
-                "X_SESSION_AFFINITY_FROM_CORRELATION_ID": False,
-            },
-            # 1.0.x keeps the pre-watchdog behavior: one long request at low
-            # concurrency can legitimately run past the 600s default.
+            "HTTP": {"TCP_USER_TIMEOUT": 900000},
+            # The profiling duration already bounds the run.
             "RECORD": {"PROGRESS_STALL_TIMEOUT": 0},
         },
     }

@@ -2,6 +2,7 @@
 
 mod sweep;
 
+use crate::cache_lib::state_store::{BuildsDomain, DbPath, StateDbHandle};
 use crate::cache_lib::target_registry::directory_size;
 use crate::core::SoldrPaths;
 use crate::daemon::db;
@@ -137,20 +138,24 @@ fn archive_has_payload(archive_dir: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-pub fn sweep(paths: &SoldrPaths, db_path: &Path, options: &HistoryGcOptions) -> HistoryGcReport {
+pub fn sweep(
+    paths: &SoldrPaths,
+    db_path: &DbPath<BuildsDomain>,
+    options: &HistoryGcOptions,
+) -> HistoryGcReport {
     sweep_with_ops(
         paths,
         db_path,
         options,
         directory_size,
         |path| db::list_builds(path, u32::MAX, None).map_err(|error| error.to_string()),
-        |path, ids| db::mark_archives_unavailable(path, ids).map_err(|error| error.to_string()),
+        |db, ids| db::mark_archives_unavailable_in(db, ids).map_err(|error| error.to_string()),
     )
 }
 
 fn sweep_with_size<F>(
     paths: &SoldrPaths,
-    db_path: &Path,
+    db_path: &DbPath<BuildsDomain>,
     options: &HistoryGcOptions,
     mut size_of: F,
 ) -> HistoryGcReport
@@ -163,13 +168,13 @@ where
         options,
         &mut size_of,
         |path| db::list_builds(path, u32::MAX, None).map_err(|error| error.to_string()),
-        |path, ids| db::mark_archives_unavailable(path, ids).map_err(|error| error.to_string()),
+        |db, ids| db::mark_archives_unavailable_in(db, ids).map_err(|error| error.to_string()),
     )
 }
 
 fn sweep_with_ops<F, L, M>(
     paths: &SoldrPaths,
-    db_path: &Path,
+    db_path: &DbPath<BuildsDomain>,
     options: &HistoryGcOptions,
     mut size_of: F,
     mut list_builds: L,
@@ -177,8 +182,8 @@ fn sweep_with_ops<F, L, M>(
 ) -> HistoryGcReport
 where
     F: FnMut(&Path) -> u64,
-    L: FnMut(&Path) -> Result<Vec<crate::daemon::protocol::BuildRecord>, String>,
-    M: FnMut(&Path, &[u64]) -> Result<u64, String>,
+    L: FnMut(&DbPath<BuildsDomain>) -> Result<Vec<crate::daemon::protocol::BuildRecord>, String>,
+    M: FnMut(&StateDbHandle<BuildsDomain>, &[u64]) -> Result<u64, String>,
 {
     sweep_with_ops_and_remove(
         paths,
@@ -193,7 +198,7 @@ where
 
 fn sweep_with_ops_and_remove<F, L, M, D>(
     paths: &SoldrPaths,
-    db_path: &Path,
+    db_path: &DbPath<BuildsDomain>,
     options: &HistoryGcOptions,
     mut size_of: F,
     mut list_builds: L,
@@ -202,8 +207,8 @@ fn sweep_with_ops_and_remove<F, L, M, D>(
 ) -> HistoryGcReport
 where
     F: FnMut(&Path) -> u64,
-    L: FnMut(&Path) -> Result<Vec<crate::daemon::protocol::BuildRecord>, String>,
-    M: FnMut(&Path, &[u64]) -> Result<u64, String>,
+    L: FnMut(&DbPath<BuildsDomain>) -> Result<Vec<crate::daemon::protocol::BuildRecord>, String>,
+    M: FnMut(&StateDbHandle<BuildsDomain>, &[u64]) -> Result<u64, String>,
     D: FnMut(&Path) -> std::io::Result<()>,
 {
     let root = history_root(paths);
@@ -233,15 +238,27 @@ where
     let legacy_migration_pending = legacy_migration_due
         && sweep::migrate_legacy(paths, db_path, &mut candidates, &mut records, &mut report);
     let selected = sweep::select(&mut candidates, options, &report, migration_due);
-    let removed_ids = sweep::remove(
-        &candidates,
-        &selected,
-        &records,
-        db_path,
-        &mut mark_unavailable,
-        &mut remove_dir,
-        &mut report,
-    );
+    // One builds connection serves every per-session update of this sweep
+    // (soldr#5148); nothing selected means nothing to open.
+    let removed_ids = if selected.is_empty() {
+        Vec::new()
+    } else {
+        match db::open_handle(db_path) {
+            Ok(db) => sweep::remove(
+                &candidates,
+                &selected,
+                &records,
+                &db,
+                &mut mark_unavailable,
+                &mut remove_dir,
+                &mut report,
+            ),
+            Err(_) => {
+                report.failed += 1;
+                Vec::new()
+            }
+        }
+    };
     sweep::finish(
         &root,
         &candidates,
@@ -337,7 +354,7 @@ mod tests {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
         let sibling = SoldrPaths::with_root(temp.path().join("sibling"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let now = UNIX_EPOCH + Duration::from_secs(100 * 24 * 60 * 60);
         let now_ms = now.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
         // Past the 72 h staleness gate (soldr#3079): only the 10-day row. The
@@ -395,7 +412,7 @@ mod tests {
     fn pre_redaction_migration_removes_only_completed_legacy() {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         for (id, active) in [(1_u64, false), (2, true)] {
             let dir = history_root(&paths).join(id.to_string());
             std::fs::create_dir_all(&dir).unwrap();
@@ -430,7 +447,7 @@ mod tests {
         // their build-scoped stats and sanitized compile journal.
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let completed = history_root(&paths).join("31");
         let active = history_root(&paths).join("32");
         for archive in [&completed, &active] {
@@ -516,7 +533,7 @@ mod tests {
     fn abandoned_unfinished_database_row_does_not_block_retention() {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let archive = history_root(&paths).join("23");
         std::fs::create_dir_all(&archive).unwrap();
         std::fs::write(archive.join("pre-redaction"), b"secret").unwrap();
@@ -531,7 +548,7 @@ mod tests {
     fn ended_database_row_does_not_expose_partial_publication() {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let archive = history_root(&paths).join("11");
         mark_history_publishing(&archive).unwrap();
         std::fs::write(archive.join("partial"), b"partial").unwrap();
@@ -595,7 +612,7 @@ mod tests {
     fn database_failures_block_success_markers() {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let options = HistoryGcOptions::default();
         let list_failed = sweep_with_ops(
             &paths,
@@ -634,7 +651,7 @@ mod tests {
     fn delete_failure_restores_archive_paths_for_retry() {
         let temp = kernal_api::fs::TemporaryDirectory::new().unwrap();
         let paths = SoldrPaths::with_root(temp.path().join("owned"));
-        let db_path = paths.root.join("state.sqlite3");
+        let db_path = DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3"));
         let archive = history_root(&paths).join("17");
         std::fs::create_dir_all(&archive).unwrap();
         std::fs::write(archive.join("payload"), b"keep").unwrap();
@@ -653,7 +670,7 @@ mod tests {
             },
             |_| 1,
             |path| db::list_builds(path, u32::MAX, None).map_err(|error| error.to_string()),
-            |path, ids| db::mark_archives_unavailable(path, ids).map_err(|error| error.to_string()),
+            |db, ids| db::mark_archives_unavailable_in(db, ids).map_err(|error| error.to_string()),
             |_| Err(std::io::Error::other("injected unlink failure")),
         );
         assert_eq!(report.failed, 1);
@@ -686,7 +703,7 @@ mod tests {
         .unwrap();
         let report = sweep_with_ops(
             &paths,
-            &paths.root.join("state.sqlite3"),
+            &DbPath::<BuildsDomain>::new(paths.root.join("state.sqlite3")),
             &HistoryGcOptions::default(),
             |_| 1,
             |_| Ok(Vec::new()),

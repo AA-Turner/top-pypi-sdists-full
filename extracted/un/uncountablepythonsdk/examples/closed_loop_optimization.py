@@ -26,6 +26,7 @@ from pkgs.argument_parser import CachedParser
 EXPERIMENTS_PER_ROUND = 4
 EXPERIMENT_BUDGET = 12
 MAX_ROUNDS = 3
+MIN_ROUND_IMPROVEMENT = Decimal("0.5")
 JOB_POLL_INTERVAL_SECONDS = 15
 JOB_TIMEOUT_SECONDS = 60 * 60
 MEASUREMENT_POLL_INTERVAL_SECONDS = 60
@@ -44,6 +45,7 @@ class TargetDirection(StrEnum):
 class StopReason(StrEnum):
     TARGET_REACHED = "target_reached"
     EXPERIMENT_BUDGET_SPENT = "experiment_budget_spent"
+    IMPROVEMENT_BELOW_THRESHOLD = "improvement_below_threshold"
     ROUND_LIMIT_REACHED = "round_limit_reached"
 
 
@@ -174,12 +176,12 @@ def read_target_measurements(
     return [value for values in values_by_recipe.values() for value in values]
 
 
-def reaches_target(*, measurements: list[Decimal], loop_inputs: LoopInputs) -> bool:
+def score_in_target_direction(*, value: Decimal, loop_inputs: LoopInputs) -> Decimal:
     match loop_inputs.target_direction:
         case TargetDirection.AT_LEAST:
-            return any(value >= loop_inputs.target_value for value in measurements)
+            return value
         case TargetDirection.AT_MOST:
-            return any(value <= loop_inputs.target_value for value in measurements)
+            return -value
         case _:
             assert_never(loop_inputs.target_direction)
 
@@ -213,20 +215,33 @@ def run_round(
 
 
 def run_closed_loop(*, client: Client, loop_inputs: LoopInputs) -> StopReason:
+    target_score = score_in_target_direction(
+        value=loop_inputs.target_value, loop_inputs=loop_inputs
+    )
     remaining_budget = EXPERIMENT_BUDGET
+    previous_best_score: Decimal | None = None
     for round_number in range(1, MAX_ROUNDS + 1):
         experiment_count = min(EXPERIMENTS_PER_ROUND, remaining_budget)
         remaining_budget -= experiment_count
-        measurements = run_round(
-            client=client,
-            loop_inputs=loop_inputs,
-            round_number=round_number,
-            experiment_count=experiment_count,
+        best_score = max(
+            score_in_target_direction(value=value, loop_inputs=loop_inputs)
+            for value in run_round(
+                client=client,
+                loop_inputs=loop_inputs,
+                round_number=round_number,
+                experiment_count=experiment_count,
+            )
         )
-        if reaches_target(measurements=measurements, loop_inputs=loop_inputs):
+        if best_score >= target_score:
             return StopReason.TARGET_REACHED
         if remaining_budget == 0:
             return StopReason.EXPERIMENT_BUDGET_SPENT
+        if (
+            previous_best_score is not None
+            and best_score - previous_best_score < MIN_ROUND_IMPROVEMENT
+        ):
+            return StopReason.IMPROVEMENT_BELOW_THRESHOLD
+        previous_best_score = best_score
     return StopReason.ROUND_LIMIT_REACHED
 
 

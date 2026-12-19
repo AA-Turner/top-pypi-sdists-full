@@ -25,6 +25,16 @@ pub(crate) enum Kind {
     Map,
 }
 
+/// Entry count of a map/array, given to the writer when it opens the container.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Len {
+    /// Known up front: sized formats write the exact header.
+    Exact(usize),
+    /// Depends on what gets written (omit_none, skipped optional keys) but never exceeds
+    /// the bound: sized formats reserve the header form for the bound and backpatch it.
+    AtMost(usize),
+}
+
 pub(crate) const FORMAT_JSON: u8 = 0;
 pub(crate) const FORMAT_MSGPACK: u8 = 1;
 
@@ -222,11 +232,15 @@ impl Writer {
         }
     }
 
-    /// `len` — number of entries when the caller knows it up front (`None` when
-    /// it depends on what gets written, e.g. omit_none). JSON ignores it; sized
-    /// binary formats use it to emit an exact header instead of backpatching.
+    /// Whether a map key can be written as a value of any type (MessagePack) rather than a string (JSON).
+    #[inline(always)]
+    pub(crate) fn has_value_map_keys(&self) -> bool {
+        matches!(self, Writer::Msgpack(_))
+    }
+
+    /// `len` — number of entries, see [`Len`]. JSON ignores it.
     #[inline]
-    pub(crate) fn begin_map(&mut self, len: Option<usize>) {
+    pub(crate) fn begin_map(&mut self, len: Len) {
         match self {
             Writer::Json(w) => w.begin_map(),
             Writer::Msgpack(w) => w.begin_map(len),
@@ -260,7 +274,7 @@ impl Writer {
 
     /// See [`Writer::begin_map`] for the `len` contract.
     #[inline]
-    pub(crate) fn begin_array(&mut self, len: Option<usize>) {
+    pub(crate) fn begin_array(&mut self, len: Len) {
         match self {
             Writer::Json(w) => w.begin_array(),
             Writer::Msgpack(w) => w.begin_array(len),
@@ -354,15 +368,6 @@ impl<'j> Parser<'j> {
         }
     }
 
-    /// `take_number_known` for a float field: same int-vs-float split, float-first parse.
-    #[inline(always)]
-    pub(crate) fn take_float_known(&mut self) -> Result<ParsedNumber, SerdeError> {
-        match self {
-            Parser::Json(p) => p.take_float_known(),
-            Parser::Msgpack(p) => p.take_number_known(),
-        }
-    }
-
     /// Raw text of a number (Decimal, error rendering).
     #[inline]
     pub(crate) fn take_number_str_known(&mut self) -> Result<&str, SerdeError> {
@@ -448,6 +453,29 @@ impl<'j> Parser<'j> {
         }
     }
 
+    /// Whether map keys are values of any type (MessagePack) rather than strings (JSON).
+    #[inline(always)]
+    pub(crate) fn has_value_map_keys(&self) -> bool {
+        matches!(self, Parser::Msgpack(_))
+    }
+
+    /// Enter a map whose keys the caller reads as values; only where
+    /// [`has_value_map_keys`](Self::has_value_map_keys). Returns whether it has an entry and its count.
+    pub(crate) fn enter_map_value_keys(&mut self) -> Result<(bool, usize), SerdeError> {
+        match self {
+            Parser::Msgpack(p) => p.enter_map_value_keys(),
+            Parser::Json(_) => unreachable!("JSON map keys are strings"),
+        }
+    }
+
+    /// Whether the map entered with [`enter_map_value_keys`](Self::enter_map_value_keys) has another entry.
+    pub(crate) fn next_map_value_key(&mut self) -> Result<bool, SerdeError> {
+        match self {
+            Parser::Msgpack(p) => p.next_map_value_key(),
+            Parser::Json(_) => unreachable!("JSON map keys are strings"),
+        }
+    }
+
     /// Enter an object without a preceding `peek()` (discriminated-union scan).
     #[inline]
     pub(crate) fn enter_map(&mut self) -> Result<Option<&str>, SerdeError> {
@@ -499,8 +527,8 @@ impl<'j> Parser<'j> {
     pub(crate) fn take_value_repr(&mut self) -> Result<Box<[u8]>, SerdeError> {
         match self {
             Parser::Json(p) => Ok(raw_truncated(p.take_raw_value()?)),
-            // Rendered here, not on demand: rendering validates more than skipping,
-            // and its parse error must keep winning over the mismatch.
+            // Rendered here, not on demand: a structural parse error must keep
+            // winning over the mismatch.
             Parser::Msgpack(p) => Ok(p.take_value_repr()?.into_bytes().into_boxed_slice()),
         }
     }

@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: extra-platforms
-Version: 15.0.1
+Version: 15.1.0
 Summary: 🔎 Detect architectures, platforms, shells, terminals, CI systems and agents, grouped by family
-Keywords: Agent detection,AIX,Alacritty,AlmaLinux,Almquist Shell,Alpine Linux,ALT Linux,Amazon Linux,Android,Apple Terminal,Arch Linux,Architecture detection,ARM (32-bit),ARM64 (AArch64),ARMv5TE (little-endian),ARMv6 (little-endian),ARMv7 (little-endian),ARMv8 (32-bit, little-endian),Artix Linux,AT&T System Five,Azure Pipelines,Bamboo,Bash,Bourne Shell,Buildkite,Buildroot,C shell,CachyOS,CentOS,ChromeOS,CI detection,Circle CI,Cirrus CI,Claude Code,Clear Linux OS,Cline,CloudLinux OS,CodeBuild,Command Prompt,Contour,CPU architecture,Crush,CRUX,Cursor,Cygwin,Dash,Debian,Distro detection,DragonFly BSD,EndeavourOS,Exherbo Linux,Fedora,Fish,foot,FreeBSD,Gemini CLI,Generic Linux,Gentoo Linux,Ghostty,GitHub Actions runner,GitHub Copilot CLI,GitLab CI,GNOME Terminal,GNU Screen,GNU/Hurd,Guix System,Haiku,Hardware detection,Hermetic Build,Heroku CI,Hurd,Hyper,IBM AIX,IBM i,IBM PowerKVM,IBM z/Architecture (s390x),illumos,Intel 80386 (i386),Intel Pentium (i586),Intel Pentium Pro (i686),iTerm2,Kali Linux,Kitty,Konsole,Korn shell,KVM for IBM z Systems,Linux distribution,Linux Mint,LoongArch (64-bit),macOS,Mageia,Mandriva Linux,Manjaro Linux,MidnightBSD,MIPS (32-bit, big-endian),MIPS (32-bit, little-endian),MIPS64 (big-endian),MIPS64 (little-endian),multiplatform,NetBSD,NixOS,Nobara,Nushell,NuTyX,Omarchy,OpenAI Codex,OpenBSD,openSUSE,OpenWrt,Oracle Linux,OS detection,OS info,Parallels,Pi,Pidora,PikaOS,Platform,Platform detection,PowerPC (32-bit),PowerPC 64-bit (big-endian),PowerPC 64-bit (little-endian),PowerShell,Pytest,Pytest fixtures,Pytest plugin,Raspbian,RedHat Enterprise Linux,Rio,RISC-V (32-bit),RISC-V (64-bit),Rocky Linux,Scientific Linux,Shell detection,Slackware,SliTaz GNU/Linux,Solaris,Solus,Source Mage GNU/Linux,SPARC (32-bit),SPARC (64-bit),SunOS,SUSE Linux Enterprise Server,sysinfo,System information,Tabby,tcsh,TeamCity,Terminal detection,Tilix,tmux,Travis CI,Tuxedo OS,Ubuntu,Ultramarine,Unix,Void Linux,VS Code Terminal,WebAssembly (32-bit),WebAssembly (64-bit),webOS,WezTerm,Windows,Windows Subsystem for Linux,Windows Terminal,x86-64 (AMD64),XenServer,Xonsh,xterm,Zellij,Zsh
+Keywords: Agent detection,AIX,Alacritty,AlmaLinux,Almquist Shell,Alpine Linux,ALT Linux,Amazon Linux,Android,Apple Terminal,Arch Linux,Arch Linux ARM,Architecture detection,ARM (32-bit),ARM64 (AArch64),ARMv5TE (little-endian),ARMv6 (little-endian),ARMv7 (little-endian),ARMv8 (32-bit, little-endian),Artix Linux,AT&T System Five,Azure Pipelines,Bamboo,Bash,Bourne Shell,Buildkite,Buildroot,C shell,CachyOS,CentOS,ChromeOS,CI detection,Circle CI,Cirrus CI,Claude Code,Clear Linux OS,Cline,CloudLinux OS,CodeBuild,Command Prompt,Contour,CPU architecture,Crush,CRUX,Cursor,Cygwin,Dash,Debian,Distro detection,DragonFly BSD,EndeavourOS,Exherbo Linux,Fedora,Fish,foot,FreeBSD,Gemini CLI,Generic Linux,Gentoo Linux,Ghostty,GitHub Actions runner,GitHub Copilot CLI,GitLab CI,GNOME Terminal,GNU Screen,GNU/Hurd,Gravity Linux,Guix System,Haiku,Hardware detection,Hermetic Build,Heroku CI,Hurd,Hyper,IBM AIX,IBM i,IBM PowerKVM,IBM z/Architecture (s390x),illumos,Intel 80386 (i386),Intel Pentium (i586),Intel Pentium Pro (i686),iTerm2,Kali Linux,Kitty,Konsole,Korn shell,KVM for IBM z Systems,Linux distribution,Linux Mint,LoongArch (64-bit),macOS,Mageia,Mandriva Linux,Manjaro Linux,MidnightBSD,MIPS (32-bit, big-endian),MIPS (32-bit, little-endian),MIPS64 (big-endian),MIPS64 (little-endian),multiplatform,NetBSD,NixOS,Nobara,Nushell,NuTyX,Omarchy,OpenAI Codex,OpenBSD,openSUSE,OpenWrt,Oracle Linux,OS detection,OS info,Parallels,Pi,Pidora,PikaOS,Platform,Platform detection,PowerPC (32-bit),PowerPC 64-bit (big-endian),PowerPC 64-bit (little-endian),PowerShell,Pytest,Pytest fixtures,Pytest plugin,Raspbian,RedHat Enterprise Linux,Rio,RISC-V (32-bit),RISC-V (64-bit),Rocky Linux,Scientific Linux,Shell detection,Slackware,SliTaz GNU/Linux,Solaris,Solus,Source Mage GNU/Linux,SPARC (32-bit),SPARC (64-bit),SunOS,SUSE Linux Enterprise Server,sysinfo,System information,Tabby,tcsh,TeamCity,Terminal detection,Tilix,tmux,Travis CI,Tuxedo OS,Ubuntu,Ultramarine,Unix,Void Linux,VS Code Terminal,WebAssembly (32-bit),WebAssembly (64-bit),webOS,WezTerm,Windows,Windows Subsystem for Linux,Windows Terminal,x86-64 (AMD64),XenServer,Xonsh,xterm,Zellij,Zsh
 Author: Kevin Deldycke
 Author-email: Kevin Deldycke <kevin@deldycke.com>
 License-Expression: Apache-2.0
@@ -79,7 +79,7 @@ Requires-Dist: pytest>=7.3.2 ; extra == 'pytest'
 Requires-Python: >=3.11
 Project-URL: Changelog, https://github.com/kdeldycke/extra-platforms/blob/main/changelog.md
 Project-URL: Documentation, https://kdeldycke.github.io/extra-platforms
-Project-URL: Download, https://github.com/kdeldycke/extra-platforms/releases/tag/v15.0.1
+Project-URL: Download, https://github.com/kdeldycke/extra-platforms/releases/tag/v15.1.0
 Project-URL: Funding, https://github.com/sponsors/kdeldycke
 Project-URL: Homepage, https://github.com/kdeldycke/extra-platforms
 Project-URL: Issues, https://github.com/kdeldycke/extra-platforms/issues
@@ -112,7 +112,7 @@ Quickly inspect your current environment without installing anything, thanks to 
 
 ```shell-session
 $ uvx extra-platforms
-extra-platforms 14.0.1
+extra-platforms 15.0.1
 
 ── Architecture ── 📱 ARM64 (AArch64) ──[AARCH64]───────────
             id: aarch64
@@ -159,7 +159,7 @@ $ uvx --with extra-platforms python
 ```pycon
 >>> import extra_platforms
 >>> extra_platforms.__version__
-'14.0.1'
+'15.0.1'
 ```
 
 ## Examples
@@ -239,6 +239,7 @@ mappingproxy({
     'amzn': Platform(id='amzn', name='Amazon Linux'),
     'android': Platform(id='android', name='Android'),
     'arch': Platform(id='arch', name='Arch Linux'),
+    'archarm': Platform(id='archarm', name='Arch Linux ARM'),
     'artix': Platform(id='artix', name='Artix Linux'),
     'buildroot': Platform(id='buildroot', name='Buildroot'),
     'cachyos': Platform(id='cachyos', name='CachyOS'),
@@ -253,6 +254,7 @@ mappingproxy({
     'fedora': Platform(id='fedora', name='Fedora'),
     'generic_linux': Platform(id='generic_linux', name='Generic Linux'),
     'gentoo': Platform(id='gentoo', name='Gentoo Linux'),
+    'gravity': Platform(id='gravity', name='Gravity Linux'),
     'guix': Platform(id='guix', name='Guix System'),
     'ibm_powerkvm': Platform(id='ibm_powerkvm', name='IBM PowerKVM'),
     'kali': Platform(id='kali', name='Kali Linux'),
@@ -288,7 +290,7 @@ mappingproxy({
     'xenserver': Platform(id='xenserver', name='XenServer'),
 })
 >>> LINUX.member_ids
-frozenset({'rocky', 'kvmibm', 'pidora', 'pikaos', 'sourcemage', 'sles', 'tuxedo', 'rhel', 'opensuse', 'android', 'ultramarine', 'fedora', 'ubuntu', 'nixos', 'generic_linux', 'oracle', 'buildroot', 'gentoo', 'void', 'webos', 'chromeos', 'almalinux', 'alpine', 'slackware', 'arch', 'artix', 'centos', 'amzn', 'xenserver', 'nobara', 'cachyos', 'cloudlinux', 'crux', 'nutyx', 'omarchy', 'ibm_powerkvm', 'kali', 'exherbo', 'mandriva', 'openwrt', 'raspbian', 'debian', 'endeavouros', 'altlinux', 'guix', 'slitaz', 'linuxmint', 'mageia', 'scientific', 'manjaro', 'parallels', 'clearlinux', 'solus'})
+frozenset({'rocky', 'kvmibm', 'pidora', 'pikaos', 'sourcemage', 'sles', 'tuxedo', 'rhel', 'opensuse', 'android', 'ultramarine', 'fedora', 'ubuntu', 'nixos', 'generic_linux', 'oracle', 'buildroot', 'gentoo', 'gravity', 'void', 'webos', 'chromeos', 'almalinux', 'alpine', 'slackware', 'arch', 'archarm', 'artix', 'centos', 'amzn', 'xenserver', 'nobara', 'cachyos', 'cloudlinux', 'crux', 'nutyx', 'omarchy', 'ibm_powerkvm', 'kali', 'exherbo', 'mandriva', 'openwrt', 'raspbian', 'debian', 'endeavouros', 'altlinux', 'guix', 'slitaz', 'linuxmint', 'mageia', 'scientific', 'manjaro', 'parallels', 'clearlinux', 'solus'})
 >>> print("\n".join([p.name for p in LINUX]))
 AlmaLinux
 Alpine Linux
@@ -296,6 +298,7 @@ ALT Linux
 Amazon Linux
 Android
 Arch Linux
+Arch Linux ARM
 Artix Linux
 Buildroot
 CachyOS
@@ -310,6 +313,7 @@ Exherbo Linux
 Fedora
 Generic Linux
 Gentoo Linux
+Gravity Linux
 Guix System
 IBM PowerKVM
 Kali Linux
@@ -451,6 +455,7 @@ mindmap
             (⤻ AMZN)
             (🤖 ANDROID)
             (🎗️ ARCH)
+            (🦾 ARCHARM)
             (⟁ ARTIX)
             (⛑️ BUILDROOT)
             (⌬ CACHYOS)
@@ -465,6 +470,7 @@ mindmap
             (🎩 FEDORA)
             (🥚 GENERIC_LINUX)
             (🗜️ GENTOO)
+            (🪐 GRAVITY)
             (🐃 GUIX)
             (🤹 IBM_POWERKVM)
             (🔱 KALI)
@@ -655,6 +661,18 @@ mindmap
 ```
 
 <!-- mirror-src-end -->
+
+## Documentation
+
+See the [full documentation](https://kdeldycke.github.io/extra-platforms/) for:
+
+- [Installation](https://kdeldycke.github.io/extra-platforms/install.html)
+- [Detection functions](https://kdeldycke.github.io/extra-platforms/detection.html)
+- [CLI](https://kdeldycke.github.io/extra-platforms/cli.html)
+- [Pytest decorators](https://kdeldycke.github.io/extra-platforms/pytest.html)
+- [Sphinx cross-references](https://kdeldycke.github.io/extra-platforms/sphinx.html)
+- [API reference](https://kdeldycke.github.io/extra-platforms/extra_platforms.html)
+- [Contribution guide](https://kdeldycke.github.io/extra-platforms/contributing.html), with the commands to run the tests and build the docs
 
 ## Used in
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: exchangelib
-Version: 5.6.0
+Version: 5.6.1
 Summary: Client for Microsoft Exchange Web Services (EWS)
 Author-email: Erik Cederstrand <erik@cederstrand.dk>
 License-Expression: BSD-2-Clause

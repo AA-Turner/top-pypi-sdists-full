@@ -15,7 +15,14 @@ from rich.segment import Segment
 from beartype.peps import resolve_pep563 as beartype_resolve_pep563
 
 from ._bear import is_bearable
-from ._type import _type_hint_eq, _type_hint_le, is_faithful, resolve_type_hint
+from ._type import (
+    _is_cacheable,
+    _is_faithful,
+    _literals,
+    _type_hint_eq,
+    _type_hint_le,
+    resolve_type_hint,
+)
 from ._util import (
     Comparable,
     Missing,
@@ -45,18 +52,29 @@ class Signature(Comparable):
         has_varargs (bool): Whether `varargs` is not :class:`.util.Missing`.
         precedence (int): Precedence.
         is_faithful (bool): Whether this signature only uses faithful types.
+        is_cacheable (bool): Whether this signature only uses cacheable types.
+        literals (frozenset): All `Literal` values in the types.
     """
 
     _default_varargs: ClassVar = Missing
     _default_precedence: ClassVar[int] = 0
 
-    __slots__: tuple[str, ...] = ("types", "varargs", "precedence", "is_faithful")
+    __slots__: tuple[str, ...] = (
+        "types",
+        "varargs",
+        "precedence",
+        "is_faithful",
+        "is_cacheable",
+        "literals",
+    )
 
     def __init__(
         self,
         *types: TypeHint,
-        varargs: TypeHint | _MissingType = _default_varargs,
-        precedence: int = _default_precedence,
+        # Not `_default_varargs`/`_default_precedence`: built with `mypy` 1.18 or 1.19,
+        # the compiled module fails on import with a `KeyError` for those names.
+        varargs: TypeHint | _MissingType = Missing,
+        precedence: int = 0,
     ) -> None:
         """Instantiate a signature, which contains exactly the information necessary for
         dispatch.
@@ -70,9 +88,12 @@ class Signature(Comparable):
         self.varargs = varargs
         self.precedence = precedence
 
-        types_are_faithful = all(is_faithful(t) for t in types)
-        varargs_are_faithful = self.varargs is Missing or is_faithful(self.varargs)
-        self.is_faithful = types_are_faithful and varargs_are_faithful
+        all_types = types if self.varargs is Missing else (*types, self.varargs)
+        resolved = [resolve_type_hint(t) for t in all_types]
+        self.is_faithful = all(_is_faithful(t) for t in resolved)
+        # A faithful signature is cacheable, so only look at the types again if not.
+        self.is_cacheable = self.is_faithful or all(_is_cacheable(t) for t in resolved)
+        self.literals: frozenset[object] = frozenset().union(*map(_literals, resolved))
 
     @staticmethod
     def from_callable(f: Callable[..., Any], precedence: int = 0) -> "Signature":

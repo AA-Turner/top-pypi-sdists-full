@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: labric
-Version: 0.19.18
+Version: 0.19.25
 Summary: The official Python library for the Labric API
 Project-URL: Homepage, https://labric.co
 Project-URL: Platform, https://platform.labric.co
@@ -9,7 +9,7 @@ Project-URL: Repository, https://github.com/labric/py-sdk
 Author: Labric
 License-Expression: MIT
 License-File: LICENSE
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Requires-Dist: httpx>=0.21.2
 Requires-Dist: pydantic>=1.9.2
 Requires-Dist: typing-extensions>=4.0.0

@@ -331,10 +331,9 @@ class TemplateDataCreator(object):
         self.prediction_configuration = args_for_report.get('_effective_prediction_configuration', {})
         self.processing_enabled = args_for_report.get('processing_aware_annotation')
         self.proxy_expression_summary = args_for_report.get('_proxy_expression_summary')
-        self.proxy_expression_cancer_type = (
-            args_for_report.get('cancer_type')
-            or args_for_report.get('proxy_expression_cancer_type')
-        )
+        self.cancer_type = args_for_report.get('cancer_type')
+        self.cancer_lineage = args_for_report.get('cancer_lineage')
+        self.proxy_expression_cancer_type = args_for_report.get('proxy_expression_cancer_type')
         self.dna_only_mode = bool(
             (
                 args_for_report.get('reference_fallback') == 'always'
@@ -499,6 +498,10 @@ class TemplateDataCreator(object):
                     'Somatic variants with predicted coding effects, RNA support and '
                     'predicted MHC ligands'
                 ] = self.patient_info.num_variants_with_vaccine_peptides
+        if self.cancer_type:
+            patient_info['Cancer type'] = self.cancer_type
+            if self.cancer_lineage:
+                patient_info['Cancer lineage'] = self.cancer_lineage
         if self.proxy_expression_summary:
             if self.proxy_expression_summary.get('cancer_code') == 'patient_bulk_rna':
                 patient_info['Expression fallback (0-read DNA-only loci)'] = (
@@ -2029,21 +2032,32 @@ def _pdf_via_pdfkit(html_path, pdf_report_path):
         pdfkit.from_file(html_path, pdf_report_path, options=options)
 
 
-def _pdf_via_weasyprint(html_path, pdf_report_path):
+class WeasyPrintUnavailable(ValueError):
+    """The native PDF renderer could not load."""
+
+
+def require_weasyprint(*, probe=False):
+    """Load WeasyPrint and optionally exercise its native text renderer in memory."""
     try:
         import weasyprint
+        if probe:
+            weasyprint.HTML(string="<p>Vaxrank</p>").write_pdf()
+        return weasyprint
     except (ImportError, OSError) as error:
         # WeasyPrint loads Pango/Cairo through ctypes at import, so a machine
         # without them raises a dlopen failure from inside cffi. The fix is
         # known -- test.sh and AGENTS.md both carry it -- so say it here rather
         # than printing the loader's stack.
-        raise ValueError(
+        raise WeasyPrintUnavailable(
             "The weasyprint PDF backend needs Pango and Cairo: %s. On macOS "
             "with Homebrew, export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib "
             "(./test.sh and ./deploy.sh do this already); on Debian or Ubuntu "
             "install libpango-1.0-0 and libpangocairo-1.0-0. Or run with "
             "--pdf-backend pdfkit." % error) from error
-    doc = weasyprint.HTML(filename=html_path)
+
+
+def _pdf_via_weasyprint(html_path, pdf_report_path):
+    doc = require_weasyprint().HTML(filename=html_path)
     doc.write_pdf(pdf_report_path)
 
 

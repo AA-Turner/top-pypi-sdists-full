@@ -9,6 +9,8 @@ from typing import Optional
 
 from adp_operator.c2c.capabilities import peer_has_capability
 from adp_operator.c2c.node_context import C2CNodeTransport
+from adp_operator.c2c.protocol import read_json_response, send_json
+from adp_operator.c2c.transport import C2CTransport
 
 
 TOPOLOGY_EVENTS: set[str] = set()
@@ -193,6 +195,7 @@ class C2CNetworkTopology:
         discovered = {}
         discovered_links = {}
         unstable_networks = set()
+        observer_hints: dict[tuple[str, str], dict] = {}
         while pending:
             (
                 target_instance_id,
@@ -207,24 +210,49 @@ class C2CNetworkTopology:
                 continue
             visited.add(visit_key)
             try:
-                responses = C2CNodeTransport(
-                    self.client, lambda: False
-                ).request(
-                    target_instance_id,
-                    {
-                        "type": "discover",
-                        "identifier": target_instance_id,
-                        "node_id": node_id,
-                        "instance_id": instance_id,
-                        "session": False,
-                    },
-                    uuid.uuid4().hex,
-                    {"discover_ack"},
-                )
-                try:
-                    response = next(responses, None)
-                finally:
-                    responses.close()
+                message = {
+                    "type": "discover",
+                    "identifier": target_instance_id,
+                    "node_id": node_id,
+                    "instance_id": instance_id,
+                    "session": False,
+                }
+                if (
+                    provider_instance_id is None
+                    and network_id == local_instance_id
+                    and target_instance_id != local_instance_id
+                ):
+                    # 仅本地网络的观察者可直接建连。跨 Bridge 网络的
+                    # observer_instances 是远端邻接，必须走虚拟父层转发。
+                    peer = self.registry.get(target_instance_id)
+                    hint = observer_hints.get(visit_key)
+                    if peer is not None and peer.get("via") is None:
+                        connection = self.registry.open_event_connection(
+                            target_instance_id, timeout=5,
+                        )
+                    elif hint and hint.get("ip") and hint.get("port"):
+                        connection = C2CTransport(
+                            hint["ip"], hint["port"], self.state,
+                        ).open_socket(5)
+                    else:
+                        raise ConnectionError(
+                            "观察者邻居缺少直连地址"
+                        )
+                    with connection:
+                        connection.settimeout(10)
+                        send_json(connection, message)
+                        response = read_json_response(connection)
+                else:
+                    responses = C2CNodeTransport(
+                        self.client, lambda: False
+                    ).request(
+                        target_instance_id, message, uuid.uuid4().hex,
+                        {"discover_ack"},
+                    )
+                    try:
+                        response = next(responses, None)
+                    finally:
+                        responses.close()
                 if not isinstance(response, dict) or response.get(
                     "type"
                 ) != "discover_ack":
@@ -286,6 +314,12 @@ class C2CNetworkTopology:
                     (neighbor, network_id, None, None, None, None)
                     for neighbor in observers
                 )
+                for neighbor in observers:
+                    observer_hints[(network_id, neighbor)] = next((
+                        neighbor_peer for neighbor_peer in peers.values()
+                        if neighbor_peer.get("instance_id") == neighbor
+                        and not neighbor_peer.get("via")
+                    ), {})
                 for virtual_peer_id, virtual_peer in peers.items():
                     # `via` 也用于普通目录的间接路由，不能据此把物理节点
                     # 认作虚拟节点。只有父层明确登记的 virtual_node 才能
@@ -341,10 +375,33 @@ class C2CNetworkTopology:
                 RuntimeError, TimeoutError,
             ) as error:
                 unstable_networks.add(network_id)
+                known_peer = (
+                    discovered.get(target_instance_id)
+                    or self.registry.get(target_instance_id)
+                    or observer_hints.get(visit_key)
+                )
+                if known_peer is None:
+                    with self.lock:
+                        known_peer = dict(
+                            self.nodes.get(target_instance_id) or {}
+                        )
+                address = (
+                    f"{known_peer.get('ip')}:{known_peer.get('port')}"
+                    if known_peer.get("ip") and known_peer.get("port")
+                    else "未知"
+                )
                 logging.warning(
-                    "[拓扑] 观察图遍历失败: instance_id=%s network_id=%s "
-                    "error=%s",
-                    target_instance_id, network_id, error,
+                    "[拓扑] 观察图遍历失败: node_id=%s "
+                    "instance_id=%s address=%s network_id=%s "
+                    "from_instance_id=%s relation=%s error=%s",
+                    known_peer.get("node_id") or "未知",
+                    target_instance_id, address, network_id,
+                    provider_instance_id or (
+                        "本地观察邻居"
+                        if network_id == local_instance_id
+                        else "远端观察邻居"
+                    ), relation or "观察",
+                    error,
                 )
         network_bridges = {}
         for peer in discovered.values():

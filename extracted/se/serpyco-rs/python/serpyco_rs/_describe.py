@@ -217,7 +217,8 @@ class _TypeResolver:
         args = get_args(t)
 
         # generics types
-        if origin in {Sequence, list}:
+        is_homogeneous_tuple = origin is tuple and len(args) == 2 and args[1] is Ellipsis
+        if origin in {Sequence, list} or is_homogeneous_tuple:
             min_length_meta = annotations.get(MinLength)
             max_length_meta = annotations.get(MaxLength)
 
@@ -226,6 +227,8 @@ class _TypeResolver:
                 ref_name=name,
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                dump_any_sequence=origin is not list,
+                load_as_tuple=is_homogeneous_tuple,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -240,6 +243,7 @@ class _TypeResolver:
                 omit_none=annotations.get(NoneFormat, KeepNone).omit,
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                dump_any_mapping=origin is Mapping,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -279,6 +283,8 @@ class _TypeResolver:
                 )
 
             discriminator = annotations.get(Discriminator)
+            if discriminator:
+                args = _inline_union_aliases(args)
             if not discriminator:
                 return UnionType(
                     item_types=[self.resolve(arg) for arg in args],
@@ -589,7 +595,7 @@ def describe_type(
 class _Field(Generic[_T]):
     name: str
     type: type[_T] | str | Any
-    default: _T | None | _NotSet = NOT_SET
+    default: _T | _NotSet | None = NOT_SET
     default_factory: Callable[[], _T] | _NotSet = NOT_SET
 
 
@@ -717,6 +723,22 @@ def _get_globals(t: Any) -> dict[str, Any]:
 
 def _evaluate_forwardref(t: ForwardRef, meta: ResolverContext) -> Any:
     return evaluate_forward_ref(t, globals=meta.globals, locals={})
+
+
+def _inline_union_aliases(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Members of a union a `type` alias stands for, in place of the alias.
+
+    `typing` flattens an old-style alias (`A[T] | B` with a `TypeVar`) into the outer union itself,
+    but a generic PEP 695 alias stays one member, `AorB[int]` (#354).
+    """
+    members: dict[Any, None] = {}
+    for arg in args:
+        value, metadata = unwrap_special_forms(arg)
+        if value is not arg and metadata == Annotations() and is_union_type(get_origin(value)):
+            members.update(dict.fromkeys(_inline_union_aliases(get_args(value))))
+        else:
+            members[arg] = None
+    return tuple(members)
 
 
 def _get_discriminator_value(t: Any, name: str) -> str:

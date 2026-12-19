@@ -14,14 +14,16 @@
 #include <array>
 #include <cassert>
 #include <cstring>
-#include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <core/common.hpp>
+#include <core/BitManipulation.hpp>
 #include <core/Error.hpp>
 #include <rapidgzip/DecodedDataView.hpp>
 #include <rapidgzip/MarkerReplacement.hpp>
@@ -195,8 +197,8 @@ using LiteralOrLengthHuffmanCoding = HuffmanCodingShortBitsCached<
 /* The fixed DEFLATE Huffman tree uses code lengths 7 to 9, so a 9-bit cache suffices. Using the full 15-bit cache
  * here would make the per-decode peek runtime-counted and blow the LUT out of L1 for no reason. */
 using FixedHuffmanCoding =
-    HuffmanCodingReversedBitsCached<uint16_t, /* MAX_CODE_LENGTH */ 9, uint16_t, MAX_LITERAL_OR_LENGTH_SYMBOLS + 2>;
-
+    HuffmanCodingReversedBitsCached<uint16_t, /* MAX_CODE_LENGTH */ 9, uint16_t, MAX_LITERAL_OR_LENGTH_SYMBOLS + 2,
+                                   /* USE_DOUBLING_CONSTRUCTION */ false>;
 
 
 /**
@@ -343,8 +345,8 @@ using DistanceHuffmanCoding = HuffmanCodingReversedBitsCached<uint16_t, MAX_CODE
 using LiteralAndDistanceCLBuffer = std::array<uint8_t, MAX_LITERAL_OR_LENGTH_SYMBOLS + MAX_DISTANCE_SYMBOL_COUNT + 256>;
 
 
-[[nodiscard]] constexpr FixedHuffmanCoding
-createFixedHC()
+[[nodiscard]] constexpr std::array<uint8_t, MAX_LITERAL_OR_LENGTH_SYMBOLS + 2>
+createEncodedFixedHuffmanTree()
 {
     std::array<uint8_t, MAX_LITERAL_OR_LENGTH_SYMBOLS + 2> encodedFixedHuffmanTree{};
     for ( size_t i = 0; i < encodedFixedHuffmanTree.size(); ++i ) {
@@ -360,7 +362,14 @@ createFixedHC()
         }
         // NOLINTEND(bugprone-branch-clone)
     }
+    return encodedFixedHuffmanTree;
+}
 
+
+[[nodiscard]] constexpr FixedHuffmanCoding
+createFixedHC()
+{
+    constexpr auto encodedFixedHuffmanTree = createEncodedFixedHuffmanTree();
     FixedHuffmanCoding result;
     const auto error = result.initializeFromLengths( { encodedFixedHuffmanTree.data(),
                                                        encodedFixedHuffmanTree.size() } );
@@ -370,6 +379,32 @@ createFixedHC()
 
     return result;
 }
+
+
+#ifdef LIBRAPIDARCHIVE_WITH_ISAL
+/**
+ * The fixed Huffman tree is identical for every block, so a single ISAL coding is built once and shared.
+ * It is immutable, so it is thread-safe. Decoding fixed blocks through the multi-cached ISAL loop lets
+ * them benefit from the same multi-literal batching as dynamic blocks.
+ */
+[[nodiscard]] inline const LiteralOrLengthHuffmanCoding&
+createFixedHCISAL()
+{
+    static const auto fixedISAL =
+        [] ()
+        {
+            constexpr auto encodedFixedHuffmanTree = createEncodedFixedHuffmanTree();
+            LiteralOrLengthHuffmanCoding result;
+            const auto error = result.initializeFromLengths( { encodedFixedHuffmanTree.data(),
+                                                               encodedFixedHuffmanTree.size() } );
+            if ( error != Error::NONE ) {
+                throw std::logic_error( "Fixed Huffman Tree could not be created!" );
+            }
+            return result;
+        }();
+    return fixedISAL;
+}
+#endif
 
 
 namespace
@@ -385,12 +420,10 @@ namespace
  *       > ILb0EmERKNS_41HuffmanCodingReversedBitsCachedCompressedIhLh7EhLm19EEEmRKSt8functionIFhhEEEd_UlhE_ []’
  */
 [[nodiscard]] forceinline Error
-readDistanceAndLiteralCodeLengths( LiteralAndDistanceCLBuffer&              literalCL,
-                                   gzip::BitReader&                         bitReader,
-                                   const PrecodeHuffmanCoding&              precodeCoding,
-                                   const size_t                             literalCLSize,
-                                   const std::function<uint8_t( uint8_t )>& translateSymbol
-                                   = [] ( uint8_t symbol ) { return symbol; } )
+readDistanceAndLiteralCodeLengths( LiteralAndDistanceCLBuffer& literalCL,
+                                   gzip::BitReader&            bitReader,
+                                   const PrecodeHuffmanCoding& precodeCoding,
+                                   const size_t                literalCLSize )
 {
     size_t i = 0;
     for ( ; i < literalCLSize; ) {
@@ -398,7 +431,7 @@ readDistanceAndLiteralCodeLengths( LiteralAndDistanceCLBuffer&              lite
         if ( !decoded ) {
             return Error::INVALID_HUFFMAN_CODE;
         }
-        const auto code = translateSymbol( *decoded );
+        const auto code = *decoded;
 
         /* Note that this interpretation of the alphabet results in the maximum code length being 15! */
         if ( code <= 15 ) {
@@ -479,6 +512,21 @@ public:
         uint64_t copies{ 0 };
     } symbolTypes;
 
+    /**
+     * Back-reference copy path counters for the 16-bit marker window. Only the marker window can copy
+     * unresolved symbols, so these counters describe exactly the extra work that the marker path costs over
+     * the resolved uint8_t window path.
+     */
+    struct {
+        uint64_t disjointMemcpy{ 0 };
+        uint64_t repeatedMemcpy{ 0 };
+        uint64_t distanceOneFill{ 0 };
+        uint64_t perSymbol{ 0 };
+        uint64_t overlapping{ 0 };
+        uint64_t wrapping{ 0 };
+        std::array<uint64_t, 8> lengthHistogram{};
+    } markerBackreferences;
+
     /* These are cumulative counters but they can be manually reset before calls to readHeader. */
     struct {
         double readDynamicHeader{ 0 };
@@ -503,6 +551,96 @@ public:
         TimePoint readDataStart;
     } times;
 };
+
+
+/**
+ * @return Index of the highest set bit. The result is undefined for zero, matching the hardware
+ *         instruction. C++20 provides std::countl_zero, which is well-defined for zero.
+ */
+[[nodiscard]] forceinline unsigned int
+highestSetBit( const uint64_t value ) noexcept
+{
+#if defined( __GNUC__ ) || defined( __clang__ )
+    return 63U - static_cast<unsigned int>( __builtin_clzll( value ) );
+#else
+    unsigned int result{ 63 };
+    for ( auto mask = uint64_t( 1 ) << 63U; ( value & mask ) == 0; mask >>= 1U ) {
+        --result;
+    }
+    return result;
+#endif
+}
+
+
+/**
+ * @return Index of the last marker within the up-to-four 16-bit lanes packed into @p word, counted from the
+ *         lowest-address symbol, or std::numeric_limits<size_t>::max() if there is no marker.
+ *
+ * @p word is a host-order copy of the lanes. A little-endian word stores the lowest-address lane in the lowest
+ * bits and a big-endian word in the highest bits, so the last symbol is the highest numeric lane on
+ * little-endian and the lowest numeric lane on big-endian.
+ */
+[[nodiscard]] forceinline size_t
+lastMarkerIndexInWord( const uint64_t word ) noexcept
+{
+    /* The mask selects the high byte of each 16-bit lane, which is non-zero exactly for marker symbols. */
+    constexpr auto HIGH_BYTE_MASK = 0xFF00FF00FF00FF00ULL;
+    const auto markerBits = word & HIGH_BYTE_MASK;
+    if ( markerBits == 0U ) {
+        return std::numeric_limits<size_t>::max();
+    }
+    if constexpr ( ENDIAN == Endian::BIG ) {
+        return 3U - lowestSetBit( markerBits ) / 16U;
+    }
+    return ( highestSetBit( markerBits ) - 8U ) / 16U;
+}
+
+
+/**
+ * Update @p distanceToLastMarkerByte after copying @p copied marker symbols.
+ *
+ * @param copied Freshly copied marker symbols. Must not be zero-length.
+ * @param distance Back-reference distance.
+ * @param[in,out] distanceToLastMarkerByte Number of symbols after the last marker.
+ */
+forceinline void
+updateDistanceToLastMarker( const VectorView<uint16_t> copied,
+                            const uint16_t             distance,
+                            size_t&                    distanceToLastMarkerByte )
+{
+    /* If the source starts after the last marker, the copied range cannot contain one. */
+    if ( distance < distanceToLastMarkerByte ) {
+        distanceToLastMarkerByte += copied.size();
+        return;
+    }
+
+    /* Only the distance to the last marker is needed. Scan 64-bit words from the end and locate the highest
+     * marker lane with a bit scan instead of checking the remaining individual symbols one by one. Do not use
+     * loadUnaligned here because it interprets the bytes as a little-endian stream, while the window is a
+     * host-order uint16_t array. */
+    size_t remaining = copied.size();
+    for ( ; remaining >= 4; remaining -= 4 ) {
+        uint64_t word;
+        std::memcpy( &word, copied.data() + remaining - 4, sizeof( word ) );
+        const auto markerIndex = lastMarkerIndexInWord( word );
+        if ( markerIndex < 4 ) {
+            distanceToLastMarkerByte = copied.size() - remaining + ( 3U - markerIndex );
+            return;
+        }
+    }
+    /* The remaining 0-3 symbols at the front of the range. Only the copied symbols are valid, so the rest of
+     * the word stays zero and cannot produce a false marker. */
+    if ( remaining > 0 ) {
+        uint64_t word{ 0 };
+        std::memcpy( &word, copied.data(), remaining * sizeof( uint16_t ) );
+        const auto markerIndex = lastMarkerIndexInWord( word );
+        if ( markerIndex < 4 ) {
+            distanceToLastMarkerByte = copied.size() - 1 - markerIndex;
+            return;
+        }
+    }
+    distanceToLastMarkerByte += copied.size();
+}
 
 
 /**
@@ -571,6 +709,14 @@ public:
     read( gzip::BitReader& bitReader,
           size_t           nMaxToDecode = std::numeric_limits<size_t>::max() );
 
+    /**
+     * Decodes only the deflate symbol stream and records backreferences into the initial window. Literals and
+     * back-reference copies are not written. This is only for computing the used-window mask without output.
+     */
+    [[nodiscard]] std::pair<size_t, Error>
+    readTrackOnly( gzip::BitReader& bitReader,
+                   size_t           nMaxToDecode = std::numeric_limits<size_t>::max() );
+
     [[nodiscard]] DecodedDataView
     lastDecodedData( size_t size )
     {
@@ -614,11 +760,16 @@ public:
      * The only real use case for the latter would be huge deflate blocks. In practice, all gzip implementations
      * I encountered produced deflate blocks not larger than 64 KiB. In that case, it would be simpler to create
      * a new deflate::Block object on the next block and then set the initial window before decoding with the
-     * data from the last read calls whose markers will have to be replaced using @ref replaceMarkerBytes.
+     * data from the last read calls whose markers will have to be replaced.
      * This method does not much more but has to account for wrap-around, too.
+     *
+     * @param validCountOverride Overrides how many of the most recent decoded bytes are copied. The stored-block fast
+     *        path in @ref read uses this to retain only the recent marker-free suffix without spoofing
+     *        @ref m_decodedBytes.
      */
     void
-    setInitialWindow( VectorView<uint8_t> const& initialWindow = {} );
+    setInitialWindow( VectorView<uint8_t> const& initialWindow = {},
+                      std::optional<size_t>      validCountOverride = {} );
 
     [[nodiscard]] constexpr bool
     isValid() const noexcept
@@ -656,6 +807,15 @@ public:
     {
         return m_literalCL;
     }
+
+    /**
+     * Rough estimate of the compression ratio of a dynamic-Huffman block from its Huffman code lengths.
+     * Symbol probabilities are approximated by 2^-codeLength, length values by the midpoints of their
+     * extra-bit ranges, and distance extra-bit costs by the number of extra bits. Fixed Huffman blocks
+     * are ignored (often used for tails), as are blocks whose tree yields no usable information.
+     */
+    [[nodiscard]] std::optional<double>
+    estimateCompressionRatio() const noexcept;
 
     void
     setTrackBackreferences( bool enable ) noexcept
@@ -716,10 +876,15 @@ private:
     appendToWindow( Window&                     window,
                     typename Window::value_type decodedSymbol );
 
+    /**
+     * Appends stored-block bytes, which are always literals. For the 16-bit marker window this widens the
+     * bytes and updates the marker distance once instead of per byte.
+     */
     template<typename Window>
     forceinline void
-    appendToWindowUnsafe( Window&                     window,
-                          typename Window::value_type decodedSymbol );
+    appendLiteralRun( Window&        window,
+                      const uint8_t* data,
+                      size_t         size );
 
     template<typename Window>
     forceinline void
@@ -735,21 +900,31 @@ private:
                   Window&          window );
 
     template<typename Window>
-    [[nodiscard]] std::pair<size_t, Error>
+    [[nodiscard]] noinline std::pair<size_t, Error>
     readInternalUncompressed( gzip::BitReader& bitReader,
                               Window&          window );
 
     template<typename Window,
              typename HuffmanCoding>
-    [[nodiscard]] std::pair<size_t, Error>
+    [[nodiscard]] noinline std::pair<size_t, Error>
     readInternalCompressed( gzip::BitReader&     bitReader,
                             size_t               nMaxToDecode,
                             Window&              window,
                             const HuffmanCoding& coding );
 
+    [[nodiscard]] std::pair<size_t, Error>
+    readInternalUncompressedTrackOnly( gzip::BitReader& bitReader,
+                                       size_t           nMaxToDecode );
+
+    template<typename HuffmanCoding>
+    [[nodiscard]] noinline std::pair<size_t, Error>
+    readInternalCompressedTrackOnly( gzip::BitReader&     bitReader,
+                                     size_t               nMaxToDecode,
+                                     const HuffmanCoding& coding );
+
 #if defined( LIBRAPIDARCHIVE_WITH_ISAL ) || defined( WITH_MULTI_CACHED_HUFFMAN_DECODER )
     template<typename Window>
-    [[nodiscard]] std::pair<size_t, Error>
+    [[nodiscard]] noinline std::pair<size_t, Error>
     readInternalCompressedMultiCached( gzip::BitReader&                    bitReader,
                                        size_t                              nMaxToDecode,
                                        Window&                             window,
@@ -758,7 +933,7 @@ private:
 #elif defined( WITH_DEFLATE_SPECIFIC_HUFFMAN_DECODER )
 
     template<typename Window>
-    [[nodiscard]] std::pair<size_t, Error>
+    [[nodiscard]] noinline std::pair<size_t, Error>
     readInternalCompressedSpecialized( gzip::BitReader&                    bitReader,
                                        size_t                              nMaxToDecode,
                                        Window&                             window,
@@ -979,7 +1154,8 @@ template<bool ENABLE_STATISTICS>
 template<bool treatLastBlockAsError>
 Error
 Block<ENABLE_STATISTICS>::readHeader( gzip::BitReader& bitReader )
-try {
+try
+{
     m_isLastBlock = bitReader.read<1>();
 
     if constexpr ( treatLastBlockAsError ) {
@@ -995,13 +1171,15 @@ try {
     {
     case CompressionType::UNCOMPRESSED:
     {
-        /* @todo There is no mention what the padding is. But there is mention for the flags, that the reserved ones
-         *       ones should be zero. Could I also check for the padding to be zero? I just don't want to believe,
-         *       that anyone would store random data here ... Although it might be good for stenography :D */
+        /* RFC 1951 section 3.2.4 only requires skipping the alignment bits before a stored block; their value
+         * is ignored by the real decoder. The header finder keeps rejecting non-zero padding to filter
+         * candidates. */
         if ( bitReader.tell() % BYTE_SIZE != 0 ) {
             m_padding = static_cast<uint8_t>( bitReader.read( BYTE_SIZE - ( bitReader.tell() % BYTE_SIZE ) ) );
-            if ( m_padding != 0 ) {
-                return Error::NON_ZERO_PADDING;
+            if constexpr ( treatLastBlockAsError ) {
+                if ( m_padding != 0 ) {
+                    return Error::NON_ZERO_PADDING;
+                }
             }
         }
 
@@ -1056,23 +1234,21 @@ Block<ENABLE_STATISTICS>::readDynamicHuffmanCoding( gzip::BitReader& bitReader )
      *                This means, there can be no longer Huffman code than 7 for this, i.e., fits into a char.
      */
 
-    const auto literalCodeCount = 257 + bitReader.read<5>();
-    if ( literalCodeCount > MAX_LITERAL_OR_LENGTH_SYMBOLS ) {
+    this->codeCounts.literal = 257 + bitReader.read<5>();
+    if ( this->codeCounts.literal > MAX_LITERAL_OR_LENGTH_SYMBOLS ) {
         durations.readDynamicHeader += duration( times.readDynamicStart );
         return Error::EXCEEDED_LITERAL_RANGE;
     }
-    const auto distanceCodeCount = 1 + bitReader.read<5>();
-    if ( distanceCodeCount > MAX_DISTANCE_SYMBOL_COUNT ) {
+    this->codeCounts.distance = 1 + bitReader.read<5>();  // Also used for compression ratio estimation.
+    if ( this->codeCounts.distance > MAX_DISTANCE_SYMBOL_COUNT ) {
         durations.readDynamicHeader += duration( times.readDynamicStart );
         return Error::EXCEEDED_DISTANCE_RANGE;
     }
     const auto codeLengthCount = 4 + bitReader.read<4>();
+    this->codeCounts.precode = codeLengthCount;
 
     if constexpr ( ENABLE_STATISTICS ) {
         this->precodeCLHistogram[codeLengthCount - 4]++;
-        this->codeCounts.precode = codeLengthCount;
-        this->codeCounts.distance = distanceCodeCount;
-        this->codeCounts.literal = literalCodeCount;
     }
 
     /* Get code lengths (CL) for alphabet P. */
@@ -1103,7 +1279,7 @@ Block<ENABLE_STATISTICS>::readDynamicHuffmanCoding( gzip::BitReader& bitReader )
 
     /* Decode the code lengths for the literal/length and distance alphabets. */
     auto precodeApplyError = readDistanceAndLiteralCodeLengths(
-        m_literalCL, bitReader, m_precodeHC, literalCodeCount + distanceCodeCount );
+        m_literalCL, bitReader, m_precodeHC, this->codeCounts.literal + this->codeCounts.distance );
 
     if constexpr ( ENABLE_STATISTICS ) {
         times.appliedPrecodeHC = now();
@@ -1130,7 +1306,7 @@ Block<ENABLE_STATISTICS>::readDynamicHuffmanCoding( gzip::BitReader& bitReader )
     /* Create distance HC
      * When encoding base64-encoded random-data, I encountered a length of 9, so uint16_t is necessary! */
     error = m_distanceHC.initializeFromLengths(
-        VectorView<uint8_t>( m_literalCL.data() + literalCodeCount, distanceCodeCount ) );
+        VectorView<uint8_t>( m_literalCL.data() + this->codeCounts.literal, this->codeCounts.distance ) );
 
     if constexpr ( ENABLE_STATISTICS ) {
         times.createdDistanceHC = now();
@@ -1147,10 +1323,10 @@ Block<ENABLE_STATISTICS>::readDynamicHuffmanCoding( gzip::BitReader& bitReader )
 
     /* Create literal HC */
 #ifdef WITH_DEFLATE_SPECIFIC_HUFFMAN_DECODER
-    error = m_literalHC.initializeFromLengths( VectorView<uint8_t>( m_literalCL.data(), literalCodeCount ),
+    error = m_literalHC.initializeFromLengths( VectorView<uint8_t>( m_literalCL.data(), this->codeCounts.literal ),
                                                m_distanceHC );
 #else
-    error = m_literalHC.initializeFromLengths( VectorView<uint8_t>( m_literalCL.data(), literalCodeCount ) );
+    error = m_literalHC.initializeFromLengths( VectorView<uint8_t>( m_literalCL.data(), this->codeCounts.literal ) );
 #endif
     if ( error != Error::NONE ) {
         if constexpr ( ENABLE_STATISTICS ) {
@@ -1189,7 +1365,7 @@ Block<ENABLE_STATISTICS>::getDistance( gzip::BitReader& bitReader ) const
 
     if ( distance <= 3U ) {
         distance += 1U;
-    } else if ( distance <= 29U ) {
+    } else if ( LIKELY( distance <= 29U ) ) {
         const auto extraBitsCount = ( distance - 2U ) / 2U;
         const auto extraBits = bitReader.read( extraBitsCount );
         distance = distanceLUT[distance] + extraBits;
@@ -1205,12 +1381,13 @@ template<bool ENABLE_STATISTICS>
 std::pair<DecodedDataView, Error>
 Block<ENABLE_STATISTICS>::read( gzip::BitReader& bitReader,
                                 size_t           nMaxToDecode )
+try
 {
     if ( eob() ) {
         return { {}, Error::NONE };
     }
 
-    if ( m_compressionType == CompressionType::RESERVED ) {
+    if ( UNLIKELY( m_compressionType == CompressionType::RESERVED ) ) {
         return { {}, Error::INVALID_COMPRESSION };
     }
 
@@ -1221,49 +1398,61 @@ Block<ENABLE_STATISTICS>::read( gzip::BitReader& bitReader,
     const auto window = getWindow();
 
     if ( m_compressionType == CompressionType::UNCOMPRESSED ) {
+        /* Debug-only switches that disable the stored-block fast paths one at a time to exercise the fallback
+         * in @ref readInternalUncompressed. The production defaults keep all three branches. */
+    #if defined( RAPIDGZIP_DISABLE_STORED_BLOCK_ALL ) || defined( RAPIDGZIP_DISABLE_STORED_BLOCK_LARGE )
+        constexpr bool disableStoredBlockLargePath = true;
+    #else
+        constexpr bool disableStoredBlockLargePath = false;
+    #endif
+    #if defined( RAPIDGZIP_DISABLE_STORED_BLOCK_ALL ) || defined( RAPIDGZIP_DISABLE_STORED_BLOCK_MARKER )
+        constexpr bool disableStoredBlockMarkerPath = true;
+    #else
+        constexpr bool disableStoredBlockMarkerPath = false;
+    #endif
+    #if defined( RAPIDGZIP_DISABLE_STORED_BLOCK_ALL ) || defined( RAPIDGZIP_DISABLE_STORED_BLOCK_NOMARKER )
+        constexpr bool disableStoredBlockNoMarkerPath = true;
+    #else
+        constexpr bool disableStoredBlockNoMarkerPath = false;
+    #endif
+
         std::optional<size_t> nBytesRead;
-        if ( m_uncompressedSize >= MAX_WINDOW_SIZE ) {
+        if ( !disableStoredBlockLargePath && ( m_uncompressedSize >= MAX_WINDOW_SIZE ) ) {
             /* Special case for uncompressed blocks larger or equal than the window size.
              * Because, in this case, we can simply copy the uncompressed block to the beginning of the window
              * without worrying about wrap-around and also now we know that there are no markers remaining! */
-            m_windowPosition = m_uncompressedSize;
             nBytesRead = bitReader.read( reinterpret_cast<char*>( window.data() ), m_uncompressedSize );
-        } else if ( m_containsMarkerBytes && ( m_distanceToLastMarkerByte + m_uncompressedSize >= MAX_WINDOW_SIZE ) ) {
+            /* Use the actually read count so that a truncated payload exposes the bytes that were written. */
+            m_windowPosition = *nBytesRead;
+        } else if ( !disableStoredBlockMarkerPath
+                    && ( m_uncompressedSize < MAX_WINDOW_SIZE )
+                    && m_containsMarkerBytes
+                    && ( m_distanceToLastMarkerByte + m_uncompressedSize >= MAX_WINDOW_SIZE ) ) {
             /* Special case for when the new uncompressed data plus some fully-decoded data from the window buffer
-             * together exceed the maximum backreference distance. */
+             * together exceed the maximum backreference distance. The newest MAX_WINDOW_SIZE - size bytes are
+             * marker-free by the condition above. Place them at the upper end of the physical window and zero the
+             * prefix, read the stored block at position 0, and expose only [0, nBytesRead) to the caller. */
             assert( m_distanceToLastMarkerByte <= m_decodedBytes );
 
-            /* Copy and at the same time downcast enough data for the window from the 16-bit element buffer. */
-            std::vector<uint8_t> remainingData( MAX_WINDOW_SIZE - m_uncompressedSize );
-            size_t downcastedSize{ 0 };
-            for ( const auto buffer : lastBuffers( m_window16, m_windowPosition, remainingData.size() ) ) {
-                if ( std::any_of( buffer.begin(), buffer.end(), [] ( const auto symbol ) { return symbol > 255; } ) ) {
-                    throw std::logic_error( "Encountered marker byte even though there shouldn't be one!" );
-                }
-
-                std::transform( buffer.begin(), buffer.end(), remainingData.data() + downcastedSize,
-                                [] ( const auto symbol ) { return static_cast<uint8_t>( symbol ); } );
-                downcastedSize += buffer.size();
-            }
-
-            m_windowPosition = MAX_WINDOW_SIZE;
-
-            std::memcpy( window.data(), remainingData.data(), remainingData.size() );
-            nBytesRead = bitReader.read( reinterpret_cast<char*>( window.data() + remainingData.size() ),
-                                         m_uncompressedSize );
-        } else if ( !m_containsMarkerBytes ) {
+            setInitialWindow( {}, MAX_WINDOW_SIZE - m_uncompressedSize );
+            m_windowPosition = 0;
+            nBytesRead = bitReader.read( reinterpret_cast<char*>( window.data() ), m_uncompressedSize );
+            m_windowPosition = *nBytesRead;
+        } else if ( !disableStoredBlockNoMarkerPath && !m_containsMarkerBytes ) {
             /* When there are no markers, it means we can simply memcpy into the uint8_t window.
              * This speeds things up from ~400 MB/s to ~ 6 GB/s compared to calling appendToWindow for each byte!
              * We can use @ref lastBuffers, which are also returned, to determine where to copy to. */
-            m_windowPosition = ( m_windowPosition + m_uncompressedSize ) % window.size();
+            const auto endPosition = ( m_windowPosition + m_uncompressedSize ) % window.size();
             size_t totalBytesRead{ 0 };
             auto buffers =
                 lastBuffers<DecodedBuffer, uint8_t, WeakVector<uint8_t> >(
-                    window, m_windowPosition, m_uncompressedSize );
+                    window, endPosition, m_uncompressedSize );
             for ( auto& buffer : buffers ) {
                 totalBytesRead += bitReader.read( reinterpret_cast<char*>( buffer.data() ), buffer.size() );
             }
             nBytesRead = totalBytesRead;
+            /* Advance by the actually read count so that a truncated payload exposes the bytes that were written. */
+            m_windowPosition = ( m_windowPosition + totalBytesRead ) % window.size();
         }
 
         if ( nBytesRead ) {
@@ -1303,6 +1492,110 @@ Block<ENABLE_STATISTICS>::read( gzip::BitReader& bitReader,
     }
 
     return { lastDecodedData( nBytesRead ), error };
+} catch ( const EndOfFileReached& ) {
+    return { {}, Error::END_OF_FILE };
+}
+
+
+template<bool ENABLE_STATISTICS>
+std::optional<double>
+Block<ENABLE_STATISTICS>::estimateCompressionRatio() const noexcept
+{
+    switch ( m_compressionType )
+    {
+    case CompressionType::FIXED_HUFFMAN:
+    case CompressionType::RESERVED:
+        return std::nullopt;
+    case CompressionType::UNCOMPRESSED:
+        return 1;
+    case CompressionType::DYNAMIC_HUFFMAN:
+        break;
+    }
+
+    const auto& codeLengths = m_literalCL;
+    if ( ( this->codeCounts.literal == 0 ) || ( this->codeCounts.literal > codeLengths.size() ) ) {
+        return std::nullopt;
+    }
+
+    /* Average decoded length for a length symbol (codes 257..285), assuming the extra bits are uniform.
+     * @see getLength */
+    const auto averageLength =
+        [] ( const uint16_t code ) noexcept ->double
+        {
+            if ( code <= 264 ) {
+                return static_cast<double>( code - 257U + 3U );
+            }
+            if ( code >= 285 ) {
+                return 258.0;
+            }
+            const auto index = static_cast<uint16_t>( code - 261U );
+            const auto extraBits = static_cast<uint16_t>( index / 4U );
+            return static_cast<double>( lengthLUT[index] )
+               + ( static_cast<double>( ( 1U << extraBits ) - 1U ) / 2.0 );
+        };
+
+    const auto lengthExtraBits =
+        [] ( const uint16_t code ) noexcept ->uint16_t {
+            return ( code <= 264 || code >= 285 ) ? 0 : static_cast<uint16_t>( ( code - 261U ) / 4U );
+        };
+
+    const auto distanceExtraBits =
+        [] ( const uint16_t code ) noexcept ->uint16_t {
+            return code <= 3 ? 0 : static_cast<uint16_t>( ( code - 2U ) / 2U );
+        };
+
+    double weightSum{ 0 };
+    double matchWeight{ 0 };
+    double decodedBytesPerToken{ 0 };
+    double encodedBitsPerToken{ 0 };
+
+    for ( uint32_t symbol = 0; symbol < this->codeCounts.literal; ++symbol ) {
+        const auto codeLength = codeLengths[symbol];
+        if ( codeLength == 0 ) {
+            continue;
+        }
+        const auto weight = 1.0 / static_cast<double>( 1U << codeLength );
+        weightSum += weight;
+        encodedBitsPerToken += weight * codeLength;
+
+        if ( symbol < 256U ) {
+            decodedBytesPerToken += weight;  /* one byte per literal */
+        } else if ( symbol == END_OF_BLOCK_SYMBOL ) {
+            /* Consumes bits but produces no output. */
+        } else if ( symbol <= 285U ) {
+            matchWeight += weight;
+            decodedBytesPerToken += weight * averageLength( static_cast<uint16_t>( symbol ) );
+            encodedBitsPerToken += weight * lengthExtraBits( static_cast<uint16_t>( symbol ) );
+        }
+    }
+
+    if ( ( weightSum <= 0 ) || ( matchWeight <= 0 ) || ( this->codeCounts.distance == 0 ) ) {
+        return std::nullopt;
+    }
+
+    /* Distance symbols only occur once per match. Their code length and extra bits add to the match cost. */
+    double distanceWeightSum{ 0 };
+    double distanceBits{ 0 };
+    const auto distanceCodesAvailable =
+        std::min<uint32_t>( this->codeCounts.distance,
+                            static_cast<uint32_t>( codeLengths.size() - this->codeCounts.literal ) );
+    for ( uint32_t distanceCode = 0; distanceCode < distanceCodesAvailable; ++distanceCode ) {
+        const auto codeLength = codeLengths[this->codeCounts.literal + distanceCode];
+        if ( codeLength == 0 ) {
+            continue;
+        }
+        const auto weight = 1.0 / static_cast<double>( 1U << codeLength );
+        distanceWeightSum += weight;
+        distanceBits += weight * ( codeLength + distanceExtraBits( static_cast<uint16_t>( distanceCode ) ) );
+    }
+    if ( distanceWeightSum > 0 ) {
+        encodedBitsPerToken += matchWeight * ( distanceBits / distanceWeightSum );
+    }
+
+    if ( ( encodedBitsPerToken <= 0 ) || ( decodedBytesPerToken <= 0 ) ) {
+        return std::nullopt;
+    }
+    return decodedBytesPerToken / ( encodedBitsPerToken / 8.0 );
 }
 
 
@@ -1331,21 +1624,35 @@ Block<ENABLE_STATISTICS>::appendToWindow( Window&                     window,
 template<bool ENABLE_STATISTICS>
 template<typename Window>
 inline void
-Block<ENABLE_STATISTICS>::appendToWindowUnsafe( Window&                     window,
-                                                typename Window::value_type decodedSymbol )
+Block<ENABLE_STATISTICS>::appendLiteralRun( Window&        window,
+                                            const uint8_t* data,
+                                            size_t         size )
 {
     constexpr bool containsMarkerBytes = std::is_same_v<std::decay_t<typename Window::value_type>, uint16_t>;
 
+    /* One chunk is at most 64 B and the window is much larger, so it can wrap at most once. */
+    const auto firstCount = std::min( size, window.size() - m_windowPosition );
+    const auto remainingCount = size - firstCount;
+
     if constexpr ( containsMarkerBytes ) {
-        if ( decodedSymbol > std::numeric_limits<uint8_t>::max() ) {
-            m_distanceToLastMarkerByte = 0;
-        } else {
-            ++m_distanceToLastMarkerByte;
+        for ( size_t i = 0; i < firstCount; ++i ) {
+            window[m_windowPosition + i] = static_cast<uint16_t>( data[i] );
+        }
+        for ( size_t i = 0; i < remainingCount; ++i ) {
+            window[i] = static_cast<uint16_t>( data[firstCount + i] );
+        }
+    } else {
+        std::memcpy( window.data() + m_windowPosition, data, firstCount );
+        if ( remainingCount > 0 ) {
+            std::memcpy( window.data(), data + firstCount, remainingCount );
         }
     }
 
-    window[m_windowPosition] = decodedSymbol;
-    m_windowPosition++;
+    m_windowPosition = ( m_windowPosition + size ) % window.size();
+    if constexpr ( containsMarkerBytes ) {
+        /* Stored-block bytes are literals, so the whole run is marker-free. */
+        m_distanceToLastMarkerByte += size;
+    }
 }
 
 
@@ -1371,6 +1678,16 @@ Block<ENABLE_STATISTICS>::resolveBackreference( Window&        window,
     }
 
     constexpr bool containsMarkerBytes = std::is_same_v<std::decay_t<decltype( *window.data() ) >, uint16_t>;
+    constexpr bool collectMarkerStatistics = containsMarkerBytes && ENABLE_STATISTICS;
+    /* Count each marker back-reference once; the path-specific counters below split by copy strategy. */
+    if constexpr ( collectMarkerStatistics ) {
+        static constexpr std::array<size_t, 7> UPPER_BOUNDS{ 4, 8, 16, 32, 64, 128, 258 };
+        size_t bucket{ 0 };
+        while ( ( bucket < UPPER_BOUNDS.size() ) && ( length > UPPER_BOUNDS[bucket] ) ) {
+            ++bucket;
+        }
+        ++markerBackreferences.lengthHistogram[bucket];
+    }
 
     const auto offset = ( m_windowPosition + window.size() - distance ) % window.size();
     const auto nToCopyPerRepeat = std::min( distance, length );
@@ -1424,41 +1741,105 @@ Block<ENABLE_STATISTICS>::resolveBackreference( Window&        window,
                                        && ( static_cast<size_t>( distance ) + length <= window.size() );
         const auto sourceIsContiguous = offset + length <= window.size();
         if ( LIKELY( rangesAreDisjoint && sourceIsContiguous ) ) [[likely]] {
-            std::memcpy( &window[m_windowPosition], &window[offset], length * sizeof( window.front() ) );
-            m_windowPosition += length;
+            /* Copy short matches with fixed-size moves instead of a variable-length libc memcpy.
+             * The overrun means the source and destination copy ranges can overlap even though the
+             * valid match ranges are disjoint, so use memmove. The constant sizes make GCC 16 /
+             * Clang 22 emit the same 16/32/64-byte vector moves for memmove as for memcpy:
+             *     bytes   GCC 16                     Clang 22
+             *     16      1x movdqu + 1x movups      1x movups + 1x movups
+             *     32      2x movdqu + 2x movups      2x movups + 2x movups
+             *     64      4x movdqu + 4x movups      4x movups + 4x movups
+             * The overrun stays inside the window slack and ahead of the logical position, so no valid
+             * backreference can observe it. Marker windows use the same path with element-sized copies.
+             * Their extra marker-distance update is skipped when the source is after the last marker. */
+            constexpr size_t ELEMENT_SIZE = sizeof( window.front() );  // 2 B for markers, else 1 B
+            constexpr size_t FAST_COPY_SIZE = 32;
+            constexpr size_t FAST_COPY_BYTES = FAST_COPY_SIZE * ELEMENT_SIZE;
+            if ( LIKELY( ( length <= FAST_COPY_SIZE )
+                         && ( m_windowPosition + FAST_COPY_SIZE <= window.size() )
+                         && ( offset + FAST_COPY_SIZE <= window.size() ) ) ) [[likely]] {
+                const auto* const source = &window[offset];
+                auto* const destination = &window[m_windowPosition];
+                if ( length * ELEMENT_SIZE <= 16 ) {
+                    std::memmove( destination, source, 16 );
+                } else if ( length * ELEMENT_SIZE <= 32 ) {
+                    std::memmove( destination, source, 32 );
+                } else {
+                    std::memmove( destination, source, FAST_COPY_BYTES );
+                }
+            } else {
+                std::memcpy( &window[m_windowPosition], &window[offset], length * sizeof( window.front() ) );
+            }
+
+            if constexpr ( collectMarkerStatistics ) {
+                ++markerBackreferences.disjointMemcpy;
+            }
+        } else if ( nToCopyPerRepeat == 1 ) {
+            /* Distance 1: every copied symbol is the source symbol. fill_n lowers to memset for byte windows. */
+            const auto copiedSymbol = window[offset];
+            std::fill_n( &window[m_windowPosition], length, copiedSymbol );
+
+            if constexpr ( collectMarkerStatistics ) {
+                ++markerBackreferences.distanceOneFill;
+                ++markerBackreferences.overlapping;
+            }
 
             if constexpr ( containsMarkerBytes ) {
-                size_t distanceToLastMarkerByte{ 0 };
-                for ( ; distanceToLastMarkerByte < length; ++distanceToLastMarkerByte ) {
-                    if ( window[m_windowPosition - 1 - distanceToLastMarkerByte]
-                         > std::numeric_limits<uint8_t>::max() ) {
-                        m_distanceToLastMarkerByte = distanceToLastMarkerByte;
-                        return;
-                    }
+                /* Every copied symbol is the same, so the last marker is the last copy for a marker source. */
+                if ( copiedSymbol > std::numeric_limits<uint8_t>::max() ) {
+                    m_distanceToLastMarkerByte = 0;
+                } else {
+                    m_distanceToLastMarkerByte += length;
                 }
-                m_distanceToLastMarkerByte += length;
             }
+            m_windowPosition += length;
             return;
-        }
+        } else if ( offset + nToCopyPerRepeat <= m_windowPosition ) {
+            auto* const destination = &window[m_windowPosition];
+            std::memcpy( destination, &window[offset], nToCopyPerRepeat * sizeof( window.front() ) );
+            for ( size_t written = nToCopyPerRepeat; written < length; ) {
+                /* Copy at most the already written prefix so that source and destination are disjoint. */
+                const auto chunk = std::min( written, length - written );
+                std::memcpy( destination + written, destination, chunk * sizeof( window.front() ) );
+                written += chunk;
+            }
 
-        if constexpr ( !containsMarkerBytes ) {
-            if ( UNLIKELY( nToCopyPerRepeat == 1 ) ) [[unlikely]] {
-                std::memset( &window[m_windowPosition], window[offset], length );
-                m_windowPosition += length;
-                return;
+            if constexpr ( collectMarkerStatistics ) {
+                ++markerBackreferences.repeatedMemcpy;
+                ++markerBackreferences.overlapping;
+            }
+        } else {
+            /* The first source period wraps the window end or reaches into the destination. Fall back to
+             * the per-symbol modulo loop, which also handles a wrapping source index. */
+            if constexpr ( collectMarkerStatistics ) {
+                ++markerBackreferences.perSymbol;
+                if ( !rangesAreDisjoint ) {
+                    ++markerBackreferences.overlapping;
+                }
+            }
+
+            for ( size_t nCopied = 0; nCopied < length; ) {
+                for ( size_t position = offset;
+                      ( position < offset + nToCopyPerRepeat ) && ( nCopied < length );
+                      ++position, ++nCopied )
+                {
+                    window[m_windowPosition + nCopied] = window[position % window.size()];
+                }
             }
         }
 
-        for ( size_t nCopied = 0; nCopied < length; ) {
-            for ( size_t position = offset;
-                  ( position < offset + nToCopyPerRepeat ) && ( nCopied < length );
-                  ++position, ++nCopied )
-            {
-                const auto copiedSymbol = window[position % window.size()];
-                appendToWindowUnsafe( window, copiedSymbol );
-            }
+        /* The disjoint, repeated-copy, and per-symbol paths share the marker-distance update. The
+         * distance-1 fill updates it directly because all copied symbols are identical. */
+        if constexpr ( containsMarkerBytes ) {
+            updateDistanceToLastMarker( { &window[m_windowPosition], length }, distance, m_distanceToLastMarkerByte );
         }
+        m_windowPosition += length;
         return;
+    }
+
+    if constexpr ( collectMarkerStatistics ) {
+        ++markerBackreferences.perSymbol;
+        ++markerBackreferences.wrapping;
     }
 
     for ( size_t nCopied = 0; nCopied < length; ) {
@@ -1480,38 +1861,47 @@ Block<ENABLE_STATISTICS>::readInternal( gzip::BitReader& bitReader,
                                         size_t           nMaxToDecode,
                                         Window&          window )
 {
-    if ( m_compressionType == CompressionType::UNCOMPRESSED ) {
+    switch ( m_compressionType )
+    {
+    case CompressionType::DYNAMIC_HUFFMAN:
+    #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+        if constexpr ( std::is_same_v<LiteralOrLengthHuffmanCoding, HuffmanCodingISAL> ) {
+            return readInternalCompressedMultiCached( bitReader, nMaxToDecode, window, m_literalHC );
+        } else {
+            return readInternalCompressed( bitReader, nMaxToDecode, window, m_literalHC );
+        }
+    #elif defined( WITH_MULTI_CACHED_HUFFMAN_DECODER )
+        return readInternalCompressedMultiCached( bitReader, nMaxToDecode, window, m_literalHC );
+    #elif defined( WITH_DEFLATE_SPECIFIC_HUFFMAN_DECODER )
+        return readInternalCompressedSpecialized( bitReader, nMaxToDecode, window, m_literalHC );
+    #else
+        return readInternalCompressed( bitReader, nMaxToDecode, window, m_literalHC );
+    #endif
+    case CompressionType::UNCOMPRESSED:
         /* This does not take into account nMaxToDecode to avoid additional state to keep track off. */
         return readInternalUncompressed( bitReader, window );
-    }
-
-    if ( m_compressionType == CompressionType::FIXED_HUFFMAN ) {
-    #ifdef _MSC_VER
+    case CompressionType::FIXED_HUFFMAN:
+    #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+        /* Decode fixed blocks with the batched multi-literal ISAL loop instead of the single-coded
+         * fixed table: dynamic ISAL blocks reach ~390 MB/s where the fixed path is ~160 MB/s. */
+        return readInternalCompressedMultiCached( bitReader, nMaxToDecode, window, createFixedHCISAL() );
+    #elif defined( _MSC_VER )
+        {
         /**
          * Initialization of a local static variable is thread-safe and happens on first pass as opposed to
          * the static initialization ordering fiasco for global or class-scope static variables.
          * @see https://stackoverflow.com/questions/8102125/is-local-static-variable-initialization-thread-safe-in-c11
          */
-        static const auto fixedHC = createFixedHC();
-        return readInternalCompressed( bitReader, nMaxToDecode, window, fixedHC );
+            static const auto fixedHC = createFixedHC();
+            return readInternalCompressed( bitReader, nMaxToDecode, window, fixedHC );
+        }
     #else
         return readInternalCompressed( bitReader, nMaxToDecode, window, m_fixedHC );
     #endif
+    case CompressionType::RESERVED:
+        break;
     }
-
-#ifdef LIBRAPIDARCHIVE_WITH_ISAL
-    if constexpr ( std::is_same_v<LiteralOrLengthHuffmanCoding, HuffmanCodingISAL> ) {
-        return readInternalCompressedMultiCached( bitReader, nMaxToDecode, window, m_literalHC );
-    } else {
-        return readInternalCompressed( bitReader, nMaxToDecode, window, m_literalHC );
-    }
-#elif defined( WITH_MULTI_CACHED_HUFFMAN_DECODER )
-    return readInternalCompressedMultiCached( bitReader, nMaxToDecode, window, m_literalHC );
-#elif defined( WITH_DEFLATE_SPECIFIC_HUFFMAN_DECODER )
-    return readInternalCompressedSpecialized( bitReader, nMaxToDecode, window, m_literalHC );
-#else
-    return readInternalCompressed( bitReader, nMaxToDecode, window, m_literalHC );
-#endif
+    return { 0, Error::INVALID_COMPRESSION };
 }
 
 
@@ -1522,32 +1912,28 @@ Block<ENABLE_STATISTICS>::readInternalUncompressed( gzip::BitReader& bitReader,
                                                     Window&          window )
 {
     /**
+     * Fallback for stored blocks whose preceding marker window still contains markers in the back-reference
+     * range. This is intentionally separate from the three fast paths in @ref Block::read:
+     *  1. blocks with size >= MAX_WINDOW_SIZE read directly at window position 0,
+     *  2. marker windows with m_distanceToLastMarkerByte + size >= MAX_WINDOW_SIZE retain the recent
+     *     marker-free suffix at the upper end of the physical window and read at position 0,
+     *  3. marker-free windows copy through the wrap-aware @ref lastBuffers.
+     *
      * Because the non-compressed deflate block size is 16-bit, the uncompressed data is limited to 65535 B!
      * The buffer can hold MAX_WINDOW_SIZE 16-bit values (for markers) or twice the amount of decoded bytes.
      * Therefore, this routine is safe to call in respect of "buffer overflows" before returning the view to
      * the buffer.
      *
-     * Timings for different buffer sizes in MB/s for 2GiB-random.gz:
-     * @verbatim
-     *    8 B : 398.55  411.779 409.841
-     *   16 B : 386.543 385.621 385.567
-     *   32 B : 412.783 407.354 402.352 402.129
-     *   64 B : 397.71  412.952 413.265 416.339
-     *  128 B : 379.629 380.691 387.439 377.22
-     *  256 B : 380.17  389.722 387.635 405.699
-     *  512 B : 382.466 379.642 390.317 381.801
-     * 1024 B : 384.92  386.544 381.748 388.71
-     * 2048 B : 378.362 394.002 391.357 389.728
-     * 4096 B : 380.87  379.09  386.711 395.955
-     * @endverbatim
+     * Stored-block bytes are literals, so they can be written directly. For the 16-bit marker window this
+     * widens each byte and bumps the marker distance once per chunk instead of going through appendToWindow.
+     * The 64 B chunk is one cache line; direct writes make the buffer size much less important than in the
+     * former per-byte append loop, so the old 8 B..4096 B sweep no longer applies.
      */
     uint32_t totalBytesRead{ 0 };
     std::array<uint8_t, 64> buffer{};
     for ( ; totalBytesRead + buffer.size() <= m_uncompressedSize; totalBytesRead += buffer.size() ) {
         const auto nBytesRead = bitReader.read( reinterpret_cast<char*>( buffer.data() ), buffer.size() );
-        for ( size_t i = 0; i < nBytesRead; ++i ) {
-            appendToWindow( window, buffer[i] );
-        }
+        appendLiteralRun( window, buffer.data(), nBytesRead );
         /* A short read means the file ended before the declared stored block size was read. This check is necessary
          * because bitReader.read will not throw EndOfFileReached and this loop would hang when incrementing by
          * nBytesRead or, as it is now, we would increment the loop counter by more than we actually read. */
@@ -1559,7 +1945,8 @@ Block<ENABLE_STATISTICS>::readInternalUncompressed( gzip::BitReader& bitReader,
     }
     for ( ; totalBytesRead < m_uncompressedSize; ++totalBytesRead ) {
         try {
-            appendToWindow( window, static_cast<uint8_t>( bitReader.read<BYTE_SIZE>() ) );
+            const auto byte = static_cast<uint8_t>( bitReader.read<BYTE_SIZE>() );
+            appendLiteralRun( window, &byte, 1 );
         } catch ( const EndOfFileReached& ) {
             m_atEndOfBlock = true;
             m_decodedBytes += totalBytesRead;
@@ -1571,6 +1958,38 @@ Block<ENABLE_STATISTICS>::readInternalUncompressed( gzip::BitReader& bitReader,
     m_decodedBytes += m_uncompressedSize;
     return { m_uncompressedSize, Error::NONE };
 }
+
+
+namespace decodePackedDetail
+{
+template<typename T, typename = void>
+struct HasDecodePacked : std::false_type {};
+
+template<typename T>
+struct HasDecodePacked<T, std::void_t<decltype( std::declval<const T&>().decodePacked(
+                                                    std::declval<gzip::BitReader&>() ) )>> : std::true_type {};
+
+/** ISA-L and the multi-cached literal coder return a packed symbol group instead of a single symbol. */
+template<typename T>
+struct DecodesPair :
+    std::is_same<
+        std::decay_t<decltype( std::declval<const T&>().decode( std::declval<gzip::BitReader&>() ) )>,
+        std::pair<uint32_t, uint32_t> >
+{};
+
+template<typename HuffmanCoding>
+[[nodiscard]] forceinline uint32_t
+decodePacked( const HuffmanCoding& coding,
+              gzip::BitReader&     bitReader )
+{
+    if constexpr ( HasDecodePacked<HuffmanCoding>::value ) {
+        return coding.decodePacked( bitReader );
+    } else {
+        const auto decoded = coding.decode( bitReader );
+        return decoded ? static_cast<uint32_t>( *decoded ) : std::numeric_limits<uint32_t>::max();
+    }
+}
+}  // namespace decodePackedDetail
 
 
 template<bool ENABLE_STATISTICS>
@@ -1593,12 +2012,7 @@ Block<ENABLE_STATISTICS>::readInternalCompressed( gzip::BitReader&     bitReader
     size_t nBytesRead{ 0 };
     for ( nBytesRead = 0; nBytesRead < nMaxToDecode; )
     {
-        const auto decoded = coding.decode( bitReader );
-        if ( !decoded ) {
-            return { nBytesRead, Error::INVALID_HUFFMAN_CODE };
-        }
-        auto code = *decoded;
-
+        const auto code = decodePackedDetail::decodePacked( coding, bitReader );
         if ( code <= 255 ) {
             if constexpr ( ENABLE_STATISTICS ) {
                 symbolTypes.literal++;
@@ -1614,6 +2028,7 @@ Block<ENABLE_STATISTICS>::readInternalCompressed( gzip::BitReader&     bitReader
             break;
         }
 
+        /* Also rejects the UINT32_MAX invalid sentinel returned by decodePacked. */
         if ( UNLIKELY( code > 285 ) ) [[unlikely]] {
             return { nBytesRead, Error::INVALID_HUFFMAN_CODE };
         }
@@ -1648,10 +2063,157 @@ Block<ENABLE_STATISTICS>::readInternalCompressed( gzip::BitReader&     bitReader
 }
 
 
+template<bool ENABLE_STATISTICS>
+std::pair<size_t, Error>
+Block<ENABLE_STATISTICS>::readTrackOnly( gzip::BitReader& bitReader,
+                                         const size_t     nMaxToDecode )
+{
+    if ( eob() ) {
+        return { 0, Error::NONE };
+    }
+
+    switch ( m_compressionType )
+    {
+    case CompressionType::DYNAMIC_HUFFMAN:
+        return readInternalCompressedTrackOnly( bitReader, nMaxToDecode, m_literalHC );
+    case CompressionType::UNCOMPRESSED:
+        return readInternalUncompressedTrackOnly( bitReader, nMaxToDecode );
+    case CompressionType::FIXED_HUFFMAN:
+    {
+    #if defined( _MSC_VER )
+        static const auto fixedHC = createFixedHC();
+        return readInternalCompressedTrackOnly( bitReader, nMaxToDecode, fixedHC );
+    #else
+        return readInternalCompressedTrackOnly( bitReader, nMaxToDecode, m_fixedHC );
+    #endif
+    }
+    case CompressionType::RESERVED:
+        break;
+    }
+
+    return { 0, Error::INVALID_COMPRESSION };
+}
+
+
+template<bool ENABLE_STATISTICS>
+std::pair<size_t, Error>
+Block<ENABLE_STATISTICS>::readInternalUncompressedTrackOnly( gzip::BitReader& bitReader,
+                                                             const size_t     nMaxToDecode )
+{
+    const auto nBytesRead = std::min<size_t>( m_uncompressedSize, nMaxToDecode );
+    const auto nBytesSkipped = bitReader.read( /* outputBuffer */ nullptr, nBytesRead );
+    m_decodedBytes += nBytesSkipped;
+    if ( nBytesSkipped != nBytesRead ) {
+        return { nBytesSkipped, Error::END_OF_FILE };
+    }
+    m_atEndOfBlock = ( nBytesRead == m_uncompressedSize );
+    return { nBytesRead, Error::NONE };
+}
+
+
+template<bool ENABLE_STATISTICS>
+template<typename HuffmanCoding>
+std::pair<size_t, Error>
+Block<ENABLE_STATISTICS>::readInternalCompressedTrackOnly( gzip::BitReader&     bitReader,
+                                                           size_t               nMaxToDecode,
+                                                           const HuffmanCoding& coding )
+{
+    if ( !coding.isValid() ) {
+        throw std::invalid_argument( "No Huffman coding loaded! Call readHeader first!" );
+    }
+
+    nMaxToDecode = std::min( nMaxToDecode, MAX_WINDOW_SIZE );
+    size_t nBytesRead{ 0 };
+    for ( ; nBytesRead < nMaxToDecode; ) {
+        if constexpr ( decodePackedDetail::DecodesPair<HuffmanCoding>::value ) {
+            /* ISA-L and the per-block multi-cached coder return a packed group with up to three symbols. */
+            auto [symbol, symbolCount] = coding.decode( bitReader );
+            if ( UNLIKELY( symbolCount == 0 ) ) [[unlikely]] {
+                return { nBytesRead, Error::INVALID_HUFFMAN_CODE };
+            }
+
+            for ( ; symbolCount > 0; --symbolCount, symbol >>= 8U ) {
+                const auto code = static_cast<uint16_t>( symbol & 0xFFFFU );
+                if ( ( code <= 255 ) || ( symbolCount > 1 ) ) {
+                    ++nBytesRead;
+                    continue;
+                }
+
+                if ( UNLIKELY( code == END_OF_BLOCK_SYMBOL /* 256 */ ) ) [[unlikely]] {
+                    m_atEndOfBlock = true;
+                    m_decodedBytes += nBytesRead;
+                    return { nBytesRead, Error::NONE };
+                }
+
+                if ( UNLIKELY( code > 512U ) ) [[unlikely]] {
+                    return { nBytesRead, Error::INVALID_HUFFMAN_CODE };
+                }
+
+                const auto length = static_cast<uint16_t>( symbol - 254U );
+                if ( length == 0 ) {
+                    continue;
+                }
+
+                const auto [distance, error] = getDistance( bitReader );
+                if ( error != Error::NONE ) {
+                    return { nBytesRead, error };
+                }
+
+                const auto decodedBytesInBlock = m_decodedBytes - m_decodedBytesAtBlockStart + nBytesRead;
+                if ( distance > decodedBytesInBlock ) {
+                    m_backreferences.emplace_back( Backreference{
+                            static_cast<uint16_t>( distance - decodedBytesInBlock ),
+                            static_cast<uint16_t>( std::min<size_t>( length, distance ) )
+                        } );
+                }
+                nBytesRead += length;
+            }
+        } else {
+            const auto code = decodePackedDetail::decodePacked( coding, bitReader );
+            if ( code <= 255 ) {
+                ++nBytesRead;
+                continue;
+            }
+
+            if ( UNLIKELY( code == END_OF_BLOCK_SYMBOL /* 256 */ ) ) [[unlikely]] {
+                m_atEndOfBlock = true;
+                break;
+            }
+
+            /* Also rejects the UINT32_MAX invalid sentinel returned by decodePacked. */
+            if ( UNLIKELY( code > 285 ) ) [[unlikely]] {
+                return { nBytesRead, Error::INVALID_HUFFMAN_CODE };
+            }
+
+            const auto length = getLength( code, bitReader );
+            if ( length == 0 ) {
+                continue;
+            }
+
+            const auto [distance, error] = getDistance( bitReader );
+            if ( error != Error::NONE ) {
+                return { nBytesRead, error };
+            }
+
+            const auto decodedBytesInBlock = m_decodedBytes - m_decodedBytesAtBlockStart + nBytesRead;
+            if ( distance > decodedBytesInBlock ) {
+                m_backreferences.emplace_back( Backreference{
+                        static_cast<uint16_t>( distance - decodedBytesInBlock ),
+                        static_cast<uint16_t>( std::min<size_t>( length, distance ) )
+                    } );
+            }
+            nBytesRead += length;
+        }
+    }
+    m_decodedBytes += nBytesRead;
+    return { nBytesRead, Error::NONE };
+}
+
+
 #if defined( LIBRAPIDARCHIVE_WITH_ISAL ) || defined( WITH_MULTI_CACHED_HUFFMAN_DECODER )
 template<bool ENABLE_STATISTICS>
 template<typename Window>
-std::pair<size_t, Error>
+noinline std::pair<size_t, Error>
 Block<ENABLE_STATISTICS>::readInternalCompressedMultiCached
 (
     gzip::BitReader&                    bitReader,
@@ -1665,7 +2227,9 @@ Block<ENABLE_STATISTICS>::readInternalCompressedMultiCached
 
     constexpr bool containsMarkerBytes = std::is_same_v<std::decay_t<decltype( *window.data() ) >, uint16_t>;
 
-    nMaxToDecode = std::min( nMaxToDecode, window.size() - MAX_RUN_LENGTH );
+    /* A group contains at most one back-reference, which must be its last symbol. The two preceding symbols can
+     * be literals, so the group may write up to MAX_RUN_LENGTH + 2 bytes. */
+    nMaxToDecode = std::min( nMaxToDecode, window.size() - MAX_RUN_LENGTH - 2 );
 
     size_t nBytesRead{ 0 };
     for ( nBytesRead = 0; nBytesRead < nMaxToDecode; )
@@ -1805,7 +2369,8 @@ Block<ENABLE_STATISTICS>::readInternalCompressedSpecialized
 
 template<bool ENABLE_STATISTICS>
 void
-Block<ENABLE_STATISTICS>::setInitialWindow( VectorView<uint8_t> const& initialWindow )
+Block<ENABLE_STATISTICS>::setInitialWindow( VectorView<uint8_t> const& initialWindow,
+                                            std::optional<size_t>      validCountOverride )
 {
     if ( !m_containsMarkerBytes ) {
         return;
@@ -1816,34 +2381,68 @@ Block<ENABLE_STATISTICS>::setInitialWindow( VectorView<uint8_t> const& initialWi
     /* Set an initial window before decoding has started. */
     if ( ( m_decodedBytes == 0 ) && ( m_windowPosition == 0 ) ) {
         if ( !initialWindow.empty() ) {
-            std::memcpy( window.data(), initialWindow.data(), initialWindow.size() );
-            m_windowPosition = initialWindow.size();
-            m_decodedBytes = initialWindow.size();
+            /* Larger windows are treated as suffixes, like MapMarkers and DecodedData::getWindowAt do. */
+            const auto copySize = std::min( initialWindow.size(), std::min( window.size(), MAX_WINDOW_SIZE ) );
+            std::memcpy( window.data(), initialWindow.end() - copySize, copySize );
+            m_windowPosition = copySize;
+            m_decodedBytes = copySize;
         }
         m_containsMarkerBytes = false;
         return;
     }
 
-    /* The buffer is initialized with markers! We need to take care that we do not try to replace those. */
-    for ( size_t i = 0; m_decodedBytes + i < m_window16.size(); ++i ) {
-        m_window16[( m_windowPosition + i ) % m_window16.size()] = 0;
+    /**
+     * Conflate the ring into decoded-byte order in one pass. Starting at m_windowPosition, the first
+     * N - decoded positions are ahead of the write cursor and therefore still contain markers.
+     * The last min(validCount, N) entries are the decoded bytes. Doing the marker replacement and
+     * the 16-to-8-bit narrowing together avoids a separate zero fill and a full extra pass over the ring.
+     */
+    constexpr auto WINDOW_SIZE = decltype( m_window16 )().size();
+    const auto validCount = std::min( validCountOverride.value_or( m_decodedBytes ), WINDOW_SIZE );
+    const auto invalidCount = WINDOW_SIZE - validCount;
+
+    /* The byte view of m_window aliases the 16-bit ring, and the wrapped order means the destination overlaps
+     * source entries that have not been read yet. Build the decoded part in a temporary and copy it to the target.
+     * Only the target's marker prefix needs to be zeroed. The temporary's prefix is never read. */
+    std::array<uint8_t, WINDOW_SIZE> conflatedBuffer;
+    const auto sourceOffset = ( m_windowPosition + invalidCount ) % WINDOW_SIZE;
+
+    if ( initialWindow.empty() && ( m_distanceToLastMarkerByte >= validCount ) ) {
+        /* The internal conversion only calls this after the decoded suffix has become marker-free,
+         * so this is a pure 16-to-8-bit narrowing copy. */
+        const auto narrow =
+            [] ( const uint16_t value )
+            {
+                assert( value <= std::numeric_limits<uint8_t>::max() );
+                return static_cast<uint8_t>( value );
+            };
+        const auto firstCount = std::min( validCount, WINDOW_SIZE - sourceOffset );
+        std::transform( m_window16.begin() + sourceOffset,
+                        m_window16.begin() + sourceOffset + firstCount,
+                        conflatedBuffer.begin(),
+                        narrow );
+        std::transform( m_window16.begin(),
+                        m_window16.begin() + ( validCount - firstCount ),
+                        conflatedBuffer.begin() + firstCount,
+                        narrow );
+    } else {
+        const auto conflate =
+            [&] ( auto&& mapMarkers )
+            {
+                for ( size_t i = 0; i < validCount; ++i ) {
+                    conflatedBuffer[i] = mapMarkers( m_window16[( sourceOffset + i ) % WINDOW_SIZE] );
+                }
+            };
+        if ( initialWindow.size() >= MAX_WINDOW_SIZE ) {
+            conflate( MapMarkers<true>{ initialWindow } );
+        } else {
+            conflate( MapMarkers<false>{ initialWindow } );
+        }
     }
-    replaceMarkerBytes( { m_window16.data(), m_window16.size() }, initialWindow );
 
-    /* We cannot simply move each byte to m_window because it has twice as many elements as m_windows16
-     * and simply filling it from left to right will result in wrapping not working because the right half
-     * is empty. It would only work if there is no wrapping necessary because it is a contiguous block!
-     * To achieve that, map i -> i' such that m_windowPosition is m_window.size() - 1.
-     * This way all back-references will not wrap around on the left border. */
-    std::array<uint8_t, decltype( m_window16 )().size()> conflatedBuffer{};
-
-    for ( size_t i = 0; i < m_window16.size(); ++i ) {
-        conflatedBuffer[i] = m_window16[( i + m_windowPosition ) % m_window16.size()];
-    }
-
-    std::memcpy( window.data() + ( window.size() - conflatedBuffer.size() ),
-                 conflatedBuffer.data(),
-                 conflatedBuffer.size() );
+    const auto destination = window.data() + ( window.size() - WINDOW_SIZE );
+    std::memcpy( destination + invalidCount, conflatedBuffer.data(), validCount );
+    std::memset( destination, 0, invalidCount );
 
     m_windowPosition = 0;
 
@@ -1851,19 +2450,31 @@ Block<ENABLE_STATISTICS>::setInitialWindow( VectorView<uint8_t> const& initialWi
 }
 
 
+/** Thrown when the sparse-window verification finds a required window byte cleared. */
+class SparseWindowVerificationError :
+    public std::logic_error
+{
+public:
+    using std::logic_error::logic_error;
+};
+
+
 [[nodiscard]] inline bool
 verifySparseWindow( gzip::BitReader&          bitReader,
                     const std::vector<bool>&  windowByteIsRequired,
                     const VectorView<uint8_t> expectedOutput )
 {
-    Block</* ENABLE_STATISTICS */ false> block;
+    const auto blockHolder = std::make_unique<Block</* ENABLE_STATISTICS */ false> >();
+    auto& block = *blockHolder;
 
     /* Check that the created sparse window is correct by setting all sparse bytes to some arbitrary canary token.
-     * If not (should not happen), show a warning and fall back to a non-sparse window. */
-    std::vector<uint8_t> initialWindow( MAX_WINDOW_SIZE, 0 );
+     * If not (should not happen), show a warning and fall back to a non-sparse window.
+     * Reuse the canary buffer because this runs for every subchunk window. */
+    static thread_local std::vector<uint8_t> initialWindow( MAX_WINDOW_SIZE, 1 );
+    std::fill( initialWindow.begin(), initialWindow.end(), 1 );
     for ( size_t i = 0; i < windowByteIsRequired.size(); ++i ) {
-        if ( !windowByteIsRequired[i] ) {
-            initialWindow[i] = 1;
+        if ( windowByteIsRequired[i] != 0 ) {
+            initialWindow[i] = 0;
         }
     }
     block.setInitialWindow( { initialWindow.data(), initialWindow.size() } );
@@ -1909,59 +2520,74 @@ verifySparseWindow( gzip::BitReader&          bitReader,
 }
 
 
+template<typename Backreference>
+inline void
+markUsedWindowSymbols( std::vector<bool>&                window,
+                       const std::vector<Backreference>& backreferences,
+                       const size_t                      nBytesRead )
+{
+    /* The vector<bool> proxy store may alias the container object, so cache the size to let the compiler
+     * keep it in a register and to avoid re-reading it for every marked byte. */
+    const auto windowSize = window.size();
+    for ( const auto& reference : backreferences ) {
+        /* The back-references are relative to the current block, so we need to subtract nBytesRead
+         * from the relative distance to get the distance relative to the first block start.
+         * If the result would become negative, then nothing from the window is needed and we can skip it. */
+        if ( reference.distance < nBytesRead ) {
+            continue;
+        }
+
+        const auto distanceFromEnd = reference.distance - nBytesRead;
+        if ( distanceFromEnd > windowSize ) {
+            std::stringstream message;
+            message << "The back-reference distance should not exceed MAX_WINDOW_SIZE ("
+                    << formatBytes( MAX_WINDOW_SIZE ) << ") but got: " << formatBytes( distanceFromEnd ) << "!";
+            throw std::logic_error( std::move( message ).str() );
+        }
+        if ( reference.length == 0 ) {
+            continue;
+        }
+        const auto startOffset = windowSize - distanceFromEnd;
+        const auto nToMark = std::min<size_t>( reference.length, windowSize - startOffset );
+
+        for ( size_t i = 0; i < nToMark; ++i ) {
+            window[startOffset + i] = true;
+        }
+    }
+}
+
+
+template<bool CHECK_CORRECTNESS =
+         #if !defined( NDEBUG ) || defined( RAPIDGZIP_VERIFY_SPARSE_WINDOWS )
+             true
+         #else
+             false
+         #endif
+>
 [[nodiscard]] inline std::vector<bool>
 getUsedWindowSymbols( gzip::BitReader& bitReader )
 {
     std::vector<bool> window( MAX_WINDOW_SIZE, false );
 
-    static constexpr bool CHECK_CORRECTNESS{ true };
     /* Store the decompressed data to check for sparsity correctness. Initialize to 0 for correctness and also
      * in order to set a dummy window with only zeros so that we do not get any marker bytes! This simplifies
      * the correctness check and assuming that the sparse bytes are cleared to 0, then using zeros for the
      * dummy window is perfect because it will not give mismatches in the case some sparsity is wrong but the
      * data to be sparsed out is 0 anyway! */
-    [[maybe_unused]] std::vector<uint8_t> decompressed;
+    [[maybe_unused]] static thread_local std::vector<uint8_t> decompressed;
     [[maybe_unused]] const auto oldOffset = bitReader.tell();
     size_t nBytesRead{ 0 };
 
-    /* Anonymous namespace to ensure that the 208kB deflate::Block is cleared from the stack before
-     * allocating another such block inside verifySparseWindow! */
-    {
-        /* Size of deflate::Block is 207616. Allocation on stack did result in a SIGBUS
-         * because of a stack overflow on MacOS:
-         * #0 rapidgzip::deflate::Block<false>::setInitialWindow
-         * #1 rapidgzip::deflate::getUsedWindowSymbols
-         * #2 rapidgzip::GzipChunk<rapidgzip::ChunkData>::determineUsedWindowSymbols
-         * #3 rapidgzip::GzipChunk<rapidgzip::ChunkData>::appendDeflateBlockBoundary
-         * #4 rapidgzip::GzipChunk<rapidgzip::ChunkData>::decodeChunkWithRapidgzip
-         * #5 rapidgzip::GzipChunk<rapidgzip::ChunkData>::decodeChunk
-         * #6 rapidgzip::GzipChunkFetcher<FetchingStrategy::FetchMultiStream, rapidgzip::ChunkData>::decodeBlock
-         * #7 rapidgzip::GzipChunkFetcher<FetchingStrategy::FetchMultiStream, rapidgzip::ChunkData>::decodeBlock
-         * #8 BlockFetcher<...>::decodeAndMeasureBlock
-         * #9 BlockFetcher<...>::submitOnDemandTask
-         * #10 decltype(std::declval<BlockFetcher<rapidgzip::GzipBlockFinder, rapidgzip::ChunkData, FetchingStrategy::FetchMultiStream>::submitOnDemandTask
-         * #11 std::__1::__packaged_task_func<BlockFetcher<rapidgzip::GzipBlockFinder, rapidgzip::ChunkData, FetchingStrategy::FetchMultiStream>::submitOnDemandTask
-         * #12 std::__1::__packaged_task_function<rapidgzip::ChunkData ()>::operator()() const future:1880
-         * #13 std::__1::packaged_task<rapidgzip::ChunkData ()>::operator()() future:1957
-         * #14 ThreadPool::PackagedTaskWrapper::SpecializedFunctor<...>::operator()()
-         * #15 ThreadPool::PackagedTaskWrapper::operator()()
-         * #16 ThreadPool::workerMain(unsigned long)
-         * [...]
-         * HOWEVER, allocation on the heap with std::make_unique leads to some weird memory leak with
-         * benchmarkIndexCompression. I cannot debug it with heaptrack because it shows only 1 GB memory usage,
-         * not the 50+ GB observerd. It seems that POSIX brk is used and this leads to some fragmentation for
-         * because it basically is only a linear allocator and can only free in LIFO order. Why exactly this
-         * happens, I have no idea. It may be a tiny memory leak or it may be some weird allocation ordering
-         * problem, especially with the heap-allocated return result ... The memory rises really fast with Clang 15,
-         * but also seems to leak, albeit much much slower, with GCC 11.
-         * It is made even harder to debug because this memory leak disappears, when enabling -fsanitize=leak, or
-         * -fsanitize=address, and even when using valgrind --tool=massif! Utter fucking garbage!
-         */
-        Block</* ENABLE_STATISTICS */ false> block;
-        block.setTrackBackreferences( true );
+    /* Size of deflate::Block is 207616. The stack allocation overflowed on macOS and musl's default thread
+     * stack of 128 KiB. Keep it on the heap, like the other large decoder states. */
+    const auto blockHolder = std::make_unique<Block</* ENABLE_STATISTICS */ false> >();
+    auto& block = *blockHolder;
+    block.setTrackBackreferences( true );
 
+    if constexpr ( CHECK_CORRECTNESS ) {
         if constexpr ( CHECK_CORRECTNESS ) {
-            decompressed.assign( MAX_WINDOW_SIZE, 0 );
+            decompressed.resize( MAX_WINDOW_SIZE );
+            std::fill( decompressed.begin(), decompressed.end(), 0 );
             block.setInitialWindow( { decompressed.data(), decompressed.size() } );
         }
 
@@ -2001,32 +2627,35 @@ getUsedWindowSymbols( gzip::BitReader& bitReader )
                 }
             }
 
-            const auto& backreferences = block.backreferences();
-            for ( const auto& reference : backreferences ) {
-                /* The back-references are relative to the current block, so we need to subtract nBytesRead
-                 * from the relative distance to get the distance relative to the first block start.
-                 * If the result would become negative, then nothing from the window is needed and we can skip it. */
-                if ( reference.distance < nBytesRead ) {
-                    continue;
-                }
+            markUsedWindowSymbols( window, block.backreferences(), nBytesRead );
 
-                const auto distanceFromEnd = reference.distance - nBytesRead;
-                if ( distanceFromEnd > window.size() ) {
-                    std::stringstream message;
-                    message << "The back-reference distance should not exceed MAX_WINDOW_SIZE ("
-                            << formatBytes( MAX_WINDOW_SIZE ) << ") but got: " << formatBytes( distanceFromEnd ) << "!";
-                    throw std::logic_error( std::move( message ).str() );
-                }
-                if ( reference.length == 0 ) {
-                    continue;
-                }
-                const auto startOffset = window.size() - distanceFromEnd;
-
-                for ( size_t i = 0; ( i < reference.length ) && ( startOffset + i < window.size() ); ++i ) {
-                    window[startOffset + i] = true;
-                }
+            nBytesRead += nBytesReadFromBlock;
+            if ( block.eos() ) {
+                break;
+            }
+        }
+    } else {
+        /* The symbol stream is independent of the decoded content. Decode headers and symbols only and record
+         * the back-references that reach into the previous window. No literal or back-reference copy is written. */
+        for ( ; nBytesRead < MAX_WINDOW_SIZE; ) {
+            const auto headerError = block.readHeader( bitReader );
+            if ( headerError == Error::END_OF_FILE ) {
+                break;
+            }
+            if ( headerError != Error::NONE ) {
+                throw std::invalid_argument( "Failed to decode the deflate block header! " + toString( headerError ) );
             }
 
+            size_t nBytesReadFromBlock{ 0 };
+            while ( ( nBytesRead + nBytesReadFromBlock < MAX_WINDOW_SIZE ) && !block.eob() ) {
+                const auto [nBytesTracked, readError] = block.readTrackOnly( bitReader, MAX_WINDOW_SIZE - nBytesRead );
+                if ( readError != Error::NONE ) {
+                    throw std::invalid_argument( "Failed to read deflate block data! " + toString( readError ) );
+                }
+                nBytesReadFromBlock += nBytesTracked;
+            }
+
+            markUsedWindowSymbols( window, block.backreferences(), nBytesRead );
             nBytesRead += nBytesReadFromBlock;
             if ( block.eos() ) {
                 break;
@@ -2041,7 +2670,7 @@ getUsedWindowSymbols( gzip::BitReader& bitReader )
             message << "[Warning] Sparse window detection failed at offset " << formatBits( oldOffset )
                     << ". Will fall back to full window\n";
         #ifdef RAPIDGZIP_FATAL_PERFORMANCE_WARNINGS
-            throw std::logic_error( std::move( message ).str() );
+            throw SparseWindowVerificationError( std::move( message ).str() );
         #else
             std::cerr << std::move( message ).str();
         #endif
@@ -2051,21 +2680,5 @@ getUsedWindowSymbols( gzip::BitReader& bitReader )
     }
 
     return window;
-}
-
-
-template<typename Container>
-[[nodiscard]] std::vector<uint8_t>
-getSparseWindow( gzip::BitReader& bitReader,
-                 const Container& window )
-{
-    const auto usedSymbols = getUsedWindowSymbols( bitReader );
-    std::vector<uint8_t> sparseWindow( std::min<size_t>( 32_Ki, window.size() ), 0 );
-    for ( size_t i = 0; i < sparseWindow.size(); ++i ) {
-        if ( usedSymbols[i + ( usedSymbols.size() - sparseWindow.size() )] ) {
-            sparseWindow[i] = window[i + ( window.size() - sparseWindow.size() )];
-        }
-    };
-    return sparseWindow;
 }
 }  // namespace rapidgzip::deflate

@@ -2,8 +2,10 @@
 
 #include <cassert>
 #include <cstddef>
-#include <limits>
+#include <cstdint>
 #include <optional>
+#include <utility>
+
 
 namespace rapidgzip
 {
@@ -27,19 +29,19 @@ public:
     [[nodiscard]] virtual bool
     finalized() const = 0;
 
-    [[nodiscard]] virtual std::pair<std::optional<size_t>, GetReturnCode>
+    [[nodiscard]] virtual std::pair<std::optional<uint64_t>, GetReturnCode>
     get( size_t blockIndex,
          double timeoutInSeconds ) = 0;
 
-    [[nodiscard]] virtual std::optional<size_t>
+    [[nodiscard]] virtual std::optional<uint64_t>
     get( size_t blockIndex )
     {
-        const auto [result, returnCode] = get( blockIndex, std::numeric_limits<double>::infinity() );
+        const auto [result, returnCode] = get( blockIndex, -1.0 );
         assert( returnCode != GetReturnCode::TIMEOUT );
         return result;
     }
 
     [[nodiscard]] virtual size_t
-    find( size_t encodedBlockOffsetInBits ) const = 0;
+    find( uint64_t encodedBlockOffsetInBits ) const = 0;
 };
 }  // namespace rapidgzip

@@ -87,6 +87,22 @@ class LoRALoader:
         return resolved_paths, resolved_scales
 
     @staticmethod
+    def reject_dora(weights: dict) -> None:
+        for key in weights:
+            if key.endswith(".dora_scale"):
+                layer = key.removesuffix(".dora_scale")
+            elif "lora_magnitude_vector" in key.split("."):
+                layer = key.split(".lora_magnitude_vector", 1)[0]
+            else:
+                continue
+            if any(
+                name == f"{layer}.{matrix}" or name.startswith(f"{layer}.{matrix}.")
+                for name in weights
+                for matrix in ("lora_A", "lora_B", "lora_down", "lora_up", "lora.down", "lora.up")
+            ):
+                raise ValueError(f"DoRA with LoRA matrices is not supported: {key}")
+
+    @staticmethod
     def _apply_single_lora(
         transformer: nn.Module,
         lora_file: str,
@@ -110,19 +126,7 @@ class LoRALoader:
         except (FileNotFoundError, ValueError, RuntimeError) as e:
             raise ValueError(f"Failed to load LoRA file {lora_file}: {e}") from e
 
-        for key in weights:
-            if key.endswith(".dora_scale"):
-                layer = key.removesuffix(".dora_scale")
-            elif "lora_magnitude_vector" in key.split("."):
-                layer = key.split(".lora_magnitude_vector", 1)[0]
-            else:
-                continue
-            if any(
-                name == f"{layer}.{matrix}" or name.startswith(f"{layer}.{matrix}.")
-                for name in weights
-                for matrix in ("lora_A", "lora_B")
-            ):
-                raise ValueError(f"DoRA with LoRA matrices is not supported: {key}")
+        LoRALoader.reject_dora(weights)
 
         # Build pattern mappings from LoRATargets
         pattern_mappings = LoRALoader._build_pattern_mappings(lora_mapping)
@@ -518,6 +522,11 @@ class LoRALoader:
 
         # Calculate final scale - only use user scale, matching Diffusers approach
         effective_scale = scale
+        # A LoRA loaded back to resume training keeps alpha / rank as the layer's scale, as it trained: folded into B,
+        # it would change B and leave the restored optimizer state matching the old one
+        fold_alpha = "alpha" in lora_data and role != "train"
+        if role == "train":
+            effective_scale = scale * alpha_scale
 
         # Create new LoRA layer
         # Check if it's a linear layer (either nn.Linear, LoRALinear, or FusedLoRALinear)
@@ -534,7 +543,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
-                if "alpha" in lora_data:
+                if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(base_linear=current_module.linear, loras=[current_module, lora_layer])
                 replacement_layer = fused_layer
@@ -546,7 +555,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
-                if "alpha" in lora_data:
+                if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(
                     base_linear=current_module.base_linear, loras=current_module.loras + [lora_layer]
@@ -558,7 +567,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
-                if "alpha" in lora_data:
+                if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 replacement_layer = lora_layer
 

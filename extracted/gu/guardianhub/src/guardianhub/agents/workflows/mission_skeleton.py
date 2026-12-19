@@ -27,6 +27,8 @@ from guardianhub.agents.contracts.gateway_evaluator import CategoryGatewayResolv
 from .agent_contract import ActivityRoles
 from .plan_graph import PlanGraphError, validate_plan_edges
 from . import runtime_gates
+from . import budget_gate
+from guardianhub.agents import eval_selection
 from .constants import get_activity_options
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
@@ -103,6 +105,10 @@ class SpecialistMissionWorkflow:
         self._constraint_ids: List[str] = []
         self._eval_wait_seconds = 90
         self._eval_late_wait_seconds = 600
+        self._eval_requested: List[str] = []      # the evaluators chosen for this mission (eval_selection.py)
+        # Budget (shadow, budget_gate.py): the furthest band reached, so each band is one timeline card
+        self._budget_band = "ok"
+        self._budget_request = None
         # 🎯 Ordered List of Gate Items
         self.gate_statuses: List[Dict[str, Any]] = []
         # Gate signals that land before the mission has loaded its gates are held here and replayed once it has
@@ -396,6 +402,7 @@ class SpecialistMissionWorkflow:
             await self._ledger_close("FAILED", f"Halted by tactical audit: {(result or {}).get('reason', '')}")
         else:
             await self._ledger_close(status)
+        await self._check_budget(self._budget_request, "end", final=True)
         await self._collect_evaluations()
         return result
 
@@ -411,6 +418,33 @@ class SpecialistMissionWorkflow:
             )
         except Exception as e:
             workflow.logger.warning(f"⚠️ [RISK_REVIEW] timeline card not posted: {type(e).__name__}: {e}")
+
+    async def _check_budget(self, request: Optional[MissionRequest], checkpoint: str,
+                            final: bool = False) -> Optional[Dict[str, Any]]:
+        """The mission's LLM usage against its budget (shadow: never holds). A band reached for the first time is a
+        timeline card; the final check writes lifecycle.usage and the budget.used score. Best effort."""
+        if not self._ledger_tenant or request is None or not workflow.patched("budget-shadow-v1"):
+            return None
+        self._budget_request = request
+        try:
+            check = await workflow.execute_activity(
+                "check_mission_budget",
+                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session,
+                     "metadata": {k: v for k, v in (request.metadata or {}).items()
+                                  if k in ("budget_usd", "budget_tokens")},
+                     "checkpoint": checkpoint, "final": final},
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=2),
+            )
+        except Exception as e:
+            workflow.logger.warning(f"⚠️ [BUDGET] check at {checkpoint} failed: {type(e).__name__}: {e}")
+            return None
+        band = (check or {}).get("band")
+        if band and budget_gate.worse(band, self._budget_band):
+            self._budget_band = band
+            workflow.logger.warning(f"💰 [BUDGET] {request.session_id}: {band} at {checkpoint} (shadow)")
+            await self._post_timeline(request, budget_gate.timeline_event(check, checkpoint))
+        return check
 
     async def _record_scores(self, session_id: Optional[str], scores: List[Dict[str, Any]]) -> None:
         """Gate decisions as scores on the mission's Langfuse trace (best effort; replays skip the call)."""
@@ -480,7 +514,8 @@ class SpecialistMissionWorkflow:
         try:
             return await workflow.execute_activity(
                 "collect_mission_evaluations",
-                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session, **extra},
+                arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session,
+                     "requested": list(getattr(self, "_eval_requested", []) or []), **extra},
                 start_to_close_timeout=timedelta(seconds=60),
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
@@ -512,6 +547,7 @@ class SpecialistMissionWorkflow:
         self._eval_wait_seconds = int((request.metadata or {}).get("evaluation_wait_seconds", 90))
         # metadata.evaluation_late_wait_seconds: a second read this long after the first (0 = none; at most 3600)
         self._eval_late_wait_seconds = int((request.metadata or {}).get("evaluation_late_wait_seconds", 600))
+        self._eval_requested = eval_selection.selected(request.metadata, request.session_id)
         mission_doc = request.model_dump(mode="json")
         mission_doc["metadata"] = {k: v for k, v in (request.metadata or {}).items() if k != "mission_board"}
         await self._ledger_call("mission_ledger_open", {
@@ -742,6 +778,7 @@ class SpecialistMissionWorkflow:
         )
 
         self._sync_dynamic_gates(enable_gates)
+        await self._check_budget(request, "planning")
 
         # =====================================================================
         # 5. 🛡️ TACTICAL AUDIT: The Safety Gate (Narasimha)
@@ -934,6 +971,7 @@ class SpecialistMissionWorkflow:
         )
 
         logger.debug(f"🎯 [DEBRIEF] Created SummaryBrief: - {debrief_brief.model_dump()}")
+        await self._check_budget(request, "execution")
 
         final_report: IntelligenceReport = await workflow.execute_activity(
             mapping[ActivityRoles.DEBRIEF],

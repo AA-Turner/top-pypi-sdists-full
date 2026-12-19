@@ -35,9 +35,11 @@ class SignupStartRequest:
             captured it (the `touch` shape of `/v1/me/acquisition-touch`, same kept keys; others are dropped). Kept on the
             sign-up so that when the confirm link is opened in another browser, which can only report Direct, the account
             still records this source.
-        turnstile_token (str | Unset): The Cloudflare Turnstile token. Required (when the `signup` human-check surface
-            is on) for a request whose browser `Origin` is a product site's own sign-up form (zinnsocial.com, ledger row
-            347); ignored for every other caller.
+        turnstile_token (str | Unset): The Cloudflare Turnstile token, required from EVERY caller when the `signup`
+            human-check surface is on (SIGNUPGATE r2: the app's own form and a product site's own form alike), checked
+            BEFORE the billed address check; else `422`. Our journey canary and test lanes send a server-signed, short-lived
+            canary token here instead ("Human check"). When Cloudflare cannot be reached the check degrades to the per-
+            client throttle and alerts, so a vendor outage never locks people out.
         accept_refund_terms (bool | Unset): The visitor ticked "refunds are issued as account credit". Required `true`
             for a request from a product site's own sign-up form (else `422 REFUND_TERMS_REQUIRED`); recorded on the account
             the confirm link creates.

@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 from ..base_primitive import get_mode_service_backend
 from ..executor import Executor
 from ..options_models.noise_learner_v3 import NoiseLearnerV3Options
-from ..quantum_program import QuantumProgram
 from .prepare import prepare
 
 if TYPE_CHECKING:
@@ -31,6 +30,8 @@ if TYPE_CHECKING:
 
     from ..batch import Batch
     from ..fake_provider.local_runtime_job import LocalRuntimeJob
+    from ..options_models import ExecutorOptions
+    from ..quantum_program import QuantumProgram
     from ..runtime_job_v2 import RuntimeJobV2
     from ..session import Session
 
@@ -46,6 +47,20 @@ class NoiseLearnerV3:
     ISA operations. The result of a noise learner job contains a list of
     :class:`.NoiseLearnerV3Result` objects, one for each given instruction.
 
+    .. note::
+        This class is a client-side implementation of ``NoiseLearnerV3``. It builds the
+        noise-learning experiments locally and runs them through the
+        :class:`~qiskit_ibm_runtime.executor.Executor` primitive. In contrast, the top-level
+        :class:`qiskit_ibm_runtime.NoiseLearnerV3` runs the learning protocol as a server-side
+        program.
+
+        This class requires the ``qiskit-noise-learning`` package, which is an optional
+        dependency of ``qiskit-ibm-runtime``. Install it separately, for example with
+        ``pip install "qiskit-ibm-runtime[noise-learning]"``.
+
+        Because ``qiskit-noise-learning`` is still experimental, this class is also experimental,
+        and its interface and behavior might change without the usual deprecation period.
+
     Args:
         mode: The execution mode used to make the primitive query. It can be:
 
@@ -55,7 +70,7 @@ class NoiseLearnerV3:
 
             Refer to the
             `IBM Quantum Compute (formerly Qiskit Runtime) documentation
-            <https://quantum.cloud.ibm.com/docs/guides/execution-modes>`__
+            <https://quantum.cloud.ibm.com/docs/ibm-quantum-compute/execution-modes>`__
             for more information about the execution modes.
 
         options: The desired options.
@@ -107,6 +122,29 @@ class NoiseLearnerV3:
         """
         return self._mode
 
+    def prepare(
+        self, instructions: Iterable[CircuitInstruction]
+    ) -> tuple[QuantumProgram, ExecutorOptions]:
+        """The function used to map the inputs of NoiseLearnerV3 to the inputs of Executor.
+
+        Args:
+            instructions: The instructions to learn the noise of.
+
+        Returns:
+            A :class:`~.QuantumProgram` suitable for execution, along with the corresponding
+                :class:`~.ExecutorOptions`.
+        """
+        logger.info("Starting pre-processing")
+        quantum_program, executor_options = prepare(
+            instructions=instructions,
+            options=self.options,
+            backend=self._backend,
+        )
+
+        # Set semantic role for post-processing dispatch
+        quantum_program._semantic_role = "noise_learner_v3"
+        return quantum_program, executor_options
+
     def run(
         self, instructions: Iterable[CircuitInstruction], dry_run: bool = False
     ) -> RuntimeJobV2 | LocalRuntimeJob:
@@ -124,17 +162,7 @@ class NoiseLearnerV3:
         Returns:
             The submitted job.
         """
-        logger.info("Starting pre-processing")
-        quantum_program, executor_options = prepare(
-            instructions=instructions,
-            options=self.options,
-            backend=self._backend,
-        )
-
-        # Set semantic role for post-processing dispatch
-        quantum_program = QuantumProgram.from_(quantum_program)
-        quantum_program._semantic_role = "noise_learner_v3"
-
+        quantum_program, executor_options = self.prepare(instructions=instructions)
         executor = Executor(mode=self._mode or self._backend, options=executor_options)
 
         logger.info(

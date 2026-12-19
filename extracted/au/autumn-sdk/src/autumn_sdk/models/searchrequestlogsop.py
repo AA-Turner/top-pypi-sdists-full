@@ -128,37 +128,52 @@ r"""Whether this was an API request or an incoming Stripe webhook."""
 class RequestTypedDict(TypedDict):
     r"""HTTP request details."""
 
-    method: Nullable[str]
+    method: NotRequired[Nullable[str]]
     r"""HTTP method, such as GET or POST."""
-    url: Nullable[str]
+    url: NotRequired[Nullable[str]]
     r"""Full request URL."""
-    path: Nullable[str]
+    path: NotRequired[Nullable[str]]
     r"""Request path without the host or query string."""
 
 
 class Request(BaseModel):
     r"""HTTP request details."""
 
-    method: Nullable[str]
+    method: OptionalNullable[str] = None
     r"""HTTP method, such as GET or POST."""
 
-    url: Nullable[str]
+    url: OptionalNullable[str] = None
     r"""Full request URL."""
 
-    path: Nullable[str]
+    path: OptionalNullable[str] = None
     r"""Request path without the host or query string."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["method", "url", "path"])
+        nullable_fields = set(["method", "url", "path"])
+        null_default_fields = set(["method", "url", "path"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -166,52 +181,73 @@ class Request(BaseModel):
 class ContextTypedDict(TypedDict):
     r"""Organization, customer, and user associated with the request."""
 
-    org_id: Nullable[str]
+    org_id: NotRequired[Nullable[str]]
     r"""Autumn organization that made the request."""
-    customer_id: Nullable[str]
+    customer_id: NotRequired[Nullable[str]]
     r"""Customer ID associated with the request, if available."""
-    entity_id: Nullable[str]
+    entity_id: NotRequired[Nullable[str]]
     r"""Entity ID associated with the request, if available."""
-    auth_type: Nullable[str]
+    auth_type: NotRequired[Nullable[str]]
     r"""How the request was authenticated, such as secret_key or dashboard."""
-    user_id: Nullable[str]
+    user_id: NotRequired[Nullable[str]]
     r"""Authenticated user's ID, if available."""
-    user_email: Nullable[str]
+    user_email: NotRequired[Nullable[str]]
     r"""Authenticated user's email, if available."""
 
 
 class Context(BaseModel):
     r"""Organization, customer, and user associated with the request."""
 
-    org_id: Nullable[str]
+    org_id: OptionalNullable[str] = None
     r"""Autumn organization that made the request."""
 
-    customer_id: Nullable[str]
+    customer_id: OptionalNullable[str] = None
     r"""Customer ID associated with the request, if available."""
 
-    entity_id: Nullable[str]
+    entity_id: OptionalNullable[str] = None
     r"""Entity ID associated with the request, if available."""
 
-    auth_type: Nullable[str]
+    auth_type: OptionalNullable[str] = None
     r"""How the request was authenticated, such as secret_key or dashboard."""
 
-    user_id: Nullable[str]
+    user_id: OptionalNullable[str] = None
     r"""Authenticated user's ID, if available."""
 
-    user_email: Nullable[str]
+    user_email: OptionalNullable[str] = None
     r"""Authenticated user's email, if available."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(
+            ["org_id", "customer_id", "entity_id", "auth_type", "user_id", "user_email"]
+        )
+        nullable_fields = set(
+            ["org_id", "customer_id", "entity_id", "auth_type", "user_id", "user_email"]
+        )
+        null_default_fields = set(
+            ["org_id", "customer_id", "entity_id", "auth_type", "user_id", "user_email"]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -219,37 +255,52 @@ class Context(BaseModel):
 class SearchRequestLogsStripeTypedDict(TypedDict):
     r"""Stripe webhook details. Fields are null for API requests."""
 
-    event_id: Nullable[str]
+    event_id: NotRequired[Nullable[str]]
     r"""Stripe event ID, if this was a Stripe webhook."""
-    event_type: Nullable[str]
+    event_type: NotRequired[Nullable[str]]
     r"""Stripe event type, such as customer.subscription.updated."""
-    object_id: Nullable[str]
+    object_id: NotRequired[Nullable[str]]
     r"""ID of the Stripe object the event refers to."""
 
 
 class SearchRequestLogsStripe(BaseModel):
     r"""Stripe webhook details. Fields are null for API requests."""
 
-    event_id: Nullable[str]
+    event_id: OptionalNullable[str] = None
     r"""Stripe event ID, if this was a Stripe webhook."""
 
-    event_type: Nullable[str]
+    event_type: OptionalNullable[str] = None
     r"""Stripe event type, such as customer.subscription.updated."""
 
-    object_id: Nullable[str]
+    object_id: OptionalNullable[str] = None
     r"""ID of the Stripe object the event refers to."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["event_id", "event_type", "object_id"])
+        nullable_fields = set(["event_id", "event_type", "object_id"])
+        null_default_fields = set(["event_id", "event_type", "object_id"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

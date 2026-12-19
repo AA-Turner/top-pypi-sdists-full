@@ -656,8 +656,6 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""Number of units per price increment. Usage is rounded UP to the nearest billing_units when billed (e.g. billing_units=100 means 101 usage rounds to 200)."""
     billing_method: PlanItemBillingMethod
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
     additional_currencies: NotRequired[List[PlanItemAdditionalCurrencyTypedDict]]
@@ -668,6 +666,8 @@ class PlanItemPriceTypedDict(TypedDict):
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     processors: NotRequired[PlanItemProcessorsTypedDict]
     r"""Payment processors this item price is connected to. Omitted when unset."""
     group_by: NotRequired[str]
@@ -688,9 +688,6 @@ class PlanItemPrice(BaseModel):
     billing_method: PlanItemBillingMethod
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
 
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
-
     amount: Optional[float] = None
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
 
@@ -705,6 +702,9 @@ class PlanItemPrice(BaseModel):
 
     interval_count: Optional[float] = None
     r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
 
     processors: Optional[PlanItemProcessors] = None
     r"""Payment processors this item price is connected to. Omitted when unset."""
@@ -732,6 +732,7 @@ class PlanItemPrice(BaseModel):
                 "tiers",
                 "tier_behavior",
                 "interval_count",
+                "max_purchase",
                 "processors",
                 "group_by",
                 "volume_discount",
@@ -739,6 +740,7 @@ class PlanItemPrice(BaseModel):
             ]
         )
         nullable_fields = set(["max_purchase"])
+        null_default_fields = set(["max_purchase"])
         serialized = handler(self)
         m = {}
 
@@ -747,7 +749,10 @@ class PlanItemPrice(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -809,10 +814,10 @@ r"""When rolled over units expire."""
 class PlanItemRolloverTypedDict(TypedDict):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
     expiry_duration_type: PlanItemExpiryDurationType
     r"""When rolled over units expire."""
+    max: NotRequired[Nullable[float]]
+    r"""Maximum rollover units. Null for unlimited rollover."""
     max_percentage: NotRequired[Nullable[float]]
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
     expiry_duration_length: NotRequired[float]
@@ -822,11 +827,11 @@ class PlanItemRolloverTypedDict(TypedDict):
 class PlanItemRollover(BaseModel):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
-
     expiry_duration_type: PlanItemExpiryDurationType
     r"""When rolled over units expire."""
+
+    max: OptionalNullable[float] = None
+    r"""Maximum rollover units. Null for unlimited rollover."""
 
     max_percentage: OptionalNullable[float] = UNSET
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
@@ -836,8 +841,9 @@ class PlanItemRollover(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["max_percentage", "expiry_duration_length"])
+        optional_fields = set(["max", "max_percentage", "expiry_duration_length"])
         nullable_fields = set(["max", "max_percentage"])
+        null_default_fields = set(["max"])
         serialized = handler(self)
         m = {}
 
@@ -846,7 +852,10 @@ class PlanItemRollover(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -5384,10 +5393,6 @@ class PlanTypedDict(TypedDict):
     r"""Unique identifier for the plan."""
     name: str
     r"""Display name of the plan."""
-    description: Nullable[str]
-    r"""Optional description of the plan."""
-    group: Nullable[str]
-    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
     version: float
     r"""Version number of the plan. Incremented when plan configuration changes."""
     add_on: bool
@@ -5408,8 +5413,10 @@ class PlanTypedDict(TypedDict):
     r"""Miscellaneous plan-level configuration flags."""
     metadata: Dict[str, Any]
     r"""Arbitrary key-value metadata defined by you for your own use. Shared across all versions of the plan."""
-    base_variant_id: Nullable[str]
-    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+    description: NotRequired[Nullable[str]]
+    r"""Optional description of the plan."""
+    group: NotRequired[Nullable[str]]
+    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
     version_slug: NotRequired[Nullable[str]]
     r"""User-facing version identity. Defaults to v{n} when the version is minted."""
     active: NotRequired[bool]
@@ -5421,6 +5428,8 @@ class PlanTypedDict(TypedDict):
     billing_controls: NotRequired[PlanBillingControlsTypedDict]
     r"""Plan-level billing controls used as customer defaults."""
     customer_eligibility: NotRequired[CustomerEligibilityTypedDict]
+    base_variant_id: NotRequired[Nullable[str]]
+    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
     variant_details: NotRequired[VariantDetailsTypedDict]
     r"""Details about how this variant relates to its latest base plan."""
 
@@ -5431,12 +5440,6 @@ class Plan(BaseModel):
 
     name: str
     r"""Display name of the plan."""
-
-    description: Nullable[str]
-    r"""Optional description of the plan."""
-
-    group: Nullable[str]
-    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
 
     version: float
     r"""Version number of the plan. Incremented when plan configuration changes."""
@@ -5468,13 +5471,11 @@ class Plan(BaseModel):
     metadata: Dict[str, Any]
     r"""Arbitrary key-value metadata defined by you for your own use. Shared across all versions of the plan."""
 
-    base_variant_id: Annotated[
-        Nullable[str],
-        pydantic.Field(
-            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
-        ),
-    ]
-    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+    description: OptionalNullable[str] = None
+    r"""Optional description of the plan."""
+
+    group: OptionalNullable[str] = None
+    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
 
     version_slug: OptionalNullable[str] = UNSET
     r"""User-facing version identity. Defaults to v{n} when the version is minted."""
@@ -5493,6 +5494,14 @@ class Plan(BaseModel):
 
     customer_eligibility: Optional[CustomerEligibility] = None
 
+    base_variant_id: Annotated[
+        OptionalNullable[str],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = None
+    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+
     variant_details: Optional[VariantDetails] = None
     r"""Details about how this variant relates to its latest base plan."""
 
@@ -5500,18 +5509,22 @@ class Plan(BaseModel):
     def serialize_model(self, handler):
         optional_fields = set(
             [
+                "description",
+                "group",
                 "version_slug",
                 "active",
                 "processors",
                 "free_trial",
                 "billing_controls",
                 "customer_eligibility",
+                "base_variant_id",
                 "variant_details",
             ]
         )
         nullable_fields = set(
             ["description", "group", "version_slug", "price", "base_variant_id"]
         )
+        null_default_fields = set(["description", "group", "base_variant_id"])
         serialized = handler(self)
         m = {}
 
@@ -5520,7 +5533,10 @@ class Plan(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

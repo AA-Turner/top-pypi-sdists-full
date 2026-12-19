@@ -15,7 +15,6 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from collections.abc import Callable, Iterable
@@ -23,11 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+import msgspec
+
 import conformance.suite.checks.logging as logging_checks
 import conformance.suite.checks.sdr as sdr_checks
 from conformance.suite.checks import (
     actions_pinning,
-    app_name_alignment,
+    app_identity,
     artifact_schema_declared,
     artifact_schema_writer,
     asyncio_loop_scope,
@@ -61,8 +62,8 @@ from conformance.suite.checks import (
     httpx_proxy,
     integration_deselect,
     integration_marking,
+    isort_config,
     legacy_contract,
-    manifest_app_name,
     manifest_contract,
     offload_cancel,
     optimizations,
@@ -194,6 +195,7 @@ _CHECK_MODULES: tuple[ModuleType, ...] = (
     optimizations,
     prescriptions,
     gitignore_entries,
+    isort_config,
     orchestration,
     determinism,
     entrypoint,
@@ -212,14 +214,13 @@ _CHECK_MODULES: tuple[ModuleType, ...] = (
     dockerfile_conformance,
     deprecation,
     entrypoint_alignment,
-    app_name_alignment,
+    app_identity,
     preflight,
     legacy_contract,
     generated_freshness,
     artifact_schema_declared,
     artifact_schema_writer,
     manifest_contract,
-    manifest_app_name,
     release_contract,
     dapr_objectstore,
     dapr_secretstore,
@@ -884,7 +885,10 @@ def main(argv: list[str] | None = None) -> int:
     for result in report.runs[0].results:
         if result.rule_id == "F019":
             result.properties["atlan/analysisStatus"] = "unresolved"
-    payload = json.dumps(report.model_dump(by_alias=True, exclude_none=True), indent=2)
+    payload = msgspec.json.format(
+        msgspec.json.encode(report.model_dump(by_alias=True, exclude_none=True)),
+        indent=2,
+    ).decode()
 
     if args.output:
         Path(args.output).write_text(payload, encoding="utf-8")

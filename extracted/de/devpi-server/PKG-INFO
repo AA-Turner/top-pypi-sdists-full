@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: devpi-server
-Version: 6.21.0
+Version: 6.22.0
 Summary: devpi-server: backend for hosting private package indexes and PyPI on-demand mirrors
 Maintainer-email: Florian Schulze <mail@pyfidelity.com>
 License-Expression: MIT
@@ -32,7 +32,7 @@ License-File: LICENSE
 Requires-Dist: argon2-cffi
 Requires-Dist: attrs>=22.2.0
 Requires-Dist: defusedxml
-Requires-Dist: devpi_common<5,>3.6.0
+Requires-Dist: devpi_common<5,>=4.2.0
 Requires-Dist: httpx<1
 Requires-Dist: itsdangerous>=0.24
 Requires-Dist: lazy
@@ -44,7 +44,6 @@ Requires-Dist: py>=1.4.23
 Requires-Dist: pyramid>=2
 Requires-Dist: repoze.lru>=0.6
 Requires-Dist: requests>=2.3.0
-Requires-Dist: setuptools<=81
 Requires-Dist: strenum; python_version < "3.11"
 Requires-Dist: strictyaml
 Requires-Dist: waitress>=1.0.1
@@ -121,6 +120,29 @@ Changelog
 
 .. towncrier release notes start
 
+6.22.0 (2026-12-18)
+===================
+
+Features
+--------
+
+- Added new option ``--acl-user-create`` to set who is allowed to register new users.
+
+Bug Fixes
+---------
+
+- Block "." and ".." versions from being used.
+
+Other Changes
+-------------
+
+- Before 6.22.0 the default for ``--acl-user-create`` was ``:ANONYMOUS:``, so everyone could register by default. This has been changed to ``root`` user as the new default. If you rely on the old behavior, you have to explicitly supply the option.
+
+- Require ``upload`` permission on source index when pushing to an external index.
+
+- Removed setuptools pin as pyramid has it itself by now and with 2.2a1 doesn't need it anymore.
+
+
 6.21.0 (2026-10-26)
 ===================
 
@@ -168,18 +190,4 @@ Bug Fixes
 ---------
 
 - Pass through request headers when streaming .metadata from mirror. Refs #1018
-
-
-6.20.0 (2026-04-30)
-===================
-
-Features
---------
-
-- Add experimental bare bones core-metadata ([PEP 658](https://peps.python.org/pep-0658/), [PEP 714](https://peps.python.org/pep-0714/)) support with ``--enable-core-metadata`` command line option and ``mirror_provides_core_metadata`` mirror index option. Refs #1018
-
-Bug Fixes
----------
-
-- Update replica status when the replica is waiting for new serials using the streaming changelog endpoint.
 

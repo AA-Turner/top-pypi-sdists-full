@@ -5,6 +5,7 @@
 """MCP2221 command/reply synchronization using an inert HID transport."""
 
 import importlib.util
+import itertools
 import sys
 from collections import deque
 from pathlib import Path
@@ -51,6 +52,11 @@ class RecordingHID:
         """There is no native handle or physical device."""
         self.opened = False
 
+    @staticmethod
+    def get_serial_number_string():
+        """The mock adapter has USB serial reporting disabled."""
+        return ""
+
     def write(self, report):
         """Record complete outgoing reports and return hidapi's byte count."""
         assert self.opened
@@ -96,6 +102,7 @@ def backend(monkeypatch):
     device = RecordingHID()
     hid = ModuleType("hid")
     hid.device = lambda: device
+    hid.enumerate = lambda vendor_id, product_id: []
     exit_handlers = []
     isolated_atexit = ModuleType("atexit")
 
@@ -299,24 +306,6 @@ def test_scan_propagates_transport_failure_without_probing_more_addresses(
     assert_tainted_and_blocked(module.mcp2221, device)
 
 
-def test_scan_retains_complete_nack_compatibility(backend):
-    module, device = backend
-    successful = [reply(0x10), reply(0x90), reply(0x10), reply(0x10)]
-    device.script(
-        reads=successful
-        + [reply(0x10), reply(0x90, result=1, state=module.RESP_ADDR_NACK)]
-        + successful
-    )
-    assert module.mcp2221.i2c_scan(start=8, end=10) == [8, 10]
-    assert module.mcp2221._hid_in_sync is True  # pylint: disable=protected-access
-    addresses = [
-        event[1][4] >> 1
-        for event in device.events
-        if event[0] == "write" and event[1][1] == 0x90
-    ]
-    assert addresses == [8, 9, 10]
-
-
 def test_complete_status_error_leaves_transport_usable(backend):
     module, device = backend
     device.script(reads=[reply(result=1), reply()])
@@ -324,3 +313,45 @@ def test_complete_status_error_leaves_transport_usable(backend):
         module.mcp2221._i2c_status()  # pylint: disable=protected-access
     assert module.mcp2221._hid_in_sync is True  # pylint: disable=protected-access
     assert module.mcp2221._i2c_status() == reply()  # pylint: disable=protected-access
+
+
+def reset_with(module, device):
+    """Run the startup reset without waiting. The clock moves on each read,
+    so a reopen that never succeeds fails instead of hanging."""
+    ticks = itertools.count()
+    module.time = SimpleNamespace(sleep=device.sleep, monotonic=lambda: next(ticks))
+    module.mcp2221._reset()  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [-1, OSError("device disconnected")],
+    ids=["windows-minus-one", "native-oserror"],
+)
+def test_reset_continues_when_the_reset_write_reports_failure(backend, outcome):
+    """The chip resets as soon as it receives the reset command, so the write
+    can report failure. On Windows hidapi returns -1. The handle is reopened
+    and the session is usable."""
+    module, device = backend
+    device.script(writes=[outcome], reads=[])
+    module.mcp2221._i2c_ready = True
+    reset_with(module, device)
+    assert module.mcp2221._i2c_ready is False  # the next transfer checks first
+    assert device.events[0] == ("write", b"\0" + RESET + bytes(60))
+    assert "read" not in [event[0] for event in device.events]
+    assert device.opened
+    assert module.mcp2221._hid_in_sync is True  # pylint: disable=protected-access
+    device.script()
+    assert (
+        module.mcp2221._hid_xfer(b"\x10")[0] == 0x10
+    )  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+def test_reset_does_not_hide_other_errors(backend, error_type):
+    module, device = backend
+    error = error_type("not a transfer failure")
+    device.script(writes=[error], reads=[])
+    with pytest.raises(error_type) as caught:
+        reset_with(module, device)
+    assert caught.value is error

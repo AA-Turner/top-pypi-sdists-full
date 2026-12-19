@@ -110,6 +110,10 @@ def start_span(name: str, session_id: Optional[str], input: Any = None, metadata
         return None
 
 
+# The response models of a mission's debrief report: the generation the chosen evaluators judge
+REPORT_MODELS = frozenset({"MissionDebriefReport"})
+
+
 def start_generation(name: str, model: Optional[str], messages: Any, model_parameters: Optional[Dict] = None,
                      metadata: Optional[Dict] = None):
     """An LLM call inside a mission, as a generation under the current phase / step span of the mission trace (in
@@ -126,6 +130,10 @@ def start_generation(name: str, model: Optional[str], messages: Any, model_param
         if mission.get("span_id"):
             ctx["parent_span_id"] = mission["span_id"]
         params = {k: v for k, v in (model_parameters or {}).items() if v is not None} or None
+        if mission.get("eval_marks") and (metadata or {}).get("response_model") in REPORT_MODELS:
+            # eval_<name>: "1" for each evaluator chosen for the mission, on the debrief report only: an agent's own
+            # debrief may make other calls first (aiops catalogues the error lines), which are not what is judged
+            metadata = {**(metadata or {}), **mission["eval_marks"]}
         return lf.start_generation(trace_context=ctx, name=name, model=model, input=preview(messages),
                                    model_parameters=params, metadata=metadata)
     except Exception as e:

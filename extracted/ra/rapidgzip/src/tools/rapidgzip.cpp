@@ -1,12 +1,17 @@
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <iostream>
 #include <exception>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <sys/stat.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,10 +22,13 @@
 
 #include <core/AffinityHelpers.hpp>
 #include <core/common.hpp>
+#include <core/Memory.hpp>
 #include <core/FileRanges.hpp>
 #include <core/FileUtils.hpp>
 #include <core/Statistics.hpp>
-#include <filereader/Standard.hpp>
+#include <core/ThreadPool.hpp>
+#include <rapidgzip/gzip/AnalyzeFeatures.hpp>
+#include <rapidgzip/gzip/BgzfCompressor.hpp>
 #include <rapidgzip/gzip/GzipAnalyzer.hpp>
 #include <rapidgzip/rapidgzip.hpp>
 
@@ -28,29 +36,30 @@
 #include "thirdparty.hpp"
 
 
-using namespace rapidgzip;
-
-
-namespace
+namespace rapidgzip
 {
-class BrokenPipeException :
-    public std::exception
-{};
+#ifdef LIBRAPIDARCHIVE_WITH_VMSPLICE
+constexpr bool vmspliceSupported{ true };
+#else
+constexpr bool vmspliceSupported{ false };
+#endif
 
 
-struct Arguments
+struct RapidgzipArguments :
+    public Arguments
 {
-    unsigned int decoderParallelism{ 0 };
     size_t chunkSize{ 4_Mi };
-    std::string indexLoadPath;
-    std::string indexSavePath;
-    bool verbose{ false };
-    bool crc32Enabled{ true };
+    std::optional<uint64_t> maxDecompressedChunkSize;
+
     bool keepIndex{ false };
     bool windowSparsity{ true };
     bool gatherLineOffsets{ false };
+    bool crc32Enabled{ true };
+    bool vmsplice{ vmspliceSupported };
+
     IndexFormat indexFormat{ IndexFormat::INDEXED_GZIP };
-    std::optional<std::vector<FileRange> > fileRanges{};
+    deflate::AnalyzeFeatureSet analyzeFeatures{ deflate::AnalyzeFeatureSet::all() };
+    InflateBackend inflateBackend{ InflateBackend::AUTOMATIC };
 };
 
 
@@ -61,8 +70,6 @@ printRapidgzipHelp( const cxxopts::Options& options )
     << options.help()
     << "\n"
     << "If no file names are given, rapidgzip decompresses from standard input to standard output.\n"
-    << "If the output is discarded by piping to /dev/null, then the actual decoding step might\n"
-    << "be omitted if neither -l nor -L nor --force are given.\n"
     << "\n"
     << "Examples:\n"
     << "\n"
@@ -72,8 +79,15 @@ printRapidgzipHelp( const cxxopts::Options& options )
     << "Decompress a file in parallel:\n"
     << "  rapidgzip -d -P 0 file.gz\n"
     << "\n"
+    << "Compress a file to BGZF in parallel:\n"
+    << "  rapidgzip -z -P 0 file\n"
+    << "  rapidgzip -z -P 0 --block-size 32 -o file.bgz file\n"
+    << "\n"
     << "List information about all gzip streams and deflate blocks:\n"
     << "  rapidgzip --analyze file.gz\n"
+    << "\n"
+    << "List only block and Huffman statistics:\n"
+    << "  rapidgzip --analyze --analyze-features block-stats,huffman-stats file.gz\n"
     << std::endl;
 }
 
@@ -154,23 +168,26 @@ enum class DecompressErrorCode
 
 
 template<typename ChunkData,
-         typename ReadFunctor = std::function<size_t( std::unique_ptr<rapidgzip::ParallelGzipReader<ChunkData> >& )> >
+         typename ReadFunctor = std::function<size_t( std::unique_ptr<ParallelGzipReader<ChunkData> >& )> >
 [[nodiscard]] DecompressErrorCode
-decompressParallel( const Arguments&   args,
-                    UniqueFileReader   inputFile,
-                    const ReadFunctor& readFunctor )
+decompressParallel( RapidgzipArguments& args,
+                    const ReadFunctor&  readFunctor )
 {
-    using Reader = rapidgzip::ParallelGzipReader<ChunkData>;
-    auto reader = std::make_unique<Reader>( std::move( inputFile ), args.decoderParallelism, args.chunkSize );
+    using Reader = ParallelGzipReader<ChunkData>;
+
+    auto reader = std::make_unique<Reader>( std::move( args.inputFile ), args.decoderParallelism, args.chunkSize );
 
     const auto gatherLineOffsets =
-        args.gatherLineOffsets
-        || ( !args.indexSavePath.empty() && ( args.indexFormat == IndexFormat::GZTOOL_WITH_LINES ) );
+        args.gatherLineOffsets || ( args.indexSaveFile && ( args.indexFormat == IndexFormat::GZTOOL_WITH_LINES ) );
 
     reader->setStatisticsEnabled( args.verbose );
     reader->setShowProfileOnDestruction( args.verbose );
+    if ( args.maxDecompressedChunkSize ) {
+        reader->setMaxDecompressedChunkSize( *args.maxDecompressedChunkSize );
+    }
+    reader->setInflateBackend( args.inflateBackend );
     reader->setCRC32Enabled( args.crc32Enabled );
-    reader->setKeepIndex( !args.indexSavePath.empty() || !args.indexLoadPath.empty() || args.keepIndex );
+    reader->setKeepIndex( args.indexSaveFile || args.indexLoadFile || args.keepIndex );
     reader->setWindowSparsity( args.windowSparsity );
     reader->setNewlineCharacter( gatherLineOffsets ? std::make_optional( '\n' ) : std::nullopt );
     if ( ( args.indexFormat == IndexFormat::GZTOOL ) || ( args.indexFormat == IndexFormat::GZTOOL_WITH_LINES ) ) {
@@ -178,10 +195,10 @@ decompressParallel( const Arguments&   args,
         reader->setWindowCompressionType( CompressionType::ZLIB );
     }
 
-    if ( !args.indexLoadPath.empty() ) {
-        reader->importIndex( std::make_unique<StandardFileReader>( args.indexLoadPath ) );
-
-        if ( args.verbose && ( !args.indexSavePath.empty() || !args.indexLoadPath.empty() ) ) {
+    const auto hadImportedIndex = static_cast<bool>( args.indexLoadFile );
+    if ( args.indexLoadFile ) {
+        reader->importIndex( std::move( args.indexLoadFile ) );
+        if ( args.verbose ) {
             printIndexAnalytics( reader );
         }
     }
@@ -205,60 +222,112 @@ decompressParallel( const Arguments&   args,
         reader->gatherLineOffsets();
     }
 
-    if ( !args.indexSavePath.empty() ) {
-        const auto file = throwingOpen( args.indexSavePath, "wb" );
+    if ( args.indexSaveFile ) {
         const auto checkedWrite =
-            [&file] ( const void* buffer, size_t size )
+            [&args] ( const void* buffer, size_t size )
             {
-                if ( std::fwrite( buffer, 1, size, file.get() ) != size ) {
-                    throw std::runtime_error( "Failed to write data to index!" );
-                }
+                args.indexSaveFile->write( buffer, size );
             };
 
         reader->exportIndex( checkedWrite, args.indexFormat );
+        args.indexSaveFile->truncateToWrittenSize();
     }
 
-    if ( args.verbose && args.indexLoadPath.empty() && !args.indexSavePath.empty() ) {
+    if ( args.verbose && !hadImportedIndex && args.indexSaveFile ) {
         printIndexAnalytics( reader );
+    }
+
+    if ( args.verbose ) {
+        printMemoryStatistics( std::cerr );
     }
 
     return DecompressErrorCode::SUCCESS;
 }
 
 
-[[nodiscard]] std::pair<std::string, UniqueFileReader>
-parseInputFileSpecification( const cxxopts::ParseResult& parsedArgs )
+struct CompressionStatistics
 {
-    if ( parsedArgs.count( "input" ) > 1 ) {
-        std::cerr << "One or none gzip filename to decompress must be specified!\n";
-        return {};
+    uint64_t uncompressedBytes{ 0 };
+    uint64_t compressedBytes{ 0 };
+};
+
+
+[[nodiscard]] CompressionStatistics
+compressBgzfParallel( FileReader&                     inputFile,
+                      const std::vector<OutputFile*>& outputFiles,
+                      const size_t                    blockSize,
+                      const int                       compressionLevel,
+                      const size_t                    parallelism,
+                      const BGZF::CompressionBackend  backend )
+{
+    if ( blockSize == 0 || blockSize > BGZF::MAX_BLOCK_SIZE ) {
+        throw std::invalid_argument( "BGZF block size must be in the range 1..65536 bytes." );
     }
 
-    std::string inputFilePath;  /* Can be empty. Then, read from STDIN. */
-    if ( parsedArgs.count( "input" ) == 1 ) {
-        inputFilePath = parsedArgs["input"].as<std::string>();
-        if ( !inputFilePath.empty() && !fileExists( inputFilePath ) ) {
-            std::cerr << "Input file could not be found! Specified path: " << inputFilePath << "\n";
-            return {};
+    ThreadPool pool( std::max<size_t>( 1, parallelism ) );
+    const auto maxInFlight = std::max<size_t>( 1, pool.capacity() * 2 );
+    std::deque<std::future<std::vector<BGZF::Block> > > pending;
+    CompressionStatistics statistics;
+
+    const auto writeData =
+        [&] ( const uint8_t* const data, const size_t size )
+        {
+            for ( auto* const outputFile : outputFiles ) {
+                outputFile->write( data, size );
+            }
+            statistics.compressedBytes += size;
+        };
+
+    const auto writePending =
+        [&] ( auto& future ) {
+            for ( const auto& block : future.get() ) {
+                writeData( block.data.data(), block.data.size() );
+            }
+        };
+
+    std::vector<uint8_t> block( blockSize );
+    while ( true ) {
+        size_t bytesRead{ 0 };
+        while ( bytesRead < block.size() ) {
+            const auto nBytesRead = inputFile.read(
+                reinterpret_cast<char*>( block.data() + bytesRead ), block.size() - bytesRead );
+            if ( nBytesRead == 0 ) {
+                break;
+            }
+            bytesRead += nBytesRead;
+        }
+        if ( inputFile.fail() ) {
+            throw std::runtime_error( "Failed to read input for BGZF compression!" );
+        }
+        if ( bytesRead == 0 ) {
+            break;
+        }
+
+        statistics.uncompressedBytes += bytesRead;
+        std::vector<uint8_t> data( block.begin(), block.begin() + bytesRead );
+        pending.emplace_back(
+            pool.submit(
+                [data = std::move( data ), compressionLevel, backend] () {
+                    return BGZF::compressBlocks( data.data(), data.size(), compressionLevel, backend );
+                } ) );
+
+        while ( pending.size() > maxInFlight ) {
+            writePending( pending.front() );
+            pending.pop_front();
+        }
+
+        if ( bytesRead < block.size() ) {
+            break;
         }
     }
 
-    if ( inputFilePath.empty() && !stdinHasInput() ) {
-        std::cerr << "Either stdin must have input, e.g., by piping to it, or an input file must be specified!\n";
-        return {};
+    while ( !pending.empty() ) {
+        writePending( pending.front() );
+        pending.pop_front();
     }
 
-    auto inputFile = openFileOrStdin( inputFilePath );
-    const auto& ioReadMethod = parsedArgs["io-read-method"].as<std::string>();
-    if ( ioReadMethod == "sequential" ) {
-        inputFile = std::make_unique<SinglePassFileReader>( std::move( inputFile ) );
-    } else if ( ( ioReadMethod == "locked-read" ) || ( ioReadMethod == "pread" ) ) {
-        auto sharedFile = ensureSharedFileReader( std::move( inputFile ) );
-        sharedFile->setUsePread( ioReadMethod == "pread" );
-        inputFile = std::move( sharedFile );
-    }
-
-    return { inputFilePath, std::move( inputFile ) };
+    writeData( BGZF::END_OF_FILE_BLOCK.data(), BGZF::END_OF_FILE_BLOCK.size() );
+    return statistics;
 }
 
 
@@ -267,40 +336,46 @@ rapidgzipCLI( int                  argc,
               char const * const * argv )
 {
     /* Cleaned, checked, and typed arguments. */
-    Arguments args;
+    RapidgzipArguments args;
 
     /**
      * @note For some reason implicit values do not mix very well with positional parameters!
      *       Parameters given to arguments with implicit values will be matched by the positional argument instead!
      */
-    cxxopts::Options options( "rapidgzip",
-                              "A gzip decompressor tool based on the rapidgzip backend from ratarmount" );
-    options.add_options( "Decompression" )
-    ( "c,stdout", "Output to standard output. This is the default, when reading from standard input." )
-    ( "f,force", "Force overwriting existing output files. "
-                 "Also forces decompression even when piped to /dev/null." )
-    ( "i,input", "Input file. If none is given, data is read from standard input.",
-      cxxopts::value<std::string>() )
-    ( "o,output",
-      "Output file. If none is given, use the input file name with '.gz' stripped or '<input file>.out'. "
-      "If no input is read from standard input and not output file is given, then will write to standard output.",
-      cxxopts::value<std::string>() )
-    ( "k,keep", "Keep (do not delete) input file. Only for compatibility. "
-                "This tool will not delete anything automatically!" )
-    ( "P,decoder-parallelism",
-      "Use the parallel decoder. "
-      "If an optional integer >= 1 is given, then that is the number of decoder threads to use. "
-      "Note that there might be further threads being started with non-decoding work. "
-      "If 0 is given, then the parallelism will be determined automatically.",
-      cxxopts::value<unsigned int>()->default_value( "0" ) )
-    ( "ranges", "Decompress only the specified byte ranges. Example: 10@0,1KiB@15KiB,5L@20L,inf@40L to decompress "
-                "the first 10 bytes, 1024 bytes at offset 15 KiB, as well as the 5 lines after skipping the first "
-                "20 lines, and lastly, everything after skipping the first 40.",
-      cxxopts::value<std::string>() );
+    cxxopts::Options options(
+        "rapidgzip",
+        "A parallel gzip/BGZF decompressor and BGZF compressor based on the rapidgzip backend from ratarmount" );
+    addCommonFileOptions( options, ".gz", /* countLinesShort */ "l" );
+
+    options.add_options( "Compression" )
+    ( "z,compress", "Compress to BGZF (blocked gzip). The output can be decompressed in parallel by rapidgzip. "
+                    "The default output is '<input>.bgz'." )
+    ( "block-size", "Uncompressed BGZF block size in KiB, 1..64. Larger blocks compress better but may be split.",
+      cxxopts::value<unsigned int>()->default_value( "64" ) )
+    ( "compression-backend", "BGZF payload compressor: zlib or isal (when built with ISA-L).",
+      cxxopts::value<std::string>()->default_value( "zlib" ) )
+    ( "level", "Deflate compression level. zlib: 0..9 or -1; ISA-L: 0..3, with -1 meaning 1.",
+      cxxopts::value<int>()->default_value( "-1" ) );
 
     options.add_options( "Advanced" )
-    ( "chunk-size", "The chunk size decoded by the parallel workers in KiB.",
+    ( "chunk-size",
+      "The chunk size decoded by the parallel workers in KiB. It is primarily the index chunk spacing, i.e., "
+      "the distance between guessed block offsets. For decompression without an index it also acts as the "
+      "maximum chunk spacing, which implies a maximum RSS. See --max-decompressed-chunk-size.",
       cxxopts::value<unsigned int>()->default_value( "4096" ) )
+    ( "max-decompressed-chunk-size",
+      "Stop decoding a chunk preemptively when it decompresses to more than this many bytes. It is clamped to "
+      "at least the chunk size. Accepts an absolute size with SI or binary suffixes (e.g. 200MiB) or a "
+      "relative multiplier '<N>x' (e.g. 20x) of the chunk size.",
+      cxxopts::value<std::string>()->default_value( "20x" ) )
+    ( "vmsplice",
+      std::string{ "Write decoded data to a stdout pipe with vmsplice to avoid a copy. This only affects pipe "
+                   "output and forces the chunk pipeline when the sequential fast path would otherwise be used. " }
+      + ( vmspliceSupported ? "Enabled by default." : "Not available in this build." ) )
+    ( "no-vmsplice", "Do not use vmsplice for writing to stdout." )
+    ( "inflate-backend", "Select the chunk decoder backend: automatic, custom, isa-l, or zlib. "
+                         "Marker-producing chunks always require the custom decoder.",
+      cxxopts::value<std::string>()->default_value( "automatic" ) )
     ( "verify", "Verify CRC32 checksum during decompression. Will slow down decompression and there are already "
                 "some implicit and explicit checks like whether the end of the file could be reached and whether "
                 "the stream size is correct. If no action is specified, this will do nothing. Use --test to "
@@ -310,9 +385,6 @@ rapidgzipCLI( int                  argc,
                    "already some implicit and explicit checks like whether the end of the file could be reached "
                    "and whether the stream size is correct.",
       cxxopts::value( args.crc32Enabled )->implicit_value( "false" ) )
-    ( "io-read-method", "Option to force a certain I/O method for reading. By default, pread will be used "
-                        "when possible. Possible values: pread, sequential, locked-read",
-      cxxopts::value<std::string>()->default_value( "pread" ) )
     ( "index-format", "Option to select an output index format. Possible values: gztool, gztool-with-lines, "
                       "indexed_gzip.",
       cxxopts::value<std::string>()->default_value( "indexed_gzip" ) )
@@ -326,25 +398,20 @@ rapidgzipCLI( int                  argc,
                            "index modification that is fully compatible with the original tools.",
       cxxopts::value( args.windowSparsity )->implicit_value( "false" ) );
 
-    options.add_options( "Output" )
-    ( "h,help", "Print this help message." )
-    ( "q,quiet", "Suppress non-critical error messages." )
-    ( "v,verbose", "Print debug output and profiling statistics." )
-    ( "V,version", "Display software version." )
-    ( "oss-attributions", "Display open-source software licenses." )
-    ( "oss-attributions-yaml", "Display open-source software licenses in YAML format for use with Conda." );
-
     /* These options are offered because just piping to other tools can already bottleneck everything! */
+    const auto analyzeFeaturesHelp =
+        std::string( "Comma-separated list of features to print with --analyze (implies --analyze). Default: all. "
+                     "Use '+'/'-' prefixes to add or remove from the default set. Features: " )
+        + deflate::analyzeFeatureNameList()
+        + " (block-details is an alias for block-info). "
+          "Example: +huffman-stats,-block-info. A plain list such as block-stats,huffman-stats "
+          "prints only statistics.";
+    addExportIndexOption( options, /* exportIndexShort */ "",
+                          "Write out a block offset index file in the format selected with --index-format." );
     options.add_options( "Actions" )
-    ( "d,decompress", "Force decompression. Only for compatibility. No compression supported anyways." )
-    ( "import-index", "Uses an existing gzip index.", cxxopts::value<std::string>() )
-    ( "export-index", "Write out a gzip index file.", cxxopts::value<std::string>() )
-    ( "count", "Prints the decompressed size." )
-    ( "l,count-lines", "Prints the number of newline characters in the decompressed data." )
-    ( "analyze", "Print output about the internal file format structure like the block types." )
-    ( "t,test", "Verify decompression and checksums, if not disabled with --no-verify. "
-                "Note that this does not have any additional effect when combined with --decompress "
-                "or --ranges because it is equivalent to --decompress -o /dev/null." );
+    ( "analyze", "Print output about the internal file format structure like the block types. "
+                 "Select sections with --analyze-features." )
+    ( "analyze-features", analyzeFeaturesHelp, cxxopts::value<std::string>() );
 
     options.parse_positional( { "input" } );
 
@@ -354,128 +421,210 @@ rapidgzipCLI( int                  argc,
 
     const auto parsedArgs = options.parse( argc, argv );
 
-    const auto force = parsedArgs["force"].as<bool>();
-    const auto quiet = parsedArgs["quiet"].as<bool>();
-    args.verbose = parsedArgs["verbose"].as<bool>();
-
-    if ( args.verbose ) {
-        std::cerr << "Called with:";
-        for ( int i = 0; i < argc; ++i ) {
-            std::cerr << " '" << argv[i] << "'";
-        }
-        std::cerr << "\n";
-    }
-
-    const auto getParallelism = [] ( const auto p ) { return p > 0 ? p : availableCores(); };
-    args.decoderParallelism = getParallelism( parsedArgs["decoder-parallelism"].as<unsigned int>() );
-
-    if ( args.verbose ) {
-        for ( auto const* const path : { "input", "output" } ) {
-            std::string value = "<none>";
-            try {
-                value = parsedArgs[path].as<std::string>();
-            } catch ( ... ) {}
-            std::cerr << "file path for " << path << ": " << value << "\n";
-        }
-    }
-
     /* Check against simple commands like help and version. */
 
-    if ( parsedArgs.count( "help" ) > 0 ) {
-        printRapidgzipHelp( options );
-        return 0;
+    const auto informationalExitCode = handleInformationalAction(
+        parsedArgs, "rapidgzip",
+        "rapidgzip, CLI to the parallelized, indexed, and seekable gzip decoding library rapidgzip version "
+            + std::to_string( static_cast<uint32_t>( rapidgzip::VERSION[0] ) ) + "."
+            + std::to_string( static_cast<uint32_t>( rapidgzip::VERSION[1] ) ) + "."
+            + std::to_string( static_cast<uint32_t>( rapidgzip::VERSION[2] ) ) + "\n",
+        std::array{
+            thirdparty::CXXOPTS,
+        #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+            thirdparty::ISAL,
+        #endif
+        #ifdef LIBRAPIDARCHIVE_WITH_RPMALLOC
+            thirdparty::RPMALLOC,
+        #endif
+            thirdparty::ZLIB,
+        #ifdef LIBRAPIDARCHIVE_WITH_BZIP2_COMPRESSION
+            thirdparty::BZIP2,
+        #endif
+            thirdparty::LIBSAIS,
+            thirdparty::TOYBOX,
+        },
+        [&options] () { printRapidgzipHelp( options ); } );
+    if ( informationalExitCode ) {
+        return *informationalExitCode;
     }
 
-    if ( parsedArgs.count( "version" ) > 0 ) {
-        std::cout
-            << "rapidgzip, CLI to the parallelized, indexed, and seekable gzip decoding library rapidgzip version "
-            << static_cast<uint32_t>( rapidgzip::VERSION[0] ) << "."
-            << static_cast<uint32_t>( rapidgzip::VERSION[1] ) << "."
-            << static_cast<uint32_t>( rapidgzip::VERSION[2] ) << "\n";
-        return 0;
+    /* Specialized input-only actions such as --analyze do not need any output or index parsing. */
+    const auto analyze = ( parsedArgs.count( "analyze" ) > 0 ) || ( parsedArgs.count( "analyze-features" ) > 0 );
+    if ( ( parsedArgs.count( "compress" ) > 0 ) && ( analyze || ( parsedArgs.count( "export-index" ) > 0 ) ) ) {
+        std::cerr << "Compression cannot be combined with analyze or index options.\n";
+        return 1;
+    }
+    if ( analyze ) {
+        if ( parsedArgs.count( "analyze-features" ) > 0 ) {
+            args.analyzeFeatures = deflate::parseAnalyzeFeatures( parsedArgs["analyze-features"].as<std::string>() );
+        }
+        if ( !parseInputArguments( args, parsedArgs ) ) {
+            return 1;
+        }
+        return deflate::analyze( std::move( args.inputFile ), args.verbose, args.analyzeFeatures ) == Error::NONE
+               ? 0
+               : 1;
     }
 
-    if ( parsedArgs.count( "oss-attributions" ) > 0 ) {
-        std::cout
-            << "# " << thirdparty::cxxopts::name << "\n\n"
-            << thirdparty::cxxopts::url << "\n\n"
-            << thirdparty::cxxopts::license << "\n\n"
-    #ifdef LIBRAPIDARCHIVE_WITH_ISAL
-            << "# " << thirdparty::isal::name << "\n\n"
-            << thirdparty::isal::url << "\n\n"
-            << thirdparty::isal::license << "\n\n"
-    #endif
-    #ifdef LIBRAPIDARCHIVE_WITH_RPMALLOC
-            << "# " << thirdparty::rpmalloc::name << "\n\n"
-            << thirdparty::rpmalloc::url << "\n\n"
-            << thirdparty::rpmalloc::fullLicense << "\n\n"
-    #endif
-            << "# " << thirdparty::zlib::name << "\n\n"
-            << thirdparty::zlib::url << "\n\n"
-            << thirdparty::zlib::license
-            << "# " << thirdparty::zlib_ng::name << "\n\n"
-            << thirdparty::zlib_ng::url << "\n\n"
-            << thirdparty::zlib_ng::license;
-        return 0;
+    /* Validate the index format before parseArguments creates any output file. */
+    if ( parsedArgs.count( "index-format" ) > 0 ) {
+        const auto indexFormatString = parsedArgs["index-format"].as<std::string>();
+        if ( indexFormatString == "indexed_gzip" ) {
+            args.indexFormat = IndexFormat::INDEXED_GZIP;
+        } else if ( indexFormatString == "gztool" ) {
+            args.indexFormat = IndexFormat::GZTOOL;
+        } else if ( indexFormatString == "gztool-with-lines" ) {
+            args.indexFormat = IndexFormat::GZTOOL_WITH_LINES;
+        } else {
+            throw std::invalid_argument( "Invalid index format string: " + indexFormatString );
+        }
     }
 
-    if ( parsedArgs.count( "oss-attributions-yaml" ) > 0 ) {
-        std::cout
-            << "root_name: rapidgzip\n"
-            << "third_party_libraries:\n"
-            << "  - package_name: " << thirdparty::cxxopts::name << "\n"
-            << "    package_version: "
-            << static_cast<uint32_t>( cxxopts::version.major ) << "."
-            << static_cast<uint32_t>( cxxopts::version.minor ) << "."
-            << static_cast<uint32_t>( cxxopts::version.patch ) << "\n"
-            << "    license: Unlicense\n"
-            << "    licenses:\n"
-            << "      - license: Unlicense\n"
-            << "        text: " << toYamlString( thirdparty::cxxopts::license ) << "\n"
-    #ifdef LIBRAPIDARCHIVE_WITH_ISAL
-            << "  - package_name: " << thirdparty::isal::name << "\n"
-            << "    package_version: 2.30.0\n"
-            << "    license: BSD-3\n"
-            << "    licenses:\n"
-            << "      - license: BSD-3\n"
-            << "        text: " << toYamlString( thirdparty::isal::license ) << "\n"
-    #endif
-    #ifdef LIBRAPIDARCHIVE_WITH_RPMALLOC
-            << "  - package_name: " << thirdparty::rpmalloc::name << "\n"
-            << "    package_version: 1.4.4\n"
-            << "    license: Unlicense/MIT\n"
-            << "    licenses:\n"
-            << "      - license: Unlicense\n"
-            << "        text: " << toYamlString( thirdparty::rpmalloc::unlicense ) << "\n"
-            << "      - license: MIT\n"
-            << "        text: " << toYamlString( thirdparty::rpmalloc::mit ) << "\n"
-    #endif
-            << "  - package_name: " << thirdparty::zlib::name << "\n"
-            << "    package_version: " << ZLIB_VER_MAJOR << "." << ZLIB_VER_MINOR << "." << ZLIB_VER_REVISION << "\n"
-            << "    license: Zlib\n"
-            << "    licenses:\n"
-            << "      - license: Zlib\n"
-            << "        text: " << toYamlString( thirdparty::zlib::license ) << "\n";
-        return 0;
+    /* Validate compression options before parseArguments creates any output file. */
+    auto blockSizeKiB = 64U;
+    auto compressionLevel = -1;
+    auto compressionBackend = BGZF::CompressionBackend::ZLIB;
+    std::string compressionBackendName;
+    if ( parsedArgs.count( "compress" ) > 0 ) {
+        blockSizeKiB = parsedArgs["block-size"].as<unsigned int>();
+        if ( ( blockSizeKiB == 0 ) || ( blockSizeKiB > 64 ) ) {
+            std::cerr << "BGZF block size must be in the range 1..64 KiB!\n";
+            return 1;
+        }
+
+        compressionLevel = parsedArgs["level"].as<int>();
+        compressionBackendName = parsedArgs["compression-backend"].as<std::string>();
+        if ( compressionBackendName == "zlib" ) {
+            compressionBackend = BGZF::CompressionBackend::ZLIB;
+            if ( ( compressionLevel < -1 ) || ( compressionLevel > 9 ) ) {
+                std::cerr << "zlib compression level must be -1 or in the range 0..9!\n";
+                return 1;
+            }
+        } else if ( compressionBackendName == "isal" ) {
+        #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+            compressionBackend = BGZF::CompressionBackend::ISAL;
+            if ( ( compressionLevel < -1 ) || ( compressionLevel > 3 ) ) {
+                std::cerr << "ISA-L compression level must be -1 or in the range 0..3!\n";
+                return 1;
+            }
+            if ( compressionLevel < 0 ) {
+                compressionLevel = 1;
+            }
+        #else
+            std::cerr << "This build does not have ISA-L compression support enabled!\n";
+            return 1;
+        #endif
+        } else {
+            std::cerr << "Unknown compression backend '" << compressionBackendName << "'. Use 'zlib' or 'isal'.\n";
+            return 1;
+        }
+    } else {
+        /* Validate chunk options and ranges for decompression before parseArguments opens any output file. */
+        const auto chunkSizeKiB = parsedArgs["chunk-size"].as<unsigned int>();
+        const auto chunkSizeBytes = checkedMultiply( static_cast<uint64_t>( chunkSizeKiB ),
+                                                     static_cast<uint64_t>( 1_Ki ) );
+        if ( !chunkSizeBytes || ( *chunkSizeBytes > std::numeric_limits<size_t>::max() ) ) {
+            std::cerr << "Invalid chunk size: " << chunkSizeKiB << " KiB does not fit into size_t!\n";
+            return 1;
+        }
+        args.chunkSize = static_cast<size_t>( *chunkSizeBytes );
+
+        const auto maxChunkSizeString = parsedArgs["max-decompressed-chunk-size"].as<std::string>();
+        const auto isRelative = ( maxChunkSizeString.size() > 1 )
+                                && ( ( maxChunkSizeString.back() == 'x' )
+                                     || ( maxChunkSizeString.back() == 'X' ) );
+        try {
+            /* Only strip the trailing 'x' when it is actually present. Otherwise single-character absolute
+             * sizes such as '8' would be parsed as an empty number. */
+            args.maxDecompressedChunkSize =
+                isRelative
+                ? saturatingMultiply(
+                    parseByteSize( maxChunkSizeString.substr( 0, maxChunkSizeString.size() - 1 ) ),
+                    args.chunkSize )
+                : parseByteSize( maxChunkSizeString );
+        } catch ( const std::exception& exception ) {
+            std::cerr << "Invalid --max-decompressed-chunk-size '" << maxChunkSizeString << "': "
+                      << exception.what() << "\n";
+            return 1;
+        }
+
+        if ( parsedArgs.count( "ranges" ) > 0 ) {
+            try {
+                const auto ranges = parseFileRanges( parsedArgs["ranges"].as<std::string>() );
+                for ( const auto& range : ranges ) {
+                    if ( !range.offsetIsLine
+                         && ( range.offset > static_cast<uint64_t>( std::numeric_limits<long long int>::max() ) ) ) {
+                        std::cerr << "Range offset out of range: " << range.offset << "\n";
+                        return 1;
+                    }
+                }
+            } catch ( const std::exception& exception ) {
+                std::cerr << "Invalid range argument: " << exception.what() << "\n";
+                return 1;
+            }
+        }
+    }
+
+    /* Validate options that would otherwise leave an output file behind after being rejected. */
+
+    const auto vmspliceRequested = parsedArgs.count( "vmsplice" ) > 0;
+    const auto vmspliceDisabled = parsedArgs.count( "no-vmsplice" ) > 0;
+    if ( vmspliceRequested && vmspliceDisabled ) {
+        std::cerr << "--vmsplice and --no-vmsplice cannot be combined.\n";
+        return 1;
+    }
+    if ( vmspliceRequested && !vmspliceSupported ) {
+        std::cerr << "--vmsplice was requested, but this build was compiled without vmsplice support. "
+                  << "Rebuild with -DLIBRAPIDARCHIVE_WITH_VMSPLICE=ON or use --no-vmsplice.\n";
+        return 1;
+    }
+    args.vmsplice = vmspliceRequested || ( !vmspliceDisabled && vmspliceSupported );
+
+    const auto backendName = parsedArgs["inflate-backend"].as<std::string>();
+    if ( backendName == "automatic" ) {
+        args.inflateBackend = InflateBackend::AUTOMATIC;
+    } else if ( backendName == "custom" ) {
+        args.inflateBackend = InflateBackend::CUSTOM;
+    } else if ( backendName == "isa-l" ) {
+        args.inflateBackend = InflateBackend::ISAL;
+        validateInflateBackend( args.inflateBackend );
+    } else if ( backendName == "zlib" ) {
+        args.inflateBackend = InflateBackend::ZLIB;
+    } else {
+        std::cerr << "Unknown inflate backend: " << backendName << "\n";
+        return 1;
     }
 
     /* Parse action arguments. */
 
-    const auto countBytes = parsedArgs.count( "count" ) > 0;
-    const auto countLines = parsedArgs.count( "count-lines" ) > 0;
-    const auto doTest = parsedArgs.count( "test" ) > 0;
-    const auto writeToStdOut = parsedArgs.count( "stdout" ) > 0;
-    const auto decompress = ( parsedArgs.count( "decompress" ) > 0 ) || ( parsedArgs.count( "ranges" ) > 0 ) || doTest;
+    ArgumentsOptions argumentsOptions;
+    argumentsOptions.compressionSuffix = ".bgz";
+    argumentsOptions.decompressionSuffixes = { ".bgzf", ".bgz", ".gzip", ".gz", ".zlib", ".deflate", ".bzip2", ".bz2" };
+    argumentsOptions.indexSaveToStderrWhenStdoutFile = true;
+    if ( !parseArguments( args, parsedArgs, argumentsOptions ) ) {
+        return 1;
+    }
+
+    if ( args.decoderParallelism <= 0 ) {
+        args.decoderParallelism = availableCores();
+    }
+    args.decompress = args.requestsDecodedOutput();
+    if ( args.test ) {
+        /* --test is documented to force checksum verification, even when --no-verify was also given. */
+        args.crc32Enabled = true;
+    }
 
     /* Parse ranges. */
-    if ( parsedArgs.count( "ranges" ) > 0 ) {
-        args.fileRanges = parseFileRanges( parsedArgs["ranges"].as<std::string>() );
-
+    if ( args.fileRanges ) {
         /* Check whether the index needs to be kept because the ranges do not traverse the file in order. */
         if ( args.fileRanges->size() > 1 ) {
             for ( size_t i = 0; i + 1 < args.fileRanges->size(); ++i ) {
-                if ( args.fileRanges->at( i ).offset + args.fileRanges->at( i ).size
-                     > args.fileRanges->at( i + 1 ).offset ) {
+                const auto& current = args.fileRanges->at( i );
+                const auto& next = args.fileRanges->at( i + 1 );
+                /* Avoid offset + size overflow for size == UINT64_MAX, which represents 'inf'. */
+                if ( ( next.offset < current.offset )
+                     || ( current.size > next.offset - current.offset ) ) {
                     args.keepIndex = true;
                     break;
                 }
@@ -494,78 +643,15 @@ rapidgzipCLI( int                  argc,
         }
     }
 
-    /* Parse input file specifications. */
-
-    auto [inputFilePath, inputFile] = parseInputFileSpecification( parsedArgs );
-    if ( !inputFile ) {
-        return 1;
-    }
-
-    /* Parse output file specifications. */
-
-    auto outputFilePath = getFilePath( parsedArgs, "output" );
-    /* Automatically determine output file path if none has been given and not writing to stdout. */
-    if ( outputFilePath.empty() && !inputFilePath.empty() && !doTest && !writeToStdOut ) {
-        const std::string& suffix = ".gz";
-        if ( endsWith( inputFilePath, suffix, /* case sensitive */ false ) ) {
-            outputFilePath = std::string( inputFilePath.begin(),
-                                          inputFilePath.end()
-                                          - static_cast<std::string::difference_type>( suffix.size() ) );
-        } else {
-            outputFilePath = inputFilePath + ".out";
-            if ( !quiet && decompress ) {
-                std::cerr << "[Warning] Could not deduce output file name. Will write to '" << outputFilePath << "'\n";
-            }
-        }
-    }
-
-    if ( decompress && ( outputFilePath != "/dev/null" ) && fileExists( outputFilePath ) && !force ) {
-        std::cerr << "Output file '" << outputFilePath << "' already exists! Use --force to overwrite.\n";
-        return 1;
-    }
-
     /* Parse index arguments. */
 
-    args.indexLoadPath = parsedArgs.count( "import-index" ) > 0
-                         ? parsedArgs["import-index"].as<std::string>()
-                         : std::string();
-    args.indexSavePath = parsedArgs.count( "export-index" ) > 0
-                         ? parsedArgs["export-index"].as<std::string>()
-                         : std::string();
-    if ( !args.indexLoadPath.empty() && args.indexSavePath.empty() && ( args.decoderParallelism == 1 ) && !quiet ) {
-        std::cerr << "[Warning] The index only has an effect for parallel decoding and index exporting.\n";
-    }
-    if ( !args.indexLoadPath.empty() && !fileExists( args.indexLoadPath ) ) {
-        std::cerr << "The index to import was not found!\n";
-        return 1;
-    }
-
-    if ( parsedArgs.count( "index-format" ) > 0 ) {
-        const auto indexFormat = parsedArgs["index-format"].as<std::string>();
-        if ( indexFormat == "indexed_gzip" ) {
-            args.indexFormat = IndexFormat::INDEXED_GZIP;
-        } else if ( indexFormat == "gztool" ) {
-            args.indexFormat = IndexFormat::GZTOOL;
-        } else if ( indexFormat == "gztool-with-lines" ) {
-            args.indexFormat = IndexFormat::GZTOOL_WITH_LINES;
-        } else {
-            throw std::invalid_argument( "Invalid index format string: " + indexFormat );
-        }
-
-        if ( args.indexSavePath.empty() && !quiet ) {
-            std::cerr << "[Warning] The index format has no effect without --export-index!\n";
-        }
-    }
-
-    /* Check if analysis is requested. */
-
-    if ( parsedArgs.count( "analyze" ) > 0 ) {
-        return rapidgzip::deflate::analyze( std::move( inputFile ), args.verbose ) == rapidgzip::Error::NONE ? 0 : 1;
+    if ( ( parsedArgs.count( "index-format" ) > 0 ) && !args.indexSaveFile && !args.quiet ) {
+        std::cerr << "[Warning] The index format has no effect without --export-index!\n";
     }
 
     /* Check that there is at least one actionable request. */
 
-    if ( !decompress && !countBytes && !countLines && args.indexSavePath.empty() ) {
+    if ( !args.compress && !args.decompress && !args.countBytes && !args.countLines && !args.indexSaveFile ) {
         std::cerr << "No suitable arguments were given. Please refer to the help!\n\n";
         printRapidgzipHelp( options );
         return 1;
@@ -573,34 +659,93 @@ rapidgzipCLI( int                  argc,
 
     /* Actually do things as requested. */
 
-    if ( !inputFile ) {
-        std::cerr << "Could not open input file: " << inputFilePath << "!\n";
-        return 1;
+    const auto outputFileDescriptor = args.outputFile ? args.outputFile->fd() : -1;
+    const auto stdoutFileDescriptor = args.stdoutFile ? args.stdoutFile->fd() : -1;
+
+    [[maybe_unused]] bool stdoutIsPipe = false;
+    if ( stdoutFileDescriptor != -1 ) {
+        struct stat stdoutStats{};
+        stdoutIsPipe = ( ::fstat( stdoutFileDescriptor, &stdoutStats ) == 0 ) && S_ISFIFO( stdoutStats.st_mode );
     }
 
-    std::unique_ptr<OutputFile> outputFile;
-    std::unique_ptr<OutputFile> stdoutFile;
-    if ( decompress ) {
-        if ( writeToStdOut || ( !doTest && outputFilePath.empty() && inputFilePath.empty() ) ) {
-            stdoutFile = std::make_unique<OutputFile>( /* empty path implies stdout */ "" );
-        }
-        if ( !outputFilePath.empty() ) {
-            outputFile = std::make_unique<OutputFile>( outputFilePath );
-        }
+    /* The CLI owns one splice session for its stdout stream. The session destructor leaks the final tail
+     * because the reader can still reference it after the writer has finished. */
+    SpliceVault* stdoutSpliceVault = nullptr;
+#ifdef LIBRAPIDARCHIVE_WITH_VMSPLICE
+    std::unique_ptr<SpliceVault> stdoutSpliceVaultOwner;
+    if ( args.vmsplice && stdoutIsPipe ) {
+        stdoutSpliceVaultOwner = std::make_unique<SpliceVault>( stdoutFileDescriptor );
+        stdoutSpliceVault = stdoutSpliceVaultOwner.get();
     }
-    const auto outputFileDescriptor = outputFile ? outputFile->fd() : -1;
-    const auto stdoutFileDescriptor = stdoutFile ? stdoutFile->fd() : -1;
+#endif
 
-    if ( decompress && !doTest && args.verbose ) {
-        std::cerr << "Decompress " << ( inputFilePath.empty() ? "<stdin>" : inputFilePath.c_str() ) << " -> ";
-        if ( stdoutFile ) {
+    if ( args.compress ) {
+        if ( args.verbose ) {
+            std::cerr << "Compress " << ( args.inputFilePath.empty() ? "<stdin>" : args.inputFilePath.c_str() )
+                      << " -> ";
+            if ( args.stdoutFile ) {
+                std::cerr << "<stdout>";
+                if ( args.outputFile ) {
+                    std::cerr << ", ";
+                }
+            }
+            if ( args.outputFile ) {
+                std::cerr << args.outputFilePath;
+            }
+            std::cerr << " with " << args.decoderParallelism << " worker(s), "
+                      << blockSizeKiB << " KiB blocks, " << compressionBackendName << " level " << compressionLevel
+                      << "\n";
+        }
+
+        std::vector<OutputFile*> outputFiles;
+        if ( args.outputFile ) {
+            outputFiles.push_back( args.outputFile.get() );
+        }
+        if ( ( stdoutFileDescriptor != -1 ) && ( stdoutFileDescriptor != outputFileDescriptor ) ) {
+            outputFiles.push_back( args.stdoutFile.get() );
+        }
+
+        try {
+            const auto tCompressionStart = now();
+            const auto statistics = compressBgzfParallel(
+                *args.inputFile, outputFiles, size_t( blockSizeKiB ) * 1_Ki,
+                compressionLevel, args.decoderParallelism, compressionBackend );
+            const auto compressionDuration = duration( tCompressionStart );
+
+            if ( args.outputFile ) {
+                args.outputFile->truncateToWrittenSize();
+            }
+
+            if ( args.verbose ) {
+                std::cerr << "Compressed " << statistics.uncompressedBytes << " B to "
+                          << statistics.compressedBytes << " B in " << compressionDuration << " s -> "
+                          << static_cast<double>( statistics.uncompressedBytes ) / 1e6 / compressionDuration
+                          << " MB/s input, ratio "
+                          << ( statistics.uncompressedBytes > 0
+                               ? static_cast<double>( statistics.compressedBytes ) / statistics.uncompressedBytes
+                               : 0.0 )
+                          << "\n";
+            }
+        } catch ( const BrokenPipeException& ) {
+            return 128 + /* SIGPIPE */ 13;
+        } catch ( const std::exception& exception ) {
+            std::cerr << "Compression failed: " << exception.what() << "\n";
+            return 1;
+        }
+
+        return 0;
+    }
+
+    if ( args.decompress && !args.test && args.verbose ) {
+        std::cerr << "Decompress " << ( args.inputFilePath.empty() ? "<stdin>" : args.inputFilePath.c_str() ) << " -> ";
+        if ( args.stdoutFile ) {
             std::cerr << "<stdout>";
-            if ( outputFile ) {
+            if ( args.outputFile ) {
                 std::cerr << ", ";
             }
         }
-        if ( outputFile ) {
-            std::cerr << outputFilePath;
+        if ( args.outputFile ) {
+            std::cerr << args.outputFilePath;
         }
         std::cerr << "\n";
     }
@@ -610,20 +755,30 @@ rapidgzipCLI( int                  argc,
     const auto t0 = now();
     double writeDuration{ 0 };
 
-    size_t totalBytesRead{ 0 };
-    const auto writeAndCount =
-        [outputFileDescriptor, stdoutFileDescriptor, countLines, &newlineCount, &totalBytesRead, &writeDuration]
-        ( const std::shared_ptr<rapidgzip::ChunkData>& chunkData,
-          size_t const                                 offsetInChunk,
-          size_t const                                 dataToWriteSize )
-        {
-            for ( const auto fileDescriptor : { stdoutFileDescriptor, outputFileDescriptor } ) {
-                if ( fileDescriptor == -1 ) {
-                    continue;
-                }
+    /* The same stream can be reachable through stdout and the output file. Write it only once. Keep the
+     * output file descriptor first so that deduplication retains it; OutputFile then tracks writes through
+     * its descriptor offset for truncation. */
+    std::vector<int> outputFileDescriptors;
+    for ( const auto fileDescriptor : { outputFileDescriptor, stdoutFileDescriptor } ) {
+        if ( fileDescriptor != -1 ) {
+            outputFileDescriptors.push_back( fileDescriptor );
+        }
+    }
+    deduplicateFileDescriptors( outputFileDescriptors );
 
+    uintmax_t totalBytesRead{ 0 };
+    const auto writeAndCount =
+        [stdoutFileDescriptor, stdoutSpliceVault, &args, &outputFileDescriptors,
+         &newlineCount, &totalBytesRead, &writeDuration]
+        ( const std::shared_ptr<ChunkData>& chunkData,
+          size_t const                      offsetInChunk,
+          size_t const                      dataToWriteSize )
+        {
+            for ( const auto fileDescriptor : outputFileDescriptors ) {
                 const auto tWriteStart = now();
-                const auto errorCode = writeAll( chunkData, fileDescriptor, offsetInChunk, dataToWriteSize );
+                auto* const spliceVault = ( fileDescriptor == stdoutFileDescriptor ) ? stdoutSpliceVault : nullptr;
+                const auto errorCode = writeAll( chunkData, fileDescriptor, offsetInChunk, dataToWriteSize,
+                                                 spliceVault );
                 writeDuration += duration( tWriteStart );
                 if ( errorCode == EPIPE ) {
                     throw BrokenPipeException();
@@ -639,8 +794,8 @@ rapidgzipCLI( int                  argc,
 
             totalBytesRead += dataToWriteSize;
 
-            if ( countLines ) {
-                using rapidgzip::deflate::DecodedData;
+            if ( args.countLines ) {
+                using deflate::DecodedData;
                 for ( auto it = DecodedData::Iterator( *chunkData, offsetInChunk, dataToWriteSize );
                       static_cast<bool>( it ); ++it )
                 {
@@ -650,55 +805,140 @@ rapidgzipCLI( int                  argc,
             }
         };
 
-    args.chunkSize = parsedArgs["chunk-size"].as<unsigned int>() * 1_Ki;
-
     auto errorCode = DecompressErrorCode::SUCCESS;
     const auto hasOutputFiles = ( outputFileDescriptor != -1 ) || ( stdoutFileDescriptor != -1 );
-    if ( args.indexSavePath.empty() && countBytes && !countLines && !decompress && !hasOutputFiles ) {
+#ifndef LIBRAPIDARCHIVE_WITH_ISAL
+    /* vmsplice needs the chunk pipeline because it retains the decoded chunk buffers until the pipe reader
+     * has consumed them. Keep the plain write fast path for regular files, /dev/null, and --no-vmsplice. */
+    bool useSequentialFastPath =
+        ( args.decoderParallelism == 1 )
+        && !args.fileRanges
+        && !args.indexLoadFile
+        && !args.indexSaveFile
+        && !args.verbose
+        && !args.gatherLineOffsets
+        && !( args.vmsplice && stdoutIsPipe )
+        && ( args.inflateBackend == InflateBackend::AUTOMATIC );
+#else
+    bool useSequentialFastPath = false;
+#endif
+    if ( useSequentialFastPath ) {
+        args.inputFile = ensureSharedFileReader( std::move( args.inputFile ) );
+        if ( const auto detectedFileType = determineFileTypeAndOffset( args.inputFile );
+             detectedFileType && ( detectedFileType->first == FileType::BZIP2 ) ) {
+            useSequentialFastPath = false;
+        }
+    }
+    if ( useSequentialFastPath ) {
+        /**
+         * Straight sequential decode without the block finder, chunk scheduling, and chunk windows. This is
+         * used for the common single-worker case where none of the pipeline-only features (index, seeking,
+         * ranges, line offsets, statistics) are requested. With ISA-L enabled the chunk decoder can pass
+         * larger buffers to the full ISA-L inflate state machine, which is faster than the per-symbol
+         * ISA-L Huffman path used by GzipReader, so the fast path is only taken for the custom decoder.
+         */
+        rapidgzip::GzipReader reader( std::move( args.inputFile ) );
+        reader.setCRC32Enabled( args.crc32Enabled );
+
+        const auto writeFunctor =
+            [&args, &outputFileDescriptors, &newlineCount, &totalBytesRead, &writeDuration]
+            ( const void* const buffer, const uint64_t size )
+            {
+                for ( const auto fileDescriptor : outputFileDescriptors ) {
+                    const auto writeStart = now();
+                    const auto writeErrorCode = writeAllToFd( fileDescriptor, buffer, size );
+                    writeDuration += duration( writeStart );
+                    if ( writeErrorCode == EPIPE ) {
+                        throw BrokenPipeException();
+                    }
+                    if ( writeErrorCode != 0 ) {
+                        std::stringstream message;
+                        message << "Failed to write all bytes because of: " << strerror( writeErrorCode )
+                                << " (" << writeErrorCode << ")";
+                        throw std::runtime_error( std::move( message ).str() );
+                    }
+                }
+
+                totalBytesRead += size;
+                if ( args.countLines ) {
+                    newlineCount += countNewlines(
+                        { reinterpret_cast<const char*>( buffer ), static_cast<size_t>( size ) } );
+                }
+            };
+
+        try {
+            /* Loop because GzipReader::read is limited to size_t bytes per call, which truncates large
+             * streams on 32-bit targets. A return value of 0 means EOF. */
+            while ( reader.read( writeFunctor, std::numeric_limits<size_t>::max() ) > 0 ) {}
+        } catch ( const BrokenPipeException& ) {
+            errorCode = DecompressErrorCode::BROKEN_PIPE;
+        }
+    } else if ( !args.indexSaveFile && args.countBytes && !args.countLines && !args.decompress && !hasOutputFiles ) {
         /* Need to do nothing with the chunks because decompressParallel returns the decompressed size.
-         * Note that we use rapidgzip::ChunkDataCounter to speed up decompression. Therefore an index
+         * Note that we use ChunkDataCounter to speed up decompression. Therefore an index
          * will not be created and there also will be no checksum verification! */
         args.crc32Enabled = false;
-        errorCode = decompressParallel<rapidgzip::ChunkDataCounter>(
-            args, std::move( inputFile ), [&totalBytesRead] ( const auto& reader ) {
-                totalBytesRead = reader->seek( 0, SEEK_END );
-            } );
+        errorCode = decompressParallel<ChunkDataCounter>(
+            args, [&totalBytesRead] ( const auto& reader ) { totalBytesRead = reader->seek( 0, SEEK_END ); } );
     } else {
         const auto readRange =
-            [&totalBytesRead, hasOutputFiles, countLines, &writeAndCount]
-            ( const auto&  reader,
-              const size_t size )
+            [&totalBytesRead, hasOutputFiles, &args, &writeAndCount]
+            ( const auto& reader,
+              const auto  size )
             {
-                /* An empty functor will lead to decompression to be skipped if the index is finalized! */
-                if ( hasOutputFiles || countLines ) {
-                    reader->read( writeAndCount, size );
+                const auto readUpTo =
+                    [size] ( auto&& readChunk ) -> uint64_t
+                    {
+                        uint64_t remaining = size;
+                        uint64_t totalRead = 0;
+                        while ( remaining > 0 ) {
+                            const auto chunkSize = static_cast<size_t>(
+                                std::min<uint64_t>( remaining, std::numeric_limits<size_t>::max() ) );
+                            const auto nBytesRead = static_cast<uint64_t>( readChunk( chunkSize ) );
+                            if ( nBytesRead == 0 ) {
+                                break;
+                            }
+                            totalRead += nBytesRead;
+                            remaining -= nBytesRead;
+                        }
+                        return totalRead;
+                    };
+
+                if ( hasOutputFiles || args.countLines ) {
+                    readUpTo( [&] ( const auto chunkSize ) { return reader->read( writeAndCount, chunkSize ); } );
+                } else if ( args.test ) {
+                    /* --test must decode the data so that checksums and truncation are verified. An empty
+                     * functor would seek instead of decoding when the block map is already finalized. */
+                    const auto discardWriteFunctor = [] ( const auto&, size_t, size_t ) {};
+                    totalBytesRead += readUpTo(
+                        [&] ( const auto chunkSize ) { return reader->read( discardWriteFunctor, chunkSize ); } );
                 } else {
-                    totalBytesRead += reader->read( /* do nothing */ nullptr, size );
+                    totalBytesRead += readUpTo(
+                        [&] ( const auto chunkSize ) { return reader->read( /* do nothing */ nullptr, chunkSize ); } );
                 }
             };
 
         const auto readLines =
-            [&] ( const auto&  reader,
-                  const size_t lineCount,
-                  const auto&  writeFunctor )
+            [&] ( const auto& reader,
+                  const auto  lineCount,
+                  const auto& writeFunctor )
             {
-                size_t lastLineOffset = reader->tell();
+                auto lastLineOffset = static_cast<uint64_t>( reader->tell() );
                 const auto newlineCharacter = reader->newlineCharacter().value_or( '\n' );
                 auto remainingLineCount = lineCount;
 
                 const auto forwardLineWrites =
                     [&lastLineOffset, &remainingLineCount, newlineCharacter, &writeFunctor]
-                    ( const std::shared_ptr<rapidgzip::ChunkData>& chunkData,
-                      const size_t                                 offsetInChunk,
-                      const size_t                                 dataToWriteSize )
+                    ( const std::shared_ptr<ChunkData>& chunkData,
+                      const size_t                      offsetInChunk,
+                      const size_t                      dataToWriteSize )
                     {
                         if ( remainingLineCount == 0 ) {
                             return;
                         }
 
-                        using rapidgzip::deflate::DecodedData;
                         size_t nBytesRead{ 0 };
-                        for ( auto it = DecodedData::Iterator( *chunkData, offsetInChunk, dataToWriteSize );
+                        for ( auto it = deflate::DecodedData::Iterator( *chunkData, offsetInChunk, dataToWriteSize );
                               static_cast<bool>( it ); ++it )
                         {
                             const auto& [buffer, size] = *it;
@@ -737,10 +977,10 @@ rapidgzipCLI( int                  argc,
                 reader->seekTo( lastLineOffset );
             };
 
-        errorCode = decompressParallel<rapidgzip::ChunkData>(
-            args, std::move( inputFile ), [&] ( const auto& reader ) {
+        errorCode = decompressParallel<ChunkData>(
+            args, [&] ( const auto& reader ) {
                 if ( !args.fileRanges ) {
-                    if ( !hasOutputFiles && countLines && !reader->newlineOffsets().empty() ) {
+                    if ( !hasOutputFiles && args.countLines && !reader->newlineOffsets().empty() ) {
                         const auto& newlineOffset = reader->newlineOffsets().back();
                         newlineCount = newlineOffset.lineOffset;
                         totalBytesRead = reader->seekTo( newlineOffset.uncompressedOffsetInBytes );
@@ -748,7 +988,7 @@ rapidgzipCLI( int                  argc,
                          * semantics change or when only partial index should be loaded (not supported yet), then
                          * the subsequent "read until file end" should cover these cases. */
                     }
-                    readRange( reader, std::numeric_limits<size_t>::max() );
+                    readRange( reader, std::numeric_limits<uint64_t>::max() );
                     return;
                 }
 
@@ -803,10 +1043,12 @@ rapidgzipCLI( int                  argc,
             } );
     }
 
-    const auto writeToStdErr = outputFile && outputFile->writingToStdout();
-    if ( outputFile ) {
-        outputFile->truncate( totalBytesRead );
-        outputFile.reset();  // Close the file here to include it in the time measurement.
+    const auto writeToStdErr = ( args.stdoutFile && args.stdoutFile->writingToStdout() )
+                               || ( args.outputFile && args.outputFile->writingToStdout() )
+                               || ( args.indexSaveFile && args.indexSaveFile->writingToStdout() );
+    if ( args.outputFile ) {
+        args.outputFile->truncateToWrittenSize();
+        args.outputFile.reset();  // Close the file here to include it in the time measurement.
     }
 
     const auto t1 = now();
@@ -817,9 +1059,9 @@ rapidgzipCLI( int                  argc,
     }
 
     auto& out = writeToStdErr ? std::cerr : std::cout;
-    if ( countBytes != countLines ) {
-        out << ( countBytes ? totalBytesRead : newlineCount ) << "\n";
-    } else if ( countBytes && countLines ) {
+    if ( args.countBytes != args.countLines ) {
+        out << ( args.countBytes ? totalBytesRead : newlineCount ) << "\n";
+    } else if ( args.countBytes && args.countLines ) {
         out << "Size: " << totalBytesRead << "\n";
         out << "Lines: " << newlineCount << "\n";
     }
@@ -836,26 +1078,12 @@ rapidgzipCLI( int                  argc,
 }
 
 
-#if !defined( WITH_PYTHON_SUPPORT ) && !defined( WITHOUT_MAIN )
+#if defined( WITH_PYTHON_SUPPORT )
+using namespace rapidgzip;
+#elif !defined( WITHOUT_MAIN )
 int
 main( int argc, char** argv )
 {
-    try
-    {
-        return rapidgzipCLI( argc, argv );
-    } catch ( const EndOfFileReached& exception ) {
-        std::cerr << "Unexpected end of file. Truncated or invalid compressed stream?\n";
-        return 1;
-    } catch ( const std::exception& exception ) {
-        const std::string_view message{ exception.what() };
-        if ( message.empty() ) {
-            std::cerr << "Caught exception with typeid: " << typeid( exception ).name() << "\n";
-        } else {
-            std::cerr << "Caught exception: " << message << "\n";
-        }
-        return 1;
-    }
-
-    return 1;
+    return rapidgzip::runCLI( [argc, argv] () { return rapidgzip::rapidgzipCLI( argc, argv ); } );
 }
 #endif

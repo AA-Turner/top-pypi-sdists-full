@@ -241,7 +241,7 @@ class C2CNodeRuntime(C2CDependent):
                 SERVICE_BASE_PORT, SERVICE_PORT_RANGE, socket.SOCK_STREAM,
                 self.bind_host,
             )
-            self.server.listen(5)
+            self.server.listen(360)
             logging.info(
                 "%s: %s",
                 "[Generation] 本地业务端口"

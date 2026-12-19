@@ -1,5 +1,5 @@
 import json
-from surge.api_resource import QUESTIONS_ENDPOINT, APIResource
+from surge.api_resource import APIResource
 
 
 class Question(APIResource):
@@ -187,27 +187,6 @@ class Question(APIResource):
                 question_category=q.get("question_category"),
                 carousel_round=q.get("carousel_round"),
                 chat_advanced_options=q.get("chat_advanced_options"))
-
-    def update(self,
-               text: str = None,
-               hidden_by_option_id: str = None,
-               shown_by_option_id: str = None,
-               chat_advanced_options: any = None,
-               api_key: str = None):
-        params = {}
-
-        if text is not None:
-            params["text"] = text
-        if hidden_by_option_id is not None:
-            params["hidden_by_item_option_id"] = hidden_by_option_id
-        if shown_by_option_id is not None:
-            params["shown_by_item_option_id"] = shown_by_option_id
-        if chat_advanced_options is not None:
-            params["chat_advanced_options"] = chat_advanced_options
-
-        endpoint = f"{QUESTIONS_ENDPOINT}/{self.id}"
-        response_json = self.put(endpoint, params, api_key=api_key)
-        return Question.from_params(response_json)
 
 
 class FreeResponseQuestion(Question):

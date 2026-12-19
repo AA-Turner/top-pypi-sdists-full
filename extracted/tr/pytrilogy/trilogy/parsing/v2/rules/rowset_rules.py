@@ -6,11 +6,11 @@ from typing import Any
 from trilogy.constants import DEFAULT_NAMESPACE, MAGIC_TVF_UNION_NAME
 from trilogy.core.constants import ROLLUP_NAMESPACE_PREFIX, SUBQUERY_NAMESPACE_PREFIX
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Modifier, Purpose
-from trilogy.core.functions import LITERAL_CONSTANT_TYPES
+from trilogy.core.functions.output_types import LITERAL_CONSTANT_TYPES
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.conditions import Comparison, Conditional, Parenthetical
 from trilogy.core.models.author.lineage import OrderBy, RowsetItem, SubqueryItem
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     RollupSelectStatement,
     RowsetDerivationStatement,
@@ -34,7 +34,7 @@ from trilogy.parsing.v2.rules_context import (
     core_meta,
     fail,
 )
-from trilogy.parsing.v2.select_finalize import (
+from trilogy.parsing.v2.select_finalize.finalize import (
     finalize_select_statement,
     finalize_select_tree,
 )

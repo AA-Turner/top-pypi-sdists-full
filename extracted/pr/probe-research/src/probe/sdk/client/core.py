@@ -35,6 +35,7 @@ from ...foundation.request_identity.surface import Surface
 from ..delivery.transport.transport import Transport
 from ..delivery.transport.headers import Attribution
 from ..delivery.delivery import Delivery, _env_async_writes, _usable_journal
+from ..delivery.uploader_slot import ClientSlots
 
 
 #: Old exporter intervals, kept for importers of the old door: on the default transport the detached
@@ -184,6 +185,10 @@ class CoreMixin:
         if mine_ingest:
             self._ingest_fingerprints.add(mine_ingest)
         stamp = self._bind_journal_context(journal=journal, surface=surface)
+        #: A run-token write outside a run handle holds an uploader slot (plan O, D19b); the journal's ops carry it.
+        self._uploader_slots = ClientSlots(self)
+        self.journal.uploader_slot = self._uploader_slots.stamp_op
+        self.transport.write_watch = self._uploader_slots.note_sent_path
         # After the queue is settled (#2041): the notices' baseline reads the queue this client writes to.
         self._init_delivery_notices()
         # Never a run's code, reads or outputs, wherever it is (even an explicit `spool_dir`).

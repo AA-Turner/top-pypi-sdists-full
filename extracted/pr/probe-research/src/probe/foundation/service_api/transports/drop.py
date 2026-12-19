@@ -74,6 +74,24 @@ _READ_FLAGS = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0) | getat
 _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
 
 
+#: The shim's word on whether its caller may write the drop folder, set on `probe doctor`'s environment
+#: (anthrogen 12-17 J). A report fact only, never a permission (`reports.get_sandbox_facts`).
+CALLER_DROP_ACCESS_ENV = "PROBE_CALLER_DROP_ACCESS"
+DROP_ACCESS_WORDS = frozenset({"writable", "not_writable", "missing"})
+
+
+def get_caller_drop_access() -> str:
+    """May this process write the drop folder? Asked of the OS (`access`), never by writing there: the service
+    reads every file in it as a request."""
+    try:
+        folder = paths.get_drop_dir()
+        if not folder.is_dir():
+            return "missing"
+        return "writable" if os.access(folder, os.W_OK | os.X_OK) else "not_writable"
+    except OSError:
+        return "not_writable"
+
+
 def make_request_body(messages: list, answer: str) -> bytes:
     # Its pid namespace, so the service finds it from outside a sandbox that has its own; "" elsewhere.
     return json.dumps({"v": DROP_V, "pid": os.getpid(), "pid_ns": procid.get_pid_namespace() or "", "answer": answer,

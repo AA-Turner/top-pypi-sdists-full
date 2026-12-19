@@ -43,7 +43,10 @@ pub(in crate::loader) async fn check_source(
                 reader.project,
                 datasets.len(),
                 reader.client.project,
-                reader.client.location()
+                reader
+                    .client
+                    .location()
+                    .unwrap_or(crate::bigquery_api::constants::BIGQUERY_PICKED_LOCATION)
             ))
         }
         SourceKind::Databricks => check_databricks(project, source).await,
@@ -74,6 +77,14 @@ pub(in crate::loader) async fn check_source(
                 client.account(),
                 tabs.len()
             ))
+        }
+        SourceKind::Session => {
+            let SourceReader::Session(session) = open_source(project, source, 1).await? else {
+                return Err(LoaderError::Invalid(
+                    "a session source opens as the caller's session".to_owned(),
+                ));
+            };
+            crate::session_source::main::describe_session::describe_session(&session).await
         }
         SourceKind::Files => {
             let folder = open_folder(&files_location(project, source)?)?;

@@ -614,10 +614,12 @@ def save_context(updates: dict, *, name: str | None = None) -> Path:
     return path
 
 
-def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name: str | None = None) -> Path:
+def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name: str | None = None,
+                         turn_on_here: Callable[[], None] | None = None) -> Path:
     """Save a sign-in's ``key`` (and ``updates`` beside it) where this computer reads it (F1 D22): its slot, or the
     top-level key with ``token_device`` when that is empty or its own; never over another computer's key. An
-    unclaimed machine key is asked about once (`machine_key.fetch_key_answer`, outside the config lock)."""
+    unclaimed machine key is asked about once (`machine_key.fetch_key_answer`, outside the config lock). `probe login`
+    passes `turn_on_here`, run after the save where Probe was uninstalled here (F1 N-D7) to turn it back on."""
     from .device_identity import device_file
     from .hosted import is_same_service
 
@@ -650,7 +652,7 @@ def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name
         return write_sign_in(context, device_id, key, updates, chosen)
 
     path, _, is_current = _change_context(name, change)
-    _clear_retired_mark(key, is_current)
+    _clear_retired_mark(key, is_current, turn_on_here=turn_on_here)
     return path
 
 
@@ -710,16 +712,19 @@ def _change_context(name: str | None, change: Callable[[dict], dict]) -> tuple[P
     return path, context, data[CURRENT_CONTEXT_KEY] == target
 
 
-def _clear_retired_mark(token: str, is_current: bool) -> None:
+def _clear_retired_mark(token: str, is_current: bool, *, turn_on_here: Callable[[], None] | None = None) -> None:
     """A sign-in (a new key): a machine Probe retired (its old key refused for good) starts services again (T6).
     The refused key written back (a context copied or migrated), a key for another context, or one saved to a
-    job's own config (`PROBE_CONFIG_PATH`) is no sign-in here."""
+    job's own config (`PROBE_CONFIG_PATH`) is no sign-in here. Probe uninstalled here (F1 N-D7): only `probe
+    login` (`turn_on_here`), never a background key save (the machine-key upgrade)."""
     if not is_current or os.environ.get(CONFIG_PATH_ENV):
         return
     from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
 
     mark = load_retired_mark()
-    if mark is not None and mark.fingerprint != get_fingerprint(token):
+    if mark is not None and mark.is_uninstalled_here and turn_on_here is not None:
+        turn_on_here()
+    elif mark is not None and mark.fingerprint != get_fingerprint(token):
         clear_retired_mark(mark.fingerprint)
 
 

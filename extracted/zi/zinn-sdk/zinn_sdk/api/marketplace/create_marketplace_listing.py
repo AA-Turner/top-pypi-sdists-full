@@ -85,6 +85,10 @@ def sync_detailed(
     formality, and an account that can author listings while under review has walked straight through
     it.
 
+    ⛔⛔ **New listings are made on Zinn Hub®.** A Zinner® that is not first-party is refused `422` with
+    detail code `MOVED_TO_ZINNHUB` (its `message` is https://zinnhub.com/sell/) and nothing is created;
+    existing listings stay editable. First-party (house) listings are unaffected.
+
     Args:
         body (MarketplaceListingCreate):
 
@@ -122,6 +126,10 @@ def sync(
     formality, and an account that can author listings while under review has walked straight through
     it.
 
+    ⛔⛔ **New listings are made on Zinn Hub®.** A Zinner® that is not first-party is refused `422` with
+    detail code `MOVED_TO_ZINNHUB` (its `message` is https://zinnhub.com/sell/) and nothing is created;
+    existing listings stay editable. First-party (house) listings are unaffected.
+
     Args:
         body (MarketplaceListingCreate):
 
@@ -153,6 +161,10 @@ async def asyncio_detailed(
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through
     it.
+
+    ⛔⛔ **New listings are made on Zinn Hub®.** A Zinner® that is not first-party is refused `422` with
+    detail code `MOVED_TO_ZINNHUB` (its `message` is https://zinnhub.com/sell/) and nothing is created;
+    existing listings stay editable. First-party (house) listings are unaffected.
 
     Args:
         body (MarketplaceListingCreate):
@@ -188,6 +200,10 @@ async def asyncio(
     ⛔ The Zinner® must be `approved`. our policy makes `under_review` the anti-fraud gate rather than a
     formality, and an account that can author listings while under review has walked straight through
     it.
+
+    ⛔⛔ **New listings are made on Zinn Hub®.** A Zinner® that is not first-party is refused `422` with
+    detail code `MOVED_TO_ZINNHUB` (its `message` is https://zinnhub.com/sell/) and nothing is created;
+    existing listings stay editable. First-party (house) listings are unaffected.
 
     Args:
         body (MarketplaceListingCreate):

@@ -132,6 +132,10 @@ pub fn compute(
 /// - `Script`, `Etl`: source uses `"{platform}:{format}:{path}"` from
 ///   `files.source.path`; target always uses `"snowflake:{format}:{path}"`
 ///   from `files.converted.path`.
+/// - `Bi`: source uses `"{platform}:{format}:{path}"` from `files.source.path`;
+///   target uses `"{platform}:{format}:{path}"` from `files.converted.path`,
+///   with the platform taken from `source.platform`. A repointed BI artifact
+///   is not converted to Snowflake, so it keeps its own platform.
 /// - `Custom`: `"{customKind}:[database.][schema.][package.]name"` when a
 ///   name is set; otherwise falls back to `"{customKind}:{path}"` from
 ///   `files.source.path` (source side) or `files.converted.path` (target side).
@@ -144,6 +148,7 @@ pub fn for_code_unit(unit: &CodeUnit, side: Side) -> Option<String> {
     use crate::generated::types::Kind;
     match unit.kind.as_ref() {
         Some(Kind::Script | Kind::Etl) => compute_path_based_canonical_name(unit, side),
+        Some(Kind::Bi) => compute_bi_canonical_name(unit, side),
         Some(Kind::Custom) => compute_custom_canonical_name(unit, side),
         _ => compute_database_object_canonical_name(unit, side),
     }
@@ -197,6 +202,23 @@ fn compute_custom_canonical_name(unit: &CodeUnit, side: Side) -> Option<String> 
     } else {
         let path = file_path?;
         Some(format!("{custom_kind}:{path}"))
+    }
+}
+
+fn compute_bi_canonical_name(unit: &CodeUnit, side: Side) -> Option<String> {
+    let files = unit.files.as_ref()?;
+    let platform = unit.source.as_ref()?.platform.as_ref()?;
+    match side {
+        Side::Source => {
+            let format = unit.source.as_ref()?.format.as_ref()?;
+            let path = files.source.as_ref()?.path.as_deref()?;
+            Some(format!("{platform}:{format}:{path}"))
+        }
+        Side::Target => {
+            let format = unit.target.as_ref()?.format.as_ref()?;
+            let path = files.converted.as_ref()?.path.as_deref()?;
+            Some(format!("{platform}:{format}:{path}"))
+        }
     }
 }
 
@@ -625,6 +647,93 @@ mod tests {
     ) {
         let unit = path_based_unit(Kind::Script, Some((platform, format, path)), None);
         assert_eq!(for_code_unit(&unit, Side::Source), None);
+    }
+
+    // ── BI canonical names ──────────────────────────────────────────────
+
+    fn bi_unit(
+        source: Option<SourceMetadata>,
+        target: Option<TargetMetadata>,
+        files: Option<Files>,
+    ) -> CodeUnit {
+        CodeUnit {
+            kind: Some(Kind::Bi),
+            source,
+            target,
+            files,
+            ..Default::default()
+        }
+    }
+
+    fn power_bi_source() -> SourceMetadata {
+        use crate::generated::types::{SourceFormat, SourcePlatform};
+        SourceMetadata {
+            platform: Some(SourcePlatform::PowerBi),
+            format: Some(SourceFormat::Pbit),
+            name: Some("WWIDW-Sales".into()),
+            ..Default::default()
+        }
+    }
+
+    fn pbit_target() -> TargetMetadata {
+        use crate::generated::types::TargetFormat;
+        TargetMetadata {
+            format: Some(TargetFormat::Pbit),
+            name: Some("WWIDW-Sales".into()),
+            ..Default::default()
+        }
+    }
+
+    fn bi_files() -> Files {
+        Files {
+            source: Some(FileEntry {
+                path: Some("source/BI/PowerBI/WWIDW-Sales.pbit".into()),
+                ..Default::default()
+            }),
+            converted: Some(FileEntry {
+                path: Some("converted/BI/PowerBI/WWIDW-Sales.pbit".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn bi_source_canonical_name_is_platform_format_path() {
+        let unit = bi_unit(Some(power_bi_source()), None, Some(bi_files()));
+        assert_eq!(
+            for_code_unit(&unit, Side::Source).as_deref(),
+            Some("powerBI:pbit:source/BI/PowerBI/WWIDW-Sales.pbit"),
+        );
+    }
+
+    /// A repointed report is not converted to Snowflake: its target name keeps
+    /// the report's own platform instead of the `snowflake:` prefix.
+    #[test]
+    fn bi_target_canonical_name_uses_the_source_platform() {
+        let unit = bi_unit(
+            Some(power_bi_source()),
+            Some(pbit_target()),
+            Some(bi_files()),
+        );
+        assert_eq!(
+            for_code_unit(&unit, Side::Target).as_deref(),
+            Some("powerBI:pbit:converted/BI/PowerBI/WWIDW-Sales.pbit"),
+        );
+    }
+
+    #[test]
+    fn bi_canonical_name_is_none_until_its_parts_are_known() {
+        // no source platform: neither side can be named
+        let mut source = power_bi_source();
+        source.platform = None;
+        let unit = bi_unit(Some(source), Some(pbit_target()), Some(bi_files()));
+        assert_eq!(for_code_unit(&unit, Side::Source), None);
+        assert_eq!(for_code_unit(&unit, Side::Target), None);
+
+        // not yet repointed: no target format / converted path
+        let unit = bi_unit(Some(power_bi_source()), None, Some(bi_files()));
+        assert_eq!(for_code_unit(&unit, Side::Target), None);
     }
 
     // ── Custom canonical names ──────────────────────────────────────────

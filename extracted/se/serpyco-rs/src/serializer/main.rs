@@ -6,13 +6,15 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyList, PyMapping, PyMemoryView, PyString, PyType,
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyMapping, PyMemoryView,
+    PyString, PyType,
 };
 use pyo3::{intern, PyAny, PyResult};
 
 use crate::format::{EncodedKey, Parser, Writer};
 use crate::python::{
-    get_object_type, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo, Type,
+    get_object_type, load_map_bools, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo,
+    Type,
 };
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
@@ -25,8 +27,9 @@ use crate::validator::Context;
 
 use super::child::Child;
 use super::encoders::{
-    ArrayEncoder, DecimalEncoder, DictionaryEncoder, EntityEncoder, EnumEncoder, Field,
-    NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
+    AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder, DictionaryEncoder,
+    EntityEncoder, EnumEncoder, Field, MapKeyForm, NoopEncoder, OptionalEncoder, TupleEncoder,
+    UUIDEncoder, VarTupleEncoder,
 };
 use super::encoders::{
     CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
@@ -329,21 +332,29 @@ pub fn get_encoder(
             let key_type = get_object_type(type_info.key_type.bind(py))?;
             let value_type = get_object_type(type_info.value_type.bind(py))?;
 
+            let key_form = map_key_form(py, &key_type)?;
             let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
             // A plain `str` key lets the streaming load path use the parsed key
             // directly, skipping a re-validate + clone per key.
-            let key_is_plain_str = matches!(key_encoder, Child::Str);
+            let key_form = if matches!(key_encoder, Child::Str) {
+                MapKeyForm::PlainStr
+            } else {
+                key_form
+            };
             let value_encoder = get_encoder(py, value_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = with_constraints(
-                DictionaryEncoder {
-                    key_encoder,
-                    value_encoder,
-                    omit_none: type_info.omit_none,
-                    key_is_plain_str,
-                },
-                Constraint::dict_length(type_info.min_length, type_info.max_length),
-            );
+            let encoder = DictionaryEncoder {
+                key_encoder,
+                value_encoder,
+                omit_none: type_info.omit_none,
+                key_form,
+            };
+            let constraint = Constraint::dict_length(type_info.min_length, type_info.max_length);
+            let encoder = if type_info.dump_any_mapping {
+                with_constraints(AnyMappingEncoder { inner: encoder }, constraint)
+            } else {
+                with_constraints(encoder, constraint)
+            };
 
             encoder_state.register(py, encoder, base_type, python_object_id)?
         }
@@ -351,12 +362,20 @@ pub fn get_encoder(
             let item_type = get_object_type(type_info.item_type.bind(py))?;
             let items_encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = with_constraints(
-                ArrayEncoder {
-                    encoder: items_encoder,
-                },
-                Constraint::list_length(type_info.min_length, type_info.max_length),
-            );
+            let encoder = ArrayEncoder {
+                encoder: items_encoder,
+            };
+            let constraint = Constraint::list_length(type_info.min_length, type_info.max_length);
+            let encoder = if type_info.dump_any_sequence {
+                with_constraints(AnySequenceEncoder { inner: encoder }, constraint)
+            } else {
+                with_constraints(encoder, constraint)
+            };
+            let encoder: Box<TEncoder> = if type_info.load_as_tuple {
+                Box::new(VarTupleEncoder { inner: encoder })
+            } else {
+                encoder
+            };
 
             encoder_state.register(py, encoder, base_type, python_object_id)?
         }
@@ -406,7 +425,7 @@ pub fn get_encoder(
 
             let item_types = type_info.item_types.bind(py).cast::<PyDict>()?;
 
-            let mut encoders = HashMap::new();
+            let mut encoders = rustc_hash::FxHashMap::default();
             let mut keys = vec![];
 
             for (key, value) in item_types.iter() {
@@ -446,6 +465,7 @@ pub fn get_encoder(
 
             let format_routing = build_format_routing(&fields);
             let has_flatten = fields.iter().any(|f| f.is_flattened);
+            let dump_via_dict = has_flatten || has_duplicate_keys(&fields, &format_routing);
             // omit_none can only drop entries of optional fields.
             let dump_sized = !type_info.omit_none || fields.iter().all(|f| f.required);
 
@@ -458,6 +478,7 @@ pub fn get_encoder(
                 used_keys: type_info.used_keys.clone_ref(py),
                 format_routing,
                 has_flatten,
+                dump_via_dict,
                 slot_version: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(slot_version)),
             };
 
@@ -469,6 +490,7 @@ pub fn get_encoder(
 
             let format_routing = build_format_routing(&fields);
             let has_flatten = fields.iter().any(|f| f.is_flattened);
+            let dump_via_dict = has_flatten || has_duplicate_keys(&fields, &format_routing);
             // A missing NotRequired key skips its entry outright, and omit_none
             // drops optional-None entries; both make the length dynamic.
             let dump_sized = fields.iter().all(|f| f.required);
@@ -480,6 +502,7 @@ pub fn get_encoder(
                 used_keys: type_info.used_keys.clone_ref(py),
                 format_routing,
                 has_flatten,
+                dump_via_dict,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -559,6 +582,60 @@ where
     }
 }
 
+/// How the JSON codec reads back a dict key of `key_type` from its string form. A custom
+/// encoder gets the string as is: it owns the conversion. `Optional`/`post_load` take their
+/// inner type's form (their own loader still runs once, on the raw key).
+fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
+    Ok(match key_type {
+        Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
+        Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
+        Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
+        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
+        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
+        Type::Optional(t, b, _) if b.custom_encoder.is_none() => {
+            map_key_form(py, &get_object_type(t.inner.bind(py))?)?
+        }
+        Type::PostLoad(t, b) if b.custom_encoder.is_none() => {
+            map_key_form(py, &get_object_type(t.inner.bind(py))?)?
+        }
+        _ => MapKeyForm::Str,
+    })
+}
+
+/// Enum/Literal keys: a table from each member value's JSON spelling (`str(int)`, `str(float)`,
+/// `true`/`false`, the string itself) to that value. Two values with one spelling (`'1'` and
+/// `1`) make it ambiguous.
+fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
+    let py = load_map.py();
+    let mut spellings: rustc_hash::FxHashMap<Box<str>, Py<PyAny>> = Default::default();
+    let mut ambiguous = false;
+    let mut add = |spelling: &str, value: Bound<'_, PyAny>| {
+        ambiguous |= spellings.insert(spelling.into(), value.unbind()).is_some();
+    };
+    for v in load_map.keys().iter() {
+        let spelling = if let Ok(s) = v.cast::<PyString>() {
+            s.to_str()?.to_owned()
+        } else if v.is_instance_of::<PyInt>() || v.is_instance_of::<PyFloat>() {
+            v.str()?.to_str()?.to_owned()
+        } else {
+            continue; // a bool sentinel, or a value JSON keys have no form for
+        };
+        add(&spelling, v);
+    }
+    let [has_false, has_true] = load_map_bools(load_map);
+    if has_false {
+        add("false", PyBool::new(py, false).to_owned().into_any());
+    }
+    if has_true {
+        add("true", PyBool::new(py, true).to_owned().into_any());
+    }
+    Ok(if ambiguous {
+        MapKeyForm::JsonAmbiguous
+    } else {
+        MapKeyForm::Members(Arc::new(spellings))
+    })
+}
+
 fn wrap_with_custom_encoder(
     py: Python<'_>,
     base_type: BaseTypeInfo,
@@ -612,6 +689,10 @@ fn build_format_routing(fields: &[Field]) -> rustc_hash::FxHashMap<String, usize
         .filter(|(_, f)| !f.is_flattened)
         .map(|(i, f)| (f.dict_key_rs.clone(), i))
         .collect()
+}
+
+fn has_duplicate_keys(fields: &[Field], routing: &rustc_hash::FxHashMap<String, usize>) -> bool {
+    fields.iter().filter(|f| !f.is_flattened).count() != routing.len()
 }
 
 fn iterate_on_fields(

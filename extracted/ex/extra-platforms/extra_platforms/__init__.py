@@ -120,6 +120,7 @@ from .detection import (
     is_arch,
     is_arch_32_bit,
     is_arch_64_bit,
+    is_archarm,
     is_arm,
     is_armv5tel,
     is_armv6l,
@@ -174,6 +175,7 @@ from .detection import (
     is_gnome_terminal,
     is_gnu_screen,
     is_gpu_terminals,
+    is_gravity,
     is_guix,
     is_haiku,
     is_hermetic_build,
@@ -363,6 +365,7 @@ from .platform_data import (
     AMZN,
     ANDROID,
     ARCH,
+    ARCHARM,
     ARTIX,
     BUILDROOT,
     CACHYOS,
@@ -380,6 +383,7 @@ from .platform_data import (
     FREEBSD,
     GENERIC_LINUX,
     GENTOO,
+    GRAVITY,
     GUIX,
     HAIKU,
     HURD,
@@ -477,7 +481,7 @@ from .trait import (
     Trait,
 )
 
-__version__ = "15.0.1"
+__version__ = "15.1.0"
 
 
 __all__ = (
@@ -512,6 +516,7 @@ __all__ = (
     "ANDROID",
     "APPLE_TERMINAL",
     "ARCH",
+    "ARCHARM",
     "ARCH_32_BIT",
     "ARCH_64_BIT",
     "ARM",
@@ -570,6 +575,7 @@ __all__ = (
     "GNOME_TERMINAL",
     "GNU_SCREEN",
     "GPU_TERMINALS",
+    "GRAVITY",
     "GUIX",
     "HAIKU",
     "HERMETIC_BUILD",
@@ -730,6 +736,7 @@ __all__ = (
     "is_arch",
     "is_arch_32_bit",
     "is_arch_64_bit",
+    "is_archarm",
     "is_arm",
     "is_armv5tel",
     "is_armv6l",
@@ -784,6 +791,7 @@ __all__ = (
     "is_gnome_terminal",
     "is_gnu_screen",
     "is_gpu_terminals",
+    "is_gravity",
     "is_guix",
     "is_haiku",
     "is_hermetic_build",

@@ -1278,8 +1278,6 @@ class PreviewSetPlansItemChangePrice2TypedDict(TypedDict):
     r"""Number of units per price increment. Usage is rounded UP to the nearest billing_units when billed (e.g. billing_units=100 means 101 usage rounds to 200)."""
     billing_method: PreviewSetPlansItemChangeBillingMethod2
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
     additional_currencies: NotRequired[
@@ -1292,6 +1290,8 @@ class PreviewSetPlansItemChangePrice2TypedDict(TypedDict):
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     processors: NotRequired[PreviewSetPlansItemChangeProcessors2TypedDict]
     r"""Payment processors this item price is connected to. Omitted when unset."""
     group_by: NotRequired[str]
@@ -1312,9 +1312,6 @@ class PreviewSetPlansItemChangePrice2(BaseModel):
     billing_method: PreviewSetPlansItemChangeBillingMethod2
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
 
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
-
     amount: Optional[float] = None
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
 
@@ -1331,6 +1328,9 @@ class PreviewSetPlansItemChangePrice2(BaseModel):
 
     interval_count: Optional[float] = None
     r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
 
     processors: Optional[PreviewSetPlansItemChangeProcessors2] = None
     r"""Payment processors this item price is connected to. Omitted when unset."""
@@ -1358,6 +1358,7 @@ class PreviewSetPlansItemChangePrice2(BaseModel):
                 "tiers",
                 "tier_behavior",
                 "interval_count",
+                "max_purchase",
                 "processors",
                 "group_by",
                 "volume_discount",
@@ -1365,6 +1366,7 @@ class PreviewSetPlansItemChangePrice2(BaseModel):
             ]
         )
         nullable_fields = set(["max_purchase"])
+        null_default_fields = set(["max_purchase"])
         serialized = handler(self)
         m = {}
 
@@ -1373,7 +1375,10 @@ class PreviewSetPlansItemChangePrice2(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1435,10 +1440,10 @@ r"""When rolled over units expire."""
 class PreviewSetPlansItemChangeRollover2TypedDict(TypedDict):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
     expiry_duration_type: PreviewSetPlansItemChangeExpiryDurationType2
     r"""When rolled over units expire."""
+    max: NotRequired[Nullable[float]]
+    r"""Maximum rollover units. Null for unlimited rollover."""
     max_percentage: NotRequired[Nullable[float]]
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
     expiry_duration_length: NotRequired[float]
@@ -1448,11 +1453,11 @@ class PreviewSetPlansItemChangeRollover2TypedDict(TypedDict):
 class PreviewSetPlansItemChangeRollover2(BaseModel):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
-
     expiry_duration_type: PreviewSetPlansItemChangeExpiryDurationType2
     r"""When rolled over units expire."""
+
+    max: OptionalNullable[float] = None
+    r"""Maximum rollover units. Null for unlimited rollover."""
 
     max_percentage: OptionalNullable[float] = UNSET
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
@@ -1462,8 +1467,9 @@ class PreviewSetPlansItemChangeRollover2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["max_percentage", "expiry_duration_length"])
+        optional_fields = set(["max", "max_percentage", "expiry_duration_length"])
         nullable_fields = set(["max", "max_percentage"])
+        null_default_fields = set(["max"])
         serialized = handler(self)
         m = {}
 
@@ -1472,7 +1478,10 @@ class PreviewSetPlansItemChangeRollover2(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -2113,8 +2122,8 @@ class PreviewSetPlansBalanceTypedDict(TypedDict):
     remaining: float
     usage: float
     unlimited: bool
-    next_reset_at: Nullable[float]
     overage_allowed: bool
+    next_reset_at: NotRequired[Nullable[float]]
 
 
 class PreviewSetPlansBalance(BaseModel):
@@ -2126,21 +2135,36 @@ class PreviewSetPlansBalance(BaseModel):
 
     unlimited: bool
 
-    next_reset_at: Nullable[float]
-
     overage_allowed: bool
+
+    next_reset_at: OptionalNullable[float] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["next_reset_at"])
+        nullable_fields = set(["next_reset_at"])
+        null_default_fields = set(["next_reset_at"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2160,35 +2184,50 @@ Behavior = Union[
 class BalanceChangePooledTypedDict(TypedDict):
     r"""Set when this scope's plans pool the feature into the customer's shared balance; `balance` then holds their contribution."""
 
-    previous_total: Nullable[float]
-    r"""The shared pool's total before, or null when this scope wasn't pooling into it."""
     total: float
     contributors: float
     r"""How many scopes pool into the shared balance after the change."""
+    previous_total: NotRequired[Nullable[float]]
+    r"""The shared pool's total before, or null when this scope wasn't pooling into it."""
 
 
 class BalanceChangePooled(BaseModel):
     r"""Set when this scope's plans pool the feature into the customer's shared balance; `balance` then holds their contribution."""
 
-    previous_total: Nullable[float]
-    r"""The shared pool's total before, or null when this scope wasn't pooling into it."""
-
     total: float
 
     contributors: float
     r"""How many scopes pool into the shared balance after the change."""
 
+    previous_total: OptionalNullable[float] = None
+    r"""The shared pool's total before, or null when this scope wasn't pooling into it."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["previous_total"])
+        nullable_fields = set(["previous_total"])
+        null_default_fields = set(["previous_total"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2196,10 +2235,10 @@ class BalanceChangePooled(BaseModel):
 class BalanceChangeTypedDict(TypedDict):
     feature_id: str
     balance: PreviewSetPlansBalanceTypedDict
-    entity_id: Nullable[str]
-    r"""The entity whose plans hold this balance, or null for customer-level plans."""
     behavior: Behavior
     previous_attributes: NotRequired[Dict[str, Any]]
+    entity_id: NotRequired[Nullable[str]]
+    r"""The entity whose plans hold this balance, or null for customer-level plans."""
     pooled: NotRequired[BalanceChangePooledTypedDict]
     r"""Set when this scope's plans pool the feature into the customer's shared balance; `balance` then holds their contribution."""
 
@@ -2209,20 +2248,21 @@ class BalanceChange(BaseModel):
 
     balance: PreviewSetPlansBalance
 
-    entity_id: Nullable[str]
-    r"""The entity whose plans hold this balance, or null for customer-level plans."""
-
     behavior: Behavior
 
     previous_attributes: Optional[Dict[str, Any]] = None
+
+    entity_id: OptionalNullable[str] = None
+    r"""The entity whose plans hold this balance, or null for customer-level plans."""
 
     pooled: Optional[BalanceChangePooled] = None
     r"""Set when this scope's plans pool the feature into the customer's shared balance; `balance` then holds their contribution."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["previous_attributes", "pooled"])
+        optional_fields = set(["previous_attributes", "entity_id", "pooled"])
         nullable_fields = set(["entity_id"])
+        null_default_fields = set(["entity_id"])
         serialized = handler(self)
         m = {}
 
@@ -2231,7 +2271,10 @@ class BalanceChange(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -2275,121 +2318,186 @@ ProcessorItemTiersMode = Union[
 
 
 class ProcessorItemTiersTypedDict(TypedDict):
-    up_to: Nullable[float]
     unit_amount: float
     flat_amount: float
+    up_to: NotRequired[Nullable[float]]
 
 
 class ProcessorItemTiers(BaseModel):
-    up_to: Nullable[float]
-
     unit_amount: float
 
     flat_amount: float
 
+    up_to: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["up_to"])
+        nullable_fields = set(["up_to"])
+        null_default_fields = set(["up_to"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class ProcessorItemPriceTypedDict(TypedDict):
     currency: str
-    unit_amount: Nullable[float]
-    interval: Nullable[ProcessorItemInterval]
     interval_count: float
     usage_type: ProcessorItemUsageType
-    tiers_mode: Nullable[ProcessorItemTiersMode]
     tiers: Nullable[List[ProcessorItemTiersTypedDict]]
-    units_per_quantity: Nullable[float]
+    unit_amount: NotRequired[Nullable[float]]
+    interval: NotRequired[Nullable[ProcessorItemInterval]]
+    tiers_mode: NotRequired[Nullable[ProcessorItemTiersMode]]
+    units_per_quantity: NotRequired[Nullable[float]]
 
 
 class ProcessorItemPrice(BaseModel):
     currency: str
 
-    unit_amount: Nullable[float]
-
-    interval: Nullable[ProcessorItemInterval]
-
     interval_count: float
 
     usage_type: ProcessorItemUsageType
 
-    tiers_mode: Nullable[ProcessorItemTiersMode]
-
     tiers: Nullable[List[ProcessorItemTiers]]
 
-    units_per_quantity: Nullable[float]
+    unit_amount: OptionalNullable[float] = None
+
+    interval: OptionalNullable[ProcessorItemInterval] = None
+
+    tiers_mode: OptionalNullable[ProcessorItemTiersMode] = None
+
+    units_per_quantity: OptionalNullable[float] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "units_per_quantity"]
+        )
+        nullable_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "tiers", "units_per_quantity"]
+        )
+        null_default_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "units_per_quantity"]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class ProcessorItemTypedDict(TypedDict):
-    price_id: Nullable[str]
-    plan_id: Nullable[str]
-    feature_id: Nullable[str]
     display_name: str
-    feature_name: Nullable[str]
-    quantity: Nullable[float]
     price: Nullable[ProcessorItemPriceTypedDict]
-    amount: Nullable[float]
     creates_price: bool
     managed_by_autumn: bool
+    price_id: NotRequired[Nullable[str]]
+    plan_id: NotRequired[Nullable[str]]
+    feature_id: NotRequired[Nullable[str]]
+    feature_name: NotRequired[Nullable[str]]
+    quantity: NotRequired[Nullable[float]]
+    amount: NotRequired[Nullable[float]]
 
 
 class ProcessorItem(BaseModel):
-    price_id: Nullable[str]
-
-    plan_id: Nullable[str]
-
-    feature_id: Nullable[str]
-
     display_name: str
 
-    feature_name: Nullable[str]
-
-    quantity: Nullable[float]
-
     price: Nullable[ProcessorItemPrice]
-
-    amount: Nullable[float]
 
     creates_price: bool
 
     managed_by_autumn: bool
 
+    price_id: OptionalNullable[str] = None
+
+    plan_id: OptionalNullable[str] = None
+
+    feature_id: OptionalNullable[str] = None
+
+    feature_name: OptionalNullable[str] = None
+
+    quantity: OptionalNullable[float] = None
+
+    amount: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(
+            ["price_id", "plan_id", "feature_id", "feature_name", "quantity", "amount"]
+        )
+        nullable_fields = set(
+            [
+                "price_id",
+                "plan_id",
+                "feature_id",
+                "feature_name",
+                "quantity",
+                "price",
+                "amount",
+            ]
+        )
+        null_default_fields = set(
+            ["price_id", "plan_id", "feature_id", "feature_name", "quantity", "amount"]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2463,122 +2571,171 @@ RemovedPhaseTiersMode = Union[
 
 
 class RemovedPhaseTiersTypedDict(TypedDict):
-    up_to: Nullable[float]
     unit_amount: float
     flat_amount: float
+    up_to: NotRequired[Nullable[float]]
 
 
 class RemovedPhaseTiers(BaseModel):
-    up_to: Nullable[float]
-
     unit_amount: float
 
     flat_amount: float
 
+    up_to: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["up_to"])
+        nullable_fields = set(["up_to"])
+        null_default_fields = set(["up_to"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class RemovedPhasePricePriceTypedDict(TypedDict):
     currency: str
-    unit_amount: Nullable[float]
-    interval: Nullable[RemovedPhaseInterval]
     interval_count: float
     usage_type: RemovedPhaseUsageType
-    tiers_mode: Nullable[RemovedPhaseTiersMode]
     tiers: Nullable[List[RemovedPhaseTiersTypedDict]]
-    units_per_quantity: Nullable[float]
+    unit_amount: NotRequired[Nullable[float]]
+    interval: NotRequired[Nullable[RemovedPhaseInterval]]
+    tiers_mode: NotRequired[Nullable[RemovedPhaseTiersMode]]
+    units_per_quantity: NotRequired[Nullable[float]]
 
 
 class RemovedPhasePricePrice(BaseModel):
     currency: str
 
-    unit_amount: Nullable[float]
-
-    interval: Nullable[RemovedPhaseInterval]
-
     interval_count: float
 
     usage_type: RemovedPhaseUsageType
 
-    tiers_mode: Nullable[RemovedPhaseTiersMode]
-
     tiers: Nullable[List[RemovedPhaseTiers]]
 
-    units_per_quantity: Nullable[float]
+    unit_amount: OptionalNullable[float] = None
+
+    interval: OptionalNullable[RemovedPhaseInterval] = None
+
+    tiers_mode: OptionalNullable[RemovedPhaseTiersMode] = None
+
+    units_per_quantity: OptionalNullable[float] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "units_per_quantity"]
+        )
+        nullable_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "tiers", "units_per_quantity"]
+        )
+        null_default_fields = set(
+            ["unit_amount", "interval", "tiers_mode", "units_per_quantity"]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class RemovedPhasePriceTypedDict(TypedDict):
-    feature_id: Nullable[str]
     price: RemovedPhasePricePriceTypedDict
+    feature_id: NotRequired[Nullable[str]]
 
 
 class RemovedPhasePrice(BaseModel):
-    feature_id: Nullable[str]
-
     price: RemovedPhasePricePrice
+
+    feature_id: OptionalNullable[str] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["feature_id"])
+        nullable_fields = set(["feature_id"])
+        null_default_fields = set(["feature_id"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class RemovedPhasePlanTypedDict(TypedDict):
     plan_id: str
-    entity_id: Nullable[str]
     name: str
     status: RemovedPhaseStatus
     r"""How the plan differs from what this phase held before the request; 'kept' is unchanged, 'paused' comes back when a revert trial ends."""
     custom: bool
     ongoing: bool
     r"""Listed in unscheduled_plans: kept across every phase, so later schedule changes don't end it."""
-    expires_at: Nullable[float]
-    r"""When the plan leaves this phase; for a paused plan, its own end date, or null if it has none."""
-    trial_ends_at: Nullable[float]
-    credit: Nullable[float]
     prices: List[RemovedPhasePriceTypedDict]
+    entity_id: NotRequired[Nullable[str]]
+    expires_at: NotRequired[Nullable[float]]
+    r"""When the plan leaves this phase; for a paused plan, its own end date, or null if it has none."""
+    trial_ends_at: NotRequired[Nullable[float]]
+    credit: NotRequired[Nullable[float]]
 
 
 class RemovedPhasePlan(BaseModel):
     plan_id: str
 
-    entity_id: Nullable[str]
-
     name: str
 
     status: RemovedPhaseStatus
@@ -2589,26 +2746,45 @@ class RemovedPhasePlan(BaseModel):
     ongoing: bool
     r"""Listed in unscheduled_plans: kept across every phase, so later schedule changes don't end it."""
 
-    expires_at: Nullable[float]
+    prices: List[RemovedPhasePrice]
+
+    entity_id: OptionalNullable[str] = None
+
+    expires_at: OptionalNullable[float] = None
     r"""When the plan leaves this phase; for a paused plan, its own end date, or null if it has none."""
 
-    trial_ends_at: Nullable[float]
+    trial_ends_at: OptionalNullable[float] = None
 
-    credit: Nullable[float]
-
-    prices: List[RemovedPhasePrice]
+    credit: OptionalNullable[float] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["entity_id", "expires_at", "trial_ends_at", "credit"])
+        nullable_fields = set(["entity_id", "expires_at", "trial_ends_at", "credit"])
+        null_default_fields = set(
+            ["entity_id", "expires_at", "trial_ends_at", "credit"]
+        )
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2879,29 +3055,44 @@ class PlansChange(BaseModel):
 
 
 class PlansPooledTypedDict(TypedDict):
-    previous_total: Nullable[float]
     total: float
     contributors: float
+    previous_total: NotRequired[Nullable[float]]
 
 
 class PlansPooled(BaseModel):
-    previous_total: Nullable[float]
-
     total: float
 
     contributors: float
 
+    previous_total: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["previous_total"])
+        nullable_fields = set(["previous_total"])
+        null_default_fields = set(["previous_total"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -3267,29 +3458,44 @@ class BalancesChange(BaseModel):
 
 
 class BalancesPooledTypedDict(TypedDict):
-    previous_total: Nullable[float]
     total: float
     contributors: float
+    previous_total: NotRequired[Nullable[float]]
 
 
 class BalancesPooled(BaseModel):
-    previous_total: Nullable[float]
-
     total: float
 
     contributors: float
 
+    previous_total: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["previous_total"])
+        nullable_fields = set(["previous_total"])
+        null_default_fields = set(["previous_total"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -3662,29 +3868,44 @@ class SubscriptionChange(BaseModel):
 
 
 class SubscriptionPooledTypedDict(TypedDict):
-    previous_total: Nullable[float]
     total: float
     contributors: float
+    previous_total: NotRequired[Nullable[float]]
 
 
 class SubscriptionPooled(BaseModel):
-    previous_total: Nullable[float]
-
     total: float
 
     contributors: float
 
+    previous_total: OptionalNullable[float] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["previous_total"])
+        nullable_fields = set(["previous_total"])
+        null_default_fields = set(["previous_total"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

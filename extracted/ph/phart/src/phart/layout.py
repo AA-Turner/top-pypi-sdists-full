@@ -6,6 +6,7 @@ for ASCII graph visualization.
 
 import math
 import re
+import warnings
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -14,6 +15,26 @@ import networkx as nx
 
 from .rendering import nodes as nodes_mod
 from .styles import LayoutOptions
+
+
+def _ordered_subgraph(graph: Any, nodes: Any) -> Any:
+    """Copy of ``graph`` restricted to ``nodes``, in the graph's node order."""
+    keep = set(nodes)
+    order = [n for n in graph.nodes() if n in keep]
+    sub = graph.__class__()
+    sub.graph.update(graph.graph)
+    sub.add_nodes_from((n, dict(graph.nodes[n])) for n in order)
+    if graph.is_multigraph():
+        sub.add_edges_from(
+            (u, v, k, dict(d))
+            for u, v, k, d in graph.edges(order, keys=True, data=True)
+            if v in keep
+        )
+    else:
+        sub.add_edges_from(
+            (u, v, dict(d)) for u, v, d in graph.edges(order, data=True) if v in keep
+        )
+    return sub
 
 
 @dataclass(frozen=True)
@@ -296,7 +317,7 @@ class LayoutManager:
         if mode == "numeric":
             try:
                 numeric_value = float(value)
-            except TypeError, ValueError:
+            except (TypeError, ValueError):
                 return (1, fallback_key, fallback_text)
             return (0, numeric_value, subgraph_key, fallback_text)
 
@@ -516,6 +537,11 @@ class LayoutManager:
         # - Has multiple bidirectional relationships
         return density > 0.5 or bidir_count > 1
 
+    def _is_three_node_digraph(self) -> bool:
+        """The graphs _layout_vertical handles (it predates general triad
+        handling, and auto still uses it for them)."""
+        return isinstance(self.graph, nx.DiGraph) and len(self.graph) == 3
+
     def _layout_vertical(
         self, graph: nx.DiGraph, spacing: int
     ) -> Dict[str, Tuple[int, int]]:
@@ -607,7 +633,22 @@ class LayoutManager:
         elif strategy == "hierarchical":
             positions = self._layout_hierarchical(self.graph, effective_spacing)
         elif strategy == "vertical":
-            positions = self._layout_vertical(self.graph, effective_spacing)
+            if self._is_three_node_digraph():
+                positions = self._layout_vertical(self.graph, effective_spacing)
+            else:
+                # The vertical layout places exactly three nodes; on any
+                # other graph it dropped nodes or crashed.
+                reason = (
+                    "is undirected"
+                    if not isinstance(self.graph, nx.DiGraph)
+                    else f"has {len(self.graph)} nodes"
+                )
+                warnings.warn(
+                    "layout_strategy='vertical' only lays out 3-node directed "
+                    f"graphs; this graph {reason}, so 'auto' is used instead.",
+                    stacklevel=2,
+                )
+                positions = self._layout_hierarchical(self.graph, effective_spacing)
         elif strategy == "layered":
             positions = self._layout_layered_fallback(
                 self.graph, effective_spacing, layer_height=self._get_layer_step()
@@ -615,10 +656,7 @@ class LayoutManager:
 
         else:
             # Auto mode preserves the legacy heuristics.
-            if (
-                isinstance(self.graph, nx.DiGraph) and len(self.graph) == 3
-                #                and self._should_use_vertical_layout(self.graph)
-            ):
+            if self._is_three_node_digraph():
                 positions = self._layout_vertical(self.graph, effective_spacing)
             else:
                 positions = self._layout_hierarchical(self.graph, effective_spacing)
@@ -1273,7 +1311,7 @@ class LayoutManager:
         try:
             coord_map = nx.planar_layout(planar_graph)
             return self._layout_from_coordinate_map(coord_map, spacing)
-        except nx.NetworkXException, ValueError:
+        except (nx.NetworkXException, ValueError):
             return self._layout_hierarchical(graph, spacing)
 
     def _layout_spring(
@@ -1332,7 +1370,7 @@ class LayoutManager:
             coord_map: Dict[Any, Any] = nx.kamada_kawai_layout(
                 nx.Graph(graph), weight=self.options.layout_weight_attr
             )
-        except ModuleNotFoundError, ImportError:
+        except (ModuleNotFoundError, ImportError):
             # NetworkX's Kamada-Kawai solver depends on SciPy; fallback keeps
             # the strategy usable in minimal environments.
             coord_map = nx.spring_layout(
@@ -1386,9 +1424,14 @@ class LayoutManager:
         """Multipartite layout driven by subset-like node attributes or BFS depth."""
         multipartite_graph: nx.Graph[Any] = nx.Graph(graph).copy()
         subset_map = self._infer_multipartite_subset_map(graph)
-        nx.set_node_attributes(multipartite_graph, subset_map, "_phart_subset")
+        # Layers as lists in graph order. Given an attribute name instead,
+        # networkx collects each layer into a set, whose order changes from
+        # one run to the next, and so did the drawing.
+        layers: Dict[Any, List[Any]] = {}
+        for node in multipartite_graph.nodes():
+            layers.setdefault(subset_map[node], []).append(node)
         coord_map = nx.multipartite_layout(
-            multipartite_graph, subset_key="_phart_subset", align="horizontal"
+            multipartite_graph, subset_key=layers, align="horizontal"
         )
         return self._layout_from_coordinate_map(coord_map, spacing)
 
@@ -1405,16 +1448,17 @@ class LayoutManager:
         layers (for cyclic/non-DAG directed graphs), then centered per layer.
         """
 
-        components = (
-            [
-                graph.subgraph(nodes).copy()
-                for nodes in nx.weakly_connected_components(graph)
-            ]
-            if graph.is_directed()
-            else [
-                graph.subgraph(nodes).copy() for nodes in nx.connected_components(graph)
-            ]
-        )
+        # networkx returns each component as a set, and graph.subgraph()
+        # iterates that set, so node order would follow string hashing and
+        # change from run to run. Keep the graph's own order instead.
+        components = [
+            _ordered_subgraph(graph, nodes)
+            for nodes in (
+                nx.weakly_connected_components(graph)
+                if graph.is_directed()
+                else nx.connected_components(graph)
+            )
+        ]
         components.sort(
             key=lambda comp: (
                 self._node_sort_key(
@@ -1473,7 +1517,7 @@ class LayoutManager:
         raw_value = getattr(self.options, "partition_affinity_strength", 1)
         try:
             return max(0, int(raw_value))
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return 1
 
     def _affinity_penalty_between_nodes(

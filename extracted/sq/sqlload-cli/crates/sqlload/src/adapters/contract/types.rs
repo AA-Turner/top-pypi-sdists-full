@@ -13,8 +13,9 @@ use crate::adapters::contract::_helpers::promote::{
     drop_and_rename, merge_statement, swap_statements,
 };
 use crate::adapters::contract::_helpers::queries::{
-    check_query, child_tables_query, cursor_query, insert_rows, loaded_files_query,
-    schema_tables_query, staging_tables_query, staging_time, stale_staging, superseded_delete,
+    check_query, child_tables_query, cursor_query, insert_rows, loaded_files_query, rows_query,
+    schema_tables_query, staged_minimum_query, staging_tables_query, staging_time, stale_staging,
+    superseded_delete,
 };
 use crate::adapters::contract::_helpers::recreate::recreate_statements;
 use crate::adapters::contract::_helpers::schema::{
@@ -97,6 +98,11 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
 
     /// Whether SQLLoad never drops or recreates the warehouse's tables and never alters one it did not create: `replace` empties and refills the table in one transaction instead of swapping a new one in, `--reload` is refused, and an existing table without `_sqlload_load_id` is loaded as it is.
     fn keeps_tables(&self) -> bool {
+        false
+    }
+
+    /// Whether an existing table's `append` or `merge` may publish its rows by copying the table and swapping the copy in, which loses the rows other writers add meanwhile, so it can't load a table the load adopts.
+    fn publishes_by_copy(&self) -> bool {
         false
     }
 
@@ -706,9 +712,23 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
         expression.to_owned()
     }
 
-    /// A query for a cursor's maximum and how to read it; `None` if a lookback needs a time column.
+    /// A query for whether a table holds rows (`0` or `1`, reading at most one) and its cursor's maximum, as `rows[,maximum]`, and how to read the maximum; `None` if a lookback needs a time column.
     fn render_max_cursor(&self, request: &CursorQuery<'_>) -> Option<CursorRead> {
         cursor_query(self, request)
+    }
+
+    /// A query for whether `table` holds rows within `scope` (its `constant_columns` values) and under the filter `layout` needs: `0` or `1`, reading at most one row.
+    fn render_table_rows(
+        &self,
+        table: &TableName,
+        (scope, layout): (&[(String, ColumnType, String)], &TableLayout),
+    ) -> String {
+        rows_query(self, (table, scope, layout))
+    }
+
+    /// A query for the smallest cursor `column` among `staging`'s rows and how to read it, as a cursor's maximum is read; NULL without one.
+    fn render_staged_minimum(&self, staging: &TableName, column: &DesiredColumn) -> CursorRead {
+        staged_minimum_query(self, staging, column)
     }
 
     /// `SELECT DISTINCT file || '|' || version`; without a version column, just the file names.

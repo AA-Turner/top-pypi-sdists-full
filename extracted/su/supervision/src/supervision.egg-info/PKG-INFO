@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: supervision
-Version: 0.34.0
+Version: 0.34.1
 Summary: Model-agnostic computer vision toolkit: load detections, annotate, filter, count, evaluate, manage data
 Author-email: "Roboflow et al." <develop@roboflow.com>
 Maintainer-email: Piotr Skalski <piotr@roboflow.com>, Jiri Borovec <jiri@roboflow.com>
@@ -236,7 +236,7 @@ train_dataset.as_coco(
 
 ## 🎬 Learn
 
-Explore the [documentation](https://supervision.roboflow.com/latest/), [how-to guides](https://supervision.roboflow.com/latest/how_to/detect_and_annotate/), [cookbooks](https://supervision.roboflow.com/latest/cookbooks/), and [cheatsheet](https://roboflow.github.io/cheatsheet-supervision/). For complete applications you can run, see the [end-to-end examples](https://github.com/roboflow/supervision/tree/0.34.0/examples): [tracking](https://github.com/roboflow/supervision/tree/0.34.0/examples/tracking), [count people in zone](https://github.com/roboflow/supervision/tree/0.34.0/examples/count_people_in_zone), [traffic analysis](https://github.com/roboflow/supervision/tree/0.34.0/examples/traffic_analysis), [speed estimation](https://github.com/roboflow/supervision/tree/0.34.0/examples/speed_estimation), [time in zone](https://github.com/roboflow/supervision/tree/0.34.0/examples/time_in_zone), [heatmap and track](https://github.com/roboflow/supervision/tree/0.34.0/examples/heatmap_and_track), [depth showcase](https://github.com/roboflow/supervision/tree/0.34.0/examples/depth_showcase), and [compact mask](https://github.com/roboflow/supervision/tree/0.34.0/examples/compact_mask).
+Explore the [documentation](https://supervision.roboflow.com/latest/), [how-to guides](https://supervision.roboflow.com/latest/how_to/detect_and_annotate/), [cookbooks](https://supervision.roboflow.com/latest/cookbooks/), and [cheatsheet](https://roboflow.github.io/cheatsheet-supervision/). For complete applications you can run, see the [end-to-end examples](https://github.com/roboflow/supervision/tree/0.34.1/examples): [tracking](https://github.com/roboflow/supervision/tree/0.34.1/examples/tracking), [count people in zone](https://github.com/roboflow/supervision/tree/0.34.1/examples/count_people_in_zone), [traffic analysis](https://github.com/roboflow/supervision/tree/0.34.1/examples/traffic_analysis), [speed estimation](https://github.com/roboflow/supervision/tree/0.34.1/examples/speed_estimation), [time in zone](https://github.com/roboflow/supervision/tree/0.34.1/examples/time_in_zone), [heatmap and track](https://github.com/roboflow/supervision/tree/0.34.1/examples/heatmap_and_track), [depth showcase](https://github.com/roboflow/supervision/tree/0.34.1/examples/depth_showcase), and [compact mask](https://github.com/roboflow/supervision/tree/0.34.1/examples/compact_mask).
 
 ## 💜 Built with Supervision
 
@@ -248,7 +248,7 @@ https://github.com/roboflow/supervision/assets/26109316/3ac6982f-4943-4108-9b7f-
 
 ## 🏆 Contribution
 
-We love your input! Please see our [contributing guide](https://github.com/roboflow/supervision/blob/0.34.0/.github/CONTRIBUTING.md) to get started. Thank you 🙏 to all our contributors!
+We love your input! Please see our [contributing guide](https://github.com/roboflow/supervision/blob/0.34.1/.github/CONTRIBUTING.md) to get started. Thank you 🙏 to all our contributors!
 
 <p align="center">
     <a href="https://github.com/roboflow/supervision/graphs/contributors">

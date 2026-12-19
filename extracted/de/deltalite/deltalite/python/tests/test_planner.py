@@ -31,20 +31,18 @@ def test_generous_pod_reaches_but_never_exceeds_the_mpp_cap():
     assert k.fits
 
 
-def test_more_memory_never_reduces_mpp():
-    prev = 0
-    for pod_mb in (2_000, 4_000, 8_000, 16_000, 32_000):
-        mpp = plan(10, pod_mb, source_mb=100).max_parallel_partitions
-        assert mpp >= prev
-        prev = mpp
+def test_more_memory_allows_more_partition_workers():
+    workers = [
+        plan(10, pod_mb, source_mb=100).max_parallel_partitions for pod_mb in (2_000, 4_000, 8_000, 16_000, 32_000)
+    ]
+    assert workers == sorted(workers)
+    assert 1 <= workers[0] < workers[-1] <= 4
 
 
-def test_more_concurrency_never_increases_mpp():
-    prev = 5
-    for n in (1, 2, 4, 8, 16, 32):
-        mpp = plan(n, 16_000, source_mb=100).max_parallel_partitions
-        assert mpp <= prev
-        prev = mpp
+def test_more_concurrent_upserts_leave_room_for_fewer_partition_workers():
+    workers = [plan(n, 16_000, source_mb=100).max_parallel_partitions for n in (1, 2, 4, 8, 16, 32)]
+    assert workers == sorted(workers, reverse=True)
+    assert 4 >= workers[0] > workers[-1] >= 1
 
 
 def test_overloaded_pod_says_no_rather_than_pretending():
@@ -57,7 +55,7 @@ def test_overloaded_pod_says_no_rather_than_pretending():
 def test_bigger_sources_reduce_headroom():
     small = plan(10, 16_000, source_mb=50)
     large = plan(10, 16_000, source_mb=600)
-    assert large.max_parallel_partitions <= small.max_parallel_partitions
+    assert large.max_parallel_partitions < small.max_parallel_partitions
 
 
 def test_missing_source_size_is_flagged():
@@ -75,34 +73,24 @@ def test_tight_budget_halves_the_wall_clock_knobs():
     assert roomy.max_buffered_bytes == 64 * MB
 
 
-def test_env_suggestions_match_the_rust_crate_names_and_scale():
-    k = plan(15, 16_000, source_mb=100)
-    assert set(k.env) == {
-        "DELTALITE_PROCESS_MAX_PARALLEL_PARTITIONS",
-        "DELTALITE_PROCESS_MAX_PARALLEL_FILES",
-        "DELTALITE_PROCESS_MAX_BUFFERED_BYTES",
+@pytest.mark.parametrize("upserts, burst", [(1, 1), (2, 2), (15, 4)])
+def test_process_ceilings_scale_with_upserts_up_to_four(upserts, burst):
+    k = plan(upserts, 16_000, source_mb=100)
+    assert k.env == {
+        "DELTALITE_PROCESS_MAX_PARALLEL_PARTITIONS": str(k.max_parallel_partitions * burst),
+        "DELTALITE_PROCESS_MAX_PARALLEL_FILES": str(k.max_parallel_files * burst),
+        "DELTALITE_PROCESS_MAX_BUFFERED_BYTES": str(k.max_buffered_bytes * burst),
     }
-    # Ceilings are per-call knobs x a bounded burst factor, never per-call x N upserts.
-    assert int(k.env["DELTALITE_PROCESS_MAX_PARALLEL_PARTITIONS"]) <= k.max_parallel_partitions * 4
-    assert int(k.env["DELTALITE_PROCESS_MAX_PARALLEL_FILES"]) <= k.max_parallel_files * 4
-    assert int(k.env["DELTALITE_PROCESS_MAX_BUFFERED_BYTES"]) <= k.max_buffered_bytes * 4
 
 
-def test_single_upsert_env_does_not_over_provision():
-    k = plan(1, 16_000, source_mb=100)
-    assert int(k.env["DELTALITE_PROCESS_MAX_PARALLEL_PARTITIONS"]) == k.max_parallel_partitions
-    assert int(k.env["DELTALITE_PROCESS_MAX_BUFFERED_BYTES"]) == k.max_buffered_bytes
-
-
-def test_as_upsert_kwargs_round_trips_into_upsert_signature():
+def test_upsert_kwargs_preserve_the_planned_limits():
     k = plan(4, 8_000, source_mb=100)
-    kwargs = k.as_upsert_kwargs()
-    assert set(kwargs) == {
-        "max_parallel_partitions",
-        "max_parallel_files",
-        "max_buffered_bytes",
-    }
     assert isinstance(k, Knobs)
+    assert k.as_upsert_kwargs() == {
+        "max_parallel_partitions": k.max_parallel_partitions,
+        "max_parallel_files": k.max_parallel_files,
+        "max_buffered_bytes": k.max_buffered_bytes,
+    }
 
 
 @pytest.mark.parametrize(
@@ -125,9 +113,9 @@ def test_invalid_target_file_size_raises():
 
 
 def test_smaller_target_file_size_frees_room_for_workers():
-    big = plan(10, 8_000, source_mb=100, target_file_size_mb=200)
-    small = plan(10, 8_000, source_mb=100, target_file_size_mb=25)
-    assert small.max_parallel_partitions >= big.max_parallel_partitions
+    big = plan(10, 16_000, source_mb=100, target_file_size_mb=200)
+    small = plan(10, 16_000, source_mb=100, target_file_size_mb=25)
+    assert small.max_parallel_partitions > big.max_parallel_partitions
 
 
 def test_knob_kwargs_are_accepted_by_a_real_upsert(tmp_path):

@@ -814,7 +814,9 @@ class Client:
                 ``candidate_selection_strategy``. Each value is read as a local
                 ``dspy.GEPA`` reads it, so ``skip_perfect_score=None`` is ``False``, and
                 a value a local run refuses or fails on raises the local run's error
-                before any network call.
+                before any network call. A hosted run samples its minibatches with
+                GEPA's default ``"epoch_shuffled"`` sampler, so any other
+                ``batch_sampler`` raises :class:`ValueError` before any network call.
             reflection_lm: **Required** — the model that proposes new instructions.
                 The search is only as good as it is, so this is a strong model,
                 typically not the one being optimized. Pass the ``dspy.LM`` you would
@@ -933,6 +935,9 @@ class Client:
         chosen = credentials.chosen(provider, credential, "cmpnd.Client.optimize_deployment")
         from . import optimization
 
+        if config and "batch_sampler" in config:
+            # Before the target resolves: a ProgramAddress costs a request.
+            optimization.check_batch_sampler(config["batch_sampler"])
         return optimization.optimize_deployment(
             self._deployment_id(deployment_or_id),
             cfg=self._config,

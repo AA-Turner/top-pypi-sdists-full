@@ -33,7 +33,7 @@ public:
 
     [[nodiscard]] static ChunkData
     decodeUnknownBzip2Chunk( bzip2::BitReader*      const bitReader,
-                             size_t                 const untilOffset,
+                             uint64_t               const untilOffset,
                              std::optional<size_t>  const decodedSize,
                              ChunkConfiguration    const& chunkDataConfiguration )
     {
@@ -61,7 +61,7 @@ public:
         /* Loop over possibly gzip streams and deflate blocks. We cannot use GzipReader even though it does
          * something very similar because GzipReader only works with fully decodable streams but we
          * might want to return buffer with placeholders in case we don't know the initial window, yet! */
-        size_t nextBlockOffset{ 0 };
+        uintmax_t nextBlockOffset{ 0 };
         while ( true )
         {
             if ( isAtStreamEnd ) {
@@ -209,16 +209,16 @@ public:
 
 
     [[nodiscard]] static ChunkData
-    decodeChunk( UniqueFileReader       && sharedFileReader,
-                 size_t              const chunkOffset,
-                 size_t              const untilOffset,
+    decodeChunk( UniqueFileReader &&       sharedFileReader,
+                 uint64_t            const chunkOffset,
+                 uint64_t            const untilOffset,
                  std::atomic<bool>  const& cancelThreads,
                  ChunkConfiguration const& chunkDataConfiguration )
     {
         bzip2::BitReader bitReader( sharedFileReader->clone() );
 
         const auto tryToDecode =
-            [&] ( const size_t offset ) -> std::optional<ChunkData>
+            [&] ( const uint64_t offset ) -> std::optional<ChunkData>
             {
                 try {
                     bitReader.seekTo( offset );
@@ -242,11 +242,11 @@ public:
             std::move( sharedFileReader ), bzip2::MAGIC_BITS_BLOCK, /* fileBufferSizeBytes */ 64_Ki };
         while ( !cancelThreads ) {
             const auto foundRelativeOffset = blockFinder.find();
-            if ( foundRelativeOffset == std::numeric_limits<size_t>::max() ) {
+            if ( !foundRelativeOffset ) {
                 break;
             }
 
-            const auto blockOffset = blockFinderOffsetInBytes * BYTE_SIZE + foundRelativeOffset;
+            const auto blockOffset = blockFinderOffsetInBytes * BYTE_SIZE + *foundRelativeOffset;
             if ( blockOffset >= untilOffset ) {
                 break;
             }

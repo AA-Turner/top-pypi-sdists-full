@@ -419,8 +419,20 @@ class C2CCommands:
         response = None
         for event in self._request(operator_name, message, {response_type}):
             response = event
-        if response is None or response.get("type") != response_type:
-            raise RuntimeError(f"{message['type']} 响应无效")
+        if response is None:
+            raise RuntimeError(f"{message['type']} 未收到响应")
+        if response.get("type") != response_type:
+            if response.get("status") == "error":
+                raise RuntimeError(
+                    f"{message['type']} 在节点 "
+                    f"{response.get('node_id') or '未知'} 失败: "
+                    f"{response.get('error') or '未提供原因'} "
+                    f"(响应类型={response.get('type') or '未知'})"
+                )
+            raise RuntimeError(
+                f"{message['type']} 响应类型无效: "
+                f"期望={response_type} 实际={response.get('type') or '未知'}"
+            )
         if response.get("status") == "error":
             raise RuntimeError(response.get("error", "C2C 请求失败"))
         return response

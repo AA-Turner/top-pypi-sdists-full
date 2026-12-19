@@ -776,12 +776,12 @@ class CheckFeature2(BaseModel):
 class Flag2TypedDict(TypedDict):
     id: str
     r"""The unique identifier for this flag."""
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
     feature_id: str
     r"""The feature ID this flag is for."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when this flag expires, or null for no expiration."""
     feature: NotRequired[CheckFeature2TypedDict]
     r"""The full feature object if expanded."""
 
@@ -790,22 +790,23 @@ class Flag2(BaseModel):
     id: str
     r"""The unique identifier for this flag."""
 
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
-
     feature_id: str
     r"""The feature ID this flag is for."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when this flag expires, or null for no expiration."""
 
     feature: Optional[CheckFeature2] = None
     r"""The full feature object if expanded."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["feature"])
+        optional_fields = set(["plan_id", "expires_at", "feature"])
         nullable_fields = set(["plan_id", "expires_at"])
+        null_default_fields = set(["plan_id", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -814,7 +815,10 @@ class Flag2(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1827,8 +1831,6 @@ class CheckProduct2TypedDict(TypedDict):
     r"""The ID of the product you set when creating the product"""
     name: str
     r"""The name of the product"""
-    group: Nullable[str]
-    r"""Product group which this product belongs to"""
     env: CheckEnv2
     r"""The environment of the product"""
     is_add_on: bool
@@ -1845,7 +1847,9 @@ class CheckProduct2TypedDict(TypedDict):
     r"""Array of product items that define the product's features and pricing"""
     free_trial: Nullable[CheckFreeTrial2TypedDict]
     r"""Free trial configuration for this product, if available"""
-    base_variant_id: Nullable[str]
+    group: NotRequired[Nullable[str]]
+    r"""Product group which this product belongs to"""
+    base_variant_id: NotRequired[Nullable[str]]
     r"""ID of the base variant this product is derived from"""
     billing_controls: NotRequired[CheckBillingControls2TypedDict]
     r"""Plan-level billing controls used as customer defaults"""
@@ -1860,9 +1864,6 @@ class CheckProduct2(BaseModel):
 
     name: str
     r"""The name of the product"""
-
-    group: Nullable[str]
-    r"""Product group which this product belongs to"""
 
     env: CheckEnv2
     r"""The environment of the product"""
@@ -1888,7 +1889,10 @@ class CheckProduct2(BaseModel):
     free_trial: Nullable[CheckFreeTrial2]
     r"""Free trial configuration for this product, if available"""
 
-    base_variant_id: Nullable[str]
+    group: OptionalNullable[str] = None
+    r"""Product group which this product belongs to"""
+
+    base_variant_id: OptionalNullable[str] = None
     r"""ID of the base variant this product is derived from"""
 
     billing_controls: Optional[CheckBillingControls2] = None
@@ -1901,8 +1905,11 @@ class CheckProduct2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_controls", "scenario", "properties"])
+        optional_fields = set(
+            ["group", "base_variant_id", "billing_controls", "scenario", "properties"]
+        )
         nullable_fields = set(["group", "free_trial", "base_variant_id"])
+        null_default_fields = set(["group", "base_variant_id"])
         serialized = handler(self)
         m = {}
 
@@ -1911,7 +1918,10 @@ class CheckProduct2(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -2637,12 +2647,12 @@ class CheckFeature1(BaseModel):
 class Flag1TypedDict(TypedDict):
     id: str
     r"""The unique identifier for this flag."""
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
     feature_id: str
     r"""The feature ID this flag is for."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when this flag expires, or null for no expiration."""
     feature: NotRequired[CheckFeature1TypedDict]
     r"""The full feature object if expanded."""
 
@@ -2651,22 +2661,23 @@ class Flag1(BaseModel):
     id: str
     r"""The unique identifier for this flag."""
 
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
-
     feature_id: str
     r"""The feature ID this flag is for."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when this flag expires, or null for no expiration."""
 
     feature: Optional[CheckFeature1] = None
     r"""The full feature object if expanded."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["feature"])
+        optional_fields = set(["plan_id", "expires_at", "feature"])
         nullable_fields = set(["plan_id", "expires_at"])
+        null_default_fields = set(["plan_id", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -2675,7 +2686,10 @@ class Flag1(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -3688,8 +3702,6 @@ class CheckProduct1TypedDict(TypedDict):
     r"""The ID of the product you set when creating the product"""
     name: str
     r"""The name of the product"""
-    group: Nullable[str]
-    r"""Product group which this product belongs to"""
     env: CheckEnv1
     r"""The environment of the product"""
     is_add_on: bool
@@ -3706,7 +3718,9 @@ class CheckProduct1TypedDict(TypedDict):
     r"""Array of product items that define the product's features and pricing"""
     free_trial: Nullable[CheckFreeTrial1TypedDict]
     r"""Free trial configuration for this product, if available"""
-    base_variant_id: Nullable[str]
+    group: NotRequired[Nullable[str]]
+    r"""Product group which this product belongs to"""
+    base_variant_id: NotRequired[Nullable[str]]
     r"""ID of the base variant this product is derived from"""
     billing_controls: NotRequired[CheckBillingControls1TypedDict]
     r"""Plan-level billing controls used as customer defaults"""
@@ -3721,9 +3735,6 @@ class CheckProduct1(BaseModel):
 
     name: str
     r"""The name of the product"""
-
-    group: Nullable[str]
-    r"""Product group which this product belongs to"""
 
     env: CheckEnv1
     r"""The environment of the product"""
@@ -3749,7 +3760,10 @@ class CheckProduct1(BaseModel):
     free_trial: Nullable[CheckFreeTrial1]
     r"""Free trial configuration for this product, if available"""
 
-    base_variant_id: Nullable[str]
+    group: OptionalNullable[str] = None
+    r"""Product group which this product belongs to"""
+
+    base_variant_id: OptionalNullable[str] = None
     r"""ID of the base variant this product is derived from"""
 
     billing_controls: Optional[CheckBillingControls1] = None
@@ -3762,8 +3776,11 @@ class CheckProduct1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_controls", "scenario", "properties"])
+        optional_fields = set(
+            ["group", "base_variant_id", "billing_controls", "scenario", "properties"]
+        )
         nullable_fields = set(["group", "free_trial", "base_variant_id"])
+        null_default_fields = set(["group", "base_variant_id"])
         serialized = handler(self)
         m = {}
 
@@ -3772,7 +3789,10 @@ class CheckProduct1(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

@@ -2052,6 +2052,7 @@ class Connection(TypedDict, total=False):
     accessCode: ConnectionAccessCode
     phoneHandoff: ConnectionPhoneHandoff
     warnings: list[ConnectionWarning]
+    webhookSubscription: WhatsAppWebhookSubscription
     nextSteps: list[str]
     lineWebhook: LineWebhookSetup
     wechatServer: WeChatServerSetup
@@ -2124,6 +2125,16 @@ class ConnectionWarning(TypedDict, total=False):
     message: Required[str]
 
 
+class WhatsAppWebhookSubscriptionOption1(TypedDict, total=False):
+    status: Required[Literal["subscribed"]]
+
+
+class WhatsAppWebhookSubscriptionOption2(TypedDict, total=False):
+    status: Required[Literal["failed"]]
+    error: Required[str]
+    nextStep: Required[str]
+
+
 class LineWebhookSetup(TypedDict, total=False):
     url: Required[str]
     configured: Required[bool]
@@ -2185,6 +2196,9 @@ class Account(TypedDict, total=False):
     messagingRestriction: Required[AccountMessagingRestrictionOption1 | None]
     xCapabilities: Required[AccountXCapabilities | None]
     xCapabilitiesAutoDisabled: Required[AccountXCapabilities | None]
+    youtubeLongUploadsStatus: Required[
+        Literal["allowed", "eligible", "disallowed"] | None
+    ]
     createdAt: Required[str]
     updatedAt: Required[str]
     metadata: dict[str, JsonValue]
@@ -2988,6 +3002,12 @@ class WebhookSubscriptionRepairOption2(TypedDict, total=False):
     resubscribed: Required[Literal[True]]
     previousSubscriptionId: str | None
     recreated: bool
+
+
+class WebhookSubscriptionRepairOption3(TypedDict, total=False):
+    platform: Required[Literal["whatsapp"]]
+    wabaId: Required[str]
+    resubscribed: Required[Literal[True]]
 
 
 class BusinessAgentStatusManualStepsItem(TypedDict, total=False):
@@ -12734,12 +12754,59 @@ class ImessageAudienceContact(TypedDict, total=False):
     optIn: Required[ImessageAudienceContactOptInOption1 | None]
 
 
-class CommentReceivedWebhookDataPost(TypedDict, total=False):
+class CommentUpdatedWebhookDataPost(TypedDict, total=False):
     id: Required[str | None]
     platformPostId: Required[str]
     content: Required[str | None]
     imageUrl: Required[str | None]
     permalink: Required[str | None]
+
+
+class CommentUpdatedWebhookDataObjectOption2(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["comment"]]
+
+
+class CommentUpdatedWebhookData(TypedDict, total=False):
+    change: Required[Literal["edited", "hidden", "unhidden"]]
+    post: Required[CommentUpdatedWebhookDataPost]
+    object: Required[Comment | CommentUpdatedWebhookDataObjectOption2]
+    legId: str
+
+
+class CommentUpdatedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["comment.updated"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[CommentUpdatedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class CommentDeletedWebhookData(TypedDict, total=False):
+    post: Required[CommentUpdatedWebhookDataPost]
+    object: Required[DeletedComment | CommentUpdatedWebhookDataObjectOption2]
+    legId: str
+
+
+class CommentDeletedWebhook(TypedDict, total=False):
+    id: Required[str]
+    type: Required[Literal["comment.deleted"]]
+    apiVersion: Required[Literal[2]]
+    createdAt: Required[str]
+    data: Required[CommentDeletedWebhookData]
+    dataTruncated: Literal[True]
+    test: Literal[True]
+
+
+class DeletedComment(TypedDict, total=False):
+    id: Required[str]
+    platformCommentId: Required[str]
+    platform: Required[str]
+    accountId: Required[str]
+    postId: Required[str | None]
+    platformPostId: Required[str]
 
 
 class CommentReceivedWebhookDataAd(TypedDict, total=False):
@@ -12752,16 +12819,11 @@ class CommentReceivedWebhookDataAd(TypedDict, total=False):
     campaignId: str
 
 
-class CommentReceivedWebhookDataObjectOption2(TypedDict, total=False):
-    id: Required[str]
-    type: Required[Literal["comment"]]
-
-
 class CommentReceivedWebhookData(TypedDict, total=False):
-    post: Required[CommentReceivedWebhookDataPost]
+    post: Required[CommentUpdatedWebhookDataPost]
     isLive: Literal[True]
     ad: CommentReceivedWebhookDataAd
-    object: Required[Comment | CommentReceivedWebhookDataObjectOption2]
+    object: Required[Comment | CommentUpdatedWebhookDataObjectOption2]
     legId: str
 
 
@@ -15997,6 +16059,39 @@ class BalanceEmptyWebhook(TypedDict, total=False):
     test: Literal[True]
 
 
+class CreatorCampaignCaps(TypedDict, total=False):
+    maxParticipants: float
+    maxSubmissionsPerParticipantPerDay: float
+    maxAccountsPerParticipant: float
+    maxXReadSpendCents: float
+    authenticityThreshold: Required[float]
+
+
+class CreatorCampaignBrandingOption1(TypedDict, total=False):
+    brandName: str
+    primaryColor: str
+    language: str
+    logoUrl: str
+    theme: dict[str, JsonValue]
+
+
+class CreatorCampaignSampleProductsItemVariantsItem(TypedDict, total=False):
+    id: Required[str]
+    title: Required[str]
+
+
+class CreatorCampaignSampleProductsItem(TypedDict, total=False):
+    productId: Required[str]
+    title: Required[str]
+    imageUrl: Required[str | None]
+    variants: Required[list[CreatorCampaignSampleProductsItemVariantsItem]]
+
+
+class CreatorCampaignAutoPayoutOption1(TypedDict, total=False):
+    enabled: Required[bool]
+    cadence: Required[Literal["weekly", "daily", "biweekly"]]
+
+
 class CreatorCampaignPayTerms(TypedDict, total=False):
     state: Required[Literal["open", "increase_only", "locked"]]
     reason: Required[Literal["closed", "started", "earned", "joined"] | None]
@@ -16015,6 +16110,34 @@ class CreatorCampaign(TypedDict, total=False):
     hasOpenInvite: Required[bool]
     consumedCents: Required[float]
     createdAt: Required[str]
+    userId: Required[str]
+    kind: Required[str]
+    contentRules: Required[str | None]
+    startsAt: Required[str | None]
+    endsAt: Required[str | None]
+    trackingDays: Required[float]
+    trackingFrom: Required[Literal["submission", "publish"]]
+    holdDays: Required[float]
+    maxPostAgeMinutes: Required[float | None]
+    settlement: Required[Literal["none", "external", "treasury"]]
+    caps: Required[CreatorCampaignCaps]
+    branding: Required[CreatorCampaignBrandingOption1 | None]
+    budgetExhaustedAt: Required[str | None]
+    closedAt: Required[str | None]
+    activatedAt: Required[str | None]
+    payableScannedAt: Required[str | None]
+    joinApproval: Required[Literal["auto", "manual"]]
+    requireDraftApproval: Required[bool]
+    storeAccountId: Required[str | None]
+    sampleProducts: Required[list[CreatorCampaignSampleProductsItem]]
+    sampleContentDueDays: Required[float]
+    landingUrl: Required[str | None]
+    codeDiscountPercent: Required[float | None]
+    autoPayout: Required[CreatorCampaignAutoPayoutOption1 | None]
+    creatorReturnOrigins: Required[list[str]]
+    hostedJoinPage: Required[bool]
+    creatorPortalUrl: Required[str | None]
+    updatedAt: Required[str]
     participantCount: float
     inactiveParticipantCount: float
     pendingParticipantCount: float
@@ -16124,9 +16247,38 @@ class CreatorCampaignSubmissionCreator(TypedDict, total=False):
     avatarUrl: Required[str | None]
 
 
+class CreatorCampaignSubmissionWindowOption1(TypedDict, total=False):
+    id: Required[str]
+    endsAt: Required[str]
+    status: Required[str]
+
+
+class CreatorCampaignSubmissionPost(TypedDict, total=False):
+    thumbnailUrl: Required[str | None]
+    caption: Required[str | None]
+    accountHandle: Required[str | None]
+    publishedAt: Required[str]
+
+
+class CreatorCampaignSubmissionAuthenticityOption1(TypedDict, total=False):
+    score: Required[float]
+    confidence: Required[float | None]
+    reasons: Required[list[JsonValue]]
+
+
+class CreatorCampaignSubmissionFlagsItem(TypedDict, total=False):
+    code: Required[str]
+    detail: Required[str]
+    raisedAt: Required[str]
+
+
 class CreatorCampaignSubmissionSamplesItem(TypedDict, total=False):
     syncedAt: Required[str]
     views: Required[float]
+    likes: Required[float]
+    comments: Required[float]
+    shares: Required[float]
+    saves: Required[float]
 
 
 class CreatorCampaignSubmission(TypedDict, total=False):
@@ -16143,7 +16295,46 @@ class CreatorCampaignSubmission(TypedDict, total=False):
     earnedCents: Required[float]
     releasedCents: Required[float]
     paidOutCents: Required[float]
+    creatorId: Required[str]
+    platformPostUrl: Required[str | None]
+    externalPostId: Required[str | None]
+    trackingWindowId: Required[str | None]
+    window: Required[CreatorCampaignSubmissionWindowOption1 | None]
+    post: Required[CreatorCampaignSubmissionPost]
+    mediaHash: Required[str | None]
+    postPublishedAt: Required[str | None]
+    rejectReason: Required[str | None]
+    reviewRound: Required[float]
+    reviewedBy: Required[str | None]
+    reviewedAt: Required[str | None]
+    viewsAtSubmission: Required[float | None]
+    viewsLatest: Required[float | None]
+    viewsEligible: Required[float | None]
+    engagementsLatest: Required[float | None]
+    viewsPaid: Required[float | None]
+    paidViewsReadAt: Required[str | None]
+    lastAccruedViews: Required[float]
+    accruedCents: Required[float]
+    approvedCents: Required[float]
+    viewBonusCents: Required[float]
+    accrualClosedAt: Required[str | None]
+    unrecoveredCents: Required[float]
+    unrecoveredHoldId: Required[str | None]
+    authenticityScore: Required[float | None]
+    authenticityConfidence: Required[float | None]
+    authenticity: Required[CreatorCampaignSubmissionAuthenticityOption1 | None]
+    flags: Required[list[CreatorCampaignSubmissionFlagsItem]]
+    draftId: Required[str | None]
+    createdAt: Required[str]
+    updatedAt: Required[str]
     samples: list[CreatorCampaignSubmissionSamplesItem]
+
+
+class CreatorCampaignDraftCommentsItem(TypedDict, total=False):
+    id: Required[str]
+    atMs: Required[float | None]
+    body: Required[str]
+    createdAt: Required[str]
 
 
 class CreatorCampaignDraftVersionsItem(TypedDict, total=False):
@@ -16159,6 +16350,8 @@ class CreatorCampaignDraftVersionsItem(TypedDict, total=False):
     caption: Required[str]
     status: Required[Literal["submitted", "approved", "revision_requested", "rejected"]]
     reviewNote: Required[str | None]
+    reviewedAt: Required[str | None]
+    comments: Required[list[CreatorCampaignDraftCommentsItem]]
     submittedAt: Required[str]
     submissionId: Required[str | None]
 
@@ -16176,9 +16369,22 @@ class CreatorCampaignDraft(TypedDict, total=False):
     caption: Required[str]
     status: Required[Literal["submitted", "approved", "revision_requested", "rejected"]]
     reviewNote: Required[str | None]
+    reviewedAt: Required[str | None]
+    comments: Required[list[CreatorCampaignDraftCommentsItem]]
     submittedAt: Required[str]
     submissionId: Required[str | None]
     versions: list[CreatorCampaignDraftVersionsItem]
+
+
+class CreatorCampaignSampleShippingAddress(TypedDict, total=False):
+    name: Required[str]
+    line1: Required[str]
+    line2: str
+    city: Required[str]
+    region: str
+    postalCode: Required[str]
+    country: Required[str]
+    phone: str
 
 
 class CreatorCampaignSample(TypedDict, total=False):
@@ -16190,6 +16396,18 @@ class CreatorCampaignSample(TypedDict, total=False):
     variantId: Required[str | None]
     productTitle: Required[str]
     status: Required[Literal["pending", "approved", "shipped", "declined"]]
+    storeAccountId: Required[str]
+    variantTitle: Required[str | None]
+    shippingAddress: Required[CreatorCampaignSampleShippingAddress]
+    note: Required[str | None]
+    declineReason: Required[str | None]
+    discountCode: Required[str | None]
+    trackingUrl: Required[str | None]
+    approvedAt: Required[str | None]
+    shippedAt: Required[str | None]
+    requestedAt: Required[str]
+    contentDueAt: Required[str | None]
+    contentOwed: Required[bool]
 
 
 class CreatorCampaignOrder(TypedDict, total=False):
@@ -16624,7 +16842,25 @@ class CreatorPortalCampaign(TypedDict, total=False):
     id: Required[str]
     name: Required[str]
     brandName: Required[str]
+    logoUrl: Required[str | None]
+    theme: Required[dict[str, JsonValue] | None]
     status: Required[str]
+    platforms: Required[list[str]]
+    contentRules: Required[str | None]
+    startsAt: Required[str | None]
+    endsAt: Required[str | None]
+    startedAt: Required[str]
+    currency: Required[str]
+    economics: Required[dict[str, JsonValue]]
+    maxPostAgeMinutes: Required[float | None]
+    holdDays: Required[float]
+    trackingDays: Required[float]
+    trackingFrom: Required[Literal["submission", "publish"]]
+    maxAccountsPerParticipant: Required[float | None]
+    joinApproval: Required[Literal["auto", "manual"]]
+    requireDraftApproval: Required[bool]
+    sampleProducts: Required[list[CreatorCampaignSampleProductsItem]]
+    sampleContentDueDays: Required[float]
 
 
 class CreatorPortalParticipant(TypedDict, total=False):
@@ -16637,16 +16873,54 @@ class CreatorPortalAccountsItem(TypedDict, total=False):
     id: Required[str]
     platform: Required[str]
     username: Required[str]
+    displayName: Required[str | None]
+    avatarUrl: Required[str | None]
     counts: Required[bool]
 
 
-class CreatorPortalSubmissionsItem(TypedDict, total=False):
-    id: Required[str]
-    status: Required[str]
+class CreatorPortalEarnings(TypedDict, total=False):
+    accruingCents: Required[float]
+    owedCents: Required[float]
+    payableCents: Required[float]
+    payingCents: Required[float]
+    paidCents: Required[float]
+    nextReleaseAt: Required[str | None]
 
 
 class CreatorPortalPayouts(TypedDict, total=False):
-    status: Required[str]
+    status: Required[Literal["not_started", "pending", "enabled", "not_applicable"]]
+    mode: Required[Literal["none", "external", "treasury"]]
+    country: Required[str | None]
+    suggestedCountry: Required[str | None]
+    transfers: Required[list[BalanceRecentCreditRechargesItem]]
+
+
+class CreatorPortalReferralOption1OrdersItem(TypedDict, total=False):
+    id: Required[str]
+    number: Required[str]
+    placedAt: Required[str]
+    matchedBy: Required[Literal["code", "link"]]
+    salesCents: Required[float]
+    refundedCents: Required[float]
+    commissionCents: Required[float]
+    status: Required[Literal["in_refund_window", "confirmed", "refunded"]]
+    confirmsAt: Required[str]
+
+
+class CreatorPortalReferralOption1(TypedDict, total=False):
+    code: Required[str | None]
+    discountPercent: Required[float | None]
+    trackingUrl: Required[str | None]
+    orders: Required[list[CreatorPortalReferralOption1OrdersItem]]
+    totals: Required[CreatorCampaignMetricsTotalsOrders]
+
+
+class CreatorPortalRetainerOption1(TypedDict, total=False):
+    periodStart: Required[str]
+    periodEnd: Required[str | None]
+    approvedPosts: Required[float]
+    requiredApprovedPosts: Required[float]
+    commissionCents: Required[float]
 
 
 class CreatorPortal(TypedDict, total=False):
@@ -16654,16 +16928,13 @@ class CreatorPortal(TypedDict, total=False):
     campaign: Required[CreatorPortalCampaign]
     participant: CreatorPortalParticipant
     accounts: list[CreatorPortalAccountsItem]
-    submissions: list[CreatorPortalSubmissionsItem]
+    submissions: list[CreatorPortalSubmission]
+    drafts: list[CreatorPortalDraft]
+    samples: list[CreatorPortalSample]
+    earnings: CreatorPortalEarnings
     payouts: CreatorPortalPayouts
-
-
-class CreatorPortalJoin(TypedDict, total=False):
-    participantToken: Required[str]
-
-
-class CreatorPortalConnection(TypedDict, total=False):
-    authUrl: Required[str]
+    referral: CreatorPortalReferralOption1 | None
+    retainer: CreatorPortalRetainerOption1 | None
 
 
 class CreatorPortalSubmission(TypedDict, total=False):
@@ -16675,17 +16946,20 @@ class CreatorPortalSubmission(TypedDict, total=False):
     submittedAt: Required[str]
     earnedCents: Required[float]
     hasSparkCode: Required[bool]
+    publishedAt: Required[str | None]
+    views: Required[float]
+    engagements: Required[float | None]
+    viewsFromAds: Required[float | None]
+    viewBonusCents: Required[float]
+    rejectReason: Required[str | None]
+    flags: Required[list[str]]
+    trackingEndsAt: Required[str | None]
+    draftId: Required[str | None]
 
 
-class CreatorPortalSparkCode(TypedDict, total=False):
-    id: Required[str]
-    hasSparkCode: Required[bool]
-
-
-class CreatorPortalDraftUpload(TypedDict, total=False):
-    uploadUrl: Required[str]
-    publicUrl: Required[str]
-    expiresIn: Required[float]
+class CreatorPortalDraftCommentsItem(TypedDict, total=False):
+    atMs: Required[float | None]
+    body: Required[str]
 
 
 class CreatorPortalDraft(TypedDict, total=False):
@@ -16696,6 +16970,12 @@ class CreatorPortalDraft(TypedDict, total=False):
     mediaUrl: Required[str]
     mediaType: Required[Literal["video", "image"]]
     submittedAt: Required[str]
+    revisionOf: Required[str | None]
+    caption: Required[str]
+    reviewNote: Required[str | None]
+    comments: Required[list[CreatorPortalDraftCommentsItem]]
+    reviewedAt: Required[str | None]
+    submissionId: Required[str | None]
 
 
 class CreatorPortalSample(TypedDict, total=False):
@@ -16703,6 +16983,34 @@ class CreatorPortalSample(TypedDict, total=False):
     productId: Required[str]
     status: Required[str]
     requestedAt: Required[str]
+    productTitle: Required[str]
+    variantTitle: Required[str | None]
+    shippingAddress: Required[CreatorCampaignSampleShippingAddress]
+    note: Required[str | None]
+    discountCode: Required[str | None]
+    trackingUrl: Required[str | None]
+    declineReason: Required[str | None]
+    contentDueAt: Required[str | None]
+
+
+class CreatorPortalJoin(TypedDict, total=False):
+    participantToken: Required[str]
+
+
+class CreatorPortalConnection(TypedDict, total=False):
+    authUrl: Required[str]
+
+
+class CreatorPortalSparkCode(TypedDict, total=False):
+    id: Required[str]
+    hasSparkCode: Required[bool]
+
+
+class CreatorPortalDraftUpload(TypedDict, total=False):
+    uploadUrl: Required[str]
+    publicUrl: Required[str]
+    key: Required[str]
+    expiresIn: Required[float]
 
 
 class CreatorPortalPayoutEntry(TypedDict, total=False):
@@ -17425,6 +17733,7 @@ class UsageCurrentPeriod(TypedDict, total=False):
 class Usage(TypedDict, total=False):
     planName: Required[str]
     usageBased: Required[bool]
+    isInvitedUser: Required[bool]
     billingPeriod: Required[Literal["monthly", "yearly"]]
     limits: Required[UsageLimits]
     connectedAccounts: Required[int]
@@ -17798,12 +18107,14 @@ class UsageBillingSwitchPreview(TypedDict, total=False):
 
 
 class UsageBillingSwitch(TypedDict, total=False):
-    mode: Required[Literal["instant", "scheduled"]]
+    mode: Required[Literal["instant", "scheduled", "yearly_early_with_credit"]]
     nextStep: Required[Literal["add_payment_method"] | None]
     migratesAt: Required[str | None]
     alreadyScheduled: Required[bool]
     rescued: Required[bool]
     openInvoicesVoided: Required[int | None]
+    credit: Required[Money | None]
+    creditedSubscriptions: Required[int | None]
 
 
 class BillingReactivation(TypedDict, total=False):
@@ -26276,6 +26587,20 @@ class CreatePartnershipAdCodeResponse(TypedDict, total=False):
     adCode: Required[str]
 
 
+class CreateTikTokSparkCodeBody(TypedDict, total=False):
+    authorizationDays: (
+        Literal[7] | Literal[30] | Literal[60] | Literal[180] | Literal[365]
+    )
+
+
+class CreateTikTokSparkCodeResponse(TypedDict, total=False):
+    platformPostId: Required[str]
+    sparkAuthCode: Required[str]
+    startsAt: Required[str]
+    expiresAt: Required[str]
+    authorizationDays: Required[int]
+
+
 class ListPostBoostAccessResponseDataItem(TypedDict, total=False):
     sponsorId: Required[str]
 
@@ -29010,6 +29335,8 @@ class UpdateAdBodyTargeting(TypedDict, total=False):
     placements: AdAccountAdRequestTargetingPlacements
     advantage_audience: Literal[0] | Literal[1] | bool
     advantageAudience: Literal[0] | Literal[1] | bool
+    ageMin: int | None
+    ageMax: int | None
 
 
 class UpdateAdBodyCreative(TypedDict, total=False):
@@ -30839,10 +31166,17 @@ class PurchasePhoneNumberResponseDocumentsOption1(TypedDict, total=False):
 
 class PurchasePhoneNumberResponse(TypedDict, total=False):
     outcome: Required[
-        Literal["purchased", "in_progress", "already_purchased", "documents_required"]
+        Literal[
+            "purchased",
+            "in_progress",
+            "already_purchased",
+            "documents_required",
+            "checkout_created",
+        ]
     ]
     phoneNumber: Required[PurchasePhoneNumberResponsePhoneNumberOption1 | None]
     documents: Required[PurchasePhoneNumberResponseDocumentsOption1 | None]
+    checkoutUrl: Required[str | None]
 
 
 class ListPhoneNumberCountriesResponseDataItemTypesItem(TypedDict, total=False):
@@ -34428,6 +34762,7 @@ class GetCreatorCampaignMetricsQuery(TypedDict, total=False):
     include: str
     fromDate: str
     toDate: str
+    period: Literal["lifetime"]
     rankBy: Literal["spend", "roas", "purchases"]
 
 
@@ -34438,8 +34773,8 @@ class GetCreatorCampaignMetricsResponseMetaAdResultsOption1Capabilities(
 
 
 class GetCreatorCampaignMetricsResponseMetaAdResultsOption1(TypedDict, total=False):
-    fromDate: Required[str]
-    toDate: Required[str]
+    fromDate: Required[str | None]
+    toDate: Required[str | None]
     capabilities: Required[
         GetCreatorCampaignMetricsResponseMetaAdResultsOption1Capabilities
     ]
@@ -34701,6 +35036,8 @@ class CreateWebhookBody(TypedDict, total=False):
                 "conversation.started",
                 "conversation.control_changed",
                 "comment.received",
+                "comment.updated",
+                "comment.deleted",
                 "reaction.received",
                 "referral.received",
                 "mention.received",
@@ -34929,6 +35266,8 @@ class UpdateWebhookBody(TypedDict, total=False):
             "conversation.started",
             "conversation.control_changed",
             "comment.received",
+            "comment.updated",
+            "comment.deleted",
             "reaction.received",
             "referral.received",
             "mention.received",
@@ -35152,6 +35491,8 @@ class CreateWebhookTestBody(TypedDict, total=False):
         "conversation.started",
         "conversation.control_changed",
         "comment.received",
+        "comment.updated",
+        "comment.deleted",
         "reaction.received",
         "referral.received",
         "mention.received",
@@ -35771,6 +36112,10 @@ class UpdatePaymentMethodBody(TypedDict, total=False):
 
 class UpdateBillingEmailBody(TypedDict, total=False):
     billingEmail: Required[str | None]
+
+
+class SwitchBillingToUsageBody(TypedDict, total=False):
+    acceptYearlyCredit: Literal[True]
 
 
 class ListBillingInvoicesResponse(TypedDict, total=False):
@@ -37940,6 +38285,9 @@ class InstallTrackingTagResponse(TypedDict, total=False):
 
 
 ConnectionRefusedOption: TypeAlias = ErrorErrorDetailsOption12FailedItem
+WhatsAppWebhookSubscription: TypeAlias = (
+    WhatsAppWebhookSubscriptionOption1 | WhatsAppWebhookSubscriptionOption2
+)
 PostingDelay: TypeAlias = PostingDelayOption1 | None
 AccountSettings: TypeAlias = (
     AccountSettingsOption1
@@ -37958,7 +38306,9 @@ AccountSettings: TypeAlias = (
 )
 WebhookSubscription: TypeAlias = WebhookSubscriptionOption1 | WebhookSubscriptionOption2
 WebhookSubscriptionRepair: TypeAlias = (
-    WebhookSubscriptionRepairOption1 | WebhookSubscriptionRepairOption2
+    WebhookSubscriptionRepairOption1
+    | WebhookSubscriptionRepairOption2
+    | WebhookSubscriptionRepairOption3
 )
 PublishingLimits: TypeAlias = PublishingLimitsOption1 | PublishingLimitsOption2
 ProfileLookup: TypeAlias = ProfileLookupOption1 | ProfileLookupOption2
@@ -40803,12 +41153,16 @@ __all__ = [
     "Comment",
     "CommentAutomationRewindJob",
     "CommentAutomationRewindJobResultOption1",
+    "CommentDeletedWebhook",
+    "CommentDeletedWebhookData",
     "CommentFrom",
     "CommentReceivedWebhook",
     "CommentReceivedWebhookData",
     "CommentReceivedWebhookDataAd",
-    "CommentReceivedWebhookDataObjectOption2",
-    "CommentReceivedWebhookDataPost",
+    "CommentUpdatedWebhook",
+    "CommentUpdatedWebhookData",
+    "CommentUpdatedWebhookDataObjectOption2",
+    "CommentUpdatedWebhookDataPost",
     "CommentedPost",
     "CommerceOrderCreatedWebhook",
     "CommerceOrderCreatedWebhookData",
@@ -41550,6 +41904,8 @@ __all__ = [
     "CreateThreadControlChangeBody",
     "CreateThreadControlChangeQuery",
     "CreateThreadControlChangeResponse",
+    "CreateTikTokSparkCodeBody",
+    "CreateTikTokSparkCodeResponse",
     "CreateTrackingAdAccountLinkBody",
     "CreateTrackingAdAccountLinkResponse",
     "CreateTrackingAgenticOrderBody",
@@ -41679,11 +42035,15 @@ __all__ = [
     "CreatorCampaign",
     "CreatorCampaignAdLaunch",
     "CreatorCampaignAdjustment",
+    "CreatorCampaignAutoPayoutOption1",
+    "CreatorCampaignBrandingOption1",
     "CreatorCampaignBudgetExhaustedWebhook",
     "CreatorCampaignBudgetExhaustedWebhookData",
     "CreatorCampaignBudgetExhaustedWebhookDataObjectOption2",
+    "CreatorCampaignCaps",
     "CreatorCampaignClosedWebhook",
     "CreatorCampaignDraft",
+    "CreatorCampaignDraftCommentsItem",
     "CreatorCampaignDraftVersionsItem",
     "CreatorCampaignInviteLink",
     "CreatorCampaignInvitedParticipant",
@@ -41709,18 +42069,27 @@ __all__ = [
     "CreatorCampaignPayTerms",
     "CreatorCampaignReferralCode",
     "CreatorCampaignSample",
+    "CreatorCampaignSampleProductsItem",
+    "CreatorCampaignSampleProductsItemVariantsItem",
+    "CreatorCampaignSampleShippingAddress",
     "CreatorCampaignSettlement",
     "CreatorCampaignSubmission",
     "CreatorCampaignSubmissionAd",
+    "CreatorCampaignSubmissionAuthenticityOption1",
     "CreatorCampaignSubmissionCreator",
+    "CreatorCampaignSubmissionFlagsItem",
+    "CreatorCampaignSubmissionPost",
     "CreatorCampaignSubmissionSamplesItem",
+    "CreatorCampaignSubmissionWindowOption1",
     "CreatorPayable",
     "CreatorPortal",
     "CreatorPortalAccountsItem",
     "CreatorPortalCampaign",
     "CreatorPortalConnection",
     "CreatorPortalDraft",
+    "CreatorPortalDraftCommentsItem",
     "CreatorPortalDraftUpload",
+    "CreatorPortalEarnings",
     "CreatorPortalJoin",
     "CreatorPortalLinkRecovery",
     "CreatorPortalParticipant",
@@ -41728,10 +42097,12 @@ __all__ = [
     "CreatorPortalPayoutLogin",
     "CreatorPortalPayoutOnboarding",
     "CreatorPortalPayouts",
+    "CreatorPortalReferralOption1",
+    "CreatorPortalReferralOption1OrdersItem",
+    "CreatorPortalRetainerOption1",
     "CreatorPortalSample",
     "CreatorPortalSparkCode",
     "CreatorPortalSubmission",
-    "CreatorPortalSubmissionsItem",
     "CrmActivity",
     "CrmContact",
     "CrmDeal",
@@ -41909,6 +42280,7 @@ __all__ = [
     "DeleteWorkspaceQuery",
     "DeleteWorkspaceResponse",
     "DeletedBlogArticle",
+    "DeletedComment",
     "DeletedConversation",
     "DeletedMessageReaction",
     "DeletedResource",
@@ -44545,6 +44917,7 @@ __all__ = [
     "SupportRunSupportTicketOption1",
     "SupportRunUsage",
     "SuspendCreatorCampaignParticipantResponse",
+    "SwitchBillingToUsageBody",
     "SwitchBillingToUsageResponse",
     "SyncMentionsBody",
     "SyncMentionsResponse",
@@ -45180,6 +45553,7 @@ __all__ = [
     "WebhookSubscriptionRepair",
     "WebhookSubscriptionRepairOption1",
     "WebhookSubscriptionRepairOption2",
+    "WebhookSubscriptionRepairOption3",
     "WebhookTest",
     "WhatsAppAccountAlertReceivedWebhook",
     "WhatsAppAccountAlertReceivedWebhookData",
@@ -45232,6 +45606,9 @@ __all__ = [
     "WhatsAppTemplateStatusUpdatedWebhook",
     "WhatsAppTemplateStatusUpdatedWebhookData",
     "WhatsAppTemplateStatusUpdatedWebhookDataObjectOption2",
+    "WhatsAppWebhookSubscription",
+    "WhatsAppWebhookSubscriptionOption1",
+    "WhatsAppWebhookSubscriptionOption2",
     "WhatsappDestination",
     "WhatsappDestinationToCheck",
     "WhatsappNumberActionRequiredWebhook",

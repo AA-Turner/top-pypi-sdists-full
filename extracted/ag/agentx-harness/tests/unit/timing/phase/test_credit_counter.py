@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 import pytest
+from pytest import param
 
 from aiperf.common.enums import CreditPhase
 from aiperf.credit.structs import TurnToSend
@@ -21,9 +22,19 @@ def cfg(
     )
 
 
-def turn(conv: str = "c1", idx: int = 0, num: int = 1, corr: str = "x1") -> TurnToSend:
+def turn(
+    conv: str = "c1",
+    idx: int = 0,
+    num: int = 1,
+    corr: str = "x1",
+    no_request: bool = False,
+) -> TurnToSend:
     return TurnToSend(
-        conversation_id=conv, turn_index=idx, num_turns=num, x_correlation_id=corr
+        conversation_id=conv,
+        turn_index=idx,
+        num_turns=num,
+        x_correlation_id=corr,
+        no_request=no_request,
     )
 
 
@@ -271,3 +282,212 @@ class TestCreditCounter:
         assert not c.check_all_returned_or_cancelled()
         c.increment_returned(is_final_turn=True, cancelled=False)
         assert c.check_all_returned_or_cancelled()
+
+
+class TestNoRequestAccounting:
+    """A ``no_request`` orchestrator credit is a virtual root session: it
+    counts toward ``--num-conversations`` but fires no HTTP request, so it
+    must not advance ``requests_sent`` or the ``--request-count`` cap.
+    """
+
+    def test_no_request_root_bumps_session_not_request(self) -> None:
+        c = CreditCounter(cfg())
+        c.increment_sent(turn(idx=0, num=1, no_request=True))
+        assert c.sent_sessions == 1
+        assert c.total_session_turns == 1
+        assert c.requests_sent == 0
+
+    def test_no_request_does_not_advance_request_cap(self) -> None:
+        c = CreditCounter(cfg(reqs=1))
+        _, is_final = c.increment_sent(turn(idx=0, num=1, no_request=True))
+        assert not is_final
+        assert c.requests_sent == 0
+
+    def test_normal_credit_still_bumps_request(self) -> None:
+        c = CreditCounter(cfg())
+        c.increment_sent(turn(idx=0, num=1, no_request=False))
+        assert c.requests_sent == 1
+        assert c.sent_sessions == 1
+
+    def test_mixed_orchestrator_and_normal_sequence(self) -> None:
+        c = CreditCounter(cfg())
+        # 1 orchestrator (no_request root) + 2 normal single-turn roots.
+        c.increment_sent(turn(conv="orch", idx=0, num=1, no_request=True))
+        c.increment_sent(turn(conv="a", idx=0, num=1))
+        c.increment_sent(turn(conv="b", idx=0, num=1))
+        assert c.sent_sessions == 3
+        assert c.requests_sent == 2
+
+
+class TestCreditIdUniqueness:
+    """``credit_index`` (which becomes ``Credit.id``) must be unique per
+    dispatched credit even though a ``no_request`` credit does not bump
+    ``requests_sent``. It keys live in-flight tracking (worker
+    ``credit_tasks``, sticky-router ``active_credit_ids``, adaptive-scale
+    windows), so a collision would clobber a concurrently in-flight credit.
+    """
+
+    def test_no_request_then_real_credit_get_distinct_ids(self) -> None:
+        c = CreditCounter(cfg())
+        # A no_request orchestrator credit followed by a real credit: both
+        # would collide on id if the index were sourced from requests_sent
+        # (which the no_request credit does not advance).
+        idx_no_req, _ = c.increment_sent(turn(conv="orch", idx=0, no_request=True))
+        idx_real, _ = c.increment_sent(turn(conv="a", idx=0))
+        assert idx_no_req != idx_real
+        # Y8 rule preserved: only the real credit counts as a request.
+        assert c.requests_sent == 1
+
+    def test_all_dispatched_credits_get_distinct_ids(self) -> None:
+        c = CreditCounter(cfg())
+        turns = [
+            turn(conv="orch", idx=0, no_request=True),
+            turn(conv="a", idx=0),
+            turn(conv="orch2", idx=0, no_request=True),
+            turn(conv="b", idx=0),
+        ]
+        ids = [c.increment_sent(t)[0] for t in turns]
+        assert ids == [0, 1, 2, 3]
+        assert len(set(ids)) == len(ids)
+        # Only the two real credits advanced the billable counter.
+        assert c.requests_sent == 2
+
+
+def test_progress_record_fatal_error_stores_and_unblocks():
+    from aiperf.timing.phase.progress_tracker import PhaseProgressTracker
+
+    progress = PhaseProgressTracker(cfg())
+    assert progress.fatal_error is None
+    assert not progress.all_credits_returned_event.is_set()
+    err = RuntimeError("control node failed")
+    progress.record_fatal_error(err)
+    assert progress.fatal_error is err
+    assert progress.all_credits_returned_event.is_set()
+    # Only the first error is kept.
+    progress.record_fatal_error(RuntimeError("second"))
+    assert progress.fatal_error is err
+
+
+def test_no_request_child_credit_does_not_bump_sent_counter():
+    """Nested-orchestrator hang regression: an orchestrator spawning another
+    orchestrator makes the inner spine's turns BOTH no_request AND agent_depth>0.
+    Such a request-free child must NOT bump the wire-request counter -- its
+    virtual return skips _requests_completed, so bumping sent would leave
+    sent != completed forever and hang the phase with no error."""
+    c = CreditCounter(cfg())
+    child = TurnToSend(
+        conversation_id="c",
+        turn_index=0,
+        num_turns=1,
+        x_correlation_id="x",
+        no_request=True,
+        agent_depth=1,
+    )
+    c.increment_sent(child)
+    assert c.requests_sent == 0  # request-free child: not counted as sent
+    # Its virtual return likewise skips completed -> counters stay balanced.
+    c.increment_returned(True, False, is_child=True, no_request=True)
+    assert c.requests_completed == 0
+
+    # A real child still bumps both sides.
+    real = TurnToSend(
+        conversation_id="c",
+        turn_index=0,
+        num_turns=1,
+        x_correlation_id="y",
+        no_request=False,
+        agent_depth=1,
+    )
+    c.increment_sent(real)
+    assert c.requests_sent == 1
+
+
+class TestEndSessionEarly:
+    def test_end_session_early_counts_and_removes_skipped_turns(self) -> None:
+        c = CreditCounter(cfg(sessions=2))
+        c.increment_sent(turn(idx=0, num=3, corr="a"))
+        assert c.end_session_early(skipped_turns=2) is False
+        assert c.sessions_ended_on_truncation == 1
+        assert c.turns_skipped_on_truncation == 2
+        assert c.total_session_turns == 1
+
+    def test_end_session_early_last_pending_session_completes_sending(self) -> None:
+        c = CreditCounter(cfg(sessions=2))
+        c.increment_sent(turn(idx=0, num=2, corr="a"))
+        c.increment_sent(turn(idx=1, num=2, corr="a"))
+        _, is_final = c.increment_sent(turn(idx=0, num=3, corr="b"))
+        assert is_final is False
+        assert c.end_session_early(skipped_turns=2) is True
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            param(cfg(reqs=10), id="request_count"),
+        ],
+    )  # fmt: skip
+    def test_end_session_early_without_session_target_never_completes_sending(
+        self, config: CreditPhaseConfig
+    ) -> None:
+        c = CreditCounter(config)
+        c.increment_sent(turn(idx=0, num=3))
+        assert c.end_session_early(skipped_turns=2) is False
+
+    def test_end_session_early_after_sent_counts_frozen_returns_false(self) -> None:
+        c = CreditCounter(cfg(sessions=1))
+        c.increment_sent(turn(idx=0, num=3))
+        c.freeze_sent_counts()
+        assert c.end_session_early(skipped_turns=2) is False
+
+    @pytest.mark.parametrize(
+        "config,freeze",
+        [
+            param(cfg(reqs=1), False, id="request_cap_reached"),
+            param(cfg(dur=5.0), True, id="sending_complete"),
+        ],
+    )  # fmt: skip
+    def test_end_session_early_after_sending_stops_not_attributed_to_truncation(
+        self, config: CreditPhaseConfig, freeze: bool
+    ) -> None:
+        c = CreditCounter(config)
+        c.increment_sent(turn(idx=0, num=3))
+        if freeze:
+            c.freeze_sent_counts()
+        c.end_session_early(skipped_turns=2)
+        assert c.sessions_ended_on_truncation == 0
+        assert c.turns_skipped_on_truncation == 0
+        assert c.total_session_turns == 1
+
+    def test_end_session_early_back_to_back_returns_share_remaining_budget(
+        self,
+    ) -> None:
+        c = CreditCounter(cfg(reqs=6))
+        for i in range(5):
+            c.increment_sent(turn(idx=0, num=3, corr=f"s{i}"))
+        c.end_session_early(skipped_turns=2)
+        c.end_session_early(skipped_turns=2)
+        assert c.sessions_ended_on_truncation == 1
+        assert c.turns_skipped_on_truncation == 1
+
+    def test_end_session_early_replacement_sends_release_reserved_budget(
+        self,
+    ) -> None:
+        c = CreditCounter(cfg(reqs=20))
+        for i in range(4):
+            c.increment_sent(turn(idx=0, num=2, corr=f"s{i}"))
+        for i in range(4, 20):
+            c.end_session_early(skipped_turns=1)
+            c.increment_sent(turn(idx=0, num=2, corr=f"s{i}"))
+        for _ in range(4):
+            c.end_session_early(skipped_turns=1)
+        assert c.sessions_ended_on_truncation == 16
+        assert c.turns_skipped_on_truncation == 16
+
+    def test_end_session_early_caps_skipped_turns_at_remaining_request_budget(
+        self,
+    ) -> None:
+        c = CreditCounter(cfg(reqs=2))
+        c.increment_sent(turn(idx=0, num=5))
+        c.end_session_early(skipped_turns=4)
+        assert c.sessions_ended_on_truncation == 1
+        assert c.turns_skipped_on_truncation == 1
+        assert c.total_session_turns == 1

@@ -393,7 +393,7 @@ def test_materialize_asset_and_checks(
     assert len(result.get_asset_observation_events()) == 6
     # no tests were excluded, so we include singular and relationship tests
     assert {
-        (e.asset_key, e.asset_observation_data.asset_observation.metadata.get("unique_id").value)  # ty: ignore[unresolved-attribute]
+        (e.asset_key, e.asset_observation_data.asset_observation.metadata.get("unique_id").value)  # ty: ignore[missing-attribute, missing-union-attribute]
         for e in result.get_asset_observation_events()
     } == {
         (
@@ -420,6 +420,27 @@ def test_materialize_asset_and_checks(
             AssetKey(["orders"]),
             "test.test_dagster_asset_checks.singular_test_with_no_meta_and_multiple_dependencies",
         ),
+    }
+
+
+def test_indirect_test_observations_use_get_asset_spec_key(
+    test_asset_checks_manifest: dict[str, Any],
+) -> None:
+    class PrefixedTranslator(DagsterDbtTranslator):
+        def get_asset_spec(self, manifest, unique_id, project):
+            spec = super().get_asset_spec(manifest, unique_id, project)
+            return spec.replace_attributes(key=spec.key.with_prefix("custom"))
+
+    result = _materialize_dbt_assets(
+        test_asset_checks_manifest,
+        [["build"]],
+        selection=AssetSelection.assets(AssetKey(["custom", "customers"])),
+        dagster_dbt_translator=PrefixedTranslator(),
+    )
+    assert result.success
+    assert {e.asset_key for e in result.get_asset_observation_events()} == {
+        AssetKey(["custom", "customers"]),
+        AssetKey(["custom", "orders"]),
     }
 
 
@@ -834,7 +855,7 @@ def test_select_model_with_tests(
     # no tests were excluded, so we include singular and relationship tests
     assert len(result.get_asset_observation_events()) == 6
     assert {
-        (e.asset_key, e.asset_observation_data.asset_observation.metadata.get("unique_id").value)  # ty: ignore[unresolved-attribute]
+        (e.asset_key, e.asset_observation_data.asset_observation.metadata.get("unique_id").value)  # ty: ignore[missing-attribute, missing-union-attribute]
         for e in result.get_asset_observation_events()
     } == {
         (

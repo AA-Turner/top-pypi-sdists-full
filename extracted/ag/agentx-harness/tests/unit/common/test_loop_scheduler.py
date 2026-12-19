@@ -14,8 +14,10 @@ Uses time_traveler_no_patch_sleep fixture which:
 
 import asyncio
 import time
+from collections.abc import Callable, Coroutine
 
 import pytest
+from pytest import param
 
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.loop_scheduler import HandleId, LoopScheduler
@@ -199,6 +201,171 @@ class TestScheduleLater:
         assert after_b == before_b
         scheduler.cancel_all_pending()
 
+    async def test_pending_count_for_group_counts_only_unfired_group_timers(
+        self, scheduler: LoopScheduler
+    ):
+        """The idle-cap diagnostics report only timers still waiting to fire."""
+        fired = asyncio.Event()
+
+        async def mark_fired():
+            fired.set()
+
+        async def noop():
+            pass
+
+        scheduler.schedule_later(0.01, mark_fired(), group_id="root-a")
+        scheduler.schedule_later(5.0, noop(), group_id="root-a")
+        scheduler.schedule_later(5.0, noop(), group_id="root-b")
+        assert scheduler.pending_count_for_group("root-a") == 2
+
+        await asyncio.wait_for(fired.wait(), timeout=1.0)
+
+        assert scheduler.pending_count_for_group("root-a") == 1
+        assert scheduler.pending_count_for_group("root-b") == 1
+        assert scheduler.pending_count_for_group("missing") == 0
+        scheduler.cancel_all_pending()
+        assert scheduler.pending_count_for_group("root-a") == 0
+
+    async def test_running_count_for_group_counts_started_unfinished_tasks(
+        self, scheduler: LoopScheduler
+    ):
+        """A fired grouped timer still counts for its group until it returns.
+
+        Firing moves a timer out of ``pending_count_for_group``, but its
+        coroutine may still be waiting on a prefill slot or the credit send.
+        The idle cap reads this count to tell that window apart from a truly
+        idle tree, so it must cover the gap without counting ungrouped work or
+        other groups.
+        """
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold():
+            started.set()
+            await release.wait()
+
+        async def noop():
+            pass
+
+        scheduler.schedule_later(0.01, hold(), group_id="root-a")
+        scheduler.schedule_later(5.0, noop(), group_id="root-a")
+        scheduler.execute_async(noop())
+        assert scheduler.running_count_for_group("root-a") == 0
+
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        assert scheduler.running_count_for_group("root-a") == 1
+        assert scheduler.pending_count_for_group("root-a") == 1
+        assert scheduler.running_count_for_group("root-b") == 0
+
+        release.set()
+        await yield_to_scheduler(n=3)
+        assert scheduler.running_count_for_group("root-a") == 0
+        scheduler.cancel_all_pending()
+
+    async def test_running_count_for_group_excludes_task_in_group_observer(
+        self, scheduler: LoopScheduler
+    ):
+        """The finished task is no longer counted when the group observer runs.
+
+        ``ReplayBarrierCoordinator._on_root_timer_done`` re-enforces the idle
+        cap from this observer and defers while the root has running tasks.
+        If the task that just returned still counted itself, the cap would
+        always defer and never resume after a timer that issued nothing.
+        """
+        seen: list[int] = []
+        scheduler.set_group_task_observer(
+            lambda group: seen.append(scheduler.running_count_for_group(group))
+        )
+
+        async def noop():
+            pass
+
+        scheduler.schedule_later(0, noop(), group_id="root-a")
+        await yield_to_scheduler(n=3)
+        assert seen == [0]
+
+    async def test_cancel_all_running_clears_group_running_counts(
+        self, scheduler: LoopScheduler
+    ):
+        """Cancelling running tasks stops counting them right away.
+
+        The count drops before the cancelled tasks finish unwinding, not only
+        once their done callbacks run. A stale count would make the idle cap
+        treat the root as busy and defer indefinitely.
+        """
+
+        async def hold():
+            await asyncio.Event().wait()
+
+        scheduler.schedule_later(0, hold(), group_id="root-a")
+        await yield_to_scheduler(n=1)
+        assert scheduler.running_count_for_group("root-a") == 1
+        tasks = scheduler.cancel_all_running()
+        assert scheduler.running_count_for_group("root-a") == 0
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert scheduler.running_count_for_group("root-a") == 0
+
+    async def test_group_task_observer_reports_completed_grouped_timers_only(
+        self, scheduler: LoopScheduler
+    ):
+        """The idle cap re-checks a tree only after its grouped timer returns."""
+        seen: list[str] = []
+        scheduler.set_group_task_observer(seen.append)
+        done = asyncio.Event()
+        started = asyncio.Event()
+
+        async def noop():
+            pass
+
+        async def blocked():
+            started.set()
+            await asyncio.Event().wait()
+
+        async def last():
+            done.set()
+
+        scheduler.schedule_later(0.01, blocked(), group_id="root-c")
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        await asyncio.gather(*scheduler.cancel_all_running(), return_exceptions=True)
+
+        scheduler.schedule_later(0.01, noop(), group_id="root-a")
+        scheduler.schedule_later(0.01, noop())
+        cancelled = scheduler.schedule_later(0.01, noop(), group_id="root-b")
+        scheduler.cancel_handle_id(cancelled)
+        scheduler.schedule_later(0.02, last())
+
+        await asyncio.wait_for(done.wait(), timeout=1.0)
+        await asyncio.sleep(0)
+
+        assert seen == ["root-a"]
+
+    @pytest.mark.parametrize(
+        "schedule",
+        [
+            param(lambda s, c: s.schedule_later(0.0, c, group_id="root-a"), id="schedule_later"),
+            param(lambda s, c: s.schedule_at_perf_sec(time.perf_counter() - 1.0, c, group_id="root-a"), id="schedule_at_perf_sec"),
+            param(lambda s, c: s.schedule_at_perf_ns(time.perf_counter_ns() - NANOS_PER_SECOND, c, group_id="root-a"), id="schedule_at_perf_ns"),
+            param(lambda s, c: s.execute_async(c, group_id="root-a"), id="execute_async"),
+        ],
+    )  # fmt: skip
+    async def test_group_task_observer_reports_immediate_grouped_tasks(
+        self,
+        scheduler: LoopScheduler,
+        schedule: Callable[[LoopScheduler, Coroutine], HandleId | asyncio.Task],
+    ):
+        seen: list[str] = []
+        scheduler.set_group_task_observer(seen.append)
+
+        async def noop():
+            pass
+
+        task = schedule(scheduler, noop())
+        assert isinstance(task, asyncio.Task)
+        await task
+        await asyncio.sleep(0)
+
+        assert seen == ["root-a"]
+
     async def test_global_cap_preserves_group_ownership(self, scheduler: LoopScheduler):
         """A global idle jump cannot erase later per-trace cap ownership."""
 
@@ -227,71 +394,6 @@ class TestScheduleLater:
         )
         assert root_a_after == root_a_before
         scheduler.cancel_all_pending()
-
-    async def test_group_index_matches_group_maps_under_churn(
-        self, scheduler: LoopScheduler
-    ):
-        """The per-group index cannot drift from the maps it mirrors.
-
-        The index exists only to replace full scans, so it is correct only if
-        it agrees with a brute-force walk of ``_handle_groups`` after every
-        operation that can change membership.
-        """
-
-        async def noop():
-            pass
-
-        def brute_force() -> dict[str, int]:
-            counts: dict[str, int] = {}
-            for group in scheduler._handle_groups.values():
-                counts[group] = counts.get(group, 0) + 1
-            return counts
-
-        def indexed() -> dict[str, int]:
-            return {
-                group: len(ids)
-                for group, ids in scheduler._pending_ids_by_group.items()
-                if ids
-            }
-
-        groups = ["root-a", "root-b", "root-c"]
-        live: list[HandleId] = []
-        for step in range(60):
-            choice = step % 3
-            if choice == 0 or not live:
-                live.append(
-                    scheduler.schedule_later(
-                        1.0 + step, noop(), group_id=groups[step % len(groups)]
-                    )
-                )
-            elif choice == 1:
-                scheduler.cancel_handle_id(live.pop(step % len(live)))
-            else:
-                live.append(
-                    scheduler.schedule_at(
-                        scheduler._loop.time() + 1.0 + step,
-                        noop(),
-                        group_id=groups[step % len(groups)],
-                    )
-                )
-            assert indexed() == brute_force(), f"diverged after step {step}"
-
-        # Both cap passes re-track every timer they move; the index must
-        # follow, and the per-group pass must keep the group's timer order.
-        order_before = list(scheduler._pending_ids_by_group["root-a"])
-        whens_before = [scheduler._handles[h][0].when() for h in order_before]
-        assert scheduler.cap_pending_delay_for_group("root-a", 0.5) > 0
-        assert indexed() == brute_force()
-        order_after = list(scheduler._pending_ids_by_group["root-a"])
-        whens_after = [scheduler._handles[h][0].when() for h in order_after]
-        shift = whens_before[0] - whens_after[0]
-        assert [w + shift for w in whens_after] == pytest.approx(whens_before)
-        assert scheduler.cap_pending_delay(0.25) > 0
-        assert indexed() == brute_force()
-
-        scheduler.cancel_all_pending()
-        assert scheduler._pending_ids_by_group == {}
-        assert scheduler._handle_groups == {}
 
     async def test_cap_pending_delay_zero_queues_timer_as_ready_work(
         self, scheduler: LoopScheduler
@@ -361,6 +463,156 @@ class TestScheduleLater:
         await asyncio.gather(*tasks, return_exceptions=True)
 
         assert observed == []
+
+
+def assert_group_index_mirrors_handles(scheduler: LoopScheduler) -> None:
+    """The per-group index lists each group's pending timers in registration order."""
+    expected: dict[str, list[HandleId]] = {}
+    for handle_id in scheduler._handles:
+        group_id = scheduler._handle_groups.get(handle_id)
+        if group_id is not None:
+            expected.setdefault(group_id, []).append(handle_id)
+    actual = {group: list(ids) for group, ids in scheduler._group_handles.items()}
+    # Exact equality: no stale ids, no empty groups, registration order kept.
+    assert actual == expected
+
+
+class TestGroupTimerIndex:
+    """The per-group pending-timer index stays in step with the handle maps."""
+
+    async def test_index_follows_schedule_cancel_reschedule_and_fire(
+        self, scheduler: LoopScheduler
+    ):
+        async def noop():
+            pass
+
+        a1 = scheduler.schedule_later(5.0, noop(), group_id="root-a")
+        scheduler.schedule_later(6.0, noop(), group_id="root-b")
+        a2 = scheduler.schedule_later(7.0, noop(), group_id="root-a")
+        scheduler.schedule_later(8.0, noop())
+        a3 = scheduler.schedule_later(9.0, noop(), group_id="root-a")
+        assert list(scheduler._group_handles["root-a"]) == [a1, a2, a3]
+        assert_group_index_mirrors_handles(scheduler)
+
+        assert scheduler.cancel_handle_id(a2) is True
+        assert list(scheduler._group_handles["root-a"]) == [a1, a3]
+        assert_group_index_mirrors_handles(scheduler)
+
+        # A cap re-registers the group's timers; a later cap must find them.
+        assert scheduler.cap_pending_delay_for_group("root-a", 1.0) == pytest.approx(
+            4.0, abs=0.02
+        )
+        assert scheduler.pending_count_for_group("root-a") == 2
+        assert_group_index_mirrors_handles(scheduler)
+        assert scheduler.cap_pending_delay(0.5) == pytest.approx(0.5, abs=0.02)
+        assert_group_index_mirrors_handles(scheduler)
+
+        # Firing the last timer of a group prunes the group.
+        scheduler.cap_pending_delay_for_group("root-b", 0.0)
+        await yield_to_scheduler()
+        assert "root-b" not in scheduler._group_handles
+        assert_group_index_mirrors_handles(scheduler)
+
+        scheduler.cancel_all_pending()
+        assert scheduler._group_handles == {}
+
+    async def test_cancelled_group_timer_is_not_seen_by_a_later_cap(
+        self, scheduler: LoopScheduler
+    ):
+        async def noop():
+            pass
+
+        first = scheduler.schedule_later(5.0, noop(), group_id="root-a")
+        scheduler.schedule_later(8.0, noop(), group_id="root-a")
+        only = scheduler.schedule_later(5.0, noop(), group_id="root-b")
+
+        scheduler.cancel_handle_id(first)
+        scheduler.cancel_handle_id(only)
+
+        assert scheduler.cap_pending_delay_for_group("root-a", 1.0) == pytest.approx(
+            7.0, abs=0.02
+        )
+        assert scheduler.cap_pending_delay_for_group("root-b", 1.0) == 0.0
+        assert "root-b" not in scheduler._group_handles
+        assert_group_index_mirrors_handles(scheduler)
+        scheduler.cancel_all_pending()
+
+    async def test_group_cap_fires_due_timers_in_registration_order(
+        self, scheduler: LoopScheduler
+    ):
+        fired: list[int] = []
+
+        async def record(index: int):
+            fired.append(index)
+
+        due = asyncio.get_running_loop().time() + 5.0
+        for index in range(4):
+            scheduler.schedule_at(due, record(index), group_id="root-a")
+
+        assert scheduler.cap_pending_delay_for_group("root-a", 0.0) == pytest.approx(
+            5.0, abs=0.02
+        )
+        await yield_to_scheduler()
+
+        assert fired == [0, 1, 2, 3]
+
+    async def test_second_group_cap_before_ready_callbacks_run(
+        self, scheduler: LoopScheduler
+    ):
+        fired: list[str] = []
+
+        async def record(name: str):
+            fired.append(name)
+
+        scheduler.schedule_later(5.0, record("first"), group_id="root-a")
+        scheduler.schedule_later(8.0, record("second"), group_id="root-a")
+
+        assert scheduler.cap_pending_delay_for_group("root-a", 0.0) == pytest.approx(
+            5.0, abs=0.02
+        )
+        # "first" is now ready work with no when(); the second cap skips it
+        # and advances only "second".
+        assert scheduler.cap_pending_delay_for_group("root-a", 0.0) == pytest.approx(
+            3.0, abs=0.02
+        )
+        assert scheduler.cap_pending_delay_for_group("root-a", 0.0) == 0.0
+        assert scheduler.pending_count_for_group("root-a") == 2
+        assert_group_index_mirrors_handles(scheduler)
+
+        await yield_to_scheduler()
+
+        assert fired == ["first", "second"]
+        assert scheduler._group_handles == {}
+
+    @pytest.mark.parametrize("finish", ["complete", "cancel"])
+    async def test_group_timer_moves_from_pending_to_running_to_done(
+        self, scheduler: LoopScheduler, finish: str
+    ):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold():
+            started.set()
+            await release.wait()
+
+        scheduler.schedule_later(5.0, hold(), group_id="root-a")
+        assert scheduler.pending_count_for_group("root-a") == 1
+        assert scheduler.running_count_for_group("root-a") == 0
+
+        scheduler.cap_pending_delay_for_group("root-a", 0.0)
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        assert scheduler.pending_count_for_group("root-a") == 0
+        assert scheduler.running_count_for_group("root-a") == 1
+        assert scheduler._group_handles == {}
+
+        if finish == "complete":
+            release.set()
+            await yield_to_scheduler(n=3)
+        else:
+            tasks = scheduler.cancel_all_running()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        assert scheduler.running_count_for_group("root-a") == 0
+        assert scheduler.pending_count_for_group("root-a") == 0
 
 
 class TestExecuteAsync:

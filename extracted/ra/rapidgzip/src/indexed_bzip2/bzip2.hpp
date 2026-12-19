@@ -12,15 +12,21 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include <core/VectorView.hpp>
+#include <core/BitManipulation.hpp>
 #include <filereader/BitReader.hpp>
-#include <huffman/HuffmanCodingShortBitsCached.hpp>
+
+#include "Bzip2Crc32.hpp"
+#include "Bzip2Format.hpp"
+#include "Bzip2InverseBWT.hpp"
+#include "Bzip2MoveToFront.hpp"
+#include "Bzip2SymbolDecoder.hpp"
 
 
 /**
@@ -53,60 +59,84 @@
  */
 namespace bzip2
 {
-using CRC32LookupTable = std::array<uint32_t, 256>;
+#if LIBRAPIDARCHIVE_COMPILE_X86_SIMD_KERNELS
+#define LIBRAPIDARCHIVE_BZIP2_AVX512_TARGET __attribute__( ( target( "avx512f,avx512bw" ) ) )
 
-
-[[nodiscard]] constexpr CRC32LookupTable
-createCRC32LookupTable() noexcept
+[[nodiscard]] inline bool
+hasAvx512RLEScan() noexcept
 {
-    constexpr auto littleEndian{ false };
-    CRC32LookupTable table{};
-    for ( uint32_t i = 0; i < table.size(); ++i ) {
-        uint32_t c = littleEndian ? i : i << 24U;
-        for ( int j = 0; j < 8; ++j ) {
-            if ( littleEndian ) {
-                c = ( ( c & 1U ) != 0U ) ? ( c >> 1U ) ^ 0xEDB8'8320U : c >> 1U;
-            } else {
-                c = ( ( ( c & 0x8000'0000U ) != 0U ) ) ? ( c << 1U ) ^ 0x04C1'1DB7U : ( c << 1U );
+    static const bool supported =
+        ( __builtin_cpu_supports( "avx512f" ) != 0 ) && ( __builtin_cpu_supports( "avx512bw" ) != 0 );
+    return supported;
+}
+
+
+/**
+ * Expand the whole RLE1 prefix of a block 64 positions at a time. A position starts a run when it and the next
+ * three bytes are equal. The byte after those four is the additional repeat count. The first set bit of the
+ * equality mask is therefore the first run start, and everything before it is a literal.
+ *
+ * Stops when the caller's buffer is full, the source is exhausted, or fewer than 68 source bytes remain, so
+ * the scalar and SSE2 paths in decodeBlock can handle the tail.
+ */
+LIBRAPIDARCHIVE_BZIP2_AVX512_TARGET
+inline void
+expandRLEAvx512( const uint8_t* source,
+                 const size_t   sourceSize,
+                 size_t&        position,
+                 char* const    output,
+                 size_t&        nBytesDecoded,
+                 const size_t   nMaxBytesToDecode,
+                 uint8_t&       repeatByte,
+                 size_t&        repeatCount )
+{
+    while ( nBytesDecoded < nMaxBytesToDecode ) {
+        if ( repeatCount > 0 ) {
+            const auto nBytesToRepeat = std::min( repeatCount, nMaxBytesToDecode - nBytesDecoded );
+            for ( size_t i = 0; i < nBytesToRepeat; ++i ) {
+                output[nBytesDecoded + i] = static_cast<char>( repeatByte );
             }
+            nBytesDecoded += nBytesToRepeat;
+            repeatCount -= nBytesToRepeat;
+            continue;
         }
-        table[i] = c;
+
+        if ( ( position >= sourceSize )
+             || ( nBytesDecoded + sizeof( __m512i ) > nMaxBytesToDecode )
+             || ( position + sizeof( __m512i ) + 4 > sourceSize ) ) {
+            return;
+        }
+
+        const auto* const window = source + position;
+        const auto v0 = _mm512_loadu_si512( window );
+        const auto v1 = _mm512_loadu_si512( window + 1 );
+        const auto v2 = _mm512_loadu_si512( window + 2 );
+        const auto v3 = _mm512_loadu_si512( window + 3 );
+        const auto runStarts = _mm512_cmpeq_epi8_mask( v0, v1 )
+                               & _mm512_cmpeq_epi8_mask( v0, v2 )
+                               & _mm512_cmpeq_epi8_mask( v0, v3 );
+        if ( runStarts == 0 ) {
+            _mm512_storeu_si512( output + nBytesDecoded, v0 );
+            nBytesDecoded += sizeof( __m512i );
+            position += sizeof( __m512i );
+            continue;
+        }
+
+        const auto literalCount = static_cast<size_t>( __builtin_ctzll( runStarts ) );
+        if ( literalCount > 0 ) {
+            const auto literalMask = ( __mmask64( 1 ) << literalCount ) - 1;
+            _mm512_mask_storeu_epi8( output + nBytesDecoded, literalMask, v0 );
+        }
+        nBytesDecoded += literalCount;
+        position += literalCount;
+        repeatByte = source[position];
+        repeatCount = 4 + source[position + 4];
+        position += 5;
     }
-    return table;
 }
+#undef LIBRAPIDARCHIVE_BZIP2_AVX512_TARGET
+#endif
 
-
-static constexpr int CRC32_LOOKUP_TABLE_SIZE = 256;
-
-/* a small lookup table: raw data -> CRC32 value to speed up CRC calculation */
-alignas( 64 ) constexpr static CRC32LookupTable CRC32_TABLE = createCRC32LookupTable();
-
-
-[[nodiscard]] constexpr uint32_t
-updateCRC32( uint32_t crc,
-             uint8_t  data ) noexcept
-{
-    //return ( crc >> 8U ) ^ CRC32_TABLE[( crc ^ data ) & 0xFFU];
-    return ( crc << 8U ) ^ CRC32_TABLE[( ( crc >> 24U ) ^ data ) & 0xFFU];
-}
-
-
-/* Constants for huffman coding */
-static constexpr uint32_t MAX_GROUPS = 6;
-static constexpr int GROUP_SIZE = 50;       /* 64 would have been more efficient */
-static constexpr int MAX_HUFCODE_BITS = 20; /* Longest huffman code allowed */
-static constexpr size_t MAX_SYMBOLS = 258;  /* 256 literals + RUNA + RUNB */
-static constexpr uint16_t SYMBOL_RUNA = 0;
-static constexpr uint16_t SYMBOL_RUNB = 1;
-
-/* bzip2 levels 1-9 use blocks of at most 100000 to 900000 bytes before the BWT. */
-static constexpr size_t MAX_BLOCK_SIZE = 900000;
-
-
-constexpr auto MAGIC_BITS_BLOCK = 0x314159265359ULL;  /* bcd(pi) */
-constexpr auto MAGIC_BITS_EOS = 0x177245385090ULL;  /* bcd(sqrt(pi)) */
-constexpr auto MAGIC_BITS_SIZE = 48;
-constexpr std::string_view MAGIC_BYTES_BZ2 = "BZh";
 
 using BitReader = rapidgzip::BitReader<true, uint64_t>;
 
@@ -201,33 +231,6 @@ public:
         Durations durations;
     };
 
-    //using HuffmanCoding = rapidgzip::HuffmanCodingLinearSearch<uint32_t, uint16_t>;
-    //using HuffmanCoding = rapidgzip::HuffmanCodingSymbolsPerLength<uint32_t, MAX_HUFCODE_BITS, uint16_t, MAX_SYMBOLS,
-    //                                                               /* CHECK_OPTIMALITY */ false>;
-    /**
-     * Some quick benchmarks with m ibzip2 && time src/tools/ibzip2 -v -P 1 -d -o /dev/null -f silesia.tar.bz2:
-     *  4-bit: 4.421 4.421 4.482 4.591 4.634
-     *  6-bit: 4.462 4.506 4.277 4.279 4.485
-     *  8-bit: 4.198 4.188 4.176 4.188 4.297
-     * 10-bit: 4.203 4.046 4.174 4.164 4.198
-     * 11-bit: 4.117 4.249 4.137 4.076 4.073
-     * 12-bit: 3.970 4.101 4.177 4.047 4.030 <-
-     * 13-bit: 4.199 4.188 4.144 4.102 4.162
-     * 14-bit: 4.134 4.217 4.240 4.108 4.244
-     * 16-bit: 4.438 4.415 4.306 4.476 4.577
-     * 18-bit: 4.542 4.624 4.562 4.581 4.862
-     * Tested on AMD Ryzen 3900X.
-     */
-    using HuffmanCoding = rapidgzip::HuffmanCodingShortBitsCached<
-        uint32_t, MAX_HUFCODE_BITS, uint16_t, MAX_SYMBOLS, /* LUT size */ 12,
-        /* REVERSE_BITS */ false, /* CHECK_OPTIMALITY */ false
-    >;
-    /* Won't work. It will cause a stack overflow because it contains a std::array of size 2^MAX_HUFCODE_BITS = 1 MiB.
-     * And the currently committed version also will not work because it reverses the bits as necessary for gzip.
-     * I think this step must be skipped for the bzip2 BitReader. */
-    //using HuffmanCoding =
-    //    rapidgzip::HuffmanCodingReversedBitsCached<uint32_t, MAX_HUFCODE_BITS, uint16_t, MAX_SYMBOLS>;
-
 public:
     Block() = default;
 
@@ -239,20 +242,30 @@ public:
     Block&
     operator=( const Block& ) = delete;
 
-    Block( Block&& ) = default;
+    Block( Block&& ) = delete;
 
     Block&
-    operator=( Block&& ) = default;
+    operator=( Block&& ) = delete;
 
     explicit
-    Block( BitReader& bitReader ) :
-        m_bitReader( &bitReader )
+    Block( BitReader& bitReader )
     {
+        reset( bitReader );
+    }
+
+    /**
+     * Reinitialize this block for a new block header while keeping the allocated BWT buffers. This avoids
+     * allocating and freeing the multi-megabyte buffers for every bzip2 block.
+     */
+    void
+    reset( BitReader& bitReader )
+    {
+        m_bitReader = &bitReader;
         readBlockHeader();
     }
 
     /**
-     * First pass, read block's symbols into dbuf[dbufCount].
+     * First pass, read block's symbols into bwtData[bwtDataCount].
      *
      * This undoes three types of compression: huffman coding, run length encoding,
      * and move to front encoding.  We have to undo all those to know when we've
@@ -331,6 +344,16 @@ public:
         return bwdata.headerCRC;
     }
 
+    /**
+     * Scan the RLE1-encoded BWT output once to determine the exact decoded size of this block.
+     * This is only valid after readBlockData(), which produces the RLE1-encoded output.
+     */
+    [[nodiscard]] size_t
+    decodedSize() const noexcept
+    {
+        return bwdata.decodedSize();
+    }
+
 private:
     template<uint8_t nBits>
     [[nodiscard]] uint32_t
@@ -353,6 +376,11 @@ private:
     {
         const auto tReadSymbolMaps = rapidgzip::now();
         readSymbolMaps();
+        /* A data block needs at least one used byte. With an empty symbol map there is no front byte for a
+         * run and no literal symbol, but the decoder would silently produce zero bytes. */
+        if ( symbolCount == 0 ) {
+            throw std::domain_error( "[BZip2 block header] The block's symbol map is empty" );
+        }
         const auto tReadSelectors = rapidgzip::now();
         readSelectors();
         const auto tReadTrees = rapidgzip::now();
@@ -375,6 +403,10 @@ private:
 public:
     struct BurrowsWheelerTransformData
     {
+        BurrowsWheelerTransformData() = default;
+        BurrowsWheelerTransformData( const BurrowsWheelerTransformData& ) = delete;
+        BurrowsWheelerTransformData& operator=( const BurrowsWheelerTransformData& ) = delete;
+
         friend Block;
 
     public:
@@ -389,41 +421,129 @@ public:
         [[nodiscard]] constexpr bool
         hasData() const noexcept
         {
-            return ( writeCount > 0 ) || ( symbolRepeatCount > 0 );
+            return inverseBWT && ( ( inverseBWT->position < writeCount ) || ( inverseBWT->repeatCount > 0 ) );
+        }
+
+        /**
+         * @return The number of bytes that decodeBlock will produce, i.e., the result of expanding the
+         *         RLE1 runs in bwtData. A run consists of four identical bytes followed by a count byte
+         *         and decodes to 4 + count bytes. Runs shorter than five bytes at the end are literals.
+         */
+        [[nodiscard]] size_t
+        decodedSize() const noexcept
+        {
+            size_t decodedSize = 0;
+            uint32_t position = 0;
+
+        #if LIBRAPIDARCHIVE_HAS_SSE2
+            /* Test four shifted 16-byte windows at once to find the next run start. Positions before it
+             * are literals, which avoids one branch and comparison per byte for literal-heavy blocks. */
+            while ( position + 20 <= writeCount ) {
+                const auto* const source = bwtData.get() + position;
+                const auto v0 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source ) );
+                const auto v1 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 1 ) );
+                const auto v2 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 2 ) );
+                const auto v3 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 3 ) );
+                const auto equal = _mm_and_si128( _mm_and_si128( _mm_cmpeq_epi8( v0, v1 ),
+                                                                 _mm_cmpeq_epi8( v0, v2 ) ),
+                                                  _mm_cmpeq_epi8( v0, v3 ) );
+                const auto runStartMask = static_cast<uint32_t>( _mm_movemask_epi8( equal ) );
+                if ( runStartMask == 0 ) {
+                    decodedSize += 16;
+                    position += 16;
+                    continue;
+                }
+
+                const auto literalCount = static_cast<uint32_t>( rapidgzip::trailingZeroCount( runStartMask ) );
+                decodedSize += literalCount;
+                position += literalCount;
+                decodedSize += 4 + bwtData[position + 4];
+                position += 5;
+            }
+        #endif
+
+            for ( ; position < writeCount; ) {
+                const auto byte = bwtData[position];
+                if ( ( position + 4 < writeCount )
+                     && ( bwtData[position + 1] == byte )
+                     && ( bwtData[position + 2] == byte )
+                     && ( bwtData[position + 3] == byte ) ) {
+                    decodedSize += 4 + bwtData[position + 4];
+                    position += 5;
+                } else {
+                    ++decodedSize;
+                    ++position;
+                }
+            }
+            return decodedSize;
         }
 
     private:
-        /** Must only be called after initializing the members from outside. */
+        /**
+         * Creates the inverse BWT of the block from the run records of the symbol decoder.
+         * Must only be called after initializing origPtr and the records.
+         */
         void
-        prepare();
+        prepare( size_t recordCount );
+
+        /**
+         * Reset the per-block state while retaining the allocated buffers for reuse.
+         * The header and symbol pass of the next block overwrite everything that is read.
+         */
+        void
+        resetState()
+        {
+            origPtr = 0;
+            writeCount = 0;
+            inverseBWT.reset();
+            dataCRC = 0xFFFFFFFFL;
+            headerCRC = 0;
+        }
 
     private:
         uint32_t origPtr = 0;
-        std::array<uint32_t, 256> byteCount{};
-
-        /* These variables are saved when interrupting decode and are required for resuming */
-        uint32_t writePos = 0;
-        int writeRun = 0;
+        /** Size of the BWT string, i.e., of the block before the initial run-length encoding is undone. */
         uint32_t writeCount = 0;
-        int writeCurrent = 0;
 
-        /* This is for resuming run-length compression. */
-        uint8_t symbolToRepeat{ 0 };
-        uint8_t symbolRepeatCount{ 0 };
+        /* The output of the inverse BWT is still run-length encoded, so one run may span several decodeBlock
+         * calls. This state only exists after prepare and is needed for resuming the expansion. */
+        struct InverseBWTData
+        {
+            size_t position{ 0 };
+            size_t repeatCount{ 0 };
+            uint8_t repeatByte{ 0 };
+        };
+
+        std::optional<InverseBWTData> inverseBWT;
 
         uint32_t dataCRC = 0xFFFFFFFFL;  /* CRC of block as calculated by us */
         uint32_t headerCRC = 0;  /* what the block data CRC should be */
 
-        /* simply allocate the maximum block size so we won't run into problem when
-         * block sizes changes (e.g. in pbzip2 file). MAX_BLOCK_SIZE is nothing in today's age anyways. */
-        std::vector<uint32_t> dbuf = std::vector<uint32_t>( MAX_BLOCK_SIZE, 0 );
+        /* Keeps its bookkeeping buffers so that they are only allocated once per reader or worker. */
+        InverseBWT inverter;
+
+        /**
+         * Simply allocate for the maximum block size so that there is no problem when the block size changes
+         * (e.g. in pbzip2 files). None of these buffers is zero-initialized because everything that is read
+         * has been written for the same block before. They are allocated once per reader or worker.
+         */
+        std::unique_ptr<uint32_t[]> lastToFirstMapping{ new uint32_t[LAST_TO_FIRST_MAPPING_SIZE] };
+
+        /* The run records of the symbol decoder. They are not needed anymore when the BWT gets inverted, so
+         * the buffer doubles as its scratch space. */
+        std::unique_ptr<uint8_t[]> records{ new uint8_t[RUN_RECORD_BUFFER_SIZE] };
+        static_assert( RUN_RECORD_BUFFER_SIZE >= InverseBWT::ARENA_SIZE, "The buffer is reused as arena." );
+
+        /* The inverse BWT output, which is the block with its runs still encoded. The eight tail bytes are
+         * slack for vectorized readers. */
+        std::unique_ptr<uint8_t[]> bwtData{ new uint8_t[MAX_BLOCK_SIZE + sizeof( uint64_t )] };
     };
 
 public:
     Statistics statistics;
 
-    size_t encodedOffsetInBits = 0;
-    size_t encodedSizeInBits = 0;
+    uint64_t encodedOffsetInBits = 0;
+    uint64_t encodedSizeInBits = 0;
 
 private:
     uint64_t magicBytes{ 0 };
@@ -439,6 +559,7 @@ private:
      * back to the corresponding bytes.
      */
     std::array<uint8_t, 256> symbolToByte{};
+    /** Used for the selectors, which are decoded before the block data. */
     std::array<uint8_t, 256> mtfSymbol{};
     unsigned int symbolCount{ 0 };
     /**
@@ -451,8 +572,10 @@ private:
      */
     uint16_t selectorsCount{ 0 };
 
-    std::array<char, 32768> selectors{};  // nSelectors=15 bits
-    std::array<HuffmanCoding, MAX_GROUPS> huffmanCodings{};
+    std::array<uint8_t, 32768> selectors{};  // nSelectors=15 bits
+    std::array<SymbolTable, MAX_GROUPS> symbolTables{};
+    /** For each coding table, the result of @ref computeNearTailWeight. Used to choose the symbol kernel. */
+    std::array<uint32_t, MAX_GROUPS> nearTailWeights{};
     uint32_t groupCount = 0;
 
     /* Second pass decompression data (burrows-wheeler transform) */
@@ -483,6 +606,12 @@ inline void
 Block::readBlockHeader()
 {
     const auto tReadBlockHeader = rapidgzip::now();
+
+    /* A Block may be reused for many headers. Reset the per-block state and timing while keeping the
+     * expensive buffers allocated. */
+    statistics = {};
+    bwdata.resetState();
+    m_atEndOfFile = false;
 
     encodedOffsetInBits = bitReader().tell();
     encodedSizeInBits = 0;
@@ -638,7 +767,7 @@ Block::readSelectors()
         const auto uc = mtfSymbol[j];
         memmove( mtfSymbol.data() + 1, mtfSymbol.data(), j );
         mtfSymbol[0] = uc;
-        selectors[i] = static_cast<char>( uc );
+        selectors[i] = uc;
     }
 }
 
@@ -683,143 +812,106 @@ Block::readTrees()
             lengths[symbol] = static_cast<uint8_t>( hh );
         }
 
-        const auto error = huffmanCodings[j].initializeFromLengths(
-            rapidgzip::VectorView<uint8_t>( lengths.data(), symCount ) );
+        const auto error = symbolTables[j].initializeFromLengths( lengths.data(), symCount );
         if ( error != rapidgzip::Error::NONE ) {
             throw std::domain_error( toString( error ) );
         }
+        /* Only valid code lengths reach this. */
+        nearTailWeights[j] = computeNearTailWeight( lengths.data(), symCount );
     }
 }
 
 
 /**
- * This undoes the Huffman coding.
+ * This undoes the Huffman coding, the zero run-length encoding, and the Move-to-Front transform, and then
+ * inverts the Burrows-Wheeler transform.
  */
 inline void
 Block::readBlockData()
 {
-    // We've finished reading and digesting the block.  Now read this
-    // block's huffman coded symbols from the file and undo the huffman coding
-    // and run length encoding, saving the result into dbuf[dbufCount++] = uc
-
-    bwdata.byteCount.fill( 0 );
-    std::iota( mtfSymbol.begin(), mtfSymbol.end(), 0 );
-
     const auto t0 = rapidgzip::now();
-    /** @note The loops inside this for-loop are all too short to be profiled.
-     *        The overhead becomes disastrously large! It takes 190s to decode instead of 20s. */
-    // Loop through compressed symbols.  This is the first "tight inner loop"
-    // that needs to be micro-optimized for speed.  (This one fills out dbuf[]
-    // linearly, staying in cache more, so isn't as limited by DRAM access.)
-    uint32_t dbufCount = 0;
-    const auto* huffmanCoding = &huffmanCodings.front();
-    for ( uint32_t hh = 0, runPos = 0, symCount = 0, selector = 0; ; ) {
-        // Have we reached the end of this huffman group?
-        if ( symCount-- == 0 ) {
-            // Determine which huffman coding group to use.
-            symCount = GROUP_SIZE - 1;
-            if ( selector >= selectorsCount ) {
-                std::stringstream msg;
-                msg << "[BZip2 block data] selector " << selector << " out of maximum range " << selectorsCount;
-                throw std::domain_error( std::move( msg ).str() );
-            }
-            huffmanCoding = &huffmanCodings[selectors[selector]];
-            selector++;
+    auto& reader = *m_bitReader;
+
+    SymbolDecoderState state;
+    state.mtf = createPackedMTF( symbolToByte.data(), symbolCount );
+    state.record = bwdata.records.get();
+    state.recordLimit = state.record + RUN_RECORD_SIZE * MAX_RUN_RECORDS;
+    /* The first record belongs to the byte that initially is at the front of the Move-to-Front list.
+     * It stays empty if the block does not start with a run of that byte. */
+    state.record[0] = symbolCount > 0 ? symbolToByte[0] : uint8_t( 0 );
+    state.record[1] = 0;
+    state.symbolCount = symbolCount;
+    state.selector = selectors.data();
+    state.selectorEnd = selectors.data() + selectorsCount;
+    state.tables = symbolTables.data();
+
+    /* See prefersPortableKernel for why some blocks are faster without SIMD. The AVX-512 kernel already
+     * handles the first 64 list entries in registers, the same range the portable kernel treats uniformly,
+     * so the near-tail comparison does not apply to it. */
+    auto kernel = symbolKernel();
+    if ( ( kernel != SymbolKernel::PORTABLE ) && ( kernel != SymbolKernel::AVX512 )
+         && !isSymbolKernelOverridden() ) {
+        uint64_t nearTailWeight = 0;
+        for ( size_t i = 0; i < selectorsCount; ++i ) {
+            nearTailWeight += nearTailWeights[selectors[i]];
         }
-
-        const auto nextSymbol = huffmanCoding->decode( *m_bitReader );
-        if ( UNLIKELY( !nextSymbol ) ) [[unlikely]] {
-            throw std::domain_error( "[BZip2 block data] Invalid Huffman code" );
+        if ( prefersPortableKernel( nearTailWeight, selectorsCount ) ) {
+            kernel = SymbolKernel::PORTABLE;
         }
-        const auto nextSym = *nextSymbol;
-
-        // If this is a repeated run, loop collecting data
-        if ( nextSym <= SYMBOL_RUNB ) {
-            // If this is the start of a new run, zero out counter
-            if ( runPos == 0 ) {
-                runPos = 1;
-                hh = 0;
-            }
-
-            /* Neat trick that saves 1 symbol: instead of or-ing 0 or 1 at
-             * each bit position, add 1 or 2 instead. For example,
-             * 1011 is 1<<0 + 1<<1 + 2<<2. 1010 is 2<<0 + 2<<1 + 1<<2.
-             * You can make any bit pattern that way using 1 less symbol than
-             * the basic or 0/1 method (except all bits 0, which would use no
-             * symbols, but a run of length 0 doesn't mean anything in this
-             * context). Thus space is saved. */
-            /* The run length must fit into one block. Check in 64 bit because a crafted sequence of RUNA/RUNB symbols
-             * can wrap the 32-bit sum and bypass the block-size check at the end of the run, which would then write
-             * far past the block buffer. */
-            if ( static_cast<uint64_t>( hh ) + ( static_cast<uint64_t>( runPos ) << nextSym ) > MAX_BLOCK_SIZE ) {
-                std::stringstream msg;
-                msg << "[BZip2 block data] The run length exceeds the maximum block size " << MAX_BLOCK_SIZE;
-                throw std::domain_error( std::move( msg ).str() );
-            }
-            hh += runPos << nextSym;  // +runPos if RUNA; +2*runPos if RUNB
-            runPos <<= 1U;
-            continue;
-        }
-
-        /* When we hit the first non-run symbol after a run, we now know
-         * how many times to repeat the last literal, so append that many
-         * copies to our buffer of decoded symbols (dbuf) now. (The last
-         * literal used is the one at the head of the mtfSymbol array.) */
-        if ( runPos != 0 ) {
-            runPos = 0;
-            if ( static_cast<uint64_t>( dbufCount ) + hh > MAX_BLOCK_SIZE ) {
-                std::stringstream msg;
-                msg << "[BZip2 block data] dbufCount + hh " << static_cast<uint64_t>( dbufCount ) + hh
-                    << " > " << MAX_BLOCK_SIZE << " maximum block size";
-                throw std::domain_error( std::move( msg ).str() );
-            }
-
-            const auto uc = symbolToByte[mtfSymbol[0]];
-            bwdata.byteCount[uc] += hh;
-            while ( hh-- != 0 ) {
-                bwdata.dbuf[dbufCount++] = uc;
-            }
-        }
-
-        // Is this the terminating symbol?
-        if ( nextSym > symbolCount ) {
-            break;
-        }
-
-        /* At this point, the symbol we just decoded indicates a new literal
-         * character. Subtract one to get the position in the MTF array
-         * at which this literal is currently to be found. (Note that the
-         * result can't be -1 or 0, because 0 and 1 are RUNA and RUNB.
-         * Another instance of the first symbol in the mtf array, position 0,
-         * would have been handled as part of a run.) */
-        if ( dbufCount >= MAX_BLOCK_SIZE ) {
-            std::stringstream msg;
-            msg << "[BZip2 block data] dbufCount " << dbufCount << " >= " << MAX_BLOCK_SIZE << " maximum block size";
-            throw std::domain_error( std::move( msg ).str() );
-        }
-        const int ii = nextSym - 1;
-        auto uc = mtfSymbol[ii];
-        std::memmove( mtfSymbol.data() + 1, mtfSymbol.data(), ii );
-        mtfSymbol[0] = uc;
-        uc = symbolToByte[uc];
-
-        // We have our literal byte.  Save it into dbuf.
-        bwdata.byteCount[uc]++;
-        bwdata.dbuf[dbufCount++] = uc;
     }
 
-    // Now we know what dbufCount is, do a better sanity check on origPtr.
-    bwdata.writeCount = dbufCount;
-    if ( bwdata.origPtr >= dbufCount ) {
+    /** @note The loops for this are too short to be profiled individually. */
+    auto status = SymbolDecoderStatus::NEED_INPUT;
+    while ( status == SymbolDecoderStatus::NEED_INPUT ) {
+        /* Decode directly from the bytes that the bit reader has buffered as long as whole groups of
+         * symbols are available. This is where almost all symbols are decoded. */
+        if ( const auto bufferOffset = reader.bufferBitPosition(); bufferOffset.has_value() ) {
+            const auto& buffer = reader.buffer();
+            /* The decoder offset is relative to the current buffer. Keep it 64-bit so that a buffer larger
+             * than SIZE_MAX/8 bits on a 32-bit target cannot truncate it. */
+            auto offset = *bufferOffset;
+            status = decodeSymbols( state, buffer.data(), buffer.size(), offset, kernel );
+            if ( offset != *bufferOffset ) {
+                reader.seekInsideBuffer( offset );
+            }
+            if ( status != SymbolDecoderStatus::NEED_INPUT ) {
+                break;
+            }
+        }
+
+        /* Decode one group with the bit reader, which refills its buffer when necessary and also works
+         * for the last bytes of the file. */
+        status = decodeSymbolGroup( state, reader );
+    }
+
+    switch ( status )
+    {
+    case SymbolDecoderStatus::NEED_INPUT:  // Not possible after the loop, but avoids a compiler warning.
+    case SymbolDecoderStatus::END_OF_BLOCK:
+        break;
+    case SymbolDecoderStatus::INVALID_CODE:
+        throw std::domain_error( "[BZip2 block data] Invalid Huffman code" );
+    case SymbolDecoderStatus::OUT_OF_SELECTORS:
+    {
+        /* All selectors have been used up without the end-of-block symbol. */
         std::stringstream msg;
-        msg << "[BZip2 block data] origPtr error " << bwdata.origPtr;
+        msg << "[BZip2 block data] selector " << selectorsCount << " out of maximum range " << selectorsCount;
         throw std::domain_error( std::move( msg ).str() );
     }
+    case SymbolDecoderStatus::BLOCK_TOO_LARGE:
+    {
+        std::stringstream msg;
+        msg << "[BZip2 block data] The run length exceeds the maximum block size " << MAX_BLOCK_SIZE;
+        throw std::domain_error( std::move( msg ).str() );
+    }
+    }
 
+    /* state.record points to the last record, not behind it. */
+    const auto recordCount = static_cast<size_t>( state.record - bwdata.records.get() ) / RUN_RECORD_SIZE + 1;
     statistics.durations.createHuffmanTable += rapidgzip::duration( t0 );
 
     const auto tPrepareStart = rapidgzip::now();
-    bwdata.prepare();
+    bwdata.prepare( recordCount );
     statistics.durations.burrowsWheelerPreparation += rapidgzip::duration( tPrepareStart );
 
     encodedSizeInBits = bitReader().tell() - encodedOffsetInBits;
@@ -827,42 +919,37 @@ Block::readBlockData()
 
 
 inline void
-Block::BurrowsWheelerTransformData::prepare()
+Block::BurrowsWheelerTransformData::prepare( const size_t recordCount )
 {
-    /**
-     * Turn byteCount into cumulative occurrence counts of 0 to n-1.
-     * @note This loop is fast because byteCount.size() is 256.
-     */
-    for ( size_t i = 0, cumulativeCount = 0; i < byteCount.size(); ++i ) {
-        const auto newCumulativeCount = cumulativeCount + byteCount[i];
-        byteCount[i] = static_cast<uint32_t>( cumulativeCount );
-        cumulativeCount = newCumulativeCount;
-    }
-
-    // Use occurrence counts to quickly figure out what order dbuf would be in
-    // if we sorted it.
-    // Using i as position, j as previous character, hh as current character,
-    // and uc as run count.
-    for ( uint32_t i = 0; i < writeCount; i++ ) {
-        const auto uc = static_cast<uint8_t>( dbuf[i] );
-        dbuf[byteCount[uc]] |= i << 8U;
-        byteCount[uc]++;
-    }
-
     dataCRC = 0xFFFFFFFFL;
+    inverseBWT.reset();
 
-    /* Decode first byte by hand to initialize "previous" byte. Note that it
-     * doesn't get output, and if the first three characters are identical
-     * it doesn't qualify as a run (hence uc=255, which will either wrap
-     * to 1 or get reset). */
-    if ( writeCount > 0 ) {
-        writePos = dbuf[origPtr];
-        writeCurrent = static_cast<uint8_t>( writePos & 0xFFU );
-        writePos >>= 8U;
-        writeRun = -1;
+    std::array<uint32_t, 256> byteCounts{};
+    const auto size = createLastToFirstMapping( records.get(), recordCount, lastToFirstMapping.get(), byteCounts );
+    if ( size == LAST_TO_FIRST_MAPPING_TOO_LARGE ) {
+        std::stringstream msg;
+        msg << "[BZip2 block data] The block exceeds the maximum block size " << MAX_BLOCK_SIZE;
+        throw std::domain_error( std::move( msg ).str() );
     }
 
-    symbolRepeatCount = 0;
+    // Now we know the size of the block, do a better sanity check on origPtr.
+    writeCount = size;
+    if ( origPtr >= size ) {
+        std::stringstream msg;
+        msg << "[BZip2 block data] origPtr error " << origPtr;
+        throw std::domain_error( std::move( msg ).str() );
+    }
+
+    /* Turn the byte counts into the positions of the first occurrence of each byte in the sorted string. */
+    std::array<uint32_t, 256> cumulativeCounts{};
+    uint32_t sum = 0;
+    for ( size_t i = 0; i < byteCounts.size(); ++i ) {
+        cumulativeCounts[i] = sum;
+        sum += byteCounts[i];
+    }
+
+    inverter.decode( lastToFirstMapping.get(), cumulativeCounts, size, origPtr, records.get(), bwtData.get() );
+    inverseBWT = InverseBWTData{};
 }
 
 
@@ -875,48 +962,126 @@ Block::BurrowsWheelerTransformData::decodeBlock( const size_t nMaxBytesToDecode,
     }
 
     size_t nBytesDecoded = 0;
+    uint32_t crc = dataCRC;
 
-    const auto writeRepeatedSymbols =
-        [&, this] ()
-        {
-            while ( ( symbolRepeatCount > 0 ) && ( nBytesDecoded < nMaxBytesToDecode ) ) {
-                --symbolRepeatCount;
-                outputBuffer[nBytesDecoded++] = static_cast<char>( symbolToRepeat );
-                dataCRC = updateCRC32( dataCRC, symbolToRepeat );
+    if ( inverseBWT ) {
+        auto& state = *inverseBWT;
+        while ( nBytesDecoded < nMaxBytesToDecode ) {
+            if ( state.repeatCount > 0 ) {
+                const auto nBytesToRepeat = std::min( state.repeatCount, nMaxBytesToDecode - nBytesDecoded );
+                for ( size_t i = 0; i < nBytesToRepeat; ++i ) {
+                    outputBuffer[nBytesDecoded++] = static_cast<char>( state.repeatByte );
+                }
+                state.repeatCount -= nBytesToRepeat;
+                continue;
             }
-        };
 
-    writeRepeatedSymbols();
+            if ( state.position >= writeCount ) {
+                break;
+            }
 
-    while ( ( writeCount > 0 ) && ( nBytesDecoded < nMaxBytesToDecode ) ) {
-        writeCount--;
+        #if LIBRAPIDARCHIVE_COMPILE_X86_SIMD_KERNELS
+            if ( hasAvx512RLEScan() ) {
+                expandRLEAvx512( bwtData.get(), writeCount, state.position, outputBuffer,
+                                 nBytesDecoded, nMaxBytesToDecode, state.repeatByte, state.repeatCount );
+                if ( ( nBytesDecoded >= nMaxBytesToDecode ) || ( state.position >= writeCount ) ) {
+                    break;
+                }
+            }
+        #endif
 
-        // Follow sequence vector to undo Burrows-Wheeler transform.
-        const auto previous = writeCurrent;
-        writePos = dbuf[writePos];
-        writeCurrent = static_cast<uint8_t>( writePos & 0xFFU );
-        writePos >>= 8U;
+        #if LIBRAPIDARCHIVE_HAS_SSE2 || LIBRAPIDARCHIVE_HAS_NEON
+            /* Scan 16 positions at once. The scalar loop short-circuits after the first mismatch, but it still costs
+             * one load and one compare per literal. A 128-bit/16-byte compare finds the first run start and lets whole
+             * blocks of literals be copied with one load and one store. */
+            bool handledRun = false;
+            while ( ( nBytesDecoded + 16 <= nMaxBytesToDecode )
+                    && ( state.position + 20 <= writeCount ) ) {
+                const auto* const source = bwtData.get() + state.position;
+                /* Simply load from byte-shifted offsets instead of load + shift to avoid instruction dependencies
+                 * and to effectively load 16 + 3 bytes as we need to compare 4 subsequent bytes for each position. */
+            #if LIBRAPIDARCHIVE_HAS_SSE2
+                const auto v0 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source ) );
+                const auto v1 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 1 ) );
+                const auto v2 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 2 ) );
+                const auto v3 = _mm_loadu_si128( reinterpret_cast<const __m128i*>( source + 3 ) );
+                /* all four neighbors equal = ( ( v0 == v1 ) & ( v0 == v2 ) ) & ( v0 == v3 ) */
+                const auto equal = _mm_and_si128( _mm_and_si128( _mm_cmpeq_epi8( v0, v1 ),
+                                                                 _mm_cmpeq_epi8( v0, v2 ) ),
+                                                  _mm_cmpeq_epi8( v0, v3 ) );
+                /* Fast-path for only literals, no run-lengths. */
+                const auto runStartMask = static_cast<uint32_t>( _mm_movemask_epi8( equal ) );
+                if ( runStartMask == 0 ) {
+                    _mm_storeu_si128( reinterpret_cast<__m128i*>( outputBuffer + nBytesDecoded ), v0 );
+                    nBytesDecoded += sizeof( __m128i );
+                    state.position += sizeof( __m128i );
+                    continue;
+                }
 
-        /* Whenever we see 3 consecutive copies of the same byte, the 4th is a repeat count */
-        if ( writeRun < 3 ) {
-            outputBuffer[nBytesDecoded++] = static_cast<char>( writeCurrent );
-            dataCRC = updateCRC32( dataCRC, writeCurrent );
-            if ( writeCurrent != previous ) {
-                writeRun = 0;
+                const auto literalCount = static_cast<size_t>( rapidgzip::trailingZeroCount( runStartMask ) );
+            #else
+                const auto v0 = vld1q_u8( source );
+                const auto v1 = vld1q_u8( source + 1 );
+                const auto v2 = vld1q_u8( source + 2 );
+                const auto v3 = vld1q_u8( source + 3 );
+                const auto equal = vandq_u8( vandq_u8( vceqq_u8( v0, v1 ), vceqq_u8( v0, v2 ) ),
+                                             vceqq_u8( v0, v3 ) );
+                /* Four mask bits per byte, set for equal bytes, so that ctz(mask) / 4 is the first equal byte. */
+                const auto narrowed = vshrn_n_u16( vreinterpretq_u16_u8( equal ), 4 );
+                const auto runStartMask = vget_lane_u64( vreinterpret_u64_u8( narrowed ), 0 );
+                if ( runStartMask == 0 ) {
+                    vst1q_u8( reinterpret_cast<uint8_t*>( outputBuffer + nBytesDecoded ), v0 );
+                    nBytesDecoded += 16;
+                    state.position += 16;
+                    continue;
+                }
+
+                const auto literalCount = static_cast<size_t>( __builtin_ctzll( runStartMask ) / 4 );
+            #endif
+                for ( size_t i = 0; i < literalCount; ++i ) {
+                    outputBuffer[nBytesDecoded + i] = static_cast<char>( source[i] );
+                }
+                nBytesDecoded += literalCount;
+                state.position += literalCount;
+                state.repeatByte = source[literalCount];
+                state.repeatCount = 4 + bwtData[state.position + 4];
+                state.position += 5;
+                handledRun = true;
+                break;
+            }
+            if ( handledRun ) {
+                continue;
+            }
+            /* The inner loop can fill the caller's buffer exactly. Recheck before the scalar path,
+             * which would otherwise write one byte past nMaxBytesToDecode. */
+            if ( ( nBytesDecoded >= nMaxBytesToDecode ) || ( state.position >= writeCount ) ) {
+                break;
+            }
+        #endif
+
+            const auto byte = bwtData[state.position];
+            /* Four identical bytes are followed by a count of additional copies. */
+            if ( ( state.position + 4 < writeCount )
+                 && ( bwtData[state.position + 1] == byte )
+                 && ( bwtData[state.position + 2] == byte )
+                 && ( bwtData[state.position + 3] == byte ) ) {
+                state.repeatByte = byte;
+                state.repeatCount = 4 + bwtData[state.position + 4];
+                state.position += 5;
             } else {
-                ++writeRun;
+                outputBuffer[nBytesDecoded++] = static_cast<char>( byte );
+                ++state.position;
             }
-        } else {
-            symbolToRepeat = previous;
-            symbolRepeatCount = writeCurrent;
-            writeRepeatedSymbols();
-            writeCurrent = -1;
-            writeRun = 0;
         }
     }
 
+    /* The bytes of this call are contiguous in outputBuffer, so the CRC can be computed in one slicing
+     * pass after the run expansion instead of interleaved with it. */
+    crc = updateCRC32( crc, outputBuffer, nBytesDecoded );
+    dataCRC = crc;
+
     /* decompression of this block completed successfully */
-    if ( ( writeCount == 0 ) && ( symbolRepeatCount == 0 ) ) {
+    if ( inverseBWT && ( inverseBWT->position >= writeCount ) && ( inverseBWT->repeatCount == 0 ) ) {
         dataCRC = ~dataCRC;
         if ( dataCRC != headerCRC ) {
             std::stringstream msg;

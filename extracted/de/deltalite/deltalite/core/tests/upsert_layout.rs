@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow_array::{Array, Int64Array, RecordBatch, StringArray};
+use arrow_array::{
+    Array, ArrayRef, Date32Array, Int64Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+};
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use bytes::Bytes;
 use deltalake::kernel::{DataType as KernelType, StructField};
@@ -101,6 +103,53 @@ async fn upsert(handle: &mut TableHandle, keys: &[String], v: i64, isolate: bool
         ..opts()
     };
     upsert_with(handle, keys, v, opts).await
+}
+
+#[tokio::test]
+async fn temporal_first_key_probes_only_the_matching_file() {
+    for ty in [KernelType::TIMESTAMP, KernelType::DATE] {
+        let dir = tempfile::tempdir().unwrap();
+        let uri = dir.path().to_str().unwrap();
+        let mut table = CreateBuilder::new()
+            .with_location(uri)
+            .with_columns(vec![
+                StructField::new("time", ty.clone(), false),
+                StructField::new("id", KernelType::LONG, false),
+            ])
+            .await
+            .unwrap();
+        let batch = |day: i32| {
+            let time: ArrayRef = if ty == KernelType::DATE {
+                Arc::new(Date32Array::from(vec![day]))
+            } else {
+                Arc::new(
+                    TimestampMicrosecondArray::from(vec![i64::from(day) * 86_400_000_000 + 999])
+                        .with_timezone("UTC"),
+                )
+            };
+            let id: ArrayRef = Arc::new(Int64Array::from(vec![1]));
+            RecordBatch::try_from_iter([("time", time), ("id", id)]).unwrap()
+        };
+        for day in [-1, 0, 1] {
+            let mut writer = RecordBatchWriter::for_table(&table).unwrap();
+            writer.write(batch(day)).await.unwrap();
+            writer.flush_and_commit(&mut table).await.unwrap();
+        }
+        let mut handle = TableHandle::open(uri.into(), HashMap::new()).await.unwrap();
+        let options = UpsertOptions {
+            primary_keys: vec!["time".into(), "id".into()],
+            partition_key: None,
+            probe_cache: None,
+            ..opts()
+        };
+        let source = batch(0);
+        let schema = source.schema();
+        let stats = handle
+            .upsert(vec![source], schema, options, MultipartConfig::default())
+            .await
+            .unwrap();
+        assert_eq!((stats.rows_updated, stats.files_probed), (1, 1), "{ty:?}");
+    }
 }
 
 async fn file_bytes(handle: &TableHandle, path: &str) -> Bytes {

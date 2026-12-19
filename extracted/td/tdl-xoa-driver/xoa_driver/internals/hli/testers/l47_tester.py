@@ -3,7 +3,7 @@ from typing import (
     TYPE_CHECKING,
     Type
 )
-from typing import Self
+from typing import TypeVar
 from xoa_driver.internals.commands import (
     C_REMOTEPORTCOUNTS,
     C_BUILDSTRING,
@@ -12,13 +12,12 @@ from xoa_driver.internals.core.transporter.logger import CustomLogger
 from xoa_driver.internals.utils.managers import modules_manager as mm
 from xoa_driver.internals.hli import revisions
 from xoa_driver.internals import exceptions
-if TYPE_CHECKING:
-    from xoa_driver.internals.hli.modules import module_l47 as ml47
-
 from xoa_driver.internals.state_storage import testers_state
 from ._base_tester import BaseTester
 from .genuine import management_interface as mi
 
+if TYPE_CHECKING:
+    from xoa_driver.internals.hli.modules import module_l47 as ml47
 
 def get_module_type(revision: str) -> "Type":
     module_type = revisions.VULCAN_MODULES.get(revision)
@@ -28,6 +27,9 @@ def get_module_type(revision: str) -> "Type":
             set(revisions.VULCAN_MODULES.keys()),
         )
     return module_type
+
+
+Self = TypeVar("Self", bound="L47Tester")
 
 
 class L47Tester(BaseTester["testers_state.GenuineTesterLocalState"]):
@@ -95,7 +97,7 @@ class L47Tester(BaseTester["testers_state.GenuineTesterLocalState"]):
         """
         return self._local_states
 
-    async def _setup(self) -> Self:
+    async def _setup(self: Self) -> Self:
         await super()._setup()
         await self._local_states.initiate(self)
         self._local_states.register_subscriptions(self)

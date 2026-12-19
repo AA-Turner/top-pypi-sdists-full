@@ -17,7 +17,14 @@ class CreateContainerBuildBody:
     Attributes:
         git_url (str):
         git_ref (str | Unset):
-        dockerfile (str | Unset):
+        dockerfile (str | Unset): Path of the Dockerfile inside the repository (default `Dockerfile`), or `zinn:auto`
+            for a zero-config build: the repository's own `Dockerfile` when it has one, otherwise the stack is detected from
+            the files at its root (Node: Next.js, Nuxt, SvelteKit, Astro, Remix, Express, Vite and other single-page apps;
+            Python: Django, FastAPI, Flask, Streamlit, Procfile; PHP; plain static `index.html`) and built on our pinned
+            base images. The app must listen on `$PORT`. Node builds use the version the project declares (`.nvmrc`, `.node-
+            version` or `package.json` `engines.node`) among the supported LTS lines, Node 24 when nothing is declared. The
+            app's plain variables named with a public prefix (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `NUXT_PUBLIC_`,
+            `PUBLIC_`, `EXPO_PUBLIC_`, `GATSBY_`) are passed to every build as build arguments; secrets never are.
         deploy (bool | Unset):
     """
 

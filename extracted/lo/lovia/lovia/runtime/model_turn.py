@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from ..types import JsonObject
 from .. import events
-from ..exceptions import ContextOverflowError, ProviderError
+from ..exceptions import ContextOverflowError, ProviderError, RunCancelled
 from ..messages import AssistantTurn, ToolCall, Usage
 from ..output import StructuredOutput, response_format_for
 from ..providers.base import ModelSettings, Provider, supports_vision
@@ -72,7 +73,7 @@ class _Retrying:
     """Internal signal: the attempt failed and another follows after ``delay``.
 
     :func:`stream_model_turn` turns it into a
-    :class:`~lovia.events.ModelRetrying`, adding the agent and turn it knows.
+    :class:`~lovia.events.ModelCallRetrying`, adding the agent and turn it knows.
     """
 
     error: BaseException
@@ -93,14 +94,45 @@ async def stream_model_turn(
     result: ModelTurnResult,
     retry: RetryPolicy | None,
     cancel_token: CancelToken | None = None,
+    injected: int = 0,
 ) -> AsyncIterator[events.Event]:
-    """Stream one model call, yielding delta events.
+    """Stream one model call, yielding :class:`~lovia.events.ModelCallStarted`
+    and then delta events.
 
     The assembled assistant turn lands in ``result`` (an async generator
     cannot ``return`` a value, so the caller supplies the accumulator).
+    ``injected`` counts the trailing entries view injectors added.
     """
 
     model_label = getattr(provider, "model", None)
+    # The one place "this model takes no images" is enforced, whatever the
+    # provider and wherever the image came from (a message, a tool result,
+    # an injected entry): the transcript keeps it, the request doesn't.
+    if not supports_vision(provider):
+        input_entries = without_images(input_entries)
+    tools = [t.openai_schema() for t in tools_by_name.values()]
+    response_format = (
+        response_format_for(structured_output)
+        if structured_output and structured_output.use_native
+        else None
+    )
+    # Before the span, so a slow hook doesn't count as the call's latency.
+    # Copies of the lists: uncompacted, the view is the live transcript, and
+    # a listener must not change the request.
+    yield events.ModelCallStarted(
+        agent=agent,
+        turn=turn,
+        provider=provider,
+        entries=list(input_entries),
+        tools=list(tools),
+        settings=agent.settings,
+        response_format=response_format,
+        injected=injected,
+    )
+    # The last moment a stop costs nothing: one may have landed while the
+    # event was handled.
+    if cancel_token is not None:
+        cancel_token.check()
 
     text_buf: list[str] = []
     reasoning_buf: list[str] = []
@@ -113,12 +145,8 @@ async def stream_model_turn(
         async for delta in stream_with_retries(
             provider,
             input_entries,
-            tools=[t.openai_schema() for t in tools_by_name.values()] or None,
-            response_format=(
-                response_format_for(structured_output)
-                if structured_output and structured_output.use_native
-                else None
-            ),
+            tools=tools or None,
+            response_format=response_format,
             settings=agent.settings,
             retry=retry,
             cancel_token=cancel_token,
@@ -135,10 +163,10 @@ async def stream_model_turn(
                 usage = Usage()
                 finish_reason = None
                 if delta.visible:
-                    yield events.OutputDiscarded()
+                    yield events.OutputDiscarded(agent=agent, turn=turn)
                 continue
             if isinstance(delta, _Retrying):
-                yield events.ModelRetrying(
+                yield events.ModelCallRetrying(
                     agent=agent,
                     turn=turn,
                     error=delta.error,
@@ -289,6 +317,76 @@ def _retry_delay(retry: RetryPolicy, attempt: int, exc: BaseException) -> float:
     return delay
 
 
+async def _cut_on_cancel(
+    stream: AsyncIterator[ModelDelta], token: CancelToken
+) -> AsyncIterator[ModelDelta]:
+    """Yield ``stream``'s deltas until ``token`` is cancelled.
+
+    A cancel ends the wait for the next delta at once, so the provider's
+    request is closed instead of read to its end. It does so by cancelling
+    the task, but only while that task waits inside ``stream``: nothing else
+    the run awaits is ever cut. Whatever the provider then does (re-raise,
+    answer anyway, fail), the task's cancel request is taken back and the
+    stream ends in :class:`RunCancelled` — or in ``CancelledError`` if the
+    task's owner cancelled it too. Python 3.10 cannot tell that apart: there a
+    stop wins over a task cancel that lands in the same loop turn.
+    """
+    loop = asyncio.get_running_loop()
+    reader: asyncio.Task[Any] | None = None  # the task, while it waits in stream
+    cut: asyncio.Task[Any] | None = None  # the task we cancelled
+    idle = 0  # the reader's cancel requests when its wait began
+
+    def cut_now() -> None:
+        nonlocal cut
+        if reader is not None and cut is None:
+            cut = reader
+            reader.cancel()
+
+    def on_cancel() -> None:  # any thread; may come after the stream ended
+        with suppress(RuntimeError):  # the loop has closed
+            loop.call_soon_threadsafe(cut_now)
+
+    deltas = stream.__aiter__()
+    unregister = token._on_cancel(on_cancel)
+    try:
+        while True:
+            token.check()
+            reader = asyncio.current_task()
+            idle = _cancelling(reader)
+            try:
+                delta = await deltas.__anext__()
+            except StopAsyncIteration:
+                if cut is None:
+                    return
+            except (asyncio.CancelledError, Exception):
+                if cut is None:
+                    raise
+            finally:
+                reader = None
+            if cut is not None:
+                uncancel = getattr(cut, "uncancel", None)
+                if uncancel is not None and uncancel() > idle:
+                    raise asyncio.CancelledError
+                continue  # the check above ends it: RunCancelled
+            yield delta
+    finally:
+        unregister()
+        close = getattr(deltas, "aclose", None)
+        if close is not None:
+            try:
+                await close()
+            except Exception as exc:  # must not replace how the stream ended
+                logger.debug(
+                    "model.stream: closing the provider stream failed: %r", exc
+                )
+
+
+def _cancelling(task: asyncio.Task[Any] | None) -> int:
+    """The task's pending cancel requests (0 before Python 3.11)."""
+    cancelling = getattr(task, "cancelling", None)
+    return cancelling() if cancelling is not None else 0
+
+
 async def stream_with_retries(
     provider: Provider,
     input_entries: list[TranscriptEntry],
@@ -303,7 +401,7 @@ async def stream_with_retries(
 
     ``max_attempts`` counts attempts, so ``retry=None`` means a single one.
     Each retry first yields a :class:`_Retrying`, which the caller turns into
-    a :class:`~lovia.events.ModelRetrying`.
+    a :class:`~lovia.events.ModelCallRetrying`.
     When ``retry.restart_on_partial`` is set (the default), a failure *after*
     output has been forwarded is also recovered: a :class:`_StreamReset` is
     yielded so the caller discards the partial output, and the turn is
@@ -311,9 +409,10 @@ async def stream_with_retries(
     off, a mid-stream error propagates immediately. Cancellation and
     :class:`ContextOverflowError` always propagate immediately.
 
-    ``cancel_token``, when supplied, is checked around each retry backoff so a
-    cooperatively canceled run stops here instead of sleeping out the backoff
-    and paying for another attempt before the loop's next safe point.
+    ``cancel_token``, when supplied, cuts the stream as soon as it is
+    cancelled (:func:`_cut_on_cancel`) and is checked around each retry
+    backoff, so a stopped run neither reads a reply to its end nor sleeps out
+    a backoff and pays for another attempt.
     """
     max_attempts = retry.max_attempts if retry is not None else 1
     restart_on_partial = retry.restart_on_partial if retry is not None else False
@@ -321,11 +420,6 @@ async def stream_with_retries(
     # will follow; flushed once at the start of that next attempt so each
     # real restart emits exactly one reset.
     pending_reset: _StreamReset | None = None
-    # The one place "this model takes no images" is enforced, whatever the
-    # provider and wherever the image came from (a message, a tool result,
-    # an injected entry): the transcript keeps it, the request doesn't.
-    if not supports_vision(provider):
-        input_entries = without_images(input_entries)
     attempt = 0
     while True:
         attempt += 1
@@ -335,18 +429,21 @@ async def stream_with_retries(
         produced_any = False
         produced_visible = False
         try:
-            async for delta in provider.stream(
+            deltas = provider.stream(
                 input_entries,
                 tools=tools,
                 response_format=response_format,
                 settings=settings,
-            ):
+            )
+            if cancel_token is not None:
+                deltas = _cut_on_cancel(deltas, cancel_token)
+            async for delta in deltas:
                 produced_any = True
                 if isinstance(delta, (TextDelta, ReasoningDelta)):
                     produced_visible = True
                 yield delta
             return
-        except (asyncio.CancelledError, ContextOverflowError):
+        except (asyncio.CancelledError, ContextOverflowError, RunCancelled):
             raise
         except Exception as exc:
             # Retries are INFO: expected, and the run may still succeed. One

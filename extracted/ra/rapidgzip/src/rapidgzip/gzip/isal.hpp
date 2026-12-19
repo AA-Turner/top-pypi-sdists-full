@@ -1,12 +1,15 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <igzip_lib.h>
 
@@ -31,12 +34,12 @@ public:
 public:
     explicit
     IsalInflateWrapper( gzip::BitReader&& bitReader,
-                        const size_t      untilOffset = std::numeric_limits<size_t>::max() ) :
+                        const uintmax_t   untilOffset = std::numeric_limits<uintmax_t>::max() ) :
         m_bitReader( std::move( bitReader ) ),
         m_encodedStartOffset( m_bitReader.tell() ),
         m_encodedUntilOffset(
             [untilOffset] ( const auto& size ) {
-                return size ? std::min( *size, untilOffset ) : untilOffset;
+                return size ? std::min<uintmax_t>( *size, untilOffset ) : untilOffset;
             } ( m_bitReader.size() )
         )
     {
@@ -57,7 +60,7 @@ public:
         if ( window.empty() ) {
             return;
         }
-        if ( isal_inflate_set_dict( &m_stream, window.data(), window.size() ) != COMP_OK ) {
+        if ( isal_inflate_set_dict( &m_stream, window.data(), static_cast<uint32_t>( window.size() ) ) != COMP_OK ) {
             throw std::runtime_error( "Failed to set back-reference window in ISA-l!" );
         }
     }
@@ -70,7 +73,7 @@ public:
     readStream( uint8_t* output,
                 size_t   outputSize );
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tellCompressed() const
     {
         return m_bitReader.tell() - getUnusedBits();
@@ -203,8 +206,8 @@ private:
 
 private:
     gzip::BitReader m_bitReader;
-    const size_t m_encodedStartOffset;
-    const size_t m_encodedUntilOffset;
+    const uintmax_t m_encodedStartOffset;
+    const uintmax_t m_encodedUntilOffset;
     std::optional<size_t> m_setWindowSize;
 
     inflate_state m_stream{};
@@ -241,17 +244,21 @@ IsalInflateWrapper::refillBuffer()
     if ( m_bitReader.tell() % BYTE_SIZE != 0 ) {
         /* This might be called at the very first refillBuffer call when it does not start on a byte-boundary. */
         const auto nBitsToPrime = BYTE_SIZE - ( m_bitReader.tell() % BYTE_SIZE );
-        inflatePrime( nBitsToPrime, m_bitReader.read( nBitsToPrime ) );
+        inflatePrime( nBitsToPrime,
+                      m_bitReader.read( static_cast<gzip::BitReader::bit_count_t>( nBitsToPrime ) ) );
         assert( m_bitReader.tell() % BYTE_SIZE == 0 );
     } else if ( const auto remainingBits = m_encodedUntilOffset - m_bitReader.tell(); remainingBits < BYTE_SIZE ) {
         /* This might be called at the very last refillBuffer call, when it does not end on a byte-boundary. */
-        inflatePrime( remainingBits, m_bitReader.read( remainingBits ) );
+        inflatePrime( remainingBits,
+                      m_bitReader.read( static_cast<gzip::BitReader::bit_count_t>( remainingBits ) ) );
         return;
     }
 
     /* This reads byte-wise from BitReader. */
-    m_stream.avail_in = m_bitReader.read(
-        m_buffer.data(), std::min( ( m_encodedUntilOffset - m_bitReader.tell() ) / BYTE_SIZE, m_buffer.size() ) );
+    const auto nBytesToRead = std::min<uintmax_t>(
+        ( m_encodedUntilOffset - m_bitReader.tell() ) / BYTE_SIZE, m_buffer.size() );
+    m_stream.avail_in = static_cast<uint32_t>(
+        m_bitReader.read( m_buffer.data(), static_cast<size_t>( nBytesToRead ) ) );
     m_stream.next_in = reinterpret_cast<unsigned char*>( m_buffer.data() );
 }
 
@@ -330,7 +337,7 @@ IsalInflateWrapper::readStream( uint8_t* const output,
             const auto oldOffset = m_bitReader.tell();
             m_bitReader.seek( m_encodedStartOffset );
             size_t nPrintedBytes{ 0 };
-            for ( size_t offset = m_encodedStartOffset;
+            for ( uintmax_t offset = m_encodedStartOffset;
                   ( !m_bitReader.size() || ( offset < *m_bitReader.size() ) ) && ( nPrintedBytes < 128 );
                   offset += BYTE_SIZE, ++nPrintedBytes )
             {
@@ -364,15 +371,23 @@ IsalInflateWrapper::readStream( uint8_t* const output,
             /* If we started with raw deflate, then we also have to skip over the gzip footer.
              * Assuming we are decoding gzip and not zlib or multiple raw deflate streams. */
             const auto footer = readFooter();  // This resets m_stream.total_out
+            const auto footerEnd = tellCompressed();
+            const auto noMoreInput = footerEnd >= m_encodedUntilOffset;
             if ( ( m_stream.points_to_stop_at & ISAL_STOPPING_POINT_END_OF_STREAM ) != 0 ) {
                 m_needToReadHeader = true;
                 m_stream.stopped_at = ISAL_STOPPING_POINT_END_OF_STREAM;
+            } else if ( noMoreInput ) {
+                /* A completed stream without any remaining encoded bytes is a clean end, also for raw deflate
+                 * streams. The next call tries to read another header and returns no data at physical EOF. */
+                m_needToReadHeader = true;
             } else {
                 const auto headerSuccess = readHeader();
                 if ( headerSuccess
                      && ( ( m_stream.points_to_stop_at & ISAL_STOPPING_POINT_END_OF_STREAM_HEADER ) != 0 ) )
                 {
                     m_stream.stopped_at = ISAL_STOPPING_POINT_END_OF_STREAM_HEADER;
+                } else if ( !headerSuccess ) {
+                    m_needToReadHeader = true;
                 }
             }
 
@@ -383,6 +398,18 @@ IsalInflateWrapper::readStream( uint8_t* const output,
         }
 
         if ( !progressed ) {
+            /* Running out of input in the middle of a deflate stream at the end of the file must not be
+             * reported as a successful partial read. An output-limited read returns above via avail_out or
+             * the loop condition and is not affected. Exact chunks that end before the file end legitimately
+             * stop here and are validated by their exact stop offset. */
+            if ( ( m_stream.block_state != ISAL_BLOCK_FINISH ) && ( m_bitReader.tell() >= m_encodedUntilOffset ) ) {
+                /* A deflate block that is not finished and for which no encoded bytes remain is only valid
+                 * if the chunk intentionally ends before the file end. At the file end it is a truncated stream. */
+                if ( const auto fileSizeBits = m_bitReader.size();
+                     fileSizeBits && ( static_cast<uintmax_t>( m_encodedUntilOffset ) >= *fileSizeBits ) ) {
+                    throw EndOfFileReached();
+                }
+            }
             break;
         }
     }
@@ -498,6 +525,17 @@ IsalInflateWrapper::readHeader()
 
     case FileType::DEFLATE:
         /* There is no outer header to read. We need to directly read the deflate stream next. */
+        if ( hasInput() ) {
+            return true;
+        }
+        if ( m_bitReader.tell() >= m_encodedUntilOffset ) {
+            return false;
+        }
+        try {
+            (void)m_bitReader.peek<1>();
+        } catch ( const EndOfFileReached& ) {
+            return false;
+        }
         return true;
 
     case FileType::BGZF:
@@ -553,7 +591,14 @@ IsalInflateWrapper::readIsalHeader( Header* const    header,
             throw std::domain_error( std::move( message ).str() );
         }
 
+        /* getHeader() consumes all buffered input before returning ISAL_END_INPUT. Compare the unused bits
+         * before and after refilling so a header spanning multiple buffers continues, while no new input
+         * means the header was truncated. */
+        const auto unusedBitsBeforeRefill = getUnusedBits();
         refillBuffer();
+        if ( getUnusedBits() == unusedBitsBeforeRefill ) {
+            throw EndOfFileReached();
+        }
     }
 
     if ( m_stream.next_out != oldNextOut ) {
@@ -591,33 +636,74 @@ IsalInflateWrapper::getErrorString( int errorCode ) noexcept
 template<typename ResultContainer = std::vector<uint8_t> >
 [[nodiscard]] ResultContainer
 compressWithIsal( const VectorView<uint8_t> toCompress,
-                  const VectorView<uint8_t> dictionary = {} )
+                  const VectorView<uint8_t> dictionary = {},
+                  const uint16_t            gzipFlag = IGZIP_GZIP,
+                  const int                 compressionLevel = 1 )
 {
+    const auto inputSize = static_cast<uint64_t>( toCompress.size() );
+    if ( ( inputSize > std::numeric_limits<uint32_t>::max() - 1000U )
+         || ( dictionary.size() > std::numeric_limits<uint32_t>::max() ) ) {
+        throw std::length_error( "ISA-L input or dictionary does not fit into its uint32_t size fields!" );
+    }
+
     /* > Parameter avail_out must be large enough to fit the entire compressed output.
      * > Max expansion is limited to the input size plus the header size of a stored/raw block.
-     * The computation in igzip/igzip_rand_test.c is not much more sophisticated, it basically is
-     * 2 * in_size + 300 + extra/trailer bytes (<20).
-     * igzip_cli.c uses this for the multi-threaded code! It initializes the output buffer size to 2 * BLOCK_SIZE,
-     * while the input is limited to BLOCK_SIZE. */
-    ResultContainer compressed( toCompress.size() + 1000 );
+     * The exact stateless worst case is one 5-byte stored-block header per 65535 input bytes, plus a gzip
+     * wrapper. Empty input still emits one final block. The previous input + 1000 estimate overflowed for
+     * incompressible input above ~13.1 MiB. */
+    constexpr auto MAX_STORED_BLOCK_SIZE = 65535U;
+    constexpr auto STORED_BLOCK_HEADER_SIZE = 5U;
+    constexpr auto GZIP_WRAPPER_OVERHEAD = 18U;
+    const auto storedBlockCount =
+        std::max<uint64_t>( 1U, ( inputSize + MAX_STORED_BLOCK_SIZE - 1U ) / MAX_STORED_BLOCK_SIZE );
+    const auto maxCompressedSize = inputSize + STORED_BLOCK_HEADER_SIZE * storedBlockCount + GZIP_WRAPPER_OVERHEAD;
+    if ( maxCompressedSize > std::numeric_limits<uint32_t>::max() ) {
+        throw std::length_error( "ISA-L worst-case output does not fit into its uint32_t size field!" );
+    }
+    ResultContainer compressed( static_cast<size_t>( maxCompressedSize ) );
 
     isal_zstream stream{};
-    isal_deflate_stateless_init( &stream );
+    ::isal_deflate_stateless_init( &stream );
 
     if ( !dictionary.empty() ) {
-        isal_deflate_set_dict( &stream, const_cast<uint8_t*>( dictionary.data() ), dictionary.size() );
+        const auto dictionaryResult =
+            ::isal_deflate_set_dict( &stream, const_cast<uint8_t*>( dictionary.data() ),
+                                     static_cast<uint32_t>( dictionary.size() ) );
+        if ( dictionaryResult != COMP_OK ) {
+            throw std::runtime_error( "ISA-L could not set the compression dictionary: "
+                                      + std::to_string( dictionaryResult ) );
+        }
     }
-    stream.level = 1;
-    std::array<uint8_t, ISAL_DEF_LVL1_DEFAULT /* 282624 */> compressionBuffer{};
-    stream.level_buf = compressionBuffer.data();
-    stream.level_buf_size = compressionBuffer.size();
+
+    const auto level = static_cast<uint32_t>( compressionLevel < 0 ? 1 : std::min( compressionLevel, 3 ) );
+    const auto levelBufferSize = static_cast<uint32_t>(
+        [level] ()
+        {
+            switch ( level )
+            {
+            case 0: return ISAL_DEF_LVL0_DEFAULT;
+            case 1: return ISAL_DEF_LVL1_DEFAULT;
+            case 2: return ISAL_DEF_LVL2_DEFAULT;
+            default: break;
+            }
+            return ISAL_DEF_LVL3_DEFAULT;
+        } () );
+    /* Keep the level buffer between calls on the same worker thread. Reallocating and zeroing it per
+     * block is a visible part of the BGZF compression cost. */
+    thread_local std::vector<uint8_t> levelBuffer;
+    if ( levelBuffer.size() < levelBufferSize ) {
+        levelBuffer.resize( levelBufferSize );
+    }
+    stream.level = level;
+    stream.level_buf = levelBuffer.data();
+    stream.level_buf_size = levelBufferSize;
 
     stream.next_in = const_cast<uint8_t*>( reinterpret_cast<const uint8_t*>( toCompress.data() ) );
-    stream.avail_in = toCompress.size();
+    stream.avail_in = static_cast<uint32_t>( toCompress.size() );
     stream.next_out = const_cast<uint8_t*>( reinterpret_cast<const uint8_t*>( compressed.data() ) );
-    stream.avail_out = compressed.size();
-    stream.gzip_flag = IGZIP_GZIP;
-    const auto result = isal_deflate_stateless( &stream );
+    stream.avail_out = static_cast<uint32_t>( compressed.size() );
+    stream.gzip_flag = gzipFlag;
+    const auto result = ::isal_deflate_stateless( &stream );
     if ( result != COMP_OK ) {
         throw std::runtime_error( "Compression failed with error code: " + std::to_string( result ) );
     }
@@ -643,15 +729,20 @@ inflateWithIsal( const Container& toDecompress,
                  const size_t     decompressedSize,
                  const FileType   fileType = FileType::GZIP )
 {
+    if ( ( toDecompress.size() > std::numeric_limits<uint32_t>::max() )
+         || ( decompressedSize > std::numeric_limits<uint32_t>::max() ) ) {
+        throw std::length_error( "ISA-L input or output does not fit into its uint32_t size fields!" );
+    }
+
     Container decompressed( decompressedSize );
 
     inflate_state stream{};
     isal_inflate_init( &stream );
 
     stream.next_in = const_cast<uint8_t*>( reinterpret_cast<const uint8_t*>( toDecompress.data() ) );
-    stream.avail_in = toDecompress.size();
+    stream.avail_in = static_cast<uint32_t>( toDecompress.size() );
     stream.next_out = const_cast<uint8_t*>( reinterpret_cast<const uint8_t*>( decompressed.data() ) );
-    stream.avail_out = decompressed.size();
+    stream.avail_out = static_cast<uint32_t>( decompressed.size() );
 
     switch ( fileType )
     {

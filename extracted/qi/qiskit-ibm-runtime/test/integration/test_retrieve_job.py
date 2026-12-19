@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -200,10 +200,10 @@ class TestIntegrationRetrieveJob:
     ) -> None:
         """Test retrieving jobs by creation date."""
         service = dependencies.service
-        current_time = datetime.now(timezone.utc) - timedelta(minutes=1)
+        current_time = datetime.now(UTC) - timedelta(minutes=1)
         job = submit_bell_job()
         job.wait_for_final_state()
-        time_after_job = datetime.now(timezone.utc) + timedelta(minutes=1)
+        time_after_job = datetime.now(UTC) + timedelta(minutes=1)
         rjobs = service.jobs(
             created_before=time_after_job, created_after=current_time, pending=False, limit=20
         )
@@ -233,12 +233,10 @@ class TestIntegrationRetrieveJob:
         assert [rjob.job_id() for rjob in rjobs] == [job_2.job_id(), job.job_id()]
         assert [rjob.job_id() for rjob in rjobs_ascending] == [job.job_id(), job_2.job_id()]
 
-    def test_retrieve_jobs_backend(
-        self, backend_test: IBMBackend | None, dependencies: Dependencies
-    ) -> None:
+    def test_retrieve_jobs_backend(self, dependencies: Dependencies) -> None:
         """Test retrieving jobs with backend filter."""
         service = dependencies.service
-        backend_name = backend_test.name
+        backend_name = dependencies.qpu
         jobs = service.jobs(backend_name=backend_name)
         for job in jobs:
             assert backend_name == job.backend().name

@@ -6,10 +6,10 @@ data — control plumbing (approvals, cancellation) lives elsewhere. See
 :class:`ApprovalRequired`.
 
 Each event has one category base, chosen by what it is about — the run, a
-turn, a streamed delta, a message, a tool call, the context window. Failure is
-not a category: :class:`ToolCallFailed` is a :class:`ToolEvent`,
-:class:`ModelRetrying` a :class:`TurnEvent`, :class:`RunFailed` a
-:class:`RunEvent`.
+turn and its model call, a streamed delta, an input, a tool call, the context
+window — which carries the fields its events share. Failure is not a category:
+:class:`ToolCallFailed` is a :class:`ToolEvent`, :class:`ModelCallRetrying` a
+:class:`TurnEvent`, :class:`RunFailed` a :class:`RunEvent`.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .transcript import TranscriptEntry
 from .messages import ToolCall, Usage
+from .types import JsonObject
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from .agent import Agent
     from .approvals import ApprovalChannel, Verdict
     from .parts import ContentPart
+    from .providers.base import ModelSettings, Provider
     from .runtime.result import RunResult
 
 __all__ = [
@@ -37,10 +39,12 @@ __all__ = [
     "ContextEvent",
     "DeltaEvent",
     "Event",
+    "InputEvent",
+    "InputInjected",
     "InputRejected",
-    "MessageCompleted",
-    "MessageEvent",
-    "ModelRetrying",
+    "ModelCallCompleted",
+    "ModelCallRetrying",
+    "ModelCallStarted",
     "OutputDiscarded",
     "ReasoningDelta",
     "RunCompleted",
@@ -56,7 +60,6 @@ __all__ = [
     "TurnEnded",
     "TurnEvent",
     "TurnStarted",
-    "UserMessageInjected",
 ]
 
 
@@ -72,22 +75,41 @@ class RunEvent(Event):
 
 @dataclass
 class TurnEvent(Event):
-    """Base class for per-turn events: its lifecycle and its model call's retries."""
+    """Base class for per-turn events: the turn's own lifecycle and its model
+    call's."""
+
+    agent: "Agent[Any]" = field(repr=False)
+    """The agent running the turn."""
+
+    turn: int
+    """The turn's number, 1-based."""
 
 
 @dataclass
 class DeltaEvent(Event):
-    """Base class for streamed model deltas."""
+    """Base class for streamed model output.
+
+    Provisional until the call's :class:`ModelCallCompleted`:
+    :class:`OutputDiscarded` voids what a failed attempt streamed, and a run
+    that ends first (:class:`RunFailed`, a stop say) leaves the deltas out of
+    the transcript.
+    """
+
+    delta: str
 
 
 @dataclass
-class MessageEvent(Event):
-    """Base class for completed assistant-message events."""
+class InputEvent(Event):
+    """Base class for events about input that reached a run under way."""
 
 
 @dataclass
 class ToolEvent(Event):
     """Base class for tool-call events: start, progress, approval, failure, result."""
+
+    call: ToolCall
+    """The tool call the event is about. The calls of a turn run
+    concurrently: correlate their events by ``call.id``."""
 
 
 @dataclass
@@ -97,26 +119,38 @@ class ContextEvent(Event):
 
 @dataclass
 class RunStarted(RunEvent):
-    agent: "Agent[Any]"
+    """The run is under way: once per stream, before its first turn.
+
+    A resumed run emits it again. A run that fails while it is being set up
+    (an unknown model name, a snapshot that doesn't load) has no
+    ``RunStarted``, only :class:`RunFailed`.
+    """
+
+    agent: "Agent[Any]" = field(repr=False)
 
 
 @dataclass
 class TurnStarted(TurnEvent):
-    agent: "Agent[Any]"
-    turn: int
+    """A turn begins: one model call, then the tool calls it asks for.
+
+    A run resumed in the middle of a turn's tool calls starts that turn
+    again, under the same number and without another :class:`ModelCallStarted`.
+    """
 
 
 @dataclass
 class TurnEnded(TurnEvent):
-    agent: "Agent[Any]"
-    turn: int
+    """A turn ran to its end, its tool calls included.
+
+    Not every :class:`TurnStarted` has one: a turn cut short — stopped,
+    suspended, or failed in its model call — goes straight to
+    :class:`RunFailed`.
+    """
 
 
 @dataclass
 class TextDelta(DeltaEvent):
     """A partial assistant text fragment emitted during streaming."""
-
-    delta: str
 
 
 @dataclass
@@ -127,30 +161,27 @@ class ReasoningDelta(DeltaEvent):
     part of the user-visible response and must not be relied on for behavior.
     """
 
-    delta: str
-
 
 @dataclass
-class OutputDiscarded(DeltaEvent):
+class OutputDiscarded(TurnEvent):
     """The partial output streamed so far for the current turn was discarded.
 
     Emitted when the runner recovers from a transient mid-stream error by
-    retrying or falling back to another provider (see
-    :attr:`~lovia.RetryPolicy.restart_on_partial`). Streamed deltas are
-    provisional until :class:`MessageCompleted`; this event invalidates every
+    retrying (see :attr:`~lovia.RetryPolicy.restart_on_partial`), right after
+    the :class:`ModelCallRetrying` that says so. It invalidates every
     :class:`TextDelta` / :class:`ReasoningDelta` emitted since the turn began.
     A consumer that renders deltas live must clear what it has shown for the
     current turn — a fresh stream that replaces it follows. The persistent
-    transcript is unaffected (it is assembled only once the turn completes).
+    transcript is unaffected (it is assembled only once the call completes).
     """
 
 
 @dataclass
-class MessageCompleted(MessageEvent):
-    """One assistant turn fully assembled.
+class ModelCallCompleted(TurnEvent):
+    """A model call succeeded: what it produced, assembled.
 
-    ``entries`` is the slice of new :class:`TranscriptEntry` values produced by that
-    turn — typically a :class:`ReasoningEntry`, an :class:`AssistantTextEntry`,
+    ``entries`` is the slice of new :class:`TranscriptEntry` values it produced
+    — typically a :class:`ReasoningEntry`, an :class:`AssistantTextEntry`,
     and any :class:`ToolCallEntry`\\ s the model requested. Subscribers can
     pattern-match on the concrete entry types.
 
@@ -159,25 +190,29 @@ class MessageCompleted(MessageEvent):
     sent — how full the context is right now. ``context_window`` is the window
     the context policy budgeted that prompt against
     (:attr:`~lovia.context.policy.ContextResult.window`), or ``None`` when none is
-    known.
+    known. ``finish_reason`` is why the provider ended the call, as it reported
+    it (``"stop"``, ``"length"`` for a ``max_tokens`` cut, ``"tool_calls"``,
+    …), or ``None`` when it reported none.
     """
 
     entries: list[TranscriptEntry]
     usage: Usage = field(default_factory=Usage)
     context_window: int | None = None
+    finish_reason: str | None = None
 
 
 @dataclass
-class UserMessageInjected(MessageEvent):
-    """A mid-run injected message, consumed at the start of a turn.
+class InputInjected(InputEvent):
+    """An input entered the transcript mid-run, as a ``user`` message.
 
-    Emitted when the runner takes a :class:`~lovia.steering.Mailbox` entry and
-    appends it to the transcript as a ``user`` message, so a live consumer can
-    render the injected turn at the right point in the stream. ``turn`` is the
-    turn number at whose start the message was consumed. ``origin`` is who
-    produced it (``InputEntry.origin``): not everything injected was typed.
-    ``token`` is the one its ``push`` returned, so a sender can tell which of
-    its messages this is.
+    Emitted at the point where it did, so a live consumer can render it
+    there. Either the run took a :class:`~lovia.steering.Mailbox` message at
+    the start of ``turn`` — ``token`` is the one its ``push`` returned, so a
+    sender can tell which of its messages this is — or the run itself sent
+    the answer back for another try (an output to repair or continue): then it
+    comes after the turn's :class:`ModelCallCompleted`, with ``origin``
+    ``"runtime"`` and no ``token``. ``origin`` is who produced it
+    (``InputEntry.origin``): not everything injected was typed.
     """
 
     content: "str | list[ContentPart]"
@@ -187,7 +222,7 @@ class UserMessageInjected(MessageEvent):
 
 
 @dataclass
-class InputRejected(MessageEvent):
+class InputRejected(InputEvent):
     """A mailbox message an input guardrail refused, at the start of a turn.
 
     The message is dropped — it never enters the transcript, and the model is
@@ -216,8 +251,6 @@ class ToolCallStarted(ToolEvent):
     still precedes its own ``ToolCallCompleted``.
     """
 
-    call: ToolCall
-
 
 @dataclass
 class ToolCallProgress(ToolEvent):
@@ -236,7 +269,6 @@ class ToolCallProgress(ToolEvent):
     Never written to the transcript, the checkpoint or the session.
     """
 
-    call: ToolCall
     message: str = ""
     progress: float | None = None
     total: float | None = None
@@ -255,7 +287,6 @@ class ToolCallCompleted(ToolEvent):
     :class:`ToolCallStarted` on interleaving).
     """
 
-    call: ToolCall
     result: Any
     """The raw, un-rendered return value — for observability and type-aware
     consumers (e.g. the todo card)."""
@@ -302,7 +333,6 @@ class ApprovalRequired(ToolEvent):
     consumer resumes the stream.
     """
 
-    call: ToolCall
     reason: str = ""
     scopes: tuple[str, ...] = ()
     # Back-channel reference. Kept private so events stay declarative —
@@ -402,27 +432,59 @@ class ToolCallFailed(ToolEvent):
     error: BaseException
     """The exception raised while processing the call."""
 
-    call: ToolCall | None = None
-    """The tool call being processed when the error occurred. Needed to
-    attribute an error once one turn's tool events interleave across
-    concurrently-executing calls."""
+
+@dataclass
+class ModelCallStarted(TurnEvent):
+    """A model call is about to go out: the request, as lovia sends it.
+
+    Emitted once per request the loop builds, before its first attempt; a
+    transient retry resends the same request and emits :class:`ModelCallRetrying`
+    instead, while the second request a context overflow builds emits a
+    second ``ModelCallStarted``. Each one is settled by whichever comes next:
+    :class:`ModelCallCompleted` (it succeeded), another ``ModelCallStarted``
+    (it overflowed), or :class:`RunFailed` (it failed or was stopped).
+
+    The request is lovia's own view, not the provider's wire payload: what an
+    adapter adds from its own configuration (an output cap or reasoning
+    effort given to its constructor, cache breakpoints) is not in it. Read the
+    entries and tools; don't mutate them — the entries are the objects being
+    sent. A stop requested while this event is handled ends the run before
+    the request goes out.
+    """
+
+    provider: "Provider"
+    """The provider the call goes to (``provider.model`` names the model)."""
+
+    entries: list[TranscriptEntry]
+    """The entries sent, in order: the transcript as the context policy shaped
+    it (a system prompt, when there is one, first), with images replaced for a
+    model that takes none, then any entries view injectors added for this
+    call only."""
+
+    tools: list[JsonObject]
+    """The tool schemas offered; empty when none."""
+
+    settings: "ModelSettings"
+    """The agent's model settings the call was made with."""
+
+    response_format: JsonObject | None = None
+    """The native structured-output format requested, or ``None``."""
+
+    injected: int = 0
+    """How many trailing ``entries`` view injectors added for this call only
+    (reminders and the like), as opposed to entries of the transcript or a
+    compaction's stand-ins for them."""
 
 
 @dataclass
-class ModelRetrying(TurnEvent):
+class ModelCallRetrying(TurnEvent):
     """A model call failed transiently and will be tried again.
 
     Emitted per :class:`~lovia.RetryPolicy`, just before the backoff sleep, so
     a UI can say "retrying" instead of looking stalled. Non-terminal: the next
     attempt follows ``delay`` seconds later. A give-up emits no
-    ``ModelRetrying``: the error surfaces as :class:`RunFailed`.
+    ``ModelCallRetrying``: the error surfaces as :class:`RunFailed`.
     """
-
-    agent: "Agent[Any]"
-    """The agent whose model call is retried."""
-
-    turn: int
-    """The turn the call belongs to, as in :class:`TurnStarted`."""
 
     error: BaseException
     """The exception the failed attempt raised."""
@@ -439,6 +501,11 @@ class ModelRetrying(TurnEvent):
 
 @dataclass
 class RunCompleted(RunEvent):
+    """Terminal event: the run ended with a result.
+
+    ``result`` is what :meth:`~lovia.RunHandle.result` returns.
+    """
+
     result: "RunResult"
 
 
@@ -446,12 +513,19 @@ class RunCompleted(RunEvent):
 class RunFailed(RunEvent):
     """Terminal event: the run ended without a result.
 
-    Exactly one of :class:`RunCompleted` / :class:`RunFailed` closes every
-    stream — iteration then ends; it never raises. ``error`` is the exception
-    the run ended with (:class:`~lovia.exceptions.RunCancelled` for a
-    cooperative cancel, :class:`~lovia.exceptions.BudgetExceeded`,
-    :class:`~lovia.exceptions.ProviderError`, ...), and
+    Not always an error — ``error`` says which:
+    :class:`~lovia.exceptions.RunCancelled` is a stop,
+    :class:`~lovia.exceptions.RunSuspended` a run waiting for an answer (resume
+    it once there is one), :class:`~lovia.exceptions.BudgetExceeded` and
+    :class:`~lovia.exceptions.MaxTurnsExceeded` a limit reached; the rest
+    (:class:`~lovia.exceptions.ProviderError`, ...) are failures.
     :meth:`~lovia.RunHandle.result` raises that same exception.
+
+    Exactly one of :class:`RunCompleted` / :class:`RunFailed` closes every
+    stream — iteration then ends; it never raises. When the run's own task is
+    cancelled (``asyncio.wait_for``) or its consumer closes the stream early
+    (``contextlib.aclosing``), nobody is left to read a last event: only hooks
+    get this one, with a ``RunCancelled`` whose ``__cause__`` is what ended it.
     """
 
     error: BaseException
@@ -471,6 +545,8 @@ class CompactionNotice:
     fills it however it likes. ``position`` says where in the run it happened:
     how many of the run's own entries (its input included) came before it —
     what the model call it shaped produced comes after. ``None`` when unknown.
+    ``usage`` is what the policy's own model calls (a summary) spent on it —
+    already in the run's usage — or ``None`` when it made none.
     """
 
     reason: str
@@ -480,6 +556,7 @@ class CompactionNotice:
     tokens_after: int | None = None
     detail: list[str] = field(default_factory=list)
     position: int | None = None
+    usage: Usage | None = None
 
 
 @dataclass
@@ -502,14 +579,12 @@ class ContextCompacting(ContextEvent):
 class ContextCompacted(ContextEvent):
     """Emitted when the context policy produced a compacted view.
 
-    ``entries_after`` is the view the runner sent to the provider for this turn
-    only — it is not written back to the Session; the full transcript, still
-    the source of truth, is the handler's ``ctx.entries``. ``notice`` is the JSON-safe
+    The view is for this turn's model call only (the next
+    :class:`ModelCallStarted` carries it); the full transcript stays the
+    source of truth. ``notice`` is the JSON-safe
     :class:`CompactionNotice` describing what happened (reason, token delta,
     policy-authored detail, and any summary text); the loop stows the same object
     in the finished segment's ``meta`` so the web UI can replay it on reload.
     """
 
-    session_id: str | None
-    entries_after: list[TranscriptEntry]
     notice: CompactionNotice

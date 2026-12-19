@@ -13,6 +13,8 @@ import hid
 MCP2221_HID_DELAY = float(os.environ.get("BLINKA_MCP2221_HID_DELAY", 0))
 # Use to set delay between reset and device reopen. if negative, don't reset at all
 MCP2221_RESET_DELAY = float(os.environ.get("BLINKA_MCP2221_RESET_DELAY", 0.5))
+# Picks the board when more than one MCP2221 is plugged in
+SERIAL_NUMBER_VARIABLE = "BLINKA_MCP2221_SERIAL_NUMBER"
 
 # from the C driver
 # http://ww1.microchip.com/downloads/en/DeviceDoc/mcp2221_0_1.tar.gz
@@ -56,16 +58,126 @@ class MCP2221:
 
     def __init__(self):
         self._hid = hid.device()
-        self._hid.open(MCP2221.VID, MCP2221.PID)
+        self._serial_number = self._choose_board()
+        self._open_hid()
         self._hid_in_sync = True
+        # whether the I2C engine is known to be ready for the next transfer
+        self._i2c_ready = False
         # make sure the device gets closed before exit
         atexit.register(self.close)
         if MCP2221_RESET_DELAY >= 0:
+            if self._serial_number is None:
+                # The adapter may have appeared between enumeration and open.
+                self._serial_number = self._opened_serial_number()
             self._reset()
         self._gp_config = [0x07] * 4  # "don't care" initial value
         for pin in range(4):
             self.gp_set_mode(pin, self.GP_GPIO)  # set to GPIO mode
             self.gpio_set_direction(pin, 1)  # set to INPUT
+
+    @staticmethod
+    def _choose_board(wanted=None, reopening=False):
+        """Return the USB serial number of the MCP2221 to open.
+
+        At startup, an empty string identifies a listed adapter with no serial
+        number. None means no adapter was listed.
+
+        With more than one MCP2221 plugged in, Blinka would open the first one
+        it finds, which can change from run to run. BLINKA_MCP2221_SERIAL_NUMBER
+        picks the board instead. Without it, this raises. A serial number that
+        exactly one board has always picks that board, since hidapi opens it by
+        that serial number. Otherwise this also raises when more than one is
+        plugged in and any of them reports no serial number, since then Blinka
+        can't be sure which board is which.
+
+        With one board, its serial number is kept too, so the reopen after the
+        reset stays on it. A board with no serial number can't be told apart
+        from another board without one, so its reopen only makes sure it isn't
+        a board that has a serial number. Before that reopen, this runs again
+        with wanted set to the kept serial number ("" for none) and
+        reopening=True, to raise if a board plugged in during the reset makes
+        the choice ambiguous. The board itself may not be back yet then, so
+        finding no match is fine.
+        """
+
+        def serial_number(device):
+            return (device.get("serial_number") or "").strip()
+
+        boards = list(
+            {
+                device["path"]: device
+                for device in hid.enumerate(MCP2221.VID, MCP2221.PID)
+            }.values()
+        )
+        if wanted is None:
+            wanted = os.environ.get(SERIAL_NUMBER_VARIABLE, "")
+        wanted = wanted.strip()
+        matches = [
+            device
+            for device in boards
+            if wanted and serial_number(device).upper() == wanted.upper()
+        ]
+        if len(matches) == 1:
+            return matches[0]["serial_number"]
+        if reopening and wanted and not matches:
+            return None  # the board isn't back yet
+        unnumbered = len(boards) > 1 and not all(map(serial_number, boards))
+        if not unnumbered:
+            if not wanted and len(boards) <= 1:
+                if boards and serial_number(boards[0]):
+                    return boards[0]["serial_number"]
+                return "" if boards else None
+            if reopening and not matches:
+                return None  # the board isn't back yet
+        if unnumbered:
+            problem = (
+                f"Found {len(boards)} MCP2221 boards, and at least one of them "
+                "reports no serial number, so Blinka can't tell them apart. Turn on "
+                f"serial number reporting, then set {SERIAL_NUMBER_VARIABLE} to the "
+                "serial number of the one to use. Found:"
+            )
+        elif not wanted:
+            problem = (
+                f"Found {len(boards)} MCP2221 boards. Set {SERIAL_NUMBER_VARIABLE} "
+                "to the serial number of the one to use:"
+            )
+        elif matches:
+            problem = (
+                f"{SERIAL_NUMBER_VARIABLE} is {wanted}, but {len(matches)} MCP2221 "
+                "boards have that serial number, so Blinka can't tell them apart. Found:"
+            )
+        else:
+            problem = (
+                f"{SERIAL_NUMBER_VARIABLE} is {wanted}, but no MCP2221 board has "
+                "that serial number. Found:"
+            )
+        listed = "\n".join(
+            f"  MCP2221, serial number {device.get('serial_number') or '(none)'}"
+            for device in boards
+        )
+        if not all(map(serial_number, boards)):
+            listed += (
+                "\nA board with no serial number needs USB serial number reporting "
+                "turned on first: set bit 7 of chip settings byte 0 in its flash, "
+                "with Microchip's MCP2221 Utility or by sending the chip's Write "
+                "Flash Data command (0xB1) over HID."
+            )
+        raise RuntimeError(f"{problem}\n{listed}")
+
+    @staticmethod
+    def _only_numbered_boards_listed():
+        """Whether MCP2221 boards are listed and all report a serial number."""
+        boards = hid.enumerate(MCP2221.VID, MCP2221.PID)
+        return bool(boards) and all(
+            (device.get("serial_number") or "").strip() for device in boards
+        )
+
+    def _open_hid(self):
+        """Open the chosen board, or the only MCP2221 plugged in."""
+        if self._serial_number:
+            self._hid.open(MCP2221.VID, MCP2221.PID, self._serial_number)
+        else:
+            self._hid.open(MCP2221.VID, MCP2221.PID)
 
     def close(self):
         """Close the hid device. Does nothing if the device is not open."""
@@ -160,19 +272,49 @@ class MCP2221:
         self._pretty_report(b"\x61")
 
     def _reset(self):
-        self._hid_xfer(b"\x70\xAB\xCD\xEF", response=False)
+        try:
+            self._hid_xfer(b"\x70\xAB\xCD\xEF", response=False)
+        except OSError:
+            # The chip resets as soon as it receives this command, so the
+            # write can report failure: on Windows, hidapi returns -1. The
+            # reset has no reply that could be left behind, and the handle is
+            # closed and reopened below.
+            pass
         self._hid.close()
         time.sleep(MCP2221_RESET_DELAY)
         start = time.monotonic()
         while time.monotonic() - start < 5:
+            # a board plugged in during the reset could be reopened instead
+            self._choose_board(self._serial_number or "", reopening=True)
+            if not self._serial_number and self._only_numbered_boards_listed():
+                # This board has no serial number, so a board that has one is
+                # another board. Opening by VID and PID now would take it.
+                time.sleep(0.1)
+                continue
             try:
-                self._hid.open(MCP2221.VID, MCP2221.PID)
+                self._open_hid()
             except OSError:
                 # try again
                 time.sleep(0.1)
                 continue
+            if not self._serial_number and self._opened_serial_number():
+                # A board with a serial number appeared after the check above
+                # and the open by VID and PID took it. It can't be this board.
+                self._hid.close()
+                time.sleep(0.1)
+                continue
+            self._hid_in_sync = True  # a new handle to the reset chip
+            self._i2c_ready = False
             return
         raise OSError("open failed")
+
+    def _opened_serial_number(self):
+        """Return the open adapter's USB serial, or an empty string if unavailable."""
+        try:
+            serial_number = self._hid.get_serial_number_string() or ""
+        except (OSError, ValueError):
+            return ""
+        return serial_number if serial_number.strip() else ""
 
     # ----------------------------------------------------------------
     # GPIO
@@ -237,14 +379,26 @@ class MCP2221:
             # bus release will need "a few hundred microseconds"
             time.sleep(0.001)
 
-    # pylint: disable=too-many-arguments,too-many-branches
-    def _i2c_write(self, cmd, address, buffer, start=0, end=None):
-        if self._i2c_state() != 0x00:
+    def _i2c_prepare(self, ready_states):
+        """Cancel whatever the I2C engine is doing unless it's in a ready state."""
+        if self._i2c_state() not in ready_states:
             self._i2c_cancel()
+
+    # pylint: disable=too-many-arguments,too-many-branches,too-many-statements
+    def _i2c_write(self, cmd, address, buffer, start=0, end=None):
+        # After a transfer this driver saw finish, the engine is ready and the
+        # status check before the write is skipped. Anything that changed the
+        # engine since makes the chip refuse the first chunk as busy, which is
+        # handled below.
+        checked = not self._i2c_ready
+        if checked:
+            self._i2c_prepare((0x00,))
+        self._i2c_ready = False
 
         end = end if end else len(buffer)
         length = end - start
         retries = 0
+        sent = False
 
         while (end - start) > 0 or not buffer:
             chunk = min(end - start, MCP2221_MAX_I2C_DATA_LEN)
@@ -255,6 +409,13 @@ class MCP2221:
             )
             # check for success
             if resp[1] != 0x00:
+                if not sent and not checked:
+                    # The engine wasn't idle, so the chip didn't start the
+                    # command. resp[2] is the state it was left in (such as an
+                    # earlier NACK), not a result of this write.
+                    checked = True
+                    self._i2c_prepare((0x00,))
+                    continue
                 if resp[2] in (
                     RESP_I2C_START_TOUT,
                     RESP_I2C_WRADDRL_TOUT,
@@ -269,19 +430,30 @@ class MCP2221:
                 time.sleep(0.001)
                 continue  # try again
             # yay chunk sent!
-            while self._i2c_state() == RESP_I2C_PARTIALDATA:
-                time.sleep(0.001)
+            sent = True
             if not buffer:
                 break
             start += chunk
             retries = 0
+            if end - start > 0:
+                # wait for this chunk to go out before sending the next; the
+                # loop below waits for the last one
+                while self._i2c_state() == RESP_I2C_PARTIALDATA:
+                    time.sleep(0.001)
 
-        # check status in another loop
+        # check status in another loop; this also waits for the last chunk,
+        # within the same retry limit, rather than indefinitely
         for _ in range(MCP2221_RETRY_MAX):
             status = self._i2c_status()
+            usb_cmd_status = status[8]
+            if usb_cmd_status == RESP_I2C_PARTIALDATA:
+                # Still sending. A cancel leaves an earlier NACK flag set, and the
+                # chip clears it when it starts this transfer, so it shouldn't be
+                # set here; don't treat it as this transfer's NACK while sending.
+                time.sleep(0.001)
+                continue
             if status[20] & MASK_ADDR_NACK:
                 raise OSError("I2C slave address was NACK'd")
-            usb_cmd_status = status[8]
             if usb_cmd_status == 0:
                 break
             if usb_cmd_status == RESP_I2C_WRITINGNOSTOP and cmd == 0x94:
@@ -298,21 +470,49 @@ class MCP2221:
         else:
             raise OSError("I2C write error: max retries reached.")
         # whew success!
+        self._i2c_ready = True
+
+    def _i2c_read_prepare(self, cmd):
+        """Check the I2C engine can take this read, and cancel if not."""
+        state = self._i2c_state()
+        if cmd == 0x93:
+            # A repeated-start read continues the write before it, which the
+            # engine holds in state 0x45. In any other state that write is
+            # gone. A read now would run without it, so free the bus and let
+            # the caller redo the whole transfer.
+            if state == RESP_I2C_WRITINGNOSTOP:
+                return
+            if state != 0x00:
+                self._i2c_cancel()
+            raise OSError("I2C write before the read was lost")
+        # The chip refuses a plain read (0x91) unless the engine is idle.
+        if state != 0x00:
+            self._i2c_cancel()
 
     def _i2c_read(self, cmd, address, buffer, start=0, end=None):
-        if self._i2c_state() not in (RESP_I2C_WRITINGNOSTOP, 0):
-            self._i2c_cancel()
+        checked = not self._i2c_ready
+        if checked:
+            self._i2c_read_prepare(cmd)
+        self._i2c_ready = False
 
         end = end if end else len(buffer)
         length = end - start
+        command = bytes(
+            [cmd, length & 0xFF, (length >> 8) & 0xFF, (address << 1) | 0x01]
+        )
 
         # tell it we want to read
-        resp = self._hid_xfer(
-            bytes([cmd, length & 0xFF, (length >> 8) & 0xFF, (address << 1) | 0x01])
-        )
+        resp = self._hid_xfer(command)
+        if resp[1] != 0x00 and not checked:
+            # the engine wasn't ready, so the chip didn't start the read
+            self._i2c_read_prepare(cmd)
+            resp = self._hid_xfer(command)
 
         # check for success
         if resp[1] != 0x00:
+            if cmd == 0x93:
+                # don't leave the write before it holding the bus
+                self._i2c_cancel()
             raise OSError("Unrecoverable I2C read failure")
 
         # and now the read part
@@ -343,8 +543,10 @@ class MCP2221:
             for i, k in enumerate(range(start, start + chunk)):
                 buffer[k] = resp[4 + i]
             start += chunk
+        # a zero-length read never saw the transfer finish
+        self._i2c_ready = length > 0
 
-    # pylint: enable=too-many-arguments
+    # pylint: enable=too-many-arguments,too-many-statements
 
     def _i2c_configure(self, baudrate=100000):
         """Configure I2C"""

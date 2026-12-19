@@ -18,7 +18,6 @@ from trilogy.core.enums import (
     FunctionType,
     Ordering,
 )
-from trilogy.core.functions import arg_to_datatype
 from trilogy.core.like_patterns import ESCAPE, canonical
 from trilogy.core.models.author.expressions import ArgBinding
 from trilogy.core.models.build.concept import (
@@ -63,6 +62,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
     ValidatedType,
+    arg_to_datatype,
 )
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_catalog import DialectCatalog
@@ -76,6 +76,47 @@ LIKE_OPERATORS = (
 
 
 WINDOW_ITEMS = (BuildNumberingWindowItem, BuildNavigationWindowItem)
+
+
+RenderableExpr = (
+    BuildConcept
+    | BuildFunction
+    | BuildConditional
+    | BuildBetween
+    | BuildAggregateWrapper
+    | BuildComparison
+    | BuildCaseWhen
+    | BuildCaseSimpleWhen
+    | BuildCaseElse
+    | BuildSubselectComparison
+    | BuildSubselectItem
+    | BuildWindowItem
+    | BuildFilterItem
+    | BuildParenthetical
+    | BuildParamaterizedConceptReference
+    | BuildMultiSelectLineage
+    | BuildRowsetItem
+    | str
+    | list
+    | bool
+    | float
+    | Decimal
+    | date
+    | datetime
+    | DataType
+    | TraitDataType
+    | MagicConstants
+    | MapWrapper[Any, Any]
+    | MapType
+    | NumericType
+    | StructType
+    | ArrayType
+    | EnumType
+    | ValidatedType
+    | ListWrapper[Any]
+    | TupleWrapper[Any]
+    | DatePart
+)
 
 
 FILTER_ITEMS = (BuildFilterItem,)
@@ -179,12 +220,16 @@ def zero_tested_count(e: BuildComparison) -> str | None:
     return left.address if len(answers) == 1 else None
 
 
-def _constant_column(c: BuildConcept) -> bool:
-    """A constant, a rowset's column of one, or a scalar over constants."""
+def _constant_column(c: BuildConcept, cte: CTE | UnionCTE) -> bool:
+    """A constant, a rowset's column of one, or a scalar over constants, that
+    this CTE renders itself: one read off a parent may be NULL on the rows a
+    join pads (`union join`), so it is a column there."""
+    if cte.source_map.get(c.address):
+        return False
     c = body_column(c)
     if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
         args = c.lineage.rendered_concept_arguments
-        return bool(args) and all(_constant_column(a) for a in args)
+        return bool(args) and all(_constant_column(a, cte) for a in args)
     return c.derivation == Derivation.CONSTANT
 
 
@@ -341,7 +386,7 @@ class ExpressionRenderer(DialectCatalog):
         items = [
             i
             for i in (cte.order_by.items if cte.order_by else [])
-            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr))
+            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr, cte))
         ]
         return [self.render_order_item(i, cte) for i in items] or None
 
@@ -455,45 +500,7 @@ class ExpressionRenderer(DialectCatalog):
 
     def render_expr(
         self,
-        e: (
-            BuildConcept
-            | BuildFunction
-            | BuildConditional
-            | BuildBetween
-            | BuildAggregateWrapper
-            | BuildComparison
-            | BuildCaseWhen
-            | BuildCaseSimpleWhen
-            | BuildCaseElse
-            | BuildSubselectComparison
-            | BuildSubselectItem
-            | BuildWindowItem
-            | BuildFilterItem
-            | BuildParenthetical
-            | BuildParamaterizedConceptReference
-            | BuildMultiSelectLineage
-            | BuildRowsetItem
-            | str
-            | list
-            | bool
-            | float
-            | Decimal
-            | date
-            | datetime
-            | DataType
-            | TraitDataType
-            | MagicConstants
-            | MapWrapper[Any, Any]
-            | MapType
-            | NumericType
-            | StructType
-            | ArrayType
-            | EnumType
-            | ValidatedType
-            | ListWrapper[Any]
-            | TupleWrapper[Any]
-            | DatePart
-        ),
+        e: RenderableExpr,
         cte: CTE | UnionCTE | None = None,
         raise_invalid: bool = False,
         materialized_addresses: set[str] | None = None,

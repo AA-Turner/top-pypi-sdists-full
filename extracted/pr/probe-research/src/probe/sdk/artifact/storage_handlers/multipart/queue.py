@@ -158,6 +158,15 @@ def list_letters(journal: Any) -> list[tuple[Path, dict]]:
     return out
 
 
+def is_resent_when_its_run_lands(op: dict) -> bool:
+    """A big-file dead letter still sent by itself: set aside with its deferred run's refused create, its staged copy
+    kept, and requeued when that run lands (`Journal._move_back_uploads_waiting_for`). Not one whose run was discarded
+    (no create will come). Any other multipart letter kept no bytes: nothing sends it."""
+    from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, WAITS_FOR_RUN_KEY  # call time, as below
+
+    return bool(op.get(WAITS_FOR_RUN_KEY)) and not op.get(CREATE_DISCARDED_KEY)
+
+
 def list_letters_waiting_for_run(journal: Any) -> list[tuple[Path, dict]]:
     """This kind's dead letters set aside with a deferred run whose create was refused (`waits_for_run`): their
     staged copy is kept until 7 days after staging (`staging.gc_staging`), and the run's landing requeues them

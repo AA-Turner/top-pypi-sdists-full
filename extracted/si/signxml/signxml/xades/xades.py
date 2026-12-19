@@ -36,7 +36,7 @@ from lxml.etree import SubElement, _Element
 from .. import SignatureConfiguration, VerifyResult, XMLSignatureProcessor, XMLSigner, XMLVerifier
 from ..algorithms import CanonicalizationMethod, DigestAlgorithm, digest_algorithm_implementations
 from ..exceptions import InvalidDigest, InvalidInput
-from ..util import SigningSettings, add_pem_header, ds_tag, ensure_str, namespaces, xades_tag
+from ..util import SigningSettings, add_pem_header, ds_tag, namespaces, xades_tag
 
 if TYPE_CHECKING:
     from typing import Callable, Concatenate, ParamSpec
@@ -110,6 +110,8 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
     :param claimed_roles:
         If you need your XAdES signature to carry the **SignerRole/ClaimedRoles** element, use this parameter to pass a
         list of strings to use as text for the **ClaimedRole** tags.
+        The signer pairs **SignerRoleV2** with **SigningCertificateV2** by default. Enabling
+        ``use_deprecated_legacy_signing_certificate`` pairs **SignerRole** with **SigningCertificate**.
     :param data_object_format:
         If you need your XAdES signature to carry the **DataObjectFormat** element, use this parameter to pass a
         :class:`XAdESDataObjectFormat` object carrying the Description and MimeType strings for the element.
@@ -118,6 +120,12 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
     """
 
     use_deprecated_legacy_signing_certificate: bool = False
+    legacy_signing_certificate_digest_algorithm: DigestAlgorithm = DigestAlgorithm.SHA1
+    """
+    Digest algorithm for certificates in **SigningCertificate** when
+    ``use_deprecated_legacy_signing_certificate`` is enabled. Defaults to SHA-1 for compatibility
+    with legacy profiles. This setting leaves reference and **SigningCertificateV2** digests unchanged.
+    """
 
     def __init__(
         self,
@@ -218,10 +226,9 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
         signing_time.text = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
     def add_signing_certificate(self, signed_signature_properties, sig_root, signing_settings: SigningSettings):
-        # Emit both legacy SigningCertificate (SHA1 + IssuerSerial) and SigningCertificateV2
-        signing_cert_v2 = SubElement(
-            signed_signature_properties, xades_tag("SigningCertificateV2"), nsmap=self.namespaces
-        )
+        # Emit either legacy SigningCertificate (SHA1 by default + IssuerSerial) or SigningCertificateV2
+        cert_tag = "SigningCertificate" if self.use_deprecated_legacy_signing_certificate else "SigningCertificateV2"
+        signing_cert = SubElement(signed_signature_properties, xades_tag(cert_tag), nsmap=self.namespaces)
         assert signing_settings.cert_chain is not None
         for cert in signing_settings.cert_chain:
             if isinstance(cert, x509.Certificate):
@@ -229,39 +236,29 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
             else:
                 loaded_cert = x509.load_pem_x509_certificate(add_pem_header(cert))
             der_encoded_cert = loaded_cert.public_bytes(Encoding.DER)
-            cert_digest_bytes = self._get_digest(der_encoded_cert, algorithm=self.digest_alg)
 
             # Legacy SigningCertificate
             if self.use_deprecated_legacy_signing_certificate:
-                cert_digest_sha1_bytes = self._get_digest(der_encoded_cert, algorithm=DigestAlgorithm.SHA1)
-                signing_cert = SubElement(
-                    signed_signature_properties, xades_tag("SigningCertificate"), nsmap=self.namespaces
-                )
-
+                cert_digest_algorithm = DigestAlgorithm(self.legacy_signing_certificate_digest_algorithm)
+                cert_digest_bytes = self._get_digest(der_encoded_cert, algorithm=cert_digest_algorithm)
                 cert_node_legacy = SubElement(signing_cert, xades_tag("Cert"), nsmap=self.namespaces)
                 cert_digest = SubElement(cert_node_legacy, xades_tag("CertDigest"), nsmap=self.namespaces)
                 SubElement(
-                    cert_digest, ds_tag("DigestMethod"), nsmap=self.namespaces, Algorithm=DigestAlgorithm.SHA1.value
+                    cert_digest, ds_tag("DigestMethod"), nsmap=self.namespaces, Algorithm=cert_digest_algorithm.value
                 )
                 digest_value_node = SubElement(cert_digest, ds_tag("DigestValue"), nsmap=self.namespaces)
-                digest_value_node.text = b64encode(cert_digest_sha1_bytes).decode()
+                digest_value_node.text = b64encode(cert_digest_bytes).decode()
                 issuer_serial = SubElement(cert_node_legacy, xades_tag("IssuerSerial"), nsmap=self.namespaces)
                 issuer_name = SubElement(issuer_serial, ds_tag("X509IssuerName"), nsmap=self.namespaces)
-                issuer_name.text = "C={C},O={O},OU={OU},CN={CN}".format(
-                    C=ensure_str(loaded_cert.issuer.get_attributes_for_oid(x509.oid.NameOID.COUNTRY_NAME)[0].value),
-                    O=ensure_str(
-                        loaded_cert.issuer.get_attributes_for_oid(x509.oid.NameOID.ORGANIZATION_NAME)[0].value
-                    ),
-                    OU=ensure_str(
-                        loaded_cert.issuer.get_attributes_for_oid(x509.oid.NameOID.ORGANIZATIONAL_UNIT_NAME)[0].value
-                    ),
-                    CN=ensure_str(loaded_cert.issuer.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)[0].value),
-                )
+                # Format each RDN separately to keep the root-to-leaf order required by CAOC (#281).
+                issuer_name.text = ",".join(rdn.rfc4514_string() for rdn in loaded_cert.issuer.rdns)
                 serial_number = SubElement(issuer_serial, ds_tag("X509SerialNumber"), nsmap=self.namespaces)
                 serial_number.text = str(loaded_cert.serial_number)
+                continue
 
             # SigningCertificateV2 (current default)
-            cert_node = SubElement(signing_cert_v2, xades_tag("Cert"), nsmap=self.namespaces)
+            cert_digest_bytes = self._get_digest(der_encoded_cert, algorithm=self.digest_alg)
+            cert_node = SubElement(signing_cert, xades_tag("Cert"), nsmap=self.namespaces)
             cert_digest = SubElement(cert_node, xades_tag("CertDigest"), nsmap=self.namespaces)
             SubElement(cert_digest, ds_tag("DigestMethod"), nsmap=self.namespaces, Algorithm=self.digest_alg.value)
             digest_value_node = SubElement(cert_digest, ds_tag("DigestValue"), nsmap=self.namespaces)
@@ -299,7 +296,8 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
         # SignerRole or SignerRoleV2
         if not self.claimed_roles:
             return
-        signer_role = SubElement(signed_signature_properties, xades_tag("SignerRole"), nsmap=self.namespaces)
+        role_tag = "SignerRole" if self.use_deprecated_legacy_signing_certificate else "SignerRoleV2"
+        signer_role = SubElement(signed_signature_properties, xades_tag(role_tag), nsmap=self.namespaces)
         claimed_roles = SubElement(signer_role, xades_tag("ClaimedRoles"), nsmap=self.namespaces)
         for claimed_role in self.claimed_roles:
             claimed_role_node = SubElement(claimed_roles, xades_tag("ClaimedRole"), nsmap=self.namespaces)
@@ -307,19 +305,19 @@ class XAdESSigner(XAdESProcessor, XMLSigner):
 
     def add_data_object_format(self, signed_data_object_properties, sig_root, signing_settings: SigningSettings):
         signed_info = self._find(sig_root, "ds:SignedInfo")
-        reference = self._find(signed_info, "ds:Reference")
-        if "Id" not in reference.attrib:
-            reference.set("Id", f"SignXMLReference{self._get_token()}")
-        data_object_format = SubElement(
-            signed_data_object_properties,
-            xades_tag("DataObjectFormat"),
-            nsmap=self.namespaces,
-            ObjectReference=f"#{reference.get('Id')}",
-        )
-        description = SubElement(data_object_format, xades_tag("Description"), nsmap=self.namespaces)
-        description.text = self.data_object_format.Description
-        mime_type = SubElement(data_object_format, xades_tag("MimeType"), nsmap=self.namespaces)
-        mime_type.text = self.data_object_format.MimeType
+        for reference in self._findall(signed_info, "ds:Reference"):
+            if "Id" not in reference.attrib:
+                reference.set("Id", f"SignXMLReference{self._get_token()}")
+            data_object_format = SubElement(
+                signed_data_object_properties,
+                xades_tag("DataObjectFormat"),
+                nsmap=self.namespaces,
+                ObjectReference=f"#{reference.get('Id')}",
+            )
+            description = SubElement(data_object_format, xades_tag("Description"), nsmap=self.namespaces)
+            description.text = self.data_object_format.Description
+            mime_type = SubElement(data_object_format, xades_tag("MimeType"), nsmap=self.namespaces)
+            mime_type.text = self.data_object_format.MimeType
 
 
 class XAdESVerifier(XAdESProcessor, XMLVerifier):

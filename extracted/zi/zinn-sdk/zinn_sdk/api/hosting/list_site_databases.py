@@ -87,10 +87,10 @@ def sync_detailed(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
-    older one (up to 7 days) is returned at once while one background refresh reads the server again;
-    only a site with no reading reads the server in the request. Any database or FTP change through this
-    API drops the cached reading, so the customer's own change is always visible on the next call.
+    **Served stale-while-revalidate**: a reading from the last 60 s is returned as is; an older one (up
+    to 7 days) is returned at once while one background refresh reads the server again; only a site with
+    no reading reads the server in the request. Any database or FTP change through this API drops the
+    cached reading, so the customer's own change is always visible on the next call.
 
     **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
     publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
@@ -134,10 +134,10 @@ def sync(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
-    older one (up to 7 days) is returned at once while one background refresh reads the server again;
-    only a site with no reading reads the server in the request. Any database or FTP change through this
-    API drops the cached reading, so the customer's own change is always visible on the next call.
+    **Served stale-while-revalidate**: a reading from the last 60 s is returned as is; an older one (up
+    to 7 days) is returned at once while one background refresh reads the server again; only a site with
+    no reading reads the server in the request. Any database or FTP change through this API drops the
+    cached reading, so the customer's own change is always visible on the next call.
 
     **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
     publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
@@ -176,10 +176,10 @@ async def asyncio_detailed(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
-    older one (up to 7 days) is returned at once while one background refresh reads the server again;
-    only a site with no reading reads the server in the request. Any database or FTP change through this
-    API drops the cached reading, so the customer's own change is always visible on the next call.
+    **Served stale-while-revalidate**: a reading from the last 60 s is returned as is; an older one (up
+    to 7 days) is returned at once while one background refresh reads the server again; only a site with
+    no reading reads the server in the request. Any database or FTP change through this API drops the
+    cached reading, so the customer's own change is always visible on the next call.
 
     **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
     publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the
@@ -221,10 +221,10 @@ async def asyncio(
     when the server did not report one — never a made-up 0). Only sites on our own servers have this
     surface; any other site is `404`.
 
-    **Served stale-while-revalidate** (§"Freshness"): a reading from the last 60 s is returned as is; an
-    older one (up to 7 days) is returned at once while one background refresh reads the server again;
-    only a site with no reading reads the server in the request. Any database or FTP change through this
-    API drops the cached reading, so the customer's own change is always visible on the next call.
+    **Served stale-while-revalidate**: a reading from the last 60 s is returned as is; an older one (up
+    to 7 days) is returned at once while one background refresh reads the server again; only a site with
+    no reading reads the server in the request. Any database or FTP change through this API drops the
+    cached reading, so the customer's own change is always visible on the next call.
 
     **The ceiling is `included + paid`**. `included` is the plan's database allowance — a plan that
     publishes no figure still includes the site's own database, so it is never 0 — and `paid` counts the

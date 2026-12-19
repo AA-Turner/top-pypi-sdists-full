@@ -214,7 +214,6 @@ CapabilityGrantSummaryTypeDef = TypedDict(
         "LinkedAccountArn": str,
         "Type": GrantTypeType,
         "Status": GrantStatusType,
-        "ExpiresAt": datetime,
         "CreatedAt": datetime,
         "UpdatedAt": datetime,
     },
@@ -281,11 +280,10 @@ class DelegationSummaryTypeDef(TypedDict):
     ExpiresAt: datetime
     CreatedAt: datetime
     UpdatedAt: datetime
-    StatusReason: NotRequired[str]
-    Description: NotRequired[str]
     AcceptedAt: NotRequired[datetime]
     RevokedAt: NotRequired[datetime]
     RenewalStatus: NotRequired[RenewalStatusType]
+    Description: NotRequired[str]
     TargetName: NotRequired[str]
     Tags: NotRequired[dict[str, str]]
 
@@ -417,19 +415,16 @@ class PutAccessGroupPolicyInputTypeDef(TypedDict):
 class RejectDelegationInputTypeDef(TypedDict):
     DelegationArn: str
     ClientToken: NotRequired[str]
-    StatusReason: NotRequired[str]
 
 
 class RejectDelegationRenewalInputTypeDef(TypedDict):
     DelegationArn: str
     ClientToken: NotRequired[str]
-    StatusReason: NotRequired[str]
 
 
 class RevokeDelegationInputTypeDef(TypedDict):
     DelegationArn: str
     ClientToken: NotRequired[str]
-    StatusReason: NotRequired[str]
 
 
 class SessionContextMappingTypeDef(TypedDict):
@@ -535,7 +530,6 @@ CapabilityGrantDetailTypeDef = TypedDict(
         "LinkedAccountArn": str,
         "Type": GrantTypeType,
         "Status": GrantStatusType,
-        "ExpiresAt": datetime,
         "CreatedAt": datetime,
         "UpdatedAt": datetime,
         "RoleArn": NotRequired[str],
@@ -578,7 +572,6 @@ class CreateDelegationRenewalInputTypeDef(TypedDict):
     DelegationArn: str
     ProposedExpiresAt: TimestampTypeDef
     ClientToken: NotRequired[str]
-    Message: NotRequired[str]
 
 
 class CreatePackageOutputTypeDef(TypedDict):
@@ -773,15 +766,13 @@ class DelegationDetailTypeDef(TypedDict):
     CreatedAt: datetime
     UpdatedAt: datetime
     Target: DelegationTargetOutputTypeDef
-    StatusReason: NotRequired[str]
-    Description: NotRequired[str]
     AcceptedAt: NotRequired[datetime]
     RevokedAt: NotRequired[datetime]
     RenewalStatus: NotRequired[RenewalStatusType]
     ProposedExpiresAt: NotRequired[datetime]
     DefaultAccessGroupArn: NotRequired[str]
+    Description: NotRequired[str]
     TargetName: NotRequired[str]
-    Message: NotRequired[str]
     Tags: NotRequired[dict[str, str]]
     RoleTags: NotRequired[dict[str, str]]
     AcceptanceAcknowledgments: NotRequired[list[Literal["POLICY_AND_SCOPE_REVIEWED"]]]
@@ -796,8 +787,6 @@ class DelegationTransitionTypeDef(TypedDict):
     CreatedAt: datetime
     UpdatedAt: datetime
     Target: DelegationTargetOutputTypeDef
-    StatusReason: NotRequired[str]
-    Description: NotRequired[str]
     AcceptedAt: NotRequired[datetime]
     RevokedAt: NotRequired[datetime]
     RenewalStatus: NotRequired[RenewalStatusType]
@@ -870,7 +859,6 @@ class CreateDelegationInputTypeDef(TypedDict):
     ExpiresAt: TimestampTypeDef
     ClientToken: NotRequired[str]
     TargetName: NotRequired[str]
-    Message: NotRequired[str]
     Description: NotRequired[str]
     CapabilityParameters: NotRequired[Sequence[DelegationCapabilityParameterTypeDef]]
     RoleTags: NotRequired[Mapping[str, str]]

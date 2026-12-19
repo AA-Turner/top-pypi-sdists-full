@@ -2,9 +2,11 @@ import warnings
 from argparse import Namespace
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.anima.latent_creator.anima_latent_creator import AnimaLatentCreator
 from mflux.models.anima.model.anima_scheduler import AnimaSampler, AnimaScheduler
+from mflux.models.anima.model.anima_text_encoder.anima_prompt_weights import AnimaPromptWeights
 from mflux.models.anima.variants.txt2img.anima import Anima
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config.model_config import ModelConfig
@@ -57,11 +59,30 @@ class AnimaCommand:
             base_model=args.base_model,
         )
         AnimaSampler.resolve(args.scheduler)
+        AnimaCommand._check_prompt_weights(args, model_config)
         if args.steps is not None:
             AnimaScheduler.check_steps(args.steps)
         width, height = DimensionResolver.resolve(width=args.width, height=args.height, reference_image_path=None)
         AnimaLatentCreator.check_size(height=height, width=width)
         return model_config
+
+    @staticmethod
+    def _check_prompt_weights(args: Namespace, model_config: ModelConfig) -> None:
+        # Parse the text the encoders will read, so a bad weight fails before the weights load. A prompt from stdin
+        # ("-") can be read once only; generate() checks it. A prompt file that cannot be read is reported by main().
+        prompt = getattr(args, "prompt", None)
+        if getattr(args, "prompt_file", None) is not None:
+            try:
+                prompt = PromptUtil.read_prompt(args)
+            except PromptFileReadError:
+                prompt = None
+        if isinstance(prompt, str) and prompt != "-":
+            AnimaPromptWeights.parse(prompt)
+        # The negative prompt is encoded only when the guidance is not 1.0; otherwise it is ignored.
+        guidance = Anima.DEFAULT_GUIDANCE[model_config.aliases[0]] if args.guidance is None else float(args.guidance)
+        negative_prompt = getattr(args, "negative_prompt", None)
+        if guidance != 1.0 and isinstance(negative_prompt, str):
+            AnimaPromptWeights.parse(negative_prompt)
 
     @staticmethod
     def load(args: Namespace) -> Anima:
@@ -75,6 +96,8 @@ class AnimaCommand:
 
     @staticmethod
     def generate(model: Anima, args: Namespace, seed: int, prompt: str) -> GeneratedImage:
+        # The prompt may come from stdin or be re-read from its file for each seed, so check this text again.
+        AnimaPromptWeights.parse(prompt)
         # Steps and guidance left unset take the variant's defaults from the model.
         width, height = DimensionResolver.resolve(width=args.width, height=args.height, reference_image_path=None)
         return model.generate_image(
@@ -89,6 +112,7 @@ class AnimaCommand:
         )
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()

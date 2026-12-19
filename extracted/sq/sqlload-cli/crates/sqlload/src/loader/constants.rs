@@ -7,6 +7,9 @@ pub const RELOAD_FIX: &str = "run it once with --reload";
 /// The same on a Postgres target, which never drops and recreates a table.
 pub const KEPT_TABLES_COLUMN_FIX: &str = "SQLLoad never drops and recreates a Postgres table (--reload), so add the column with ALTER TABLE, then empty the table or fill the column, and load again";
 
+/// The same for a table SQLLoad didn't create, which `keep_existing_tables = true` keeps as it is.
+pub const ADOPTED_TABLES_COLUMN_FIX: &str = "SQLLoad didn't create the table and keep_existing_tables = true keeps it as it is, so add the column with ALTER TABLE, then empty the table or fill the column, and load again";
+
 /// The most Arrow memory of rows a table holds back to write together (see [`Pending`](crate::loader::models::Pending)), or the batch's own bytes when smaller.
 pub const COALESCED_BYTES: usize = 64 * 1024 * 1024;
 
@@ -125,6 +128,12 @@ pub const NO_ODBC: &str = "this build of SQLLoad has no ODBC support; build it w
 
 /// Why a build without DuckDB refuses a `duckdb` source.
 pub const NO_DUCKDB_SOURCE: &str = "this build of SQLLoad has no DuckDB support; build it with the duckdb feature (cargo install sqlload --features duckdb)";
+
+/// How the temporary folder a caller's session unloads a `session` source's read into is named, before its random part.
+pub const SESSION_FOLDER_PREFIX: &str = "sqlload-session-source-";
+
+/// The Parquet file, in that folder, a caller's session unloads a read's rows to.
+pub const SESSION_FILE: &str = "rows.parquet";
 
 /// The plan warning for a files table whose checks pull its files through SQLLoad instead of the destination's own read.
 pub const CHECKS_LOADER_WARNING: &str = "checks run on rows SQLLoad stages, so every file goes through the loader rather than the destination's own read, which is slower; without checks the table stays on the direct route.";

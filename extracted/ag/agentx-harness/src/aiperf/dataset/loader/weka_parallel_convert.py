@@ -203,6 +203,9 @@ class _WekaChildPayload(TypedDict):
     tool_tokens: int
     system_tokens: int
     requests: list[_WekaNormalRequestPayload]
+    fork_source: NotRequired[tuple[str, int] | None]
+    """``(session_id, turn)`` whose message layout turn 0 follows; see
+    ``weka_trace._assign_fork_sources``."""
 
 
 _DecodeBlocksFn: TypeAlias = Callable[[list[int]], list[int]]
@@ -371,6 +374,7 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
     assert _worker_state is not None
     from aiperf.dataset.loader.weka_synth_buf import (
         ConversationReconstructor,
+        ParentPrefixes,
         compute_asst_block_caps,
     )
 
@@ -392,6 +396,8 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
         bpe_stable_terminator_tokens=state.bpe_stable_terminator_tokens,
         tool_shaped_messages=task.tool_shaped_messages,
     )
+
+    parent_prefixes = ParentPrefixes({cp.get("fork_source") for cp in task.children})
 
     parent_turns: list[_WekaParentTurnDict] = []
     outer_to_turn_pos: dict[int, int] = {}
@@ -443,13 +449,13 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
             # the load generator to dispatch a request in the past. Omitting it
             # here made the parallel parent path emit a negative Turn.delay where
             # the serial path emits 0.0, breaking the module's byte-identical
-            # serial/parallel contract. (Child / flat-chain paths intentionally
-            # do not floor in either path, so they stay in parity untouched.)
+            # serial/parallel contract.
             # Clamp maps non-finite delays to None — skip the floor.
             if delay_ms is not None:
                 delay_ms = max(delay_ms, 0.0)
 
         parent_delta = parent_recon.turn_delta()
+        parent_prefixes.capture(task.trace_id, k, parent_recon, req["hash_ids"])
         theoretical_hit_blocks = req["theoretical_hit_blocks"]
         theoretical_total_blocks = req["theoretical_total_blocks"]
         parent_turns.append(
@@ -630,9 +636,11 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
 
         child_turns: list[_WekaParentTurnDict] = []
         creqs: list[_WekaNormalRequestPayload] = cp["requests"]
+        child_pullbacks: set[int] = set()
         child_asst_block_caps = compute_asst_block_caps(
             [(r["hash_ids"], r["input_length"]) for r in creqs],
             bs,
+            child_pullbacks,
         )
         for k, creq in enumerate(creqs):
             seed = f"{cp['session_id']}:turn_{k}:partial_tail"
@@ -645,6 +653,8 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
                     system_tokens=cp["system_tokens"],
                     seed=seed,
                     is_tool_result=is_tool_result,
+                    parent_prefix=parent_prefixes.layouts.get(cp.get("fork_source")),
+                    turn_0_pullbacks=child_pullbacks,
                 )
             else:
                 prev_creq = creqs[k - 1]
@@ -670,8 +680,14 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
                 )
             if child_delay_ms is not None:
                 child_delay_ms = delay_tracker.clamp(child_delay_ms)
+                # Floor at 0, mirroring the parent loop and the serial child
+                # branch in weka_trace._reconstruct_serial.
+                # Clamp maps non-finite delays to None — skip the floor.
+                if child_delay_ms is not None:
+                    child_delay_ms = max(child_delay_ms, 0.0)
 
             child_delta = child_recon.turn_delta()
+            parent_prefixes.capture(cp["session_id"], k, child_recon, creq["hash_ids"])
             theoretical_hit_blocks = creq["theoretical_hit_blocks"]
             theoretical_total_blocks = creq["theoretical_total_blocks"]
             child_turns.append(

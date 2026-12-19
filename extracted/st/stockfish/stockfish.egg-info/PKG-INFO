@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: stockfish
-Version: 5.2.0
+Version: 5.3.0
 Summary: Wraps the open-source Stockfish chess engine for easy integration into python.
 Author-email: Ilya Zhelyabuzhsky <zhelyabuzhsky@icloud.com>
 License-Expression: MIT
@@ -12,13 +12,12 @@ Classifier: Operating System :: Unix
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Topic :: Games/Entertainment :: Board Games
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Provides-Extra: dev
@@ -51,7 +50,7 @@ See [API Documentation](https://py-stockfish.github.io/stockfish/) for more info
 
 ## Technical details and setup
 
-- The codebase is compatible with Python 3.10+
+- The codebase is compatible with Python 3.11+
 - Pytest is used to run the unit tests in `/tests`
 - For linting use `pre-commit` by running `pre-commit install` once and the pre-commit hooks will be executed automatically
 
@@ -84,7 +83,7 @@ There are some default engine settings used by this wrapper. For increasing Stoc
     "Slow Mover": 100,
     "UCI_Chess960": False,
     "UCI_LimitStrength": False,
-    "UCI_Elo": 1350
+    "UCI_Elo": 1350 # Ignored by default in favour of "Skill Level".
 }
 ```
 
@@ -198,6 +197,34 @@ Time constraint is in milliseconds
 ```text
 e2e4
 ```
+
+### Stream the engine's search while it keeps running
+
+`start_streaming(max_depth)` makes the engine search the current position, and returns immediately. `max_depth` is required: pass an int to end the search at that depth, or `None` to search until you stop it. Setting a max depth is recommended, so that the engine can't end up searching forever if `stop_streaming()` is accidentally never called.
+
+While it runs, `get_streaming_info()` returns the raw `info` lines (one per MultiPV line) of the deepest depth completed so far, whenever you call it.
+
+`stop_streaming()` stops the search. It must always be called to end the stream, even if the engine has already reached `max_depth` by itself.
+
+```python
+stockfish.start_streaming(None)
+time.sleep(2)
+stockfish.get_streaming_info() # e.g., ['info depth 24 seldepth 33 multipv 1 score cp 28 ... pv e2e4 e7e5 g1f3']
+stockfish.stop_streaming()
+```
+
+`iter_streaming_info()` is a generator that yields each depth's lines as it's completed, and ends once the stream has stopped:
+
+```python
+stockfish.start_streaming(None)
+for lines in stockfish.iter_streaming_info():
+    print(lines[0])
+    if " depth 30 " in lines[0]:
+        break
+stockfish.stop_streaming()
+```
+
+While streaming, other functions that talk to the engine (`get_best_move`, `set_fen_position`, etc) raise a `RuntimeError`, so call `stop_streaming()` first. Only the 256 most recent depths are kept for the generator.
 
 ### Check if a move is legal in the current position
 
@@ -363,14 +390,18 @@ stockfish.raw_stockfish_output(stockfish.get_top_moves)
 
 ### Set the engine's skill level (ignoring ELO rating)
 
+By default, Stockfish already uses level 20, which is full strength.
+
 ```python
 stockfish.set_skill_level(15)
 ```
 
 ### Set the engine's ELO rating (ignoring skill level)
 
+Note that by default, Stockfish uses a skill level of 20 (ignoring elo), which is full strength. So you should only call `set_elo_rating` if you want Stockfish to instead ignore skill level and play at a specified elo strength.
+
 ```python
-stockfish.set_elo_rating(1350)
+stockfish.set_elo_rating(2500)
 ```
 
 ### Put the engine back to full strength (if you've previously lowered the ELO or skill level)

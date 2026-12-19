@@ -1,4 +1,4 @@
-# ruff: noqa: N815
+# ruff: file-ignore[mixed-case-variable-in-class-scope]
 import json
 import logging
 from dataclasses import asdict, dataclass
@@ -22,7 +22,7 @@ class ParameterContext:
     # cleanup lines starting with % and REDACTED FOR PRIVACY
     with_cleanup_results: bool = False
 
-    # if true convert with internationalizedDomainNameToPunyCode()
+    # no effect any more: every domain is converted to punycode (IDNA2008), see idnDomain.py; kept for compatibility
     internationalized: bool = False
 
     # if reqested the full response is also returned.
@@ -85,6 +85,13 @@ class ParameterContext:
 
     # if set to true we only consult whois
     whoisOnly: bool = False
+
+    # if set to true rdap (https) verifies certificates with the OS trust store (truststore)
+    #   instead of the strict default; use behind TLS-inspecting proxies whose CA fails Python >= 3.13 checks
+    useTruststore: bool = False
+
+    # a whois date in an unknown format: False = that date becomes None (log warning), True = UnknownDateFormatError
+    strictDates: bool = False
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))

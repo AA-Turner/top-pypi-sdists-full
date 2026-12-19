@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 from .balance import Balance, BalanceTypedDict
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL, UnrecognizedStr
+from autumn_sdk.types import (
+    BaseModel,
+    Nullable,
+    OptionalNullable,
+    UNSET_SENTINEL,
+    UnrecognizedStr,
+)
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
@@ -165,26 +171,27 @@ r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined 
 class TrackReset2TypedDict(TypedDict):
     interval: TrackIntervalUnion2TypedDict
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
     interval_count: NotRequired[float]
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
+    resets_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the balance will next reset."""
 
 
 class TrackReset2(BaseModel):
     interval: TrackIntervalUnion2
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
 
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
-
     interval_count: Optional[float] = None
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
 
+    resets_at: OptionalNullable[float] = None
+    r"""Timestamp when the balance will next reset."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["interval_count"])
+        optional_fields = set(["interval_count", "resets_at"])
         nullable_fields = set(["resets_at"])
+        null_default_fields = set(["resets_at"])
         serialized = handler(self)
         m = {}
 
@@ -193,7 +200,10 @@ class TrackReset2(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -212,12 +222,12 @@ class TrackDeduction2TypedDict(TypedDict):
     r"""ID of the underlying balance row that was deducted from (customer_entitlement or rollover)."""
     feature_id: str
     r"""The feature this balance belongs to."""
-    plan_id: Nullable[str]
-    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
     reset: Nullable[TrackReset2TypedDict]
     r"""Reset configuration for the balance this deduction came from, or null if the balance doesn't reset."""
     value: float
     r"""Amount deducted from this balance. Positive when usage was consumed, negative when credit was restored (e.g. a refund via negative track value)."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
 
 
 class TrackDeduction2(BaseModel):
@@ -227,26 +237,41 @@ class TrackDeduction2(BaseModel):
     feature_id: str
     r"""The feature this balance belongs to."""
 
-    plan_id: Nullable[str]
-    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
-
     reset: Nullable[TrackReset2]
     r"""Reset configuration for the balance this deduction came from, or null if the balance doesn't reset."""
 
     value: float
     r"""Amount deducted from this balance. Positive when usage was consumed, negative when credit was restored (e.g. a refund via negative track value)."""
 
+    plan_id: OptionalNullable[str] = None
+    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["plan_id"])
+        nullable_fields = set(["plan_id", "reset"])
+        null_default_fields = set(["plan_id"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -351,26 +376,27 @@ r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined 
 class TrackReset1TypedDict(TypedDict):
     interval: TrackIntervalUnion1TypedDict
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
     interval_count: NotRequired[float]
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
+    resets_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the balance will next reset."""
 
 
 class TrackReset1(BaseModel):
     interval: TrackIntervalUnion1
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
 
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
-
     interval_count: Optional[float] = None
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
 
+    resets_at: OptionalNullable[float] = None
+    r"""Timestamp when the balance will next reset."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["interval_count"])
+        optional_fields = set(["interval_count", "resets_at"])
         nullable_fields = set(["resets_at"])
+        null_default_fields = set(["resets_at"])
         serialized = handler(self)
         m = {}
 
@@ -379,7 +405,10 @@ class TrackReset1(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -398,12 +427,12 @@ class TrackDeduction1TypedDict(TypedDict):
     r"""ID of the underlying balance row that was deducted from (customer_entitlement or rollover)."""
     feature_id: str
     r"""The feature this balance belongs to."""
-    plan_id: Nullable[str]
-    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
     reset: Nullable[TrackReset1TypedDict]
     r"""Reset configuration for the balance this deduction came from, or null if the balance doesn't reset."""
     value: float
     r"""Amount deducted from this balance. Positive when usage was consumed, negative when credit was restored (e.g. a refund via negative track value)."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
 
 
 class TrackDeduction1(BaseModel):
@@ -413,26 +442,41 @@ class TrackDeduction1(BaseModel):
     feature_id: str
     r"""The feature this balance belongs to."""
 
-    plan_id: Nullable[str]
-    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
-
     reset: Nullable[TrackReset1]
     r"""Reset configuration for the balance this deduction came from, or null if the balance doesn't reset."""
 
     value: float
     r"""Amount deducted from this balance. Positive when usage was consumed, negative when credit was restored (e.g. a refund via negative track value)."""
 
+    plan_id: OptionalNullable[str] = None
+    r"""ID of the plan/product this balance belongs to. Null when the balance can't be attributed to a single plan (e.g. it spans multiple)."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["plan_id"])
+        nullable_fields = set(["plan_id", "reset"])
+        null_default_fields = set(["plan_id"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

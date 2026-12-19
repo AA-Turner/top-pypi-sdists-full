@@ -313,6 +313,37 @@ void InitEnv() {
 }
 #endif
 
+// ORT (>= 1.32) rejects a model that uses the sub-byte INT4/UINT4 element types
+// unless its ir_version is >= 10. The folding sub-model inherits the original
+// model's ir_version, which can be older (e.g. an IR 8 export carrying uint4
+// MatMulNBits weights), so raise it just for that case.
+static void EnsureIrVersionForSubByteTypes(
+    onnx::ModelProto& m, const std::vector<int32_t>& feed_elem_types = {}) {
+  constexpr int64_t kMinIrForInt4 = 10;
+  if (m.ir_version() >= kMinIrForInt4) return;
+  auto is_int4 = [](int32_t t) {
+    return t == onnx::TensorProto_DataType_INT4 ||
+           t == onnx::TensorProto_DataType_UINT4;
+  };
+  // The tensors actually fed to the session: the graph inputs' value_info may
+  // carry no element type at all (it is copied from the original model, where
+  // an initializer usually has none), so check the real data types too.
+  bool needs = false;
+  for (int32_t t : feed_elem_types) {
+    if (is_int4(t)) needs = true;
+  }
+  for (const auto& vi : m.graph().input()) {
+    if (vi.type().has_tensor_type() &&
+        is_int4(vi.type().tensor_type().elem_type())) {
+      needs = true;
+    }
+  }
+  for (const auto& init : m.graph().initializer()) {
+    if (is_int4(init.data_type())) needs = true;
+  }
+  if (needs) m.set_ir_version(kMinIrForInt4);
+}
+
 // Fold a group of const nodes together by building one sub-model that produces
 // all of their outputs, running it through `executor` in a single Session, and
 // returning the resulting tensors (named, in group order). Folding many nodes
@@ -465,6 +496,12 @@ std::vector<onnx::TensorProto> RunOps(
       *op_model.mutable_graph()->add_output() = vi;
       output_names.push_back(x);
     }
+  }
+  {
+    std::vector<int32_t> feed_types;
+    feed_types.reserve(input_tps.size());
+    for (const auto* tp : input_tps) feed_types.push_back(tp->data_type());
+    EnsureIrVersionForSubByteTypes(op_model, feed_types);
   }
   onnxsim::Profiler::Instance().End();  // BuildSubModel
 
@@ -1437,6 +1474,12 @@ RunOpsOnGraphResult RunOpsOnGraph(
     for (int64_t d : input_tensors[i]->sizes()) {
       tensor_type->mutable_shape()->add_dim()->set_dim_value(d);
     }
+  }
+  {
+    std::vector<int32_t> feed_types;
+    feed_types.reserve(input_tensors.size());
+    for (const auto* t : input_tensors) feed_types.push_back(t->elem_type());
+    EnsureIrVersionForSubByteTypes(op_model, feed_types);
   }
   std::vector<std::string> output_names;
   std::vector<onnx::Value*> output_values;

@@ -1,12 +1,10 @@
 #!/usr/bin/env python
-from __future__ import absolute_import
 
-import io
 import os
 import sys
 
 from setuptools import setup
-version = "1.1.5"
+version = "2.0.1"
 
 if sys.argv[-1] == 'publish':
     # Prefer modern packaging tools when available.
@@ -20,7 +18,7 @@ if sys.argv[-1] == 'tag':
     os.system("git push --tags")
     sys.exit()
 
-with io.open('README.md', encoding='utf-8') as readme_file:
+with open('README.md', encoding='utf-8') as readme_file:
     readme = readme_file.read()
 
 setup(
@@ -30,7 +28,7 @@ setup(
     author_email='jon@lessknown.co.uk',
     url='https://github.com/jonhadfield/python-hosts',
     download_url='https://github.com/jonhadfield/python-hosts/tarball/{0}'.format(version),
-    description='A hosts file manager library written in python',
+    description='A Python library for managing hosts files on Unix and Windows',
     long_description=readme,
     long_description_content_type='text/markdown',
     packages=['python_hosts'],
@@ -38,8 +36,6 @@ setup(
     license='MIT',
     classifiers=[
         'Programming Language :: Python',
-        'Programming Language :: Python :: 2',
-        'Programming Language :: Python :: 2.7',
         'Programming Language :: Python :: 3',
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.11',
@@ -53,8 +49,6 @@ setup(
         'Topic :: System :: Operating System',
         'Topic :: System :: Networking',
     ],
-    python_requires='>=2.7, !=3.0.*, !=3.1.*, !=3.2.*, !=3.3.*, !=3.4.*, !=3.5.*, !=3.6.*, !=3.7.*, !=3.8.*, !=3.9.*',
-    keywords=(
-        'hosts, python, network'
-    ),
+    python_requires='>=3.10',
+    keywords='hosts, hosts-file, networking, dns, ipv4, ipv6, python',
 )

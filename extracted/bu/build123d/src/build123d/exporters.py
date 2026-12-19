@@ -26,9 +26,6 @@ license:
 
 """
 
-# pylint has trouble with the OCP imports
-# pylint: disable=no-name-in-module, import-error
-
 import math
 import io
 import xml.etree.ElementTree as ET
@@ -50,17 +47,17 @@ from ezdxf.filemanagement import new as new_dxf
 from ezdxf.lldxf.const import DXF2004, DXF2013
 from ezdxf.math import BSpline as DXFBSpline
 from ezdxf.math import Vec2
-from OCP.BRepLib import BRepLib
-from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.Geom import Geom_BezierCurve, Geom_BSplineCurve
-from OCP.GeomConvert import GeomConvert
-from OCP.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec, gp_XYZ
-from OCP.HLRAlgo import HLRAlgo_Projector
-from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
-from OCP.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
-from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS
+from nanocct.BRepLib import BRepLib
+from nanocct.BRepTools import BRepTools_WireExplorer
+from nanocct.Geom import Geom_BezierCurve, Geom_BSplineCurve
+from nanocct.GeomConvert import GeomConvert
+from nanocct.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
+from nanocct.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec, gp_XYZ
+from nanocct.HLRAlgo import HLRAlgo_Projector
+from nanocct.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+from nanocct.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
+from nanocct.TopExp import TopExp_Explorer
+from nanocct import TopoDS
 from typing_extensions import Self, sentinel
 
 from build123d.build_enums import Unit, GeomType
@@ -166,7 +163,16 @@ class AutoNameEnum(Enum):
 
 
 class LineType(AutoNameEnum):
-    """Line Types"""
+    """The dash pattern of the lines on a layer of an exported drawing
+
+    ``CONTINUOUS`` is a solid line. ``BORDER``, ``CENTER``, ``DASHDOT``,
+    ``DASHED``, ``DIVIDE``, ``DOT``, ``HIDDEN`` and ``PHANTOM`` are the ANSI
+    line types; each has a variant ending in ``2`` at about half the size and
+    one ending in ``X2`` at twice the size. The names starting with ``ISO_``
+    are the line types of ISO 128.
+
+    The value of a member is the name the line type is given in a DXF file.
+    """
 
     CONTINUOUS = auto()
 
@@ -284,7 +290,12 @@ class Export2D:
     DEFAULT_LINE_WEIGHT = 0.09
     DEFAULT_LINE_TYPE = LineType.CONTINUOUS
 
-    # Define the line types.
+    #: The pattern of every line type, as ``(description, pattern)`` under the
+    #: value of its :class:`LineType` member. The description is the one
+    #: written to a DXF file. The pattern is a list of lengths in tenths of an
+    #: inch: the length of one repeat, then the parts of that repeat in order,
+    #: where a positive number is a dash, a negative number is a gap and zero
+    #: is a dot.
     LINETYPE_DEFS = {
         LineType.CONTINUOUS.value: ("Solid", [0.0]),
         LineType.BORDER.value: (
@@ -441,7 +452,8 @@ class Export2D:
         ),
     }
 
-    # Scale factor to convert from linetype units (1/10 inch).
+    #: What a length in :attr:`LINETYPE_DEFS`, in tenths of an inch, is
+    #: multiplied by to give that length in each unit.
     LTYPE_SCALE = {
         Unit.IN: 0.1,
         Unit.FT: 0.1 / 12,
@@ -462,7 +474,6 @@ class ExportDXF(Export2D):
     exchanging CAD (Computer-Aided Design) data between different software
     applications.
 
-
     Args:
         version (str, optional): The DXF version to use for the output file.
             Defaults to ezdxf.DXF2013.
@@ -477,7 +488,6 @@ class ExportDXF(Export2D):
             (stroke width) for shapes, in millimeters. . Defaults to None.
         line_type (Optional[LineType], optional): e default line type for shapes.
             It should be a LineType enum or None.. Defaults to None.
-
 
     Example:
 
@@ -525,10 +535,12 @@ class ExportDXF(Export2D):
         self._non_planar_point_count = 0
         if unit not in self._UNITS_LOOKUP:
             raise ValueError(f"unit `{unit.name}` not supported.")
+        # Like the line type files of CAD programs, the patterns are written
+        # in millimetres to a metric drawing and in inches to any other.
         if unit in ExportDXF.METRIC_UNITS:
             self._linetype_scale = Export2D.LTYPE_SCALE[Unit.MM]
         else:
-            self._linetype_scale = 1
+            self._linetype_scale = Export2D.LTYPE_SCALE[Unit.IN]
         self._document = new_dxf(
             dxfversion=version,
             units=self._UNITS_LOOKUP[unit],
@@ -707,8 +719,6 @@ class ExportDXF(Export2D):
         """
         # Reset the main CAD viewport of the model space to the
         # extents of its entities.
-        # https://github.com/gumyr/build123d/issues/382 tracks
-        # exposing viewport control to the user.
         zoom.extents(self._modelspace)
 
         if not isinstance(file_name, BytesIO):
@@ -842,15 +852,8 @@ class ExportDXF(Export2D):
 
         order = spline.Degree() + 1
         knots = list(spline.KnotSequence())
-        # read the poles by index: iterating the OCP array is far slower
-        poles = [
-            self._convert_point(spline.Pole(i)) for i in range(1, spline.NbPoles() + 1)
-        ]
-        weights = (
-            [spline.Weight(i) for i in range(1, spline.NbPoles() + 1)]
-            if spline.IsRational()
-            else None
-        )
+        poles = [self._convert_point(pole) for pole in spline.Poles()]
+        weights = list(spline.Weights()) if spline.IsRational() else None
 
         if spline.IsPeriodic():
             pad = spline.NbKnots() - spline.LastUKnotIndex()
@@ -924,7 +927,6 @@ class ExportSVG(Export2D):
         dot_length (DotLength |  float, optional): The width of rendered dots in a
             Can be either a DotLength enum or a float value in tenths of an inch.
             Defaults to DotLength.INKSCAPE_COMPAT.
-
 
     Example:
 
@@ -1408,7 +1410,7 @@ class ExportSVG(Export2D):
         u0, u1 = (lp, fp) if reverse else (fp, lp)
         start = self._path_point(curve.Value(u0))
         end = self._path_point(curve.Value(u1))
-        radius = complex(major_radius, minor_radius)  # type: ignore[assignment]
+        radius = complex(major_radius, minor_radius)
         rotation = math.degrees(gp_Dir(1, 0, 0).AngleWithRef(x_axis, gp_Dir(0, 0, 1)))
         if curve.IsClosed():
             midway = self._path_point(curve.Value((u0 + u1) / 2))
@@ -1457,10 +1459,7 @@ class ExportSVG(Export2D):
         )
 
         def make_segment(bezier: Geom_BezierCurve, reverse: bool) -> PathSegment:
-            # read the poles by index: iterating the OCP array is far slower
-            p = [
-                self._path_point(bezier.Pole(i)) for i in range(1, bezier.NbPoles() + 1)
-            ]
+            p = [self._path_point(pole) for pole in bezier.Poles()]
             if reverse:
                 p.reverse()
             if len(p) == 2:

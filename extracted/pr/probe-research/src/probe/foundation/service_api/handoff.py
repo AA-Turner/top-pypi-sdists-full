@@ -56,15 +56,21 @@ STREAM_CAPS = (*SDK_CAPS, "sdk.relay.stream.v1")
 #: milliseconds, whatever its HTTP waits on): the request costs this one budget, and this process
 #: asks no service for SILENT_BACKOFF_S after (its writes wait on disk meanwhile).
 HELLO_WAIT_S = 2.0
+#: A service that came up during an attempt's wait for its start, with less than this of the attempt left, is not
+#: asked: nothing is written, so the caller may send it again with a fresh timeout (a hello needs its whole wait).
+MIN_SEND_BUDGET_S = HELLO_WAIT_S
 SILENT_BACKOFF_S = 30.0
 
 
 class ServiceUnavailable(ConnectionError):
-    """No service answered, even after a start; `outcome` is `ensure`'s (`start.Ensured`)."""
+    """No service answered, even after a start; `outcome` is `ensure`'s (`start.Ensured`). `is_sent`: the request
+    was already written to a service that took the connection (its hello went unanswered), so that service may still
+    run it: never "not sent", which a caller may replay anywhere (D13 d, H6)."""
 
-    def __init__(self, outcome: str, detail: str = "") -> None:
+    def __init__(self, outcome: str, detail: str = "", *, is_sent: bool = False) -> None:
         super().__init__(f"the Probe service is not running here ({outcome}){': ' + detail if detail else ''}")
         self.outcome = outcome
+        self.is_sent = is_sent
 
 
 #: Why no service took an SDK request, when the machine service refused this process as sandboxed (T2b).
@@ -239,6 +245,7 @@ def use_own_service(reason: str = "the Probe service on this machine is older th
     process uses a delivery service of its own under its own state root (`paths.set_root`, the D13 pattern;
     PROBE_SERVICE_ROOT for the service it starts), which its next request starts. One stderr line names `reason` and the
     folder. True when it switched now; False when it already uses one."""
+    global _silent_until
     from probe.foundation.outbox_root import set_job_outbox_root
 
     from . import paths
@@ -249,11 +256,11 @@ def use_own_service(reason: str = "the Probe service on this machine is older th
         root = get_own_root()
         _own_root.append(str(root))
         paths.set_root(str(root))
+        _silent_until = 0.0  # the machine root's back-off, lifted with the switch: a later mark on the own root stands
         set_job_outbox_root(root)  # its writes follow it, unless a writer already picked a root (D12)
     with _drain_hello_lock:
         _drain_hello.clear()  # N1: the machine service's answer was not this one's; ask its own when asked
     _drop_held()  # the keep-alive moves to the new service with the next request
-    _lift_silence()  # the machine service's back-off (a hung one moved it) never holds this process's own
     with contextlib.suppress(Exception):
         sys.stderr.write(f"probe: {reason}; this process uses a Probe service of its own in {root}\n")
     return True
@@ -385,6 +392,7 @@ def _ask_hello_draining_itself(api_url: str | None = None) -> dict | None:
     from .wire import Method, build_hello
 
     hello = build_hello(Client.SDK, version(), does_drain_itself=True, sends_to=api_url)
+    root = _get_root()
     connection = _open_socket(0.5)
     if connection is None:
         if not _is_drop_picked():
@@ -393,15 +401,18 @@ def _ask_hello_draining_itself(api_url: str | None = None) -> dict | None:
             raise ServiceUnavailable("silent", "no service is asked while one backs off")
         answer = DropTransport().ask_hello(hello, client=Client.SDK, client_version=version())
         if answer is None:  # nothing answered in its whole window (none took it, or a hung one): asked none a while
-            _mark_silent()
-        return answer if isinstance(answer, dict) else None
-    with connection:
-        connection.sock.settimeout(HELLO_WAIT_S)
-        try:
-            answer = connection.call(Method.HELLO, hello)
-        except TimeoutError:  # no answer in its whole wait: a hung service, as one not there
-            return None
-    return answer if isinstance(answer, dict) else None
+            _mark_silent(root)
+    else:
+        with connection:
+            connection.sock.settimeout(HELLO_WAIT_S)
+            try:
+                answer = connection.call(Method.HELLO, hello)
+            except TimeoutError:  # no answer in its whole wait: a hung service, as one not there
+                return None
+    if not isinstance(answer, dict):
+        return None
+    _note_answered(root, answer)  # an answered hello: a recovered service ends the back-off and the move (D13 d)
+    return answer
 
 
 # -- the drop folder (N1-3) --------------------------------------------------------------
@@ -410,7 +421,10 @@ def _ask_hello_draining_itself(api_url: str | None = None) -> dict | None:
 def is_through_drop() -> bool:
     """Does this process reach the machine service through the drop folder: a sandbox refused it the socket at a
     connect (`transports`, picked once a process; an SDK client's first, `pick_drainer`'s hello)? Never for a
-    service of this process's own (`_own_root`): the drop folder is the machine service's. Asks nothing."""
+    service of this process's own (`_own_root`): the drop folder is the machine service's. A job due to move off a
+    silent one (D13 d) moves first, so a call shaped for the drop folder never goes to its own socket. Asks nothing."""
+    if _is_drop_picked():
+        _is_moving_off_silent()
     return _is_drop_picked()
 
 
@@ -473,6 +487,7 @@ def _call_on_drop(channel, method: str, parameters: dict, fds=()) -> object:
 
     channel.hello_parameters = _build_hello()
     channel.hello = {}  # this request's own answer only: a stale one never lifts a silence it found
+    root = _get_root()
     sink = parameters.get("body_sink_file") if method == Method.API_CALL else None
     channel.progress_path = (os.path.join(paths.get_drop_dir(), DROP_BODIES_DIRNAME, sink)
                              if isinstance(sink, str) else None)
@@ -480,13 +495,12 @@ def _call_on_drop(channel, method: str, parameters: dict, fds=()) -> object:
         return channel.call(method, parameters, fds)
     except ConnectionRefusedError as exc:
         if isinstance(exc, NotTaken) and exc.is_silent:  # how long it sat untaken, whoever's deadline withdrew it
-            _mark_silent()
+            _mark_silent(root)
         raise ServiceUnavailable("silent", "no Probe service took its request in the drop folder") from None
     finally:
         if channel.hello:
             channel.hello_answer = channel.hello
-            _remember_hello(channel.hello)
-            _lift_silence()
+            _note_answered(root, channel.hello)
 
 
 def _does_drain_itself() -> bool:
@@ -599,10 +613,13 @@ def _connect(timeout: float, should_start: bool):
     channel (`transports.DropChannel`) once a sandbox refused this process the socket (N1-3), which the OS
     starts the service for (D19)."""
     from ..durable import home_look
-    from . import paths, service_api, start
+    from . import paths, service_api, start, start_budget
 
-    if time.monotonic() < _silent_until and not _closing_count[0]:
+    if _is_moving_off_silent():
+        pass  # D13 d: moved, before anything goes to the silent service
+    elif time.monotonic() < _silent_until and not _closing_count[0]:
         raise ServiceUnavailable("silent", "it did not answer lately")
+    root = _get_root()
     if _is_drop_picked():
         return _open_drop(timeout)
     connection = _open_socket(min(timeout, 2.0))
@@ -615,11 +632,40 @@ def _connect(timeout: float, should_start: bool):
                                           bound=START_WAIT_S + start.START_LOCK_WAIT_S + 1.0)
         connection = service_api.connect(min(timeout, 2.0))
         if connection is None:
+            waited_from = time.monotonic()
+            connection = start_budget.wait_for_start(timeout)
+            timeout = waited_from + timeout - time.monotonic()  # one budget: its wait came out of it
+            if connection is not None and timeout < MIN_SEND_BUDGET_S:
+                connection.close()  # nothing written: safe to send again
+                raise ServiceUnavailable(outcome, "it came up with too little of this attempt left to ask it")
+        if connection is None:
             raise ServiceUnavailable(outcome)
     if connection is None:
         raise ServiceUnavailable("not_started")
     connection.sock.settimeout(timeout)
+    connection.root = root  # the root its silence, if any, is kept for (D13 c)
     return connection
+
+
+def _is_moving_off_silent() -> bool:
+    """`_move_off_silent` while the root this process uses went silent and no hello answered since, inside its
+    back-off or past it (a job asking once a minute would otherwise meet the hung service at every request)."""
+    return bool(_silent_until) and _move_off_silent()
+
+
+def _move_off_silent() -> bool:
+    """D13 d: inside a job (Slurm, a pod), an SDK process whose machine service did not answer moves to a service of
+    its own at its next request, before any work goes there; the request that timed out is its caller's to retry,
+    never replayed. Not under a named PROBE_SERVICE_ROOT. Outside a job the back-off stands: a desktop's service is
+    supervised, and one slow moment must not move a notebook for good."""
+    from . import paths
+
+    if _own_root or not _is_start_asked or is_under_service() or os.environ.get(paths.SERVICE_ROOT_ENV):
+        return False
+    try:
+        return bool(_get_job_name()) and use_own_service("the Probe service on this machine did not answer")
+    except Exception:  # noqa: BLE001 -- unknown, or the move failed (its own folder): the back-off stands
+        return False
 
 
 def _build_hello(is_keepalive: bool = False) -> dict:
@@ -640,10 +686,10 @@ def open_connection(*, timeout: float, should_start: bool = True, is_keepalive: 
     try:
         if hasattr(connection, "hello_parameters"):  # the drop folder's: each request carries its own hello
             connection.hello_parameters = _build_hello(is_keepalive)
-            _remember_hello(connection.call(Method.HELLO))
+            answer = connection.call(Method.HELLO)
         else:
-            _remember_hello(connection.call(Method.HELLO, _build_hello(is_keepalive)))
-        _lift_silence()
+            answer = connection.call(Method.HELLO, _build_hello(is_keepalive))
+        _note_answered(getattr(connection, "root", None), answer)
     except BaseException:
         connection.close()
         raise
@@ -728,16 +774,31 @@ def call_on(connection, method: str, parameters: dict, *, fds=(), should_hello: 
     connection.sock.sendall(lines + encode(make_request(id_, method, parameters)))
     pending = bool(fds)
     wait = connection.sock.gettimeout()
+    sent_at, starting_until = time.monotonic(), None
     if hello_id is not None:
         connection.sock.settimeout(HELLO_WAIT_S if wait is None else min(wait, HELLO_WAIT_S))
     while True:
         try:
             message = read_message_by_deadline(connection)  # progress events never hold it past the caller's deadline
         except TimeoutError as exc:
-            if hello_id is not None and not isinstance(exc, DeadlinePassed):
-                _mark_silent()
-                raise ServiceUnavailable("silent", f"no answer to its hello in {HELLO_WAIT_S:g}s") from None
-            raise
+            if hello_id is None or isinstance(exc, DeadlinePassed):
+                raise
+            if starting_until is None:  # D13 b: a service still starting is waited for, once, inside its start
+                from . import start_budget
+
+                # Read for the root this process uses now: one it has left since (D13 c) is never waited on.
+                root = getattr(connection, "root", None)
+                is_left = root is not None and root != _get_root()
+                starting_until = (None if is_left else start_budget.get_start_end(is_accepted=True)) or 0.0
+            left = min(starting_until, sent_at + wait if wait is not None else starting_until) - time.monotonic()
+            if left > 0:
+                connection.sock.settimeout(left)
+                continue
+            if starting_until:
+                raise ServiceUnavailable("starting", "it was still starting and did not answer in time",
+                                         is_sent=True) from None
+            _mark_silent(getattr(connection, "root", None))
+            raise ServiceUnavailable("silent", f"no answer to its hello in {HELLO_WAIT_S:g}s", is_sent=True) from None
         if message.get("method") == "event" and "id" not in message:
             event = message.get("params") or {}
             if pending and event.get("topic") == FDS_READY_TOPIC and event.get("id") == id_:
@@ -751,30 +812,38 @@ def call_on(connection, method: str, parameters: dict, *, fds=(), should_hello: 
             raise ServiceError(int(error_body.get("code", 0)), str(error_body.get("message", "")), error_body.get("data"))
         if message.get("id") == hello_id:
             connection.hello_answer = message.get("result")
-            _remember_hello(connection.hello_answer)
-            _lift_silence()
+            _note_answered(getattr(connection, "root", None), connection.hello_answer)
             hello_id = None
             connection.sock.settimeout(wait)
             continue
         return message.get("result")
 
 
-def _mark_silent() -> None:
+def _mark_silent(root: str | None = None) -> None:
+    """Back off from the root this process uses now; a late timeout from a `root` it has left marks nothing (D13 c, H5)."""
     global _silent_until
-    _silent_until = time.monotonic() + SILENT_BACKOFF_S
-
-
-def _lift_silence() -> None:
-    """A hello was answered: the back-off ends at once (M-1)."""
-    global _silent_until
-    _silent_until = 0.0
-
-
-def _remember_hello(answer: object) -> None:
     with _lock:
+        if root is None or root == _get_root():
+            _silent_until = time.monotonic() + SILENT_BACKOFF_S
+
+
+def _get_root() -> str:
+    from . import paths
+
+    return str(paths.root_dir())
+
+
+def _note_answered(root: str | None, answer: object) -> None:
+    """A hello answered on `root`: its answer is this process's service's and its silence ends, unless the process
+    has left that root since (a late answer from the machine service never lifts its own root's back-off, D13 c).
+    Under `_lock`, as the move and `_mark_silent` are: no move slips between the check and the update."""
+    global _silent_until
+    with _lock:
+        if root is not None and root != _get_root():
+            return
         _hello.clear()
-        if isinstance(answer, dict):
-            _hello.update(answer)
+        _hello.update(answer if isinstance(answer, dict) else {})
+        _silent_until = 0.0
 
 
 def hello_answer() -> dict:

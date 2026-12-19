@@ -23,6 +23,7 @@ const {
   buildUniqueFilename,
   getExtensionFromMimeType,
   getExtensionFromUrl,
+  getResponseAliasPath,
 } = require("./filename_utils.js");
 
 // Import generic helpers from base/utils.js
@@ -177,10 +178,10 @@ async function publishResponse(indexPath, entry, target, paths) {
   if (pendingWrites.length >= 8) await pendingWrites.shift().done;
 }
 
-// FUSE_SUPER_MAGIC on Linux. On rclone's S3 mount an unlisted directory
+// FUSE_SUPER_MAGIC on Linux. On an S3 mount an unlisted directory
 // makes every new filename pay a remote existence check. A single readdir
 // populates the VFS cache. A resumed capture may already have thousands of
-// files, so consume just the first entry and leave the listing in rclone.
+// files, so consume just the first entry and leave the listing in the mount cache.
 const fuse = process.platform === "linux" && fs.statfsSync(OUTPUT_DIR).type === 0x65735546;
 async function cacheDirectory(dir) {
   if (!fuse) return;
@@ -266,7 +267,7 @@ async function writeSpooledResponse(filename, outputPath) {
     },
   });
   // Do not use copyFile: preserving scratch timestamps can rewrite the full
-  // object on an rclone mount. Hash the bytes in the one archive write pass.
+  // object on a remote mount. Hash the bytes in the one archive write pass.
   const file = await fs.promises.open(outputPath, "wx");
   try {
     await pipeline(
@@ -341,7 +342,8 @@ async function setupListener() {
         request.frame?.() === page.mainFrame();
 
       // Determine file extension
-      const mimeType = response.headers()["content-type"] || "";
+      const headers = response.headers();
+      const mimeType = headers["content-type"] || "";
       const mimeBase = mimeType.split(";")[0].trim().toLowerCase();
       let extension =
         getExtensionFromMimeType(mimeType) || getExtensionFromUrl(url);
@@ -387,38 +389,12 @@ async function setupListener() {
 
       const aliasPaths = [];
       try {
-        const urlObj = new URL(url);
-        // Opaque data/blob URLs have no site path. Long HTTP paths also exceed
-        // local component limits or B2's 1024-byte object-key limit. Their
-        // complete bodies and original URLs remain in all/ and index.jsonl.
-        const aliasPath = urlObj.hostname + urlObj.pathname;
-        const canMirrorUrl =
-          ["http:", "https:"].includes(urlObj.protocol) &&
-          Buffer.byteLength(aliasPath, "utf8") <= 600 &&
-          aliasPath
-            .split("/")
-            .every((part) => Buffer.byteLength(part, "utf8") <= 200);
-        if (canMirrorUrl) {
-          const hostname = urlObj.hostname;
-          const pathname = urlObj.pathname || "/";
-          const filename = pathname.endsWith("/")
-            ? "index" + (extension ? "." + extension : "")
-            : path.basename(pathname);
-          const dirPathRaw = pathname.endsWith("/") ? pathname : path.dirname(pathname);
-          const dirPath =
-            dirPathRaw === "." ? "" : dirPathRaw.replace(/^\/+/, "");
-
-          const symlinkDir = path.join(
-            OUTPUT_DIR,
-            resourceType,
-            hostname,
-            dirPath
+        const alias = getResponseAliasPath(url, extension);
+        if (alias) {
+          aliasPaths.push(
+            path.join(OUTPUT_DIR, resourceType, alias),
+            path.join(OUTPUT_DIR, alias)
           );
-          const symlinkPath = path.join(symlinkDir, filename);
-          // Also create a site-style symlink without resource type for easy browsing
-          const siteDir = path.join(OUTPUT_DIR, hostname, dirPath);
-          const sitePath = path.join(siteDir, filename);
-          aliasPaths.push(symlinkPath, sitePath);
         }
       } catch (e) {
         // URL parsing or symlink creation failed, skip
@@ -448,12 +424,23 @@ async function setupListener() {
         urlSha256,
         status,
         resourceType,
+        // Parsers run before this daemon emits mainOutputPath. Preserve the
+        // frame identity even when a reload or iframe shares the page URL.
+        ...(isMainNavigationResponse ? { isMainNavigationResponse } : {}),
         mimeType: mimeBase,
         responseSha256: sha256,
         path: "./" + path.relative(OUTPUT_DIR, uniquePath),
         extension,
       };
 
+      if (resourceType === "script") {
+        // An empty object confirms Chrome saw no map header. Keep only these
+        // two fields so the consumer never has to re-request every script.
+        indexEntry.headers = {
+          sourcemap: headers.sourcemap,
+          "x-sourcemap": headers["x-sourcemap"],
+        };
+      }
       await publishResponse(indexPath, indexEntry, uniquePath, aliasPaths);
     } catch (error) {
       // A body/index write failure is not an empty successful capture. Retain

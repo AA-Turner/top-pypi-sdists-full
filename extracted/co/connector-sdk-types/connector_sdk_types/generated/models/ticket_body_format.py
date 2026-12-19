@@ -29,6 +29,7 @@ class TicketBodyFormat(str, Enum):
     TEXT = 'text'
     HTML = 'html'
     ADF = 'adf'
+    WIKI = 'wiki'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

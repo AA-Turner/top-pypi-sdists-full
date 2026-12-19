@@ -54,6 +54,7 @@ class Credit(
     turn_index: int
     num_turns: int
     issued_at_ns: int
+    finite_replay: bool = False
     cancel_after_ns: int | None = None
     url_index: int | None = None
     agent_depth: int = 0
@@ -77,6 +78,9 @@ class Credit(
     ``agent_depth``.
     """
     has_forks: bool = False
+    no_request: bool = False
+    """When True, this credit is a virtual orchestrator firing -- the worker sends
+    no HTTP request and returns it immediately."""
     branch_mode: ConversationBranchMode = ConversationBranchMode.FORK
     """DAG branch mode for this credit. Ignored when parent_correlation_id is None
     (i.e. for root sessions). FORK = inherit parent turn_list; SPAWN =
@@ -93,7 +97,7 @@ class Credit(
     """Per-request generation limit override.
 
     Agentic replay uses this for warmup priming requests so they prefill the
-    recorded context but decode only one token. It is intentionally attached
+    recorded context but decode only a few tokens. It is intentionally attached
     to the credit rather than the dataset turn so profiling retains the
     recorded output limit.
     """
@@ -131,6 +135,10 @@ class CreditContext(
             adaptive records-pipeline semantics.
         output_sequence_length: Output sequence length in tokens from usage
             data, when available.
+        last_streaming_content_ns: Wall-clock timestamp of the latest parsed
+            content chunk, retained even if the request is cancelled.
+        ended_on_truncation: True when this truncated root turn ends its
+            conversation early (end_conversation_on_truncation).
     """
 
     credit: Credit
@@ -140,9 +148,16 @@ class CreditContext(
     first_token_sent: bool = False
     error: str | ErrorDetails | None = None
     record_emitted: bool = False
+    transport_eof_wall_ns: int | None = None
+    transport_eof_perf_ns: int | None = None
+    transport_eof_correction_ns: int | None = None
+    transport_eof_clock_offset_spread_ns: int | None = None
+    transport_start_sent: bool = False
     request_latency_ns: int | None = None
     inter_token_latency_ns: float | None = None
     output_sequence_length: int | None = None
+    last_streaming_content_ns: int | None = None
+    ended_on_truncation: bool = False
 
 
 # =============================================================================
@@ -184,6 +199,9 @@ class TurnToSend(Struct, frozen=True):
     session start regardless of this flag. A mid-trace session start can only
     legitimately occur during a phase's initial dispatch (execute_phase)."""
     has_forks: bool = False
+    no_request: bool = False
+    """When True, this credit is a virtual orchestrator firing -- the worker sends
+    no HTTP request and returns it immediately."""
     branch_mode: ConversationBranchMode = ConversationBranchMode.FORK
 
     cache_bust_marker: str | None = None
@@ -227,6 +245,7 @@ class TurnToSend(Struct, frozen=True):
             root_correlation_id=credit.root_correlation_id,
             counts_toward_phase_target=credit.counts_toward_phase_target,
             has_forks=next_meta.has_forks if next_meta is not None else False,
+            no_request=next_meta.no_request if next_meta is not None else False,
             branch_mode=credit.branch_mode,
             cache_bust_marker=credit.cache_bust_marker,
             cache_bust_target=credit.cache_bust_target,

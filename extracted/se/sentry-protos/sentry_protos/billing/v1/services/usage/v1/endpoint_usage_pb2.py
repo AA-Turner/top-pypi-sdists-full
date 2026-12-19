@@ -27,9 +27,10 @@ from sentry_protos.billing.v1 import data_category_pb2 as sentry__protos_dot_bil
 from sentry_protos.billing.v1 import date_pb2 as sentry__protos_dot_billing_dot_v1_dot_date__pb2
 from sentry_protos.billing.v1 import seat_category_pb2 as sentry__protos_dot_billing_dot_v1_dot_seat__category__pb2
 from sentry_protos.billing.v1 import usage_data_pb2 as sentry__protos_dot_billing_dot_v1_dot_usage__data__pb2
+from sentry_protos.billing.v1 import usage_tag_pb2 as sentry__protos_dot_billing_dot_v1_dot_usage__tag__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n?sentry_protos/billing/v1/services/usage/v1/endpoint_usage.proto\x12*sentry_protos.billing.v1.services.usage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a,sentry_protos/billing/v1/data_category.proto\x1a#sentry_protos/billing/v1/date.proto\x1a,sentry_protos/billing/v1/seat_category.proto\x1a)sentry_protos/billing/v1/usage_data.proto\"|\n\rCategoryUsage\x12\x38\n\x08\x63\x61tegory\x18\x01 \x01(\x0e\x32&.sentry_protos.billing.v1.DataCategory\x12\x31\n\x04\x64\x61ta\x18\x02 \x01(\x0b\x32#.sentry_protos.billing.v1.UsageData\"\x84\x01\n\nDailyUsage\x12,\n\x04\x64\x61te\x18\x01 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\x12H\n\x05usage\x18\x02 \x03(\x0b\x32\x39.sentry_protos.billing.v1.services.usage.v1.CategoryUsage\"\\\n\x11\x43\x61tegorySeatUsage\x12\x38\n\x08\x63\x61tegory\x18\x01 \x01(\x0e\x32&.sentry_protos.billing.v1.SeatCategory\x12\r\n\x05\x63ount\x18\x02 \x01(\x04\"\x8c\x01\n\x0e\x44\x61ilySeatUsage\x12,\n\x04\x64\x61te\x18\x01 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\x12L\n\x05seats\x18\x02 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategorySeatUsage\"\xc3\x02\n\x10GetUsageResponse\x12\x44\n\x04\x64\x61ys\x18\x01 \x03(\x0b\x32\x36.sentry_protos.billing.v1.services.usage.v1.DailyUsage\x12M\n\tseat_days\x18\x03 \x03(\x0b\x32:.sentry_protos.billing.v1.services.usage.v1.DailySeatUsage\x12P\n\x05seats\x18\x02 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategorySeatUsageB\x02\x18\x01\x12\x36\n\rlast_usage_ts\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x42\x10\n\x0e_last_usage_ts\"\xba\x01\n\x0fGetUsageRequest\x12\x17\n\x0forganization_id\x18\x01 \x01(\x04\x12)\n\x05start\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x03\x65nd\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12:\n\ncategories\x18\x04 \x03(\x0e\x32&.sentry_protos.billing.v1.DataCategoryb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n?sentry_protos/billing/v1/services/usage/v1/endpoint_usage.proto\x12*sentry_protos.billing.v1.services.usage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a,sentry_protos/billing/v1/data_category.proto\x1a#sentry_protos/billing/v1/date.proto\x1a,sentry_protos/billing/v1/seat_category.proto\x1a)sentry_protos/billing/v1/usage_data.proto\x1a(sentry_protos/billing/v1/usage_tag.proto\"|\n\rCategoryUsage\x12\x38\n\x08\x63\x61tegory\x18\x01 \x01(\x0e\x32&.sentry_protos.billing.v1.DataCategory\x12\x31\n\x04\x64\x61ta\x18\x02 \x01(\x0b\x32#.sentry_protos.billing.v1.UsageData\"\x84\x01\n\nDailyUsage\x12,\n\x04\x64\x61te\x18\x01 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\x12H\n\x05usage\x18\x02 \x03(\x0b\x32\x39.sentry_protos.billing.v1.services.usage.v1.CategoryUsage\"\\\n\x11\x43\x61tegorySeatUsage\x12\x38\n\x08\x63\x61tegory\x18\x01 \x01(\x0e\x32&.sentry_protos.billing.v1.SeatCategory\x12\r\n\x05\x63ount\x18\x02 \x01(\x04\"\x8c\x01\n\x0e\x44\x61ilySeatUsage\x12,\n\x04\x64\x61te\x18\x01 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\x12L\n\x05seats\x18\x02 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategorySeatUsage\"\xc3\x02\n\x10GetUsageResponse\x12\x44\n\x04\x64\x61ys\x18\x01 \x03(\x0b\x32\x36.sentry_protos.billing.v1.services.usage.v1.DailyUsage\x12M\n\tseat_days\x18\x03 \x03(\x0b\x32:.sentry_protos.billing.v1.services.usage.v1.DailySeatUsage\x12P\n\x05seats\x18\x02 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategorySeatUsageB\x02\x18\x01\x12\x36\n\rlast_usage_ts\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x42\x10\n\x0e_last_usage_ts\"A\n\x0bUsageFilter\x12\x32\n\x06\x61ll_of\x18\x01 \x03(\x0b\x32\".sentry_protos.billing.v1.UsageTag\"\x9b\x01\n\x11\x43\x61tegoryTagFilter\x12\x38\n\x08\x63\x61tegory\x18\x01 \x01(\x0e\x32&.sentry_protos.billing.v1.DataCategory\x12L\n\x0btag_filters\x18\x02 \x03(\x0b\x32\x37.sentry_protos.billing.v1.services.usage.v1.UsageFilter\"\x8a\x02\n\x0fGetUsageRequest\x12\x17\n\x0forganization_id\x18\x01 \x01(\x04\x12)\n\x05start\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x03\x65nd\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12:\n\ncategories\x18\x04 \x03(\x0e\x32&.sentry_protos.billing.v1.DataCategory\x12N\n\x07\x66ilters\x18\x06 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategoryTagFilterb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -38,16 +39,20 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETUSAGERESPONSE'].fields_by_name['seats']._loaded_options = None
   _globals['_GETUSAGERESPONSE'].fields_by_name['seats']._serialized_options = b'\030\001'
-  _globals['_CATEGORYUSAGE']._serialized_start=316
-  _globals['_CATEGORYUSAGE']._serialized_end=440
-  _globals['_DAILYUSAGE']._serialized_start=443
-  _globals['_DAILYUSAGE']._serialized_end=575
-  _globals['_CATEGORYSEATUSAGE']._serialized_start=577
-  _globals['_CATEGORYSEATUSAGE']._serialized_end=669
-  _globals['_DAILYSEATUSAGE']._serialized_start=672
-  _globals['_DAILYSEATUSAGE']._serialized_end=812
-  _globals['_GETUSAGERESPONSE']._serialized_start=815
-  _globals['_GETUSAGERESPONSE']._serialized_end=1138
-  _globals['_GETUSAGEREQUEST']._serialized_start=1141
-  _globals['_GETUSAGEREQUEST']._serialized_end=1327
+  _globals['_CATEGORYUSAGE']._serialized_start=358
+  _globals['_CATEGORYUSAGE']._serialized_end=482
+  _globals['_DAILYUSAGE']._serialized_start=485
+  _globals['_DAILYUSAGE']._serialized_end=617
+  _globals['_CATEGORYSEATUSAGE']._serialized_start=619
+  _globals['_CATEGORYSEATUSAGE']._serialized_end=711
+  _globals['_DAILYSEATUSAGE']._serialized_start=714
+  _globals['_DAILYSEATUSAGE']._serialized_end=854
+  _globals['_GETUSAGERESPONSE']._serialized_start=857
+  _globals['_GETUSAGERESPONSE']._serialized_end=1180
+  _globals['_USAGEFILTER']._serialized_start=1182
+  _globals['_USAGEFILTER']._serialized_end=1247
+  _globals['_CATEGORYTAGFILTER']._serialized_start=1250
+  _globals['_CATEGORYTAGFILTER']._serialized_end=1405
+  _globals['_GETUSAGEREQUEST']._serialized_start=1408
+  _globals['_GETUSAGEREQUEST']._serialized_end=1674
 # @@protoc_insertion_point(module_scope)

@@ -277,21 +277,764 @@ def _tensor_bytes(name: str, shapes: ShapeMap, dtypes: DTypeMap) -> Optional[Mac
     return _prod(shape) * esize
 
 
-def _node_memory_access(
+# (domain, op_type) of the attention ops whose score matrix a materializing kernel
+# would hold: ai.onnx Attention (opset 23+) and the com.microsoft contrib ops.
+_ATTENTION_OPS = {
+    ("", "Attention"),
+    ("ai.onnx", "Attention"),
+    ("com.microsoft", "Attention"),
+    ("com.microsoft", "MultiHeadAttention"),
+    ("com.microsoft", "GroupQueryAttention"),
+}
+
+
+def _attention_score_bytes(
     node: onnx.NodeProto, shapes: ShapeMap, dtypes: DTypeMap
+) -> Optional[Macs]:
+    """Bytes of the S x S score matrix (``batch * heads * Sq * Skv`` elements at
+    the query's element size) that a *materializing* attention kernel holds for
+    this node, or None when ``node`` is not an attention op or its shapes are
+    unknown.
+
+    Head/sequence dims follow ``_attention_macs`` for ``Attention``. The
+    com.microsoft ops take a 3D ``(batch, seq, hidden)`` query with the head
+    count in ``num_heads``; their key is ``(batch, kv_seq, hidden)`` or, for
+    ``MultiHeadAttention``, BNSH ``(batch, heads, kv_seq, head)``. Past KV cache
+    is not included in ``Skv``.
+    """
+    if (node.domain, node.op_type) not in _ATTENTION_OPS:
+        return None
+    q = shapes.get(node.input[0]) if node.input else None
+    if not _known(q) or len(q) < 3:
+        return None
+    esize = dtypes.get(node.input[0])
+    if esize is None:
+        return None
+
+    if node.op_type == "Attention" and node.domain in ("", "ai.onnx"):
+        k = shapes.get(node.input[1]) if len(node.input) > 1 else None
+        if not _known(k):
+            return None
+        if len(q) == 4 and len(k) == 4:
+            batch, heads, sq, skv = q[0], q[1], q[2], k[2]
+        elif len(q) == 3 and len(k) == 3:
+            heads = _attr_int(node, "q_num_heads", 0)
+            if heads <= 0:
+                return None
+            batch, sq, skv = q[0], q[1], k[1]
+        else:
+            return None
+    else:
+        heads = _attr_int(node, "num_heads", 0)
+        if heads <= 0 or len(q) != 3:
+            return None
+        batch, sq = q[0], q[1]
+        if node.op_type == "Attention":  # com.microsoft self-attention
+            skv = sq
+        else:
+            k = shapes.get(node.input[1]) if len(node.input) > 1 else None
+            if not _known(k) or len(k) not in (3, 4):
+                return None
+            skv = k[2] if len(k) == 4 else k[1]
+    return _prod([batch, heads, sq, skv]) * esize
+
+
+def _attention_score_traffic(
+    node: onnx.NodeProto, shapes: ShapeMap, dtypes: DTypeMap
+) -> Macs:
+    """Extra bytes a materializing attention kernel moves for ``node``: the score
+    matrix is written once and read once. Zero for non-attention ops and for
+    attention whose score size is unknown.
+    """
+    score = _attention_score_bytes(node, shapes, dtypes)
+    return 0 if score is None else 2 * score
+
+
+def _node_memory_access(
+    node: onnx.NodeProto,
+    shapes: ShapeMap,
+    dtypes: DTypeMap,
+    attention_tiled: bool = True,
 ) -> Macs:
     """Bytes a node moves in a forward pass: every input read plus every output
     written. Weights read from memory count as reads. Tensors with unknown size
     contribute 0 (best-effort, matching the MAC counters).
+
+    With ``attention_tiled=False`` an attention node also moves its S x S score
+    matrix (see ``_attention_score_traffic``); the default tiled/flash-style
+    kernel keeps only the O(S*d) inputs and outputs.
     """
     total: Macs = 0
-    for name in list(node.input) + list(node.output):
+    # A Gather, GatherND or Slice reads only the elements it selects, and those
+    # are exactly its output. Charging its whole data input would bill every
+    # element of the table or tensor it indexes.
+    is_gather = (
+        _is_std_domain(node)
+        and node.op_type in ("Gather", "GatherND", "Slice")
+        and node.input
+    )
+    for k, name in enumerate(list(node.input) + list(node.output)):
         if not name:  # optional/omitted operand
+            continue
+        if is_gather and k == 0:  # the data: only the selected elements move
             continue
         nbytes = _tensor_bytes(name, shapes, dtypes)
         if nbytes is not None:
             total += nbytes
+    if is_gather and node.output and node.output[0]:
+        rows = _tensor_bytes(node.output[0], shapes, dtypes)
+        if rows is not None:
+            total += rows
+    if not attention_tiled:
+        total += _attention_score_traffic(node, shapes, dtypes)
     return total
+
+
+def _attention_traffic(
+    graph: onnx.GraphProto, inherited_shapes: ShapeMap, inherited_dtypes: DTypeMap
+) -> Macs:
+    """Total extra score-matrix traffic of materialized attention over ``graph``
+    and its control-flow subgraphs. Only the attention nodes contribute; this is
+    the amount ``ModelInfo`` adds to a tiled-kernel ``mem_access`` total.
+    """
+    shapes = _collect_shapes(graph, inherited_shapes)
+    dtypes = _collect_dtypes(graph, inherited_dtypes)
+    total: Macs = 0
+    for node in graph.node:
+        total += _attention_score_traffic(node, shapes, dtypes)
+        for attr in node.attribute:
+            sub_graphs = []
+            if attr.HasField("g"):
+                sub_graphs.append(attr.g)
+            sub_graphs.extend(attr.graphs)
+            for sub_graph in sub_graphs:
+                total += _attention_traffic(sub_graph, shapes, dtypes)
+    return total
+
+
+# Per-kernel traffic model (``kernel_traffic_breakdown`` / ``ModelInfo(kernel_model=True)``).
+# A kernel is either one node or a maximal chain of elementwise nodes that a
+# backend fuses into one loop: its traffic is only its external inputs (read
+# once) and external outputs (written once), so the intermediates inside the
+# chain cost nothing. View ops move no bytes. Softmax- and norm-like ops read
+# their input twice (a statistics pass, then the normalizing pass).
+_KERNEL_VIEW_OPS = {
+    "Reshape",
+    "Squeeze",
+    "Unsqueeze",
+    "Flatten",
+    "Identity",
+    "Shape",
+    "Constant",
+}
+_KERNEL_ELEMENTWISE_OPS = {
+    "Abs",
+    "Add",
+    "And",
+    "Cast",
+    "Ceil",
+    "Clip",
+    "Cos",
+    "Div",
+    "Elu",
+    "Equal",
+    "Erf",
+    "Exp",
+    "Floor",
+    "Gelu",
+    "Greater",
+    "GreaterOrEqual",
+    "HardSigmoid",
+    "HardSwish",
+    "LeakyRelu",
+    "Less",
+    "LessOrEqual",
+    "Log",
+    "Max",
+    "Min",
+    "Mul",
+    "Neg",
+    "Not",
+    "Or",
+    "Pow",
+    "Reciprocal",
+    "Relu",
+    "Round",
+    "Sigmoid",
+    "Sin",
+    "Sqrt",
+    "Sub",
+    "Tanh",
+    "Where",
+}
+_KERNEL_MULTIPASS_OPS = {
+    "Softmax",
+    "LogSoftmax",
+    "LayerNormalization",
+    "RMSNormalization",
+    "GroupNormalization",
+}
+
+
+def _is_std_domain(node: onnx.NodeProto) -> bool:
+    return node.domain in ("", "ai.onnx")
+
+
+def _is_kernel_elementwise(node: onnx.NodeProto) -> bool:
+    return _is_std_domain(node) and node.op_type in _KERNEL_ELEMENTWISE_OPS
+
+
+# Ops whose kernel can absorb the elementwise ops that consume their output as an
+# epilogue: the output is produced and consumed in registers, never written.
+_KERNEL_EPILOGUE_PRODUCERS = {"Conv", "Gemm", "MatMul"}
+
+# View mode: data-movement ops that a fused elementwise kernel can read directly
+# (strided access), so their output is never materialized when they feed one.
+_KERNEL_VIEW_JOIN_OPS = {"Concat", "Slice", "Transpose"}
+
+# Reductions: one kernel can read an elementwise input chain directly (prologue)
+# and apply elementwise ops to the reduced result (epilogue).
+_KERNEL_REDUCE_OPS = {"ReduceMax", "ReduceMean", "ReduceMin", "ReduceProd", "ReduceSum"}
+
+
+def _is_kernel_epilogue_producer(node: onnx.NodeProto) -> bool:
+    return _is_std_domain(node) and node.op_type in _KERNEL_EPILOGUE_PRODUCERS
+
+
+def _is_view_joiner(node: onnx.NodeProto) -> bool:
+    return _is_std_domain(node) and node.op_type in _KERNEL_VIEW_JOIN_OPS
+
+
+# Stride-aware accounting (``stride_aware``): a cache line is the unit of a
+# strided read, and a tensor no larger than the assumed cache keeps its lines
+# resident across the reads of one kernel.
+_CACHE_LINE_BYTES = 64
+_STRIDE_CACHE_BYTES = 4 * 2**20
+
+
+def _transpose_strided_extra(
+    node: onnx.NodeProto,
+    shapes: ShapeMap,
+    dtypes: DTypeMap,
+    cache_line_bytes: int = _CACHE_LINE_BYTES,
+    cache_bytes: int = _STRIDE_CACHE_BYTES,
+) -> Macs:
+    """Extra bytes a Transpose view costs when its readers read it strided.
+
+    A transposed view reads its input in the order of the view's own innermost
+    dims. The dims a permutation leaves in place at the end form a contiguous run
+    in memory; when that run is shorter than a cache line, each run pulls in a
+    whole line. The penalty is the refetch beyond one read of the input, and
+    applies only when the input is too large for the cache to keep its lines.
+    0 for an identity permutation, an unknown shape, or a run of a cache line.
+    """
+    if not (node.input and node.input[0]):
+        return 0
+    name = node.input[0]
+    shape = shapes.get(name)
+    esize = dtypes.get(name)
+    nbytes = _tensor_bytes(name, shapes, dtypes)
+    if not (
+        _known(shape)
+        and all(isinstance(d, int) for d in shape)
+        and esize is not None
+        and nbytes is not None
+    ):
+        return 0
+    if nbytes <= cache_bytes:
+        return 0
+    rank = len(shape)
+    perm = next(
+        (list(a.ints) for a in node.attribute if a.name == "perm"),
+        list(reversed(range(rank))),
+    )
+    # The trailing dims the permutation leaves in place are the contiguous run.
+    k = rank
+    while k > 0 and perm[k - 1] == k - 1:
+        k -= 1
+    if k == 0:
+        return 0
+    run_elems = 1
+    for d in shape[k:]:
+        run_elems *= d
+    run_bytes = run_elems * esize
+    if run_bytes >= cache_line_bytes:
+        return 0
+    lines_per_run = -(-cache_line_bytes // run_bytes)  # ceil
+    return nbytes * (lines_per_run - 1)
+
+
+def _slice_is_unit_stride(node: onnx.NodeProto, graph: onnx.GraphProto) -> bool:
+    """Whether a Slice keeps every element step (its ``steps`` are all 1).
+
+    Omitted steps default to 1. Steps held in an initializer are read; any other
+    source (a computed or Constant-node value) is unknown, so the Slice is not
+    treated as unit-stride.
+    """
+    if len(node.input) < 5 or not node.input[4]:
+        return True
+    for init in graph.initializer:
+        if init.name == node.input[4]:
+            return all(int(v) == 1 for v in numpy_helper.to_array(init).flat)
+    return False
+
+
+def _kernel_groups(
+    graph: onnx.GraphProto,
+    consumers: Dict[str, List[int]],
+    view_mode: bool = False,
+    flash_attention: bool = False,
+    reduction_fusion: bool = False,
+) -> List[List[int]]:
+    """Kernel groups of ``graph``'s nodes as lists of node indices (in node order).
+
+    Two elementwise nodes join when one consumes the other's output and that
+    output has no other consumer and is not a graph output. A MatMul, Gemm or
+    Conv joins the elementwise ops that read its output (an epilogue, e.g. bias,
+    activation or residual), and the output is then never written. A kernel
+    holds at most one MatMul, Gemm or Conv.
+
+    With ``view_mode``, a Slice, Transpose or Concat whose readers are all
+    elementwise joins those readers, and one whose only reader is a MatMul,
+    Gemm or Conv joins that op: the view is read in place. Everything else is
+    its own group.
+    """
+    producer: Dict[str, int] = {}
+    for i, node in enumerate(graph.node):
+        for out in node.output:
+            if out:
+                producer[out] = i
+    graph_outputs = {o.name for o in graph.output}
+    parent = list(range(len(graph.node)))
+    # Number of MatMul/Gemm/Conv kernels in each group, indexed by its root.
+    matmuls = [1 if _is_kernel_epilogue_producer(n) else 0 for n in graph.node]
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(members: List[int]) -> bool:
+        """Put ``members`` in one group, unless that group would hold two matmuls."""
+        roots = {find(m) for m in members}
+        total = sum(matmuls[r] for r in roots)
+        if total > 1:
+            return False
+        root = find(members[0])
+        for r in roots:
+            parent[r] = root
+        matmuls[root] = total
+        return True
+
+    merged: Set[int] = set()
+    # Elementwise chains.
+    for i, node in enumerate(graph.node):
+        if not _is_kernel_elementwise(node):
+            continue
+        for name in node.input:
+            p = producer.get(name)
+            if p is None or p == i or not _is_kernel_elementwise(graph.node[p]):
+                continue
+            if len(consumers.get(name, [])) == 1 and name not in graph_outputs:
+                join([p, i])
+                merged.update([p, i])
+
+    # Views (view mode): a view joins the elementwise ops that read it, or the
+    # single MatMul, Gemm or Conv that reads it.
+    if view_mode:
+        for v, node in enumerate(graph.node):
+            if not _is_view_joiner(node) or not node.output[0]:
+                continue
+            out = node.output[0]
+            readers = consumers.get(out, [])
+            if not readers or out in graph_outputs:
+                continue
+            if all(_is_kernel_elementwise(graph.node[c]) for c in readers):
+                joined = join([v, *readers])
+            elif len(readers) == 1 and _is_kernel_epilogue_producer(
+                graph.node[readers[0]]
+            ):
+                joined = join([v, readers[0]])
+            else:
+                continue
+            if joined:
+                merged.update([v, *readers])
+
+    # Epilogues: a MatMul, Gemm or Conv joins the elementwise ops (and view ops,
+    # in view mode) that read its output, so the output is never written.
+    for p, node in enumerate(graph.node):
+        if not _is_kernel_epilogue_producer(node) or not node.output[0]:
+            continue
+        out = node.output[0]
+        readers = consumers.get(out, [])
+        if not readers or out in graph_outputs:
+            continue
+        if not all(
+            _is_kernel_elementwise(graph.node[c])
+            or (view_mode and _is_view_joiner(graph.node[c]))
+            for c in readers
+        ):
+            continue
+        if join([p, *readers]):
+            merged.update([p, *readers])
+
+    # Flash attention: MatMul -> elementwise chain -> Softmax -> MatMul, each link
+    # with a single consumer, is one kernel. The scores and the probabilities are
+    # tiled through on-chip memory, so the kernel reads Q, K, the mask and V and
+    # writes the output. Such a kernel holds two matmuls, so the join allows two.
+    if flash_attention:
+        for s, sm in enumerate(graph.node):
+            if not (_is_std_domain(sm) and sm.op_type == "Softmax"):
+                continue
+            if not sm.input or not sm.input[0] or not sm.output[0]:
+                continue
+            if sm.output[0] in graph_outputs:
+                continue
+            readers = consumers.get(sm.output[0], [])
+            if len(readers) != 1:
+                continue
+            m2 = readers[0]
+            if not (
+                _is_std_domain(graph.node[m2]) and graph.node[m2].op_type == "MatMul"
+            ):
+                continue
+            chain: List[int] = []
+            name = sm.input[0]
+            m1 = None
+            while m1 is None and len(chain) <= 4:
+                p = producer.get(name)
+                if (
+                    p is None
+                    or name in graph_outputs
+                    or len(consumers.get(name, [])) != 1
+                ):
+                    break
+                node = graph.node[p]
+                if _is_std_domain(node) and node.op_type == "MatMul":
+                    m1 = p
+                    break
+                if not _is_kernel_elementwise(node):
+                    break
+                chain.append(p)
+                # Follow the input that comes from the chain (the other is a mask).
+                nxt = [
+                    x
+                    for x in node.input
+                    if x
+                    and producer.get(x) is not None
+                    and (
+                        _is_kernel_elementwise(graph.node[producer[x]])
+                        or _is_std_domain(graph.node[producer[x]])
+                        and graph.node[producer[x]].op_type == "MatMul"
+                    )
+                ]
+                if len(nxt) != 1:
+                    break
+                name = nxt[0]
+            if m1 is None or m1 == m2:
+                continue
+            members = [m1, *chain, s, m2]
+            roots = {find(x) for x in members}
+            total = sum(matmuls[r] for r in roots)
+            if total > 2:
+                continue
+            root = find(m1)
+            for r in roots:
+                parent[r] = root
+            matmuls[root] = total
+            merged.update(members)
+
+    # Reductions (reduction_fusion): the elementwise chain that feeds a reduction
+    # is read inside its kernel, and elementwise ops that consume the reduced
+    # result join it. The reduction's own input and output are then charged once.
+    if reduction_fusion:
+        for r, node in enumerate(graph.node):
+            if not (_is_std_domain(node) and node.op_type in _KERNEL_REDUCE_OPS):
+                continue
+            if not node.input or not node.input[0] or not node.output[0]:
+                continue
+            # Prologue: walk back through single-consumer elementwise ops.
+            prologue: List[int] = []
+            name = node.input[0]
+            while True:
+                p = producer.get(name)
+                if (
+                    p is None
+                    or name in graph_outputs
+                    or len(consumers.get(name, [])) != 1
+                    or not _is_kernel_elementwise(graph.node[p])
+                    or len(prologue) >= 8
+                ):
+                    break
+                prologue.append(p)
+                feeds = [
+                    x
+                    for x in graph.node[p].input
+                    if x
+                    and producer.get(x) is not None
+                    and _is_kernel_elementwise(graph.node[producer[x]])
+                ]
+                if len(feeds) != 1:
+                    break
+                name = feeds[0]
+            if prologue and join([r, *prologue]):
+                merged.update([r, *prologue])
+            # Epilogue: elementwise readers of the reduced result join it.
+            out = node.output[0]
+            readers = consumers.get(out, [])
+            if (
+                readers
+                and out not in graph_outputs
+                and all(_is_kernel_elementwise(graph.node[c]) for c in readers)
+            ):
+                if join([r, *readers]):
+                    merged.update([r, *readers])
+
+    groups: Dict[int, List[int]] = {}
+    order: List[int] = []
+    for i, node in enumerate(graph.node):
+        in_group = _is_kernel_elementwise(node) or i in merged
+        key = find(i) if in_group else -(i + 1)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(i)
+    return [groups[k] for k in order]
+
+
+def _kernel_traffic(
+    graph: onnx.GraphProto,
+    inherited_shapes: ShapeMap,
+    inherited_dtypes: DTypeMap,
+    attention_tiled: bool = True,
+    breakdown: Optional[Dict[str, Macs]] = None,
+    view_mode: bool = False,
+    flash_attention: bool = False,
+    reduction_fusion: bool = False,
+    stride_aware: bool = False,
+    cache_line_bytes: int = _CACHE_LINE_BYTES,
+    cache_bytes: int = _STRIDE_CACHE_BYTES,
+) -> Macs:
+    """Total bytes moved by ``graph``'s kernels, control-flow bodies included.
+
+    When ``breakdown`` is given it is filled with one entry per kernel, keyed by
+    its op types joined with '+' (for example ``"Add+Mul+Sigmoid"``).
+    """
+    shapes = _collect_shapes(graph, inherited_shapes)
+    dtypes = _collect_dtypes(graph, inherited_dtypes)
+    consumers: Dict[str, List[int]] = defaultdict(list)
+    for i, node in enumerate(graph.node):
+        for name in node.input:
+            if name:
+                consumers[name].append(i)
+    graph_outputs = {o.name for o in graph.output}
+
+    def nbytes(name: str) -> Macs:
+        value = _tensor_bytes(name, shapes, dtypes) if name else None
+        return 0 if value is None else value
+
+    total: Macs = 0
+    for group in _kernel_groups(
+        graph, consumers, view_mode, flash_attention, reduction_fusion
+    ):
+        members = [graph.node[i] for i in group]
+        if len(members) == 1 and not _is_kernel_elementwise(members[0]):
+            node = members[0]
+            if _is_std_domain(node) and node.op_type in _KERNEL_VIEW_OPS:
+                traffic: Macs = 0
+            elif (
+                view_mode
+                and _is_std_domain(node)
+                and node.op_type == "Slice"
+                and _slice_is_unit_stride(node, graph)
+            ):
+                # A unit-stride Slice is an offset view of its data. Its consumers
+                # read the selected elements in place, and that read is charged to
+                # them. Only a graph output must be materialized.
+                traffic = (
+                    nbytes(node.output[0]) if node.output[0] in graph_outputs else 0
+                )
+            elif view_mode and _is_std_domain(node) and node.op_type == "Split":
+                # Each output is a contiguous slice its consumers read in place.
+                # Only an output that is a graph output must be materialized.
+                traffic = 0
+                for name in node.output:
+                    if name and name in graph_outputs:
+                        traffic = traffic + nbytes(name)
+            else:
+                traffic = _node_memory_access(
+                    node, shapes, dtypes, attention_tiled=attention_tiled
+                )
+                if _is_std_domain(node) and node.op_type in _KERNEL_MULTIPASS_OPS:
+                    traffic = traffic + nbytes(node.input[0]) if node.input else traffic
+            for attr in node.attribute:
+                bodies = ([attr.g] if attr.HasField("g") else []) + list(attr.graphs)
+                for body in bodies:
+                    traffic = traffic + _kernel_traffic(
+                        body,
+                        shapes,
+                        dtypes,
+                        attention_tiled,
+                        breakdown,
+                        view_mode,
+                        flash_attention,
+                        reduction_fusion,
+                        stride_aware,
+                        cache_line_bytes,
+                        cache_bytes,
+                    )
+            key = node.op_type
+        else:
+            produced = {o for n in members for o in n.output if o}
+            member_set = set(group)
+            traffic = 0
+            seen: Set[str] = set()
+            externals: List[str] = []
+            # A MatMul, Gemm or Conv reads a transposed operand in its own layout,
+            # so the stride penalty applies to groups without one.
+            strided = (
+                stride_aware
+                and view_mode
+                and not any(_is_kernel_epilogue_producer(n) for n in members)
+            )
+            for n in members:
+                for k, name in enumerate(n.input):
+                    if name and name not in produced and name not in seen:
+                        seen.add(name)
+                        externals.append(name)
+                        # A Slice inside a group reads only the elements it selects.
+                        if view_mode and n.op_type == "Slice" and k == 0:
+                            traffic = traffic + nbytes(n.output[0])
+                        else:
+                            traffic = traffic + nbytes(name)
+                # A joined Transpose reads its input strided, in the group's order.
+                if strided and n.op_type == "Transpose" and _is_std_domain(n):
+                    traffic = traffic + _transpose_strided_extra(
+                        n, shapes, dtypes, cache_line_bytes, cache_bytes
+                    )
+            # A reduction fused with the elementwise ops around it is a normalization
+            # when one input feeds two members: the statistics pass reads it and the
+            # normalize pass reads it again, as LayerNormalization is charged above.
+            if reduction_fusion and any(
+                n.op_type in _KERNEL_REDUCE_OPS for n in members
+            ):
+                for name in externals:
+                    readers = sum(1 for n in members if name in n.input)
+                    if readers >= 2:
+                        traffic = traffic + nbytes(name)
+                        break
+            for o in sorted(produced):
+                leaves = any(c not in member_set for c in consumers.get(o, []))
+                if leaves or o in graph_outputs:
+                    traffic = traffic + nbytes(o)
+            key = "+".join(n.op_type for n in members)
+        total = total + traffic
+        if breakdown is not None:
+            breakdown[key] = breakdown.get(key, 0) + traffic
+    return total
+
+
+def _inline_local_function_calls(model: onnx.ModelProto) -> onnx.ModelProto:
+    """Copy of ``model`` with every call to one of its model-local functions
+    replaced by the function body (recursively), so the kernel model sees the
+    primitive ops a function is lowered to. Internal names of each call are
+    prefixed to stay unique. Control-flow subgraphs are left as they are.
+    """
+    funcs = {(f.domain, f.name): f for f in model.functions}
+    if not funcs:
+        return model
+    out = copy.deepcopy(model)
+    calls = [0]
+
+    def expand(nodes):
+        result = []
+        for node in nodes:
+            func = funcs.get((node.domain, node.op_type))
+            if func is None:
+                result.append(node)
+                continue
+            calls[0] += 1
+            prefix = f"__inl{calls[0]}_"
+            rename = dict(zip(func.input, node.input))
+            rename.update(zip(func.output, node.output))
+            body = []
+            for inner in func.node:
+                clone = onnx.NodeProto()
+                clone.CopyFrom(inner)
+                for seq in (clone.input, clone.output):
+                    for i, name in enumerate(list(seq)):
+                        if name:
+                            seq[i] = rename.get(name, prefix + name)
+                body.append(clone)
+            result.extend(expand(body))
+        return result
+
+    del out.graph.node[:]
+    out.graph.node.extend(expand(list(model.graph.node)))
+    del out.functions[:]
+    return out
+
+
+def kernel_traffic_breakdown(
+    model: onnx.ModelProto,
+    attention_tiled: bool = True,
+    decompose_functions: bool = False,
+    view_mode: bool = False,
+    flash_attention: bool = False,
+    reduction_fusion: bool = False,
+    stride_aware: bool = False,
+    cache_line_bytes: int = _CACHE_LINE_BYTES,
+    cache_bytes: int = _STRIDE_CACHE_BYTES,
+) -> Dict[str, Macs]:
+    """Bytes moved per kernel, under the per-kernel traffic model.
+
+    Keys are kernel labels: a single op type, or the op types of a fused
+    elementwise chain joined with '+'. The values sum to the kernel-model
+    ``mem_access`` of ``ModelInfo(model, kernel_model=True)``.
+
+    ``view_mode`` lets a Slice, Transpose or Concat whose readers are all
+    elementwise join those readers as one kernel: the view is read in place and
+    its output is never written. Off by default.
+
+    ``stride_aware`` (with ``view_mode``) charges the strided reads of a
+    transposed view that is joined into an elementwise or reduction kernel: a
+    channel-last layout read in channel-first order pulls in a cache line per
+    element run. Only tensors above ``cache_bytes`` (default 4 MiB) pay it,
+    refetching ``cache_line_bytes`` (default 64) per element run; see
+    ``_transpose_strided_extra``. Off by default.
+    """
+    breakdown: Dict[str, Macs] = {}
+    _kernel_traffic(
+        _kernel_graph(model, decompose_functions).graph,
+        {},
+        {},
+        attention_tiled=attention_tiled,
+        breakdown=breakdown,
+        view_mode=view_mode,
+        flash_attention=flash_attention,
+        reduction_fusion=reduction_fusion,
+        stride_aware=stride_aware,
+        cache_line_bytes=cache_line_bytes,
+        cache_bytes=cache_bytes,
+    )
+    return breakdown
+
+
+def _kernel_graph(model: onnx.ModelProto, decompose: bool) -> onnx.ModelProto:
+    """The shape-inferred graph the kernel model runs on. With ``decompose``,
+    schema functions (Softmax, ...) and local functions are lowered to their
+    primitive ops first, so each primitive is its own kernel."""
+    if decompose:
+        # Inline local functions, lower schema functions (this includes ones
+        # inside local bodies, e.g. a LayerNormalization in an outlined block),
+        # then inline the functions the lowering produced.
+        inlined = _inline_local_function_calls(copy.deepcopy(model))
+        expanded = ModelInfo._expanded_macs_model(inlined)
+        if expanded is not None:
+            inlined = _inline_local_function_calls(expanded)
+        return ModelInfo._infer_shapes(inlined)
+    return ModelInfo._infer_shapes(copy.deepcopy(model))
 
 
 def _attr_int(node: onnx.NodeProto, name: str, default: int) -> int:
@@ -588,6 +1331,15 @@ class ModelInfo:
          (FLOP per byte), the roofline ratio.
        Tensors whose shape or element size is unknown contribute 0, so these are
        best-effort lower bounds; with dynamic dims they may be symbolic too.
+
+    ``attention_tiled`` (default True) declares whether attention ops (Attention,
+    com.microsoft Attention / MultiHeadAttention / GroupQueryAttention) run on a
+    tiled, flash-style kernel. Tiled attention moves only its inputs and outputs
+    (O(S*d)). ``attention_tiled=False`` models a materializing kernel instead: each
+    attention node also writes and reads its S x S score matrix
+    (``batch * heads * Sq * Skv`` elements at the activation dtype's size), which
+    is added to ``mem_access`` and counted as transient workspace in
+    ``memory_footprint``. Unfused graphs have no such node, so they are unaffected.
     """
 
     def get_info(
@@ -595,6 +1347,7 @@ class ModelInfo:
         graph: onnx.GraphProto,
         inherited_shapes: Optional[ShapeMap] = None,
         inherited_dtypes: Optional[DTypeMap] = None,
+        attention_tiled: bool = True,
     ) -> Tuple[Dict[str, int], Macs, Macs]:
         if inherited_shapes is None:
             inherited_shapes = {}
@@ -617,7 +1370,9 @@ class ModelInfo:
                         f"'{node.name}' ({e}); it is excluded from the total.",
                         stacklevel=2,
                     )
-            mem_access += _node_memory_access(node, shapes, dtypes)
+            mem_access += _node_memory_access(
+                node, shapes, dtypes, attention_tiled=attention_tiled
+            )
             for attr in node.attribute:
                 sub_graphs = []
                 if attr.HasField("g"):
@@ -625,7 +1380,7 @@ class ModelInfo:
                 sub_graphs.extend(attr.graphs)
                 for sub_graph in sub_graphs:
                     sub_op_nums, sub_macs, sub_mem = self.get_info(
-                        sub_graph, shapes, dtypes
+                        sub_graph, shapes, dtypes, attention_tiled
                     )
                     op_nums = defaultdict(
                         int,
@@ -639,7 +1394,17 @@ class ModelInfo:
         op_nums["Constant"] += len(graph.initializer)
         return op_nums, macs, mem_access
 
-    def __init__(self, model: onnx.ModelProto):
+    def __init__(
+        self,
+        model: onnx.ModelProto,
+        attention_tiled: bool = True,
+        kernel_model: bool = False,
+        decompose_functions: bool = False,
+        outline_min_bytes: Optional[int] = None,
+        view_mode: bool = False,
+        flash_attention: bool = False,
+        reduction_fusion: bool = False,
+    ):
         # Delegate the counting to the single C++ implementation, which returns
         # op counts, model size, and the compute/memory metrics as polynomials;
         # _cpp_metrics rebuilds the symbolic ones into the same sympy expressions
@@ -665,6 +1430,49 @@ class ModelInfo:
         if expanded is not None:
             _, _, macs, mem_access, footprint = _cpp_metrics(
                 expanded, run_shape_inference=False
+            )
+        # ``attention_tiled`` says whether attention runs on a tiled (flash-style)
+        # kernel, which keeps only its O(S*d) inputs and outputs. When it does not
+        # (materializing kernel), each attention node also writes and reads its
+        # S x S score matrix, and that matrix is a transient workspace while the
+        # node runs. The C++ totals above know nothing of this, so the extra terms
+        # are added here on the same (expanded when present) graph they were
+        # counted on. The default (tiled) keeps the C++ numbers untouched.
+        self.attention_tiled = attention_tiled
+        self.kernel_model = kernel_model
+        if not attention_tiled:
+            inferred = (
+                expanded
+                if expanded is not None
+                else ModelInfo._infer_shapes(copy.deepcopy(model))
+            )
+        if kernel_model:
+            # Per-kernel traffic (fused elementwise chains, views, multi-pass
+            # ops) replaces the per-node total. It runs on the original op types
+            # (not the function-expanded graph) and already includes the attention
+            # score traffic of a materializing kernel, so the add-on is skipped.
+            kernel_source = model
+            if outline_min_bytes is not None:
+                # Imported here: local_function_fusion imports this module.
+                from onnxsim.local_function_fusion import outline_residual_add_norm
+
+                kernel_source = outline_residual_add_norm(
+                    model, outline_min_bytes
+                ).model
+            mem_access = _kernel_traffic(
+                _kernel_graph(kernel_source, decompose_functions).graph,
+                {},
+                {},
+                attention_tiled=attention_tiled,
+                view_mode=view_mode,
+                flash_attention=flash_attention,
+                reduction_fusion=reduction_fusion,
+            )
+        elif not attention_tiled:
+            mem_access = mem_access + _attention_traffic(inferred.graph, {}, {})
+        if not attention_tiled:
+            footprint = self._peak_memory_footprint(
+                inferred.graph, attention_tiled=False
             )
         self.macs = macs
         self.mem_access = mem_access
@@ -735,6 +1543,7 @@ class ModelInfo:
         graph: onnx.GraphProto,
         inherited_shapes: Optional[ShapeMap] = None,
         inherited_dtypes: Optional[DTypeMap] = None,
+        attention_tiled: bool = True,
     ) -> Macs:
         """Peak bytes resident during a forward pass of ``graph``.
 
@@ -746,6 +1555,9 @@ class ModelInfo:
         subgraphs add their own recursive peak on top of the live set at the
         owning node (a conservative bound, since captured tensors are counted in
         both). Unknown-size tensors contribute 0.
+
+        With ``attention_tiled=False`` an attention node's S x S score matrix is
+        added on top of the live set at that node, as its transient workspace.
         """
         shapes = _collect_shapes(graph, inherited_shapes or {})
         dtypes = _collect_dtypes(graph, inherited_dtypes or {})
@@ -784,6 +1596,10 @@ class ModelInfo:
                 if name and name not in weight_names:
                     live.add(name)
             current = live_bytes(live)
+            if not attention_tiled:
+                score = _attention_score_bytes(node, shapes, dtypes)
+                if score is not None:
+                    current = current + score
             # Nested subgraphs run while this node's live set is held.
             for attr in node.attribute:
                 sub_graphs = []
@@ -791,7 +1607,9 @@ class ModelInfo:
                     sub_graphs.append(attr.g)
                 sub_graphs.extend(attr.graphs)
                 for sub_graph in sub_graphs:
-                    sub_peak = self._peak_memory_footprint(sub_graph, shapes, dtypes)
+                    sub_peak = self._peak_memory_footprint(
+                        sub_graph, shapes, dtypes, attention_tiled
+                    )
                     current = current + sub_peak
             peak = _max_macs(peak, current)
             for name in [n for n in live if last_use.get(n) == i]:
@@ -1133,6 +1951,7 @@ def _annotate_graph(
     prefix: str,
     inherited_shapes: ShapeMap,
     inherited_dtypes: DTypeMap,
+    attention_tiled: bool = True,
 ) -> Tuple[Macs, Macs]:
     """Write per-node and per-value metrics onto ``graph`` in place and return
     the graph's ``(macs, mem_access)`` subtotal.
@@ -1166,7 +1985,9 @@ def _annotate_graph(
                 node_macs = counter(node, shapes)
             except Exception:
                 node_macs = 0
-        node_mem = _node_memory_access(node, shapes, dtypes)
+        node_mem = _node_memory_access(
+            node, shapes, dtypes, attention_tiled=attention_tiled
+        )
         _set_metadata(node, prefix + "macs", _metric_str(node_macs))
         _set_metadata(node, prefix + "flops", _metric_str(node_macs * 2))
         _set_metadata(node, prefix + "mem_access", _metric_str(node_mem))
@@ -1178,7 +1999,9 @@ def _annotate_graph(
                 sub_graphs.append(attr.g)
             sub_graphs.extend(attr.graphs)
             for sub_graph in sub_graphs:
-                sub_macs, sub_mem = _annotate_graph(sub_graph, prefix, shapes, dtypes)
+                sub_macs, sub_mem = _annotate_graph(
+                    sub_graph, prefix, shapes, dtypes, attention_tiled
+                )
                 macs += sub_macs
                 mem_access += sub_mem
 
@@ -1189,7 +2012,11 @@ def _annotate_graph(
 
 
 def annotate_metadata(
-    model: onnx.ModelProto, prefix: str = METADATA_PREFIX
+    model: onnx.ModelProto,
+    prefix: str = METADATA_PREFIX,
+    attention_tiled: bool = True,
+    kernel_model: bool = False,
+    decompose_functions: bool = False,
 ) -> onnx.ModelProto:
     """Return a shape-inferred copy of ``model`` with the computed metrics stored
     in ``metadata_props`` at three levels, so downstream tools can read them back:
@@ -1206,14 +2033,29 @@ def annotate_metadata(
     Tensors of unknown shape/dtype are simply left unannotated. The input model
     is never mutated; the returned copy is shape-inferred so intermediate values
     carry the shapes the per-value/per-node metrics are derived from.
+
+    ``attention_tiled``, ``kernel_model`` and ``decompose_functions`` are passed
+    through to :class:`ModelInfo`, so the model-level totals (and therefore the
+    graph-level ``macs``/``flops``/``mem_access`` of the top graph) equal the
+    corresponding ``ModelInfo`` values for every flag combination. The per-node
+    and per-value entries stay per-node: with ``attention_tiled=False`` a
+    node's ``mem_access`` includes its score-matrix traffic, but under
+    ``kernel_model=True`` traffic is attributed per fused kernel rather than per
+    node, so node-level ``mem_access`` remains the authored per-node figure.
+    Defaults reproduce the previous output exactly.
     """
-    info = ModelInfo(model)
+    info = ModelInfo(
+        model,
+        attention_tiled=attention_tiled,
+        kernel_model=kernel_model,
+        decompose_functions=decompose_functions,
+    )
     # Work on an inferred copy: infer_shapes returns a fresh model on success,
     # but the original object on failure -- deep-copy first so the caller's model
     # is never touched and the annotations land on populated value_info.
     work = ModelInfo._infer_shapes(copy.deepcopy(model))
 
-    _annotate_graph(work.graph, prefix, {}, {})
+    _annotate_graph(work.graph, prefix, {}, {}, attention_tiled)
 
     totals = {
         "macs": info.macs,

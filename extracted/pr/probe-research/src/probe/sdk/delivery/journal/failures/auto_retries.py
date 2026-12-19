@@ -160,7 +160,8 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
     from probe.sdk.delivery.journal.failures.discards import is_final_letter
     from probe.sdk.delivery.ops.dataset_refs import get_registered_dataset
     from probe.sdk.delivery.ops.ops import (CREATE_DISCARDED_KEY, KEY_EXPIRED_KEY, NOTE_CHANGE, NOTE_REFUSAL_KEY,
-                                            PAGE_REFUSAL_KEY, REFUSED_STATUS_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY,
+                                            PAGE_REFUSAL_KEY, REFUSED_STATUS_KEY, RUN_TOKEN_ENDED_KEY, SETTING_REFUSAL_KEY,
+                                            SHAPE_REFUSAL_KEY,
                                             SUB_NOTE_CHANGE, TAG_CHANGE, TAKEOVER_HOLD_KEY, is_unfinished_rename)
 
     last_error = str(op.get("last_error") or "")
@@ -182,6 +183,8 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
         or (op.get(REFUSED_STATUS_KEY) and get_registered_dataset(op) is not None)
         # Past the server's key life (D2): resent, it could be written twice; a person decides.
         or op.get(KEY_EXPIRED_KEY)
+        # Its run token ended (D19b): pinned to that token (X5), it is refused again; a person mints a new one.
+        or op.get(RUN_TOKEN_ENDED_KEY)
         # What it waits for was discarded (L-f): no create will come, so it is never held in the queue for one.
         or op.get(CREATE_DISCARDED_KEY)
         or _is_retired_by_takeover(last_error)
@@ -210,6 +213,7 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
 def describe_failures(letters: list) -> list[dict]:
     """`probe outbox status --failed`: one short row per dead letter -- what it writes, why it failed,
     and when it is re-sent by itself ("never" when nothing will, with what to do instead)."""
+    from probe.sdk.artifact.storage_handlers.multipart.queue import is_resent_when_its_run_lands
     from probe.sdk.delivery.ops.ops import (
         CREATE_DISCARDED_KEY, DELIVERY_NAMESPACE, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, is_unfinished_rename)
 
@@ -226,7 +230,7 @@ def describe_failures(letters: list) -> list[dict]:
         is_past_life = at is not None and _is_capped(op, at, now)
         resent = ("never: refused for 7 days" if is_past_life else "never" if at is None else "soon" if at <= now else
                   datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
-        if is_multipart and op.get(WAITS_FOR_RUN_KEY) and not op.get(CREATE_DISCARDED_KEY):
+        if is_multipart and is_resent_when_its_run_lands(op):
             resent = "when its run is created"  # back in line once that run lands (`retry_failed(waits_for_run=)`)
         row = {
             "op_id": op.get("op_id"),

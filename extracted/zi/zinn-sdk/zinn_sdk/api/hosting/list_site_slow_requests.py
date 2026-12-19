@@ -109,6 +109,14 @@ def sync_detailed(
     ⛔ **An empty list is a `200`.** Tracing is enrolled when the box converges and fills over hours, so
     "nothing traced yet" is an ordinary state on a healthy machine, not a failure.
 
+    ⛔ **A `409` means this hosting cannot trace**: a site with no machine of ours. It is decided before
+    any call to the machine and never clears by retrying.
+
+    ⭐ A site on a customer's own panel server (no CloudLinux, so no X-Ray) is answered from the server's
+    timed access log instead: the newest 5000 lines, slowest first, `task_id`
+    `acce5510000000000000000000000000`. Those rows have no cost breakdown (`costs` is empty) and no
+    throttling figures.
+
     Requires `sites.view`. No visitor IP addresses appear in the response — the field does not exist at
     any layer beneath this one.
 
@@ -156,6 +164,14 @@ def sync(
     ⛔ **An empty list is a `200`.** Tracing is enrolled when the box converges and fills over hours, so
     "nothing traced yet" is an ordinary state on a healthy machine, not a failure.
 
+    ⛔ **A `409` means this hosting cannot trace**: a site with no machine of ours. It is decided before
+    any call to the machine and never clears by retrying.
+
+    ⭐ A site on a customer's own panel server (no CloudLinux, so no X-Ray) is answered from the server's
+    timed access log instead: the newest 5000 lines, slowest first, `task_id`
+    `acce5510000000000000000000000000`. Those rows have no cost breakdown (`costs` is empty) and no
+    throttling figures.
+
     Requires `sites.view`. No visitor IP addresses appear in the response — the field does not exist at
     any layer beneath this one.
 
@@ -197,6 +213,14 @@ async def asyncio_detailed(
 
     ⛔ **An empty list is a `200`.** Tracing is enrolled when the box converges and fills over hours, so
     "nothing traced yet" is an ordinary state on a healthy machine, not a failure.
+
+    ⛔ **A `409` means this hosting cannot trace**: a site with no machine of ours. It is decided before
+    any call to the machine and never clears by retrying.
+
+    ⭐ A site on a customer's own panel server (no CloudLinux, so no X-Ray) is answered from the server's
+    timed access log instead: the newest 5000 lines, slowest first, `task_id`
+    `acce5510000000000000000000000000`. Those rows have no cost breakdown (`costs` is empty) and no
+    throttling figures.
 
     Requires `sites.view`. No visitor IP addresses appear in the response — the field does not exist at
     any layer beneath this one.
@@ -242,6 +266,14 @@ async def asyncio(
 
     ⛔ **An empty list is a `200`.** Tracing is enrolled when the box converges and fills over hours, so
     "nothing traced yet" is an ordinary state on a healthy machine, not a failure.
+
+    ⛔ **A `409` means this hosting cannot trace**: a site with no machine of ours. It is decided before
+    any call to the machine and never clears by retrying.
+
+    ⭐ A site on a customer's own panel server (no CloudLinux, so no X-Ray) is answered from the server's
+    timed access log instead: the newest 5000 lines, slowest first, `task_id`
+    `acce5510000000000000000000000000`. Those rows have no cost breakdown (`costs` is empty) and no
+    throttling figures.
 
     Requires `sites.view`. No visitor IP addresses appear in the response — the field does not exist at
     any layer beneath this one.

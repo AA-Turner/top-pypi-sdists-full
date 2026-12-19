@@ -140,12 +140,15 @@ class CancelToken:
     """A cancellation signal.
 
     Pass one to :meth:`Runner.run` and call :meth:`cancel` from any task or
-    thread to request termination. Asynchronous tool calls still running are
-    cut at once (no result; a resume settles them by ``Tool.idempotent``).
-    Everything else stops at the next safe point, where the runner checks
-    the token: between turns, before each model call (once the context
-    policy has returned), at each tool call's preflight, and after each
-    completed tool result — raising :class:`RunCancelled`.
+    thread to request termination. Three things are cut at once: a model reply
+    that is streaming (its request is closed, the turn leaves nothing, and
+    its tokens go uncounted), a compaction (the summary being written is
+    dropped, those made before it are kept), and asynchronous tool calls
+    still running (no result; a resume settles them by ``Tool.idempotent``).
+    Everything else stops at the next safe point, where the runner checks the
+    token: between turns, before each model call, at each tool call's
+    preflight, and after each completed tool result — raising
+    :class:`RunCancelled`.
     """
 
     _cancelled: bool = field(default=False, init=False)
@@ -217,10 +220,10 @@ class RetryPolicy:
     errors that strike **after** streaming has begun, using *replace*
     semantics: the partial output is discarded (the runner emits
     :class:`~lovia.events.OutputDiscarded`) and the turn is re-streamed from
-    scratch. Streamed deltas are provisional until :class:`~lovia.events.MessageCompleted`;
-    only then is the assistant turn durable. Set ``restart_on_partial=False``
-    to keep the conservative behavior where a mid-stream error propagates
-    immediately rather than re-streaming.
+    scratch. Streamed deltas are provisional until
+    :class:`~lovia.events.ModelCallCompleted`; only then is the assistant turn
+    durable. Set ``restart_on_partial=False`` to keep the conservative behavior
+    where a mid-stream error propagates immediately rather than re-streaming.
 
     ``retry_on`` decides which exceptions are transient. ``backoff_base`` and
     ``backoff_max`` define the exponential schedule; a small jitter is added

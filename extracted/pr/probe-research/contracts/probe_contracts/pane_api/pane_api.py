@@ -31,25 +31,8 @@ class PaneApiCap:
 
 
 @dataclass(frozen=True)
-class PaneApiSize:
-    """One size of the preview box: its snake_case name, its value (px, or a ratio) and why."""
-
-    name: str
-    value: int | float
-    doc: str
-
-
-@dataclass(frozen=True)
-class PanePreviewFrame:
-    """A project's preview box on the canvas, and the viewBox shape that fits it."""
-
-    doc: str
-    sizes: tuple[PaneApiSize, ...]
-
-
-@dataclass(frozen=True)
 class PanePreviewPane:
-    """A project's one automatic preview pane."""
+    """The retired automatic project preview's slug, kept so pane reset can tell the daemon's old panes."""
 
     slug: str
     doc: str
@@ -94,15 +77,11 @@ class PaneApi:
     widths: tuple[PaneApiName, ...]
     #: Which page lists a pane (D32).
     shows_on: tuple[PaneApiName, ...]
-    #: A project's canvas preview choice (`project_previews`).
-    preview_states: tuple[PaneApiName, ...]
-    #: Who last wrote a pane or a preview choice, from the credential.
+    #: Who last wrote a pane, from the credential.
     writer_kinds: tuple[PaneApiName, ...]
-    #: The `code` of a preview refusal.
+    #: The two refusal codes kept from retired project previews; old clients still branch on them.
     preview_error_codes: tuple[PaneApiName, ...]
-    #: The preview box's sizes and its viewBox aspect bounds.
-    preview_frame: PanePreviewFrame
-    #: The one automatic preview pane (slug).
+    #: The retired automatic preview pane (slug).
     preview_pane: PanePreviewPane
     caps: tuple[PaneApiCap, ...]
 
@@ -132,13 +111,8 @@ class PaneApi:
             check_error_kinds=read_names("check_error_kinds"),
             widths=read_names("widths"),
             shows_on=read_names("shows_on"),
-            preview_states=read_names("preview_states"),
             writer_kinds=read_names("writer_kinds"),
             preview_error_codes=read_names("preview_error_codes"),
-            preview_frame=PanePreviewFrame(
-                doc=raw["preview_frame"]["doc"],
-                sizes=tuple(PaneApiSize(size["name"], size["value"], size["doc"]) for size in raw["preview_frame"]["sizes"]),
-            ),
             preview_pane=PanePreviewPane(
                 slug=raw["preview_pane"]["slug"],
                 doc=raw["preview_pane"]["doc"],

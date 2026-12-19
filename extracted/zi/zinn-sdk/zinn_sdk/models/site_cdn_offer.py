@@ -30,9 +30,12 @@ class SiteCdnOffer:
                 of a dollar, because a per-GB rate does not fit in cents without rounding error.
             price_region (str | Unset): Which region band `price_per_gb_micros` is quoted for.
             monthly_from_minor (int | Unset): Present only on the create wizard's Enterprise-grade CDN (CloudFront) offer:
-                the cheapest monthly rung on sale to this organisation, in USD minor units.
+                the cheapest monthly rung on sale to this organisation, in minor units of `monthly_from_currency` (the price the
+                rung's checkout charges).
             monthly_rungs (int | Unset): Present with `monthly_from_minor`: how many monthly rungs are on sale to this
                 organisation. More than one means `monthly_from_minor` is a "from" price.
+            monthly_from_currency (str | Unset): Present with `monthly_from_minor`: its ISO currency, the organisation's
+                billing currency (the one the rung's checkout charges).
     """
 
     kind: SiteCdnOfferKind
@@ -43,6 +46,7 @@ class SiteCdnOffer:
     price_region: str | Unset = UNSET
     monthly_from_minor: int | Unset = UNSET
     monthly_rungs: int | Unset = UNSET
+    monthly_from_currency: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,6 +65,8 @@ class SiteCdnOffer:
         monthly_from_minor = self.monthly_from_minor
 
         monthly_rungs = self.monthly_rungs
+
+        monthly_from_currency = self.monthly_from_currency
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -82,6 +88,8 @@ class SiteCdnOffer:
             field_dict["monthly_from_minor"] = monthly_from_minor
         if monthly_rungs is not UNSET:
             field_dict["monthly_rungs"] = monthly_rungs
+        if monthly_from_currency is not UNSET:
+            field_dict["monthly_from_currency"] = monthly_from_currency
 
         return field_dict
 
@@ -104,6 +112,8 @@ class SiteCdnOffer:
 
         monthly_rungs = d.pop("monthly_rungs", UNSET)
 
+        monthly_from_currency = d.pop("monthly_from_currency", UNSET)
+
         site_cdn_offer = cls(
             kind=kind,
             included=included,
@@ -113,6 +123,7 @@ class SiteCdnOffer:
             price_region=price_region,
             monthly_from_minor=monthly_from_minor,
             monthly_rungs=monthly_rungs,
+            monthly_from_currency=monthly_from_currency,
         )
 
         site_cdn_offer.additional_properties = d

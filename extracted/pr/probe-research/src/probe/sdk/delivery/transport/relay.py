@@ -63,8 +63,9 @@ NETWORK_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT
 
 class RelayTransport(httpx.BaseTransport):
     """httpx's transport interface over `api.call`. No service, or a request it never sent:
-    `httpx.ConnectError` (replayable); an answer that broke off or made no sense: `httpx.ReadError`
-    / `httpx.RemoteProtocolError`."""
+    `httpx.ConnectError` (replayable); one sent with a hello that went unanswered (`is_sent`), or an answer
+    that broke off: `httpx.ReadError` (replayed only for GET/PUT); one that made no sense:
+    `httpx.RemoteProtocolError`."""
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         from probe.foundation.service_api import handoff
@@ -88,7 +89,7 @@ class RelayTransport(httpx.BaseTransport):
             except FdsUnsupportedError:  # this very call found the socket refused (N1-3): never sent
                 answer = _THROUGH_DROP
             except (handoff.ServiceUnavailable, ServiceError) as exc:
-                raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
+                raise _make_service_error(exc, request) from exc
             except TimeoutError as exc:
                 raise _make_wait_error(exc, request) from exc
             except (OSError, ValueError) as exc:
@@ -103,6 +104,14 @@ class RelayTransport(httpx.BaseTransport):
             _discard_sink(sink)
             raise
         return response
+
+
+def _make_service_error(exc: Exception, request: httpx.Request, *, action: str = "send it") -> httpx.TransportError:
+    """A service's `ServiceUnavailable` or `ServiceError` as httpx's: one sent with an unanswered hello (`is_sent`)
+    may still run, so a `ReadError`, replayed only where safe (H6); any other was never sent: a `ConnectError`."""
+    if getattr(exc, "is_sent", False):
+        return httpx.ReadError(f"the Probe service took it but did not answer: {exc}", request=request)
+    return httpx.ConnectError(f"the Probe service did not {action}: {exc}", request=request)
 
 
 #: `handle_request`'s word for a call the drop folder carries instead.
@@ -163,7 +172,7 @@ def _call_through_drop(request: httpx.Request, parameters: dict, body_length: in
         with set_answer_deadline(_get_answer_until()):
             answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length))
     except (handoff.ServiceUnavailable, ServiceError) as exc:
-        raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
+        raise _make_service_error(exc, request) from exc
     except TimeoutError as exc:  # before OSError: a wait the caller's deadline cut is the SDK's timeout
         raise _make_wait_error(exc, request) from exc
     except (OSError, ValueError) as exc:
@@ -206,7 +215,7 @@ def _open_stream(request: httpx.Request) -> httpx.Response:
         except FdsUnsupportedError as exc:  # this very call found the socket refused (N1-3)
             raise StreamNotRelayedError(_NO_STREAM_OVER_DROP) from exc
         except (handoff.ServiceUnavailable, ServiceError) as exc:
-            raise httpx.ConnectError(f"the Probe service did not open the stream: {exc}", request=request) from exc
+            raise _make_service_error(exc, request, action="open the stream") from exc
         except (OSError, ValueError) as exc:
             raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
     except BaseException:

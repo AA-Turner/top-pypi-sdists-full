@@ -387,9 +387,52 @@ class TestBufferedWritePayloadBytesFastPath:
             or not processor.output_file.read_text().strip()
         )
 
+    @pytest.mark.asyncio
+    async def test_fast_path_drop_fails_explicit_artifact_finalization(
+        self,
+        run_raw,
+    ) -> None:
+        """A dropped RAW row must prevent the pod from acknowledging finalize."""
+        record = RawRecordInfo.model_construct(
+            metadata=create_metric_metadata(),
+            start_perf_ns=1_000_000_000,
+            payload=None,
+            payload_bytes=123,  # type: ignore[arg-type]
+            request_headers={},
+            response_headers=None,
+            status=200,
+            responses=[TextResponse(text="ok", perf_ns=2_000_000_000)],
+            error=None,
+        )
+
+        async with raw_record_processor("processor-finalize", run_raw) as processor:
+            await processor.buffered_write(record)
+
+            with pytest.raises(
+                RuntimeError, match="failed before artifact finalization"
+            ):
+                await processor.flush_buffer()
+
 
 class TestBuildExportRecord:
     """Pin ``_build_export_record`` behaviour for edge shapes."""
+
+    def test_exact_eof_exports_separately_from_last_response(self, run_raw) -> None:
+        processor = RawRecordWriterProcessor(service_id="processor-eof", run=run_raw)
+        record = _make_parsed_record(payload_bytes=b"{}")
+        record.request.response_body_eof_perf_ns = 2_100_000_000
+        metadata = create_metric_metadata()
+
+        exported = processor._build_export_record(record, metadata)
+
+        assert exported.response_body_eof_perf_ns == 2_100_000_000
+        assert exported.responses[-1].perf_ns == 2_000_000_000
+        assert (
+            RawRecordInfo.model_validate_json(
+                exported.model_dump_json()
+            ).response_body_eof_perf_ns
+            == 2_100_000_000
+        )
 
     def test_build_export_record_error_record_produces_null_payload_and_bytes(
         self,

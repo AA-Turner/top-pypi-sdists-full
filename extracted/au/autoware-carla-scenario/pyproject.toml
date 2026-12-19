@@ -1,21 +1,10 @@
 [project]
 name = "autoware-carla-scenario"
-version = "34.5.6"
+version = "34.19.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
-# A copy of the repository's LICENSE: license files have to live inside the
-# package directory to reach the sdist and wheel.
 license-files = ["LICENSE"]
-authors = [
-    { name = "Masaya Kataoka", email = "ms.kataoka@gmail.com" }
-]
-# The interpreters CI tests: every CPython line upstream still supports, 3.10
-# (Autoware's own environment, and ROS 2 Humble's) through 3.14. The CARLA
-# client, typesafe_carla, carries its CPython package prebuilt for any Python
-# 3.10+, and every other dependency ships wheels for the whole range. Raise the
-# ceiling together with CI's interpreter matrix and
-# `authoring.wheelhouse.TESTED_PYTHONS` (a test checks the three agree).
 requires-python = ">=3.10,<3.15"
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -29,151 +18,41 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    # The CARLA client: `import typesafe_carla.carla as carla`, a typed Python
-    # package (py.typed) over a native library, whose own annotations the
-    # static check (ty, typecheck/) reads. It ships for Linux x86_64 and
-    # aarch64 (aarch64 from typesafe-carla 0.4.0 on).
-    # Pinned to one release: mini-carla, below, is released with
-    # typesafe-carla under the same version and tested against that client
-    # alone, so the two pins move together (test_mini_carla.py checks they
-    # agree, and the run refuses a mismatch: server.py).
-    "typesafe-carla==1.3.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    # mini-carla (hakuturu583/typesafe_carla's simulator/): a CARLA-compatible
-    # traffic simulator without rendering, selected with
-    # `server.backend=mini_carla` (docs/mini_carla.md). It speaks LibCarla
-    # ue58-dev's RPC. A core dependency rather than only an extra: rosdep's
-    # `python3-autoware-carla-scenario-pip` key installs the plain
-    # distribution, no extras, and a 1-2 MB wheel with no dependencies of its
-    # own is cheap enough that `server.backend=mini_carla` should work out of
-    # the box. Same version and platforms as typesafe-carla, above.
-    "mini-carla==1.3.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    # roadgen (hakuturu583/hdmap_generator): converts the world's OpenDRIVE into
-    # the map files a driver policy reads (`driver.map_dir`, written by default
-    # since #3621 so a policy always sees the junctions and the lights), and
-    # into the derived Lanelet2 map, CommonRoad and SUMO networks. With the stop
-    # lines CARLA paints (0.33), each junction lanelet's `turn_direction`
-    # (0.34), the traffic-light regulatory elements on the lanelets through the
-    # junction with the stop line before them (0.35), and a stop sign's
-    # `traffic_sign` element (0.36) with its stop line drawn across the junction
-    # mouth when the OpenDRIVE has none, as CARLA writes a converted map's stop
-    # signs (0.47.1), straight lanelet bounds with a vertex every 2 m, which
-    # Autoware's path generator needs to place the ego on a straight lanelet
-    # (0.47.2), walkways open both ways (`one_way: no`, 0.41.2), as Autoware's
-    # maps have them, and CommonRoad (0.42.0); the same version as the `sumo`
-    # extra's. Its wheels are Linux x86_64 and aarch64 builds, where the CARLA
-    # client (above) is too; not on Pyodide (#3570).
+    "typesafe-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
-    # maps/road_network_cache.py imports lxml at module level: it pickles
-    # pyxodr's roads with each lxml element they hold stored by position.
-    # pyxodr depends on lxml too, but that is pyxodr's choice, not a promise
-    # to us.
     "lxml>=5.0",
-    # Headless: the only OpenCV calls in this package are imencode and
-    # pointPolygonTest -- there is no imshow/namedWindow anywhere, so the GUI
-    # build would add ~125 MB of GTK/GStreamer libraries (and a libGL system
-    # dependency) that nothing calls. Not on Pyodide (#3570): there is no
-    # wasm wheel of it on PyPI (Pyodide's distribution has its own
-    # opencv-python, which provides cv2 too); the JPEG encoding of a driver
-    # camera, its only use on the run path, imports it when it encodes.
     "opencv-python-headless>=4.8; sys_platform != 'emscripten'",
     "numpy>=1.21",
     "pytest>=9.0.1",
-    # The static check (typecheck/, docs/typecheck.md): ty type-checks a
-    # scenario's modules and the program that builds it from its config.
-    # Pinned: a release of ty adds and changes diagnostics, so a scenario that
-    # passed could fail after an upgrade; bump it on purpose, with the suite.
-    # Not on Pyodide (#3570): ty is a native executable with no wasm build,
-    # and the check runs it as a process; without it the check is skipped,
-    # saying ty is not installed.
     "ty==1.3.0; sys_platform != 'emscripten'",
-    # The two checks ty does not make (typecheck/mypy_pass.py): a comparison
-    # that is always False (--strict-equality) and a % format Python fails on.
-    # Not on Pyodide, with ty: it only runs beside it.
     "mypy>=1.19.0; sys_platform != 'emscripten'",
     "python-dotenv>=1.2.2",
-    # `lanelet2` and `autoware_lanelet2_extension_python` are provided by
-    # simple-lanelet2.  1.4 is the release whose `lanelet2.io.load` can name a
-    # parser, which is how a Local map is read (`AUTOWARE_PARSER`); 1.5 the
-    # first with a Pyodide wheel, which the Scenario Editor's preview runs on.
     "simple-lanelet2>=1.5",
     "tqdm>=4.67.1",
     "hydra-core>=1.3.2",
     "omegaconf>=2.3.0",
-    # Renders the scaffold's and an exported Scenario Package's templates.
     "jinja2>=3.1.0",
     "pyyaml>=6.0",
-    # ASAM OpenODD: reading, judging, versioning and sampling ODDs, and coverage
-    # -- collecting, merging, the COD export (a Rust core). This package is its
-    # CARLA backend (odd/backend.py's CarlaBackend), whose rules -- the
-    # distributions of the grip and the visibility the weather leaves
-    # (weather_rules.yaml) -- openodd reads: rules version 3 (conditional
-    # distributions), and 0.18 reads a part reading another quantity, as
-    # weather_rules.yaml's sight_speed reads the visibility. 0.19.1 reads a
-    # normal or triangular distribution right however far its range lies
-    # from its mean or mode (0.18 could read NaN there), and fits rules to
-    # measured data (`Rules.fit`); 0.19.2's type stub parses (0.19.1's
-    # stopped mypy, and with it scenario-check's None check). 0.45 measures a
-    # run's effects beside the ODD (`CoverageCollector(effects=...)`) for the
-    # drift view; 0.46.1 draws a knob's values table as a rule, writing a
-    # whole number it gives as an integer. 0.47 measures the default ODD's
-    # junction by tier4/taxonomy's junction_type (probe junction_type);
-    # 0.47.1's default ODD follows tier4/taxonomy's devel after v0.3.0
-    # (road_surface_condition's `gravel` is `gravel_covered`). 0.49 is the
-    # first with a Pyodide wheel, which the Scenario Editor's preview runs on.
     "openodd-py>=0.49",
-    # The SMT solver behind `sweep.relations` (sweeper/relations.py): relations
-    # between drawn parameters ("the ego is faster than the lead") are checked
-    # for satisfiability, each parameter's range is narrowed to the values the
-    # relations leave, and a draw is checked against them. Wheels for Linux
-    # x86_64 and aarch64, every Python 3.10+ (py3-none). At most 4.15.4: from
-    # 4.15.5 on (4.15.8, 4.16, 5.x) the aarch64 wheel is built for glibc 2.38
-    # (manylinux_2_38; 4.15.5-4.15.7 have no Linux wheel), newer than the
-    # Debian bookworm scenario image's 2.36, which then compiles Z3 from
-    # source and fails; 4.13-4.15.4's is manylinux_2_34. On Pyodide (#3570)
-    # the cap does not apply: the first wasm wheel is 5.x's
-    # (pyemscripten_2026_0), and its glibc is not the image's.
     "z3-solver>=4.13,<4.15.5; sys_platform != 'emscripten'",
     "z3-solver>=4.13; sys_platform == 'emscripten'",
-    # `authoring/wheelhouse.py` reads a scenario package's `requires-python`
-    # to choose the interpreters its wheelhouse is built for.
     "packaging>=23.0",
     "tomli>=1.1.0; python_version < '3.11'",
     "pydantic>=2.0.0",
-    # Speaks the alpasim `egodriver` gRPC contract to an external driver policy:
-    # the contract (vendored protos, geometry, the policy-side server) is
-    # hakuturu583/carla_driver_interface. A range, not a pin: a policy and a
-    # scenario package share an environment whenever the policy accepts this
-    # floor or a later 2.x. A policy in another process may be on another
-    # major: the contract revision each side declares on the wire
-    # (`carla_driver_interface.contract`) covers that.
-    # 2.6.0: its T4SceneDriver decodes scenes with tier4/T4Scene's `t4scene`
-    # package, the contract this package vendors (T4Scene commit 217d8c6) and sends; earlier
-    # releases read the devkit's older contract, which misreads them.
     "carla-driver-interface>=2.9.0,<3",
-    # Not on Pyodide (#3570): no wasm wheel. Only the gRPC transports need
-    # it (the egodriver client, the Autoware bridge server, the pedestrian
-    # motion client), and each imports it when it is used.
     "grpcio>=1.60; sys_platform != 'emscripten'",
-    # The vendored modules are protobuf 4.25 gencode, which every runtime from
-    # 4.25 through 7.x loads. The 4.x runtime itself cannot load on Python 3.14,
-    # so the range has to reach past it; the ceiling is the newest major tested.
     "protobuf>=4.25.0,<8",
-    # Serialises the trajectory log (trajectory_recorder.py) on every tick: a
-    # Rust JSON encoder, several times faster than the stdlib's, writing the
-    # same floats byte for byte. On Pyodide (#3570) the floor is the
-    # release Pyodide 314 ships (3.11.8): there is no wasm wheel of 3.13 on
-    # PyPI, and the calls made here (dumps with OPT_APPEND_NEWLINE and
-    # OPT_INDENT_2, loads, the two error types) are all in 3.11.
     "orjson>=3.13.0; sys_platform != 'emscripten'",
     "orjson>=3.11; sys_platform == 'emscripten'",
     "scipy>=1.10",
-    # crash_report.install() passes the options each major names: 3.x
-    # renamed the frame-variables option and made the logging integration's
-    # `level` that of Sentry Logs (#2429). The ceiling is the newest major
-    # tested (CI runs test_crash_report.py on the floor and on 3.x).
     "sentry-sdk>=2.20,<4",
 ]
+
+[[project.authors]]
+name = "Masaya Kataoka"
+email = "ms.kataoka@gmail.com"
 
 [project.urls]
 Homepage = "https://github.com/autowarefoundation/autoware_carla_scenario"
@@ -183,12 +62,6 @@ Issues = "https://github.com/autowarefoundation/autoware_carla_scenario/issues"
 Changelog = "https://github.com/autowarefoundation/autoware_carla_scenario/releases"
 
 [project.optional-dependencies]
-# The SUMO traffic backend (`traffic=sumo`): SUMO itself (the
-# simulator, netconvert and randomTrips), driven in-process through libsumo,
-# and roadgen (hakuturu583/hdmap_generator), which converts the OpenDRIVE the
-# CARLA world runs into the network netconvert builds -- with bicycles on the
-# sidewalks both ways, changing between sidewalk and road and with every
-# bicycle link traced to its light (`cycle_on_sidewalks`, 0.41.1).
 sumo = [
     "eclipse-sumo>=1.23",
     "libsumo>=1.23",
@@ -196,157 +69,64 @@ sumo = [
     "traci>=1.23",
     "roadgen>=0.47.2",
 ]
-# Kept for `autoware-carla-scenario[map]`, which installations and docs
-# written before roadgen became a core dependency (above) request: it repeats
-# the core requirement, so it adds nothing and still resolves.
-map = [
-    "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-]
-# An ego driven by ROS 2 nodes over DDS (`ego.entity=ros2`, docs/ros2.md):
-# Cyclone DDS's Python binding, which speaks to rmw_cyclonedds_cpp nodes with
-# no ROS 2 installation. Its wheels cover Linux x86_64 on CPython 3.10-3.13
-# only (11.0.1); elsewhere it would build from source against a Cyclone DDS C
-# install, so the marker leaves it out there rather than fail the install.
-ros2 = [
-    "cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'",
-]
-# A Rerun recording of each run (`rerun.enabled=true`, docs/usage.md): the
-# converter from trajectory logs to `.rrd` (hakuturu583/autoware_carla_scenario_rerun,
-# a Rust core in one abi3 wheel), which the runner hands each log to as the run
-# ends. Its minor version follows the trajectory log's format. With the Rerun
-# SDK of the minor version its recordings are written with, whose CLI carries
-# a run's sensors over when its log is converted again (rerun.py).
+map = ["roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]
 rerun = [
     "autoware-carla-scenario-rerun>=0.5,<0.6",
     "rerun-sdk>=0.38.1,<0.39",
 ]
-# The LiDAR sweeps of each run as a Rerun recording too (`rerun.lidar=true`):
-# the converter, and the Rerun SDK of the minor version its recordings are
-# written with, which writes the sweeps.
 rerun-lidar = [
     "autoware-carla-scenario-rerun>=0.5,<0.6",
     "rerun-sdk>=0.38.1,<0.39",
 ]
-# A T4 dataset of each run (`t4.enabled=true`, docs/t4_dataset.md): the
-# writer (hakuturu583/autoware_carla_scenario_t4, a Rust core in one abi3
-# wheel), which the runner hands the ego's poses, the boxes of the road
-# users and the sweeps and frames of the driver policy's sensors; and the
-# MCAP writer and the CDR encoders of its ROS 2 bag (`t4.mcap=true`), pure
-# Python. mcap-ros2-support is capped below its next minor: the bag uses its
-# encoders (`mcap_ros2._dynamic.serialize_dynamic`) without its Writer, so as
-# to give each channel its QoS profile as rosbag2 does.
 t4 = [
     "autoware-carla-scenario-t4>=0.1,<0.2",
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-# A HILS bridge (`scenario-hils`, docs/hils.md): a separate process, on the
-# HILS PC, that follows the run's ego through typesafe_carla (its sensors
-# optionally rendered by carla_canvas) and streams it to the ECUs under test
-# as their own traffic -- CAN frames, GNSS receiver output, LiDAR UDP packets,
-# camera frames -- through hilspy (a Rust core in one abi3 wheel), from 0.18
-# for the Seyond and Cepton LiDARs.
-hils = [
-    "hilspy>=0.18,<0.19",
-]
-# `scenario-hils --setup` (docs/hils.md, "Setting up the HILS PC"): the
-# configuration's virtual devices -- vcan interfaces, v4l2loopback cameras --
-# created by hilspy's ansible playbooks (shipped from hilspy 0.17), which it
-# runs through ansible-runner.
+hils = ["hilspy>=0.18,<0.19"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
     "hilspy>=0.18,<0.19",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]
-# CARLA maps cooked as content packs (`map.pack`, docs/content_packs.md):
-# carla-pack-registry (autowarefoundation/carla_content_pack_registry, a Rust
-# core in one abi3 wheel) finds the pack in a GitHub repository the user can
-# read, downloads and verifies it, hands back its map data by format
-# (Lanelet2, the Autoware map, OpenDRIVE) and installs it for the server to
-# mount. 0.3 reads a pack's map data by format (`Client.map_data`); 0.4
-# reads packs on Google Drive through rclone; 0.5 uses cached packs without
-# the network (a pinned SHA-256, CARLA_PACK_OFFLINE).
-pack = [
-    "carla-pack-registry>=0.5,<0.6",
-]
-# `scenario-agent` (docs/coding_agents.md): agent-skill-installer
-# (omry/agent-skill-installer), which installs the scenario-writing skills
-# shipped in `agent/skills/` into Claude Code or Codex, each skill and its
-# discoverability block in the agent's own layout. 0.x, so the range stops at
-# the next minor. websockets: `scenario-agent --editor`'s bridge to the web
-# Scenario Editor (agent/editor_bridge.py) listens for the page with it.
+pack = ["carla-pack-registry>=0.5,<0.6"]
 agent = [
     "agent-skill-installer>=0.5.0,<0.6",
     "websockets>=14",
 ]
-# The Rerun viewer the recordings are opened with (`rerun X.rrd`): the
-# converter's own `viewer` extra, which pins the Rerun minor version its
-# recordings are written with.
-viewer = [
-    "autoware-carla-scenario-rerun[viewer]>=0.5,<0.6",
-]
+viewer = ["autoware-carla-scenario-rerun[viewer]>=0.5,<0.6"]
+mini-carla = ["mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
-# Kept for `autoware-carla-scenario[mini-carla]`, which installations and
-# docs written before mini-carla became a core dependency (above) request: it
-# repeats the core requirement, so it adds nothing and still resolves.
-mini-carla = [
-    "mini-carla==1.3.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-]
+[project.scripts]
+scenario = "autoware_carla_scenario.examples.run:main"
+scenario-expand = "autoware_carla_scenario.examples.expand:main"
+scenario-check = "autoware_carla_scenario.typecheck.cli:main"
+scenario-coverage = "autoware_carla_scenario.coverage.report:main"
+scenario-gate = "autoware_carla_scenario.gate.evaluate:main"
+scenario-difftest = "autoware_carla_scenario.difftest.cli:main"
+scenario-slurm = "autoware_carla_scenario.slurm.cli:main"
+scenario-flyte = "autoware_carla_scenario.flyte.cli:main"
+scenario-odd = "autoware_carla_scenario.odd.cli:main"
+scenario-new = "autoware_carla_scenario.scaffold.generator:main"
+scenario-setup = "autoware_carla_scenario.carla_install:main"
+detect-no-3d-model = "autoware_carla_scenario.tools.detect_no_3d_model_lanelets:main"
+scenario-document = "autoware_carla_scenario.authoring.document_cli:main"
+scenario-agent = "autoware_carla_scenario.agent.cli:main"
+scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
+scenario-hils = "autoware_carla_scenario.hils.cli:main"
+scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
+scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"
 
 [build-system]
-requires = ["uv_build>=0.9.7,<0.10.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-# `hydra_plugins` is a PEP 420 namespace package shared with Hydra itself, so
-# each plugin has to be named individually and `namespace` has to be set --
-# otherwise the backend looks for a single top-level module named after the
-# distribution and the plugins never reach the wheel.
 namespace = true
 module-name = [
     "autoware_carla_scenario",
     "hydra_plugins.autoware_scenario_searchpath",
     "hydra_plugins.autoware_scenario_sweeper",
 ]
-
-[project.scripts]
-scenario = "autoware_carla_scenario.examples.run:main"
-scenario-expand = "autoware_carla_scenario.examples.expand:main"
-# Type-check scenarios with ty (the static check the runner makes before a run).
-scenario-check = "autoware_carla_scenario.typecheck.cli:main"
-# Merge the coverage files of scenario runs into an ODD/scenario coverage report.
-scenario-coverage = "autoware_carla_scenario.coverage.report:main"
-# Judge logical scenarios' gates (runs, success rate, coverage, trajectory
-# consistency) from their runs' gate records (docs/gate.md).
-scenario-gate = "autoware_carla_scenario.gate.evaluate:main"
-# Run two versions of a scenario package on mini-carla and compare their runs
-# case by case (docs/difftest.md).
-scenario-difftest = "autoware_carla_scenario.difftest.cli:main"
-# Follow, collect, resubmit or cancel a batch run with launcher=slurm.
-scenario-slurm = "autoware_carla_scenario.slurm.cli:main"
-# Run, collect or resubmit the tasks of a launcher=flyte batch (docs/flyte.md).
-scenario-flyte = "autoware_carla_scenario.flyte.cli:main"
-# Check an ODD (Python with ty, or OpenODD YAML) and show its buckets.
-scenario-odd = "autoware_carla_scenario.odd.cli:main"
-scenario-new = "autoware_carla_scenario.scaffold.generator:main"
-# Download a CARLA server (CARLA 1.0 by default) for the runner to launch.
-scenario-setup = "autoware_carla_scenario.carla_install:main"
-detect-no-3d-model = "autoware_carla_scenario.tools.detect_no_3d_model_lanelets:main"
-# Check a Scenario IR document (the web Scenario Editor's YAML), export it as
-# a Scenario Package wheelhouse, or write the editor's schema
-# (docs/scenario_editor.md).
-scenario-document = "autoware_carla_scenario.authoring.document_cli:main"
-# Install the scenario-writing skills into Claude Code or Codex and start it
-# (the `agent` extra; docs/coding_agents.md).
-scenario-agent = "autoware_carla_scenario.agent.cli:main"
-# The MCP server that connects a coding agent to the web Scenario Editor
-# (scenario-agent --editor starts it; docs/coding_agents.md).
-scenario-editor-mcp = "autoware_carla_scenario.agent.editor_bridge:main"
-# Stream the run's ego to ECUs under test (the `hils` extra; docs/hils.md).
-scenario-hils = "autoware_carla_scenario.hils.cli:main"
-# Write runs' trajectory logs as T4Scenes, tier4/T4Scene's format (docs/t4_scene.md).
-scenario-t4scene = "autoware_carla_scenario.t4_scene.__main__:main"
-# Write runs' trajectory logs as Waymo Open Sim Agents Challenge rollouts, and
-# pack them by scenario as a submission (docs/wosac.md).
-scenario-wosac = "autoware_carla_scenario.wosac.__main__:main"

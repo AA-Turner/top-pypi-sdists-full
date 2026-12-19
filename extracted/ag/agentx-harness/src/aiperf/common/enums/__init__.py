@@ -15,12 +15,15 @@ from aiperf.common.enums.baseline_enums import (
 from aiperf.common.enums.dataset_enums import (
     AssistantResponseMode as AssistantResponseMode,
 )
+from aiperf.common.enums.dataset_enums import (
+    SweepType as SweepType,
+)
 from aiperf.common.enums.enums import (
+    AgenticReplayLifecycle,
     AIPerfLogLevel,
     AudioFormat,
     CacheBustTarget,
     CommAddress,
-    CommandResponseStatus,
     CommandType,
     CommunicationType,
     ConnectionReuseStrategy,
@@ -49,6 +52,7 @@ from aiperf.common.enums.enums import (
     PromptCorpus,
     PromptSource,
     RandomCorpusStyle,
+    ReplayDependencyEvent,
     RequestContentType,
     ServerMetricsDiscoveryMode,
     ServerMetricsFormat,
@@ -58,12 +62,16 @@ from aiperf.common.enums.enums import (
     SubagentType,
     SweepMode,
     SystemState,
+    TrajectoryStartWeighting,
     TurnInputKind,
     VideoAudioCodec,
     VideoFormat,
     VideoJobStatus,
     VideoSynthType,
     WorkerStatus,
+)
+from aiperf.common.enums.lifecycle_enums import (
+    WorkerStartupState as WorkerStartupState,
 )
 from aiperf.common.enums.metric_enums import (
     AggregationKind,
@@ -99,6 +107,7 @@ from aiperf.plugin.enums import DatasetFormat
 
 __all__ = [
     "AIPerfLogLevel",
+    "AgenticReplayLifecycle",
     "AssistantResponseMode",
     "AudioFormat",
     "BaseMetricUnit",
@@ -109,7 +118,6 @@ __all__ = [
     "CacheBustTarget",
     "CaseInsensitiveStrEnum",
     "CommAddress",
-    "CommandResponseStatus",
     "CommandType",
     "CommunicationType",
     "ConnectionReuseStrategy",
@@ -163,6 +171,7 @@ __all__ = [
     "PromptCorpus",
     "PromptSource",
     "RandomCorpusStyle",
+    "ReplayDependencyEvent",
     "RequestContentType",
     "SSEEventType",
     "SSEFieldType",
@@ -172,14 +181,17 @@ __all__ = [
     "ServiceRegistrationStatus",
     "SubagentType",
     "SweepMode",
+    "SweepType",
     "SystemState",
     "TemperatureMetricUnit",
     "TemperatureMetricUnitInfo",
+    "TrajectoryStartWeighting",
     "TurnInputKind",
     "VideoAudioCodec",
     "VideoFormat",
     "VideoJobStatus",
     "VideoSynthType",
+    "WorkerStartupState",
     "WorkerStatus",
     "make_result_producer_capability",
     "parse_result_producer_capability",

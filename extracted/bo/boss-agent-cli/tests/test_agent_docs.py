@@ -122,7 +122,7 @@ def test_capability_matrix_exists_and_covers_core_capabilities():
 	assert "`boss config`" in content
 	assert "`boss clean`" in content
 	assert "39 个顶层命令" in content
-	assert "15 个一级招聘者子命令" in content
+	assert "16 个一级招聘者子命令" in content
 	assert "`zhipin`" in content
 	assert "zhilian" not in content
 	assert "智联" not in content
@@ -251,6 +251,82 @@ def test_readme_command_groups_cover_every_top_level_command():
 			if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", content)
 		]
 		assert not missing, f"{path} 缺少顶层命令: {sorted(missing)}"
+
+
+def test_readme_recruiter_sections_cover_every_schema_subcommand():
+	"""招聘者功能摘要与命令分组不能漏掉 schema 中的一级子命令。
+
+	顶层命令守卫只能确认 README 出现过 `hr`，无法发现招聘者子命令清单缺项。
+	以 README 现有的两处 `hr ...` 清单为准分别提取，避免把正文里的偶然同名
+	当作文档已覆盖；`collect` 新增时曾同时漏掉两处，因此保留显式回归断言。
+	"""
+	from boss_agent_cli.schema.data import SCHEMA_DATA
+
+	section_patterns = {
+		"summary": re.compile(
+			r"^\s*-\s+\*\*(?:招聘者完整链路|Recruiter workflow)\*\*[：:][^\n]*?`hr\s+([^`]+)`",
+			re.MULTILINE,
+		),
+		"group": re.compile(
+			r"^\s*-\s+\*\*(?:招聘者|Recruiter)\*\*[：:][^\n]*?`hr\s+([^`]+)`",
+			re.MULTILINE,
+		),
+	}
+	subcommands = set(SCHEMA_DATA["commands"]["hr"]["subcommands"])
+
+	for path in ("README.md", "README.en.md"):
+		content = _read(path)
+		sections: dict[str, set[str]] = {}
+		for section, pattern in section_patterns.items():
+			match = pattern.search(content)
+			assert match, f"{path} 缺少招聘者 {section} 的子命令清单"
+			sections[section] = {
+				name.strip() for name in match.group(1).split("/") if name.strip()
+			}
+
+		documented = set().union(*sections.values())
+		missing_from_readme = subcommands - documented
+		assert not missing_from_readme, (
+			f"{path} 的招聘者摘要与分组均缺少 schema 子命令: {sorted(missing_from_readme)}"
+		)
+
+		missing_from_group = subcommands - sections["group"]
+		assert not missing_from_group, (
+			f"{path} 的招聘者命令分组缺少 schema 子命令: {sorted(missing_from_group)}"
+		)
+		assert "collect" in sections["summary"], f"{path} 的招聘者功能摘要缺少 collect"
+		assert "collect" in sections["group"], f"{path} 的招聘者命令分组缺少 collect"
+
+
+def test_contributing_documents_current_schema_version():
+	"""贡献指南的输出版本示例必须跟随运行时信封版本。"""
+	from boss_agent_cli.services.operation_identity import SCHEMA_VERSION
+
+	mismatches: list[str] = []
+	for path in ("CONTRIBUTING.md", "CONTRIBUTING.en.md"):
+		versions = set(re.findall(r'"schema_version"\s*:\s*"([^"]+)"', _read(path)))
+		if not versions:
+			mismatches.append(f"{path} 缺少 schema_version 输出示例")
+		elif versions != {SCHEMA_VERSION}:
+			mismatches.append(
+				f"{path} 的 schema_version 应为 {SCHEMA_VERSION!r}，实际为 {sorted(versions)}"
+			)
+	assert not mismatches, "贡献指南的信封版本已漂移：\n" + "\n".join(mismatches)
+
+
+def test_command_references_document_hr_jobs_detail():
+	"""中英文命令表都必须在 hr jobs 命令单元中列出 detail。"""
+	pattern = re.compile(r"^\|\s*(`boss hr jobs[^|]+?)\s*\|", re.MULTILINE)
+	detail = re.compile(r"(?<![\w-])detail(?![\w-])")
+
+	mismatches: list[str] = []
+	for path in ("docs/commands.md", "docs/commands.en.md"):
+		match = pattern.search(_read(path))
+		if not match:
+			mismatches.append(f"{path} 缺少 hr jobs 命令行")
+		elif not detail.search(match.group(1)):
+			mismatches.append(f"{path} 的 hr jobs 命令单元缺少 detail")
+	assert not mismatches, "命令参考缺少 hr jobs detail：\n" + "\n".join(mismatches)
 
 
 def test_roadmap_points_to_release_channels_without_duplicating_them():
@@ -433,7 +509,7 @@ def test_english_agent_docs_exist_and_are_linked_from_english_entrypoints():
 	assert "`boss schema`" in matrix
 	assert "`boss hr candidates`" in matrix
 	assert "39 top-level commands" in matrix
-	assert "15 first-level recruiter subcommands" in matrix
+	assert "16 first-level recruiter subcommands" in matrix
 
 	mcp_readme = _read("mcp-server/README.en.md")
 	assert "[Agent Quickstart](../docs/agent-quickstart.en.md)" in mcp_readme
@@ -467,7 +543,7 @@ def test_english_roadmap_exists_and_readme_en_links_to_it():
 	assert "# Roadmap" in roadmap_en
 	assert "## 📦 Releases and changes" in roadmap_en
 	assert "## ✅ Completed milestones" in roadmap_en
-	assert "## 🔮 Mid term (v2.x–v3.x)" in roadmap_en
+	assert "## 🔮 Mid term (v4.x+)" in roadmap_en
 	assert "## Long-term vision" in roadmap_en
 	assert "[awesome-agents](https://github.com/kyrolabs/awesome-agents)" in roadmap_en
 
@@ -571,9 +647,12 @@ _CAPABILITY_COUNT_PATTERNS: tuple[tuple[str, str], ...] = (
 	(r"MCP\s+server\s+with\s+(\d+)\s+tools", "tools"),
 )
 
-# CHANGELOG 按定义记录历史事实（如「工具计数 31 → 32」），不该跟随当前值变化。
+# CHANGELOG 与已发布的发行说明按定义记录历史事实（如「工具计数 31 → 32」），
+# 不该跟随当前值变化。
 _CAPABILITY_COUNT_EXEMPT_DOCS = frozenset({
 	"CHANGELOG.md",
+	"docs/releases/4.0.0.md",
+	"docs/releases/4.1.0.md",
 	"docs/marketing/awesome-submissions.md",
 	"docs/marketing/en-launch-story.md",
 	"docs/marketing/zh-launch-story.md",

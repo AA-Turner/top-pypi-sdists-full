@@ -166,26 +166,27 @@ r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined 
 class ListBalancesResetTypedDict(TypedDict):
     interval: ListBalancesIntervalUnionTypedDict
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
     interval_count: NotRequired[float]
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
+    resets_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the balance will next reset."""
 
 
 class ListBalancesReset(BaseModel):
     interval: ListBalancesIntervalUnion
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
 
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
-
     interval_count: Optional[float] = None
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
 
+    resets_at: OptionalNullable[float] = None
+    r"""Timestamp when the balance will next reset."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["interval_count"])
+        optional_fields = set(["interval_count", "resets_at"])
         nullable_fields = set(["resets_at"])
+        null_default_fields = set(["resets_at"])
         serialized = handler(self)
         m = {}
 
@@ -194,7 +195,10 @@ class ListBalancesReset(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -272,14 +276,14 @@ class ListBalancesPriceTypedDict(TypedDict):
     r"""The number of units per billing increment (eg. $9 / 250 units)."""
     billing_method: ListBalancesBillingMethod
     r"""Whether usage is prepaid or billed pay-per-use."""
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased, or null for unlimited."""
     amount: NotRequired[float]
     r"""The per-unit price amount."""
     tiers: NotRequired[List[ListBalancesTierTypedDict]]
     r"""Tiered pricing configuration if applicable."""
     tier_behavior: NotRequired[ListBalancesTierBehavior]
     r"""How tiers are applied: graduated (split across bands) or volume (flat rate for the matched tier)."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum quantity that can be purchased, or null for unlimited."""
 
 
 class ListBalancesPrice(BaseModel):
@@ -288,9 +292,6 @@ class ListBalancesPrice(BaseModel):
 
     billing_method: ListBalancesBillingMethod
     r"""Whether usage is prepaid or billed pay-per-use."""
-
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased, or null for unlimited."""
 
     amount: Optional[float] = None
     r"""The per-unit price amount."""
@@ -301,10 +302,14 @@ class ListBalancesPrice(BaseModel):
     tier_behavior: Optional[ListBalancesTierBehavior] = None
     r"""How tiers are applied: graduated (split across bands) or volume (flat rate for the matched tier)."""
 
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum quantity that can be purchased, or null for unlimited."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "tiers", "tier_behavior"])
+        optional_fields = set(["amount", "tiers", "tier_behavior", "max_purchase"])
         nullable_fields = set(["max_purchase"])
+        null_default_fields = set(["max_purchase"])
         serialized = handler(self)
         m = {}
 
@@ -313,7 +318,10 @@ class ListBalancesPrice(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -384,8 +392,6 @@ class ListBalancesRollover(BaseModel):
 
 
 class ListBalancesListTypedDict(TypedDict):
-    plan_id: Nullable[str]
-    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
     included_grant: float
     r"""Amount granted from the plan's included usage."""
     prepaid_grant: float
@@ -400,12 +406,8 @@ class ListBalancesListTypedDict(TypedDict):
     r"""Reset configuration for this balance, or null if no reset."""
     price: Nullable[ListBalancesPriceTypedDict]
     r"""Pricing configuration if this balance has usage-based pricing."""
-    expires_at: Nullable[float]
-    r"""Timestamp when this balance expires, or null for no expiration."""
     internal_id: str
     r"""Internal ID of the underlying balance row. Matches balance_id in track and events.list deductions."""
-    origin_plan_id: Nullable[str]
-    r"""The plan this balance came from. Same as plan_id for plan balances; for balances carried over on a plan change, the plan they were moved off. Null for balances.create grants."""
     feature_id: str
     r"""The feature this balance is for."""
     status: ListBalancesListStatus
@@ -414,22 +416,25 @@ class ListBalancesListTypedDict(TypedDict):
     r"""Rollover balances carried over onto this balance."""
     customer_id: str
     r"""The customer this balance belongs to."""
-    entity_id: Nullable[str]
-    r"""The entity this balance is scoped to, or null."""
     created_at: float
     r"""Timestamp when this balance was created."""
     id: NotRequired[str]
     r"""The unique identifier for this balance breakdown."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when this balance expires, or null for no expiration."""
     source: NotRequired[ListBalancesSource]
     r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
     allocation: NotRequired[Nullable[ListBalancesAllocationTypedDict]]
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""
+    origin_plan_id: NotRequired[Nullable[str]]
+    r"""The plan this balance came from. Same as plan_id for plan balances; for balances carried over on a plan change, the plan they were moved off. Null for balances.create grants."""
+    entity_id: NotRequired[Nullable[str]]
+    r"""The entity this balance is scoped to, or null."""
 
 
 class ListBalancesList(BaseModel):
-    plan_id: Nullable[str]
-    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
-
     included_grant: float
     r"""Amount granted from the plan's included usage."""
 
@@ -451,14 +456,8 @@ class ListBalancesList(BaseModel):
     price: Nullable[ListBalancesPrice]
     r"""Pricing configuration if this balance has usage-based pricing."""
 
-    expires_at: Nullable[float]
-    r"""Timestamp when this balance expires, or null for no expiration."""
-
     internal_id: str
     r"""Internal ID of the underlying balance row. Matches balance_id in track and events.list deductions."""
-
-    origin_plan_id: Nullable[str]
-    r"""The plan this balance came from. Same as plan_id for plan balances; for balances carried over on a plan change, the plan they were moved off. Null for balances.create grants."""
 
     feature_id: str
     r"""The feature this balance is for."""
@@ -472,14 +471,17 @@ class ListBalancesList(BaseModel):
     customer_id: str
     r"""The customer this balance belongs to."""
 
-    entity_id: Nullable[str]
-    r"""The entity this balance is scoped to, or null."""
-
     created_at: float
     r"""Timestamp when this balance was created."""
 
     id: Optional[str] = ""
     r"""The unique identifier for this balance breakdown."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when this balance expires, or null for no expiration."""
 
     source: Optional[ListBalancesSource] = None
     r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
@@ -487,9 +489,25 @@ class ListBalancesList(BaseModel):
     allocation: OptionalNullable[ListBalancesAllocation] = UNSET
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""
 
+    origin_plan_id: OptionalNullable[str] = None
+    r"""The plan this balance came from. Same as plan_id for plan balances; for balances carried over on a plan change, the plan they were moved off. Null for balances.create grants."""
+
+    entity_id: OptionalNullable[str] = None
+    r"""The entity this balance is scoped to, or null."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["id", "source", "allocation"])
+        optional_fields = set(
+            [
+                "id",
+                "plan_id",
+                "expires_at",
+                "source",
+                "allocation",
+                "origin_plan_id",
+                "entity_id",
+            ]
+        )
         nullable_fields = set(
             [
                 "plan_id",
@@ -501,6 +519,9 @@ class ListBalancesList(BaseModel):
                 "entity_id",
             ]
         )
+        null_default_fields = set(
+            ["plan_id", "expires_at", "origin_plan_id", "entity_id"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -509,7 +530,10 @@ class ListBalancesList(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -530,7 +554,7 @@ class ListBalancesResponseTypedDict(TypedDict):
     r"""Rows on this page."""
     has_more: bool
     r"""Whether more results exist. A page may hold fewer than `limit` items (even zero) while `has_more` is true, so paginate until `has_more` is false."""
-    next_cursor: Nullable[str]
+    next_cursor: NotRequired[Nullable[str]]
     r"""Pass as start_cursor to fetch the next page. Null when has_more is false."""
 
 
@@ -543,19 +567,34 @@ class ListBalancesResponse(BaseModel):
     has_more: bool
     r"""Whether more results exist. A page may hold fewer than `limit` items (even zero) while `has_more` is true, so paginate until `has_more` is false."""
 
-    next_cursor: Nullable[str]
+    next_cursor: OptionalNullable[str] = None
     r"""Pass as start_cursor to fetch the next page. Null when has_more is false."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["next_cursor"])
+        nullable_fields = set(["next_cursor"])
+        null_default_fields = set(["next_cursor"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m

@@ -6,6 +6,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.flow_preview_agent_overrides import FlowPreviewAgentOverrides
     from ..models.flow_preview_args import FlowPreviewArgs
     from ..models.flow_preview_temp_script_refs import FlowPreviewTempScriptRefs
     from ..models.flow_preview_value import FlowPreviewValue
@@ -29,6 +30,12 @@ class FlowPreview:
         on_behalf_of (Union[Unset, None, str]): Run the preview as this identity (an email, `u/<username>` or
             `g/<group>`) instead of the caller. Naming anyone other than yourself requires being an admin or a member of
             wm_deployers.
+        use_drafts (Union[Unset, bool]): Run the caller's own drafts of the AI agents the flow's steps link and of the
+            workspace scripts they name (unpinned, outside hub), instead of their deployed versions. `/drafts/linked` lists
+            which drafts that is.
+        agent_overrides (Union[Unset, FlowPreviewAgentOverrides]): AI agents to run in place of the ones the flow's
+            steps link, by agent path. Each value is the agent's configuration, as the agent's editor saves it. Applied
+            before `use_drafts`, so a step linking an agent sent here does not take that agent's draft.
     """
 
     value: "FlowPreviewValue"
@@ -38,6 +45,8 @@ class FlowPreview:
     restarted_from: Union[Unset, Any] = UNSET
     temp_script_refs: Union[Unset, None, "FlowPreviewTempScriptRefs"] = UNSET
     on_behalf_of: Union[Unset, None, str] = UNSET
+    use_drafts: Union[Unset, bool] = UNSET
+    agent_overrides: Union[Unset, "FlowPreviewAgentOverrides"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -53,6 +62,10 @@ class FlowPreview:
             temp_script_refs = self.temp_script_refs.to_dict() if self.temp_script_refs else None
 
         on_behalf_of = self.on_behalf_of
+        use_drafts = self.use_drafts
+        agent_overrides: Union[Unset, Dict[str, Any]] = UNSET
+        if not isinstance(self.agent_overrides, Unset):
+            agent_overrides = self.agent_overrides.to_dict()
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -72,11 +85,16 @@ class FlowPreview:
             field_dict["temp_script_refs"] = temp_script_refs
         if on_behalf_of is not UNSET:
             field_dict["on_behalf_of"] = on_behalf_of
+        if use_drafts is not UNSET:
+            field_dict["use_drafts"] = use_drafts
+        if agent_overrides is not UNSET:
+            field_dict["agent_overrides"] = agent_overrides
 
         return field_dict
 
     @classmethod
     def from_dict(cls: Type[T], src_dict: Dict[str, Any]) -> T:
+        from ..models.flow_preview_agent_overrides import FlowPreviewAgentOverrides
         from ..models.flow_preview_args import FlowPreviewArgs
         from ..models.flow_preview_temp_script_refs import FlowPreviewTempScriptRefs
         from ..models.flow_preview_value import FlowPreviewValue
@@ -103,6 +121,15 @@ class FlowPreview:
 
         on_behalf_of = d.pop("on_behalf_of", UNSET)
 
+        use_drafts = d.pop("use_drafts", UNSET)
+
+        _agent_overrides = d.pop("agent_overrides", UNSET)
+        agent_overrides: Union[Unset, FlowPreviewAgentOverrides]
+        if isinstance(_agent_overrides, Unset):
+            agent_overrides = UNSET
+        else:
+            agent_overrides = FlowPreviewAgentOverrides.from_dict(_agent_overrides)
+
         flow_preview = cls(
             value=value,
             args=args,
@@ -111,6 +138,8 @@ class FlowPreview:
             restarted_from=restarted_from,
             temp_script_refs=temp_script_refs,
             on_behalf_of=on_behalf_of,
+            use_drafts=use_drafts,
+            agent_overrides=agent_overrides,
         )
 
         flow_preview.additional_properties = d

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <core/FasterVector.hpp>
+#include <core/FileUtils.hpp>
 #include <rapidgzip/CompressedVector.hpp>
 #include <rapidgzip/DecodedData.hpp>
 #include <rapidgzip/gzip/crc32.hpp>
@@ -74,7 +75,7 @@ static constexpr size_t ALLOCATION_CHUNK_SIZE = 128_Ki;
  * evenly distributed checkpoints for a gzip seek index.
  *
  * Specialized use cases can optimize memory usage or add post-processing steps by implementing the two
- * @ref append methods, @ref applyWindow, and @ref finalize. The shadowed methods in the base class
+ * @ref append methods, @ref applyWindowAndPostProcess, and @ref finalize. The shadowed methods in the base class
  * should be called from the reimplemented methods in order to keep default functionality. This call
  * can also be knowingly omitted, e.g., for only counting bytes instead of appending them.
  *
@@ -82,8 +83,8 @@ static constexpr size_t ALLOCATION_CHUNK_SIZE = 128_Ki;
  *   every block or up to maximum 32 KiB of decompressed data.
  * - @ref finalize is called after the first stage of decompression has finished.
  *   At this point, the number of elements in the chunk is finalized. Elements can be 16-bit wide markers.
- * - @ref applyWindow is called during the second decompression stage and the ChunkData will hold the fully
- *   decompressed data after this call.
+ * - @ref applyWindowAndPostProcess, is called during the second decompression stage and the ChunkData will
+ *   hold the fully decompressed data after this call.
  */
 struct ChunkData :
     public deflate::DecodedData
@@ -116,6 +117,7 @@ struct ChunkData :
          */
         size_t maxDecompressedChunkSize{ std::numeric_limits<size_t>::max() };
         std::optional<char> newlineCharacter{};
+        InflateBackend inflateBackend{ InflateBackend::AUTOMATIC };
     };
 
     struct Subchunk
@@ -141,11 +143,11 @@ struct ChunkData :
         }
 
     public:
-        size_t encodedOffset{ 0 };
+        uint64_t encodedOffset{ 0 };
         size_t decodedOffset{ 0 };
-        size_t encodedSize{ 0 };
+        uint64_t encodedSize{ 0 };
         size_t decodedSize{ 0 };
-        std::optional<size_t> newlineCount{};
+        std::optional<uint64_t> newlineCount{};
         SharedWindow window{};
         std::vector<bool> usedWindowSymbols{};
     };
@@ -161,13 +163,19 @@ struct ChunkData :
             decodeDuration               += other.decodeDuration;
             decodeDurationInflateWrapper += other.decodeDurationInflateWrapper;
             decodeDurationIsal           += other.decodeDurationIsal;
-            appendDuration               += other.appendDuration;
-            applyWindowDuration          += other.applyWindowDuration;
+            appendAllocationDuration     += other.appendAllocationDuration;
+            appendCopyDuration           += other.appendCopyDuration;
+            markerAppendDuration         += other.markerAppendDuration;
+            replaceMarkersDuration       += other.replaceMarkersDuration;
+            windowExtractionDuration     += other.windowExtractionDuration;
+            newlineCountDuration         += other.newlineCountDuration;
             computeChecksumDuration      += other.computeChecksumDuration;
-            compressWindowDuration       += other.compressWindowDuration;
             markerCount                  += other.markerCount;
             nonMarkerCount               += other.nonMarkerCount;
             realMarkerCount              += other.realMarkerCount;
+            sizeLimitReductionCount      += other.sizeLimitReductionCount;
+            applyFullWindowCount         += other.applyFullWindowCount;
+            applyShortWindowCount        += other.applyShortWindowCount;
         }
 
     public:
@@ -176,13 +184,19 @@ struct ChunkData :
         double decodeDuration{ 0 };
         double decodeDurationInflateWrapper{ 0 };
         double decodeDurationIsal{ 0 };
-        double appendDuration{ 0 };
-        double applyWindowDuration{ 0 };
+        double appendAllocationDuration{ 0 };
+        double appendCopyDuration{ 0 };
+        double markerAppendDuration{ 0 };
+        double replaceMarkersDuration{ 0 };
+        double windowExtractionDuration{ 0 };
+        double newlineCountDuration{ 0 };
         double computeChecksumDuration{ 0 };
-        double compressWindowDuration{ 0 };
         uint64_t markerCount{ 0 };
         uint64_t nonMarkerCount{ 0 };
         uint64_t realMarkerCount{ 0 };
+        uint64_t sizeLimitReductionCount{ 0 };
+        uint64_t applyFullWindowCount{ 0 };
+        uint64_t applyShortWindowCount{ 0 };
     };
 
 public:
@@ -207,7 +221,9 @@ public:
             return *configuration.windowCompressionType;
         }
         /* Only bother with overhead-introducing compression for large chunk compression ratios. */
-        return configuration.windowSparsity || ( decodedSizeInBytes * 8 > 2 * encodedSizeInBits )
+        return configuration.windowSparsity
+               || ( static_cast<uint64_t>( decodedSizeInBytes ) * 8U
+                    > static_cast<uint64_t>( encodedSizeInBits ) * 2U )
                ? CompressionType::ZLIB
                : CompressionType::NONE;
     }
@@ -215,45 +231,45 @@ public:
     void
     append( deflate::DecodedVector&& toAppend )
     {
-        auto t0 = now();
-
         if ( crc32s.back().enabled() ) {
+            const auto tComputeHashStart = now();
             crc32s.back().update( toAppend.data(), toAppend.size() );
-
-            const auto t1 = now();
-            statistics.computeChecksumDuration += duration( t0, t1 );
-            t0 = t1;
+            statistics.computeChecksumDuration += duration( tComputeHashStart );
         }
 
-        BaseType::append( std::move( toAppend ) );
-        statistics.appendDuration += duration( t0 );
+        const auto appendStatistics = BaseType::append( std::move( toAppend ) );
+        statistics.appendAllocationDuration += appendStatistics.allocationDuration;
+        statistics.appendCopyDuration += appendStatistics.copyDuration;
+        statistics.markerAppendDuration += appendStatistics.markerAppendDuration;
     }
 
     void
     append( deflate::DecodedDataView const& toAppend )
     {
-        auto t0 = now();
-
-        /* Ignore data with markers. Those will be CRC32 computed inside @ref applyWindow. */
+        /* Ignore data with markers. Those will be CRC32 computed inside @ref applyWindowAndPostProcess. */
         if ( crc32s.back().enabled() ) {
+            const auto tComputeHashStart = now();
             for ( const auto& buffer : toAppend.data ) {
                 crc32s.back().update( buffer.data(), buffer.size() );
             }
-
-            const auto t1 = now();
-            statistics.computeChecksumDuration += duration( t0, t1 );
-            t0 = t1;
+            statistics.computeChecksumDuration += duration( tComputeHashStart );
         }
 
-        BaseType::append( toAppend );
-        statistics.appendDuration += duration( t0 );
+        const auto appendStatistics = BaseType::append( toAppend );
+        statistics.appendAllocationDuration += appendStatistics.allocationDuration;
+        statistics.appendCopyDuration += appendStatistics.copyDuration;
+        statistics.markerAppendDuration += appendStatistics.markerAppendDuration;
     }
 
     void
-    applyWindow( WindowView const&     window,
-                 CompressionType const windowCompressionType )
+    replaceMarkers( WindowView const& window )
     {
+        /* Guard in case the markers are already all replaced. Somewhat important for correct statistics. */
         const auto markerCount = dataWithMarkersSize();
+        if ( markerCount <= 0 ) {
+            return;
+        }
+
         const auto tApplyStart = now();
 
         /* This is expensive! It adds 20-30% overhead for the FASTQ file! Therefore disable it.
@@ -292,27 +308,40 @@ public:
          *    This kind of compression would also add overhead though and it proabably would be too difficult
          *    to do inside deflate::Block, so it should probably be applied in post in
          *    ChunkData::append( DecodedDataViews ). This might be something that could be optimized with SIMD,
-         *    the same applies to the equally necessary new ChunkData::applyWindow method.
+         *    the same applies to the equally necessary new ChunkData::applyWindowAndPostProcess method.
          *    -> The count could be 7-bit so that the 8-th bit can be used to store the 8/16-bit value flag.
          *       In the worst case: interleaved 8-bit and 16-bit values, this would add an overhead of 25%:
          *       <n><8><n><16hi><16lo> <n><8>...
          *    Ideally a format that has no overhead even in the worst-case would be nice.
          *    This would be possible by using 4-bit values for <n> but then the maximum runlength would be 3-bit -> 7,
-         *    which seems insufficient as it might lead to lots of slow execution branching in the applyWindow method.
+         *    which seems insufficient as it might lead to lots of slow execution branching in the
+         *    applyWindowAndPostProcess method.
          */
         static constexpr bool ENABLE_REAL_MARKER_COUNT = false;
         if constexpr ( ENABLE_REAL_MARKER_COUNT ) {
             statistics.realMarkerCount += countMarkerSymbols();
         }
 
-        BaseType::applyWindow( window );
-
-        const auto tApplyEnd = now();
-        if ( markerCount > 0 ) {
-            statistics.markerCount += markerCount;
-            statistics.applyWindowDuration += duration( tApplyStart, tApplyEnd );
+        if ( window.size() >= deflate::MAX_WINDOW_SIZE ) {
+            /* This is important because the full window can use a much faster SIMD-vectorized LUT version! */
+            ++statistics.applyFullWindowCount;
+        } else {
+            /* This only happened for window.empty() before the "markerCount == 0" guard at the top. */
+            ++statistics.applyShortWindowCount;
         }
+        BaseType::replaceMarkers( window );
 
+        statistics.markerCount += markerCount;
+        statistics.replaceMarkersDuration += duration( tApplyStart );
+    }
+
+    void
+    applyWindowAndPostProcess( WindowView const&     window,
+                               CompressionType const windowCompressionType )
+    {
+        replaceMarkers( window );
+
+        const auto tChecksumBegin = now();
         const auto alreadyProcessedSize = std::accumulate(
             crc32s.begin(), crc32s.end(), size_t( 0 ),
             [] ( const auto sum, const auto& crc32 ) { return sum + crc32.streamSize(); } );
@@ -330,24 +359,29 @@ public:
             }
             crc32s.front().prepend( crc32 );
 
-            statistics.computeChecksumDuration += duration( tApplyEnd );
+            statistics.computeChecksumDuration += duration( tChecksumBegin );
         }
 
         /* Replace markers in and compress the resulting fully-resolved window provided by each subchunk,
          * i.e., at the end of each subchunk. In benchmarks with random base64 data and ISA-L, this takes
          * roughly 0.5 ms per 32 KiB window (0.048s for 97 compressed windows). */
-        const auto tWindowCompressionStart = now();
+        const auto tWindowProcessingStart = now();
+        double newlineCountDuration{ 0 };
         size_t decodedOffsetInBlock{ 0 };
         for ( auto& subchunk : m_subchunks ) {
             decodedOffsetInBlock += subchunk.decodedSize;
 
             if ( !subchunk.window ) {
                 auto subchunkWindow = getWindowAt( window, decodedOffsetInBlock );
-                /* Set unused symbols to 0 to increase compressibility. */
-                if ( subchunkWindow.size() == subchunk.usedWindowSymbols.size() ) {
-                    for ( size_t i = 0; i < subchunkWindow.size(); ++i ) {
-                        if ( !subchunk.usedWindowSymbols[i] ) {
-                            subchunkWindow[i] = 0;
+                /* Hoist size() and data(): the uint8_t store may alias the container object, so the compiler
+                 * otherwise cannot keep the size in a register and cannot vectorize this loop. */
+                const auto subchunkWindowSize = subchunkWindow.size();
+                if ( subchunkWindowSize == subchunk.usedWindowSymbols.size() ) {
+                    auto* const subchunkWindowData = subchunkWindow.data();
+                    const auto& usedWindowSymbols = subchunk.usedWindowSymbols;
+                    for ( size_t i = 0; i < subchunkWindowSize; ++i ) {
+                        if ( !usedWindowSymbols[i] ) {
+                            subchunkWindowData[i] = 0;
                         }
                     }
                 }
@@ -357,20 +391,24 @@ public:
 
             /* Count lines if requested. */
             if ( configuration.newlineCharacter && !subchunk.newlineCount ) {
-                size_t newlineCount = 0;
+                const auto tNewlineStart = now();
+                uint64_t newlineCount = 0;
                 using rapidgzip::deflate::DecodedData;
                 for ( auto it = DecodedData::Iterator( *this, subchunk.decodedOffset, subchunk.decodedSize );
                       static_cast<bool>( it ); ++it )
                 {
                     const auto& [buffer, size] = *it;
-                    newlineCount += std::count( reinterpret_cast<const char*>( buffer ),
-                                                reinterpret_cast<const char*>( buffer ) + size,
-                                                configuration.newlineCharacter.value() );
+                    newlineCount += static_cast<uint64_t>(
+                        std::count( reinterpret_cast<const char*>( buffer ),
+                                    reinterpret_cast<const char*>( buffer ) + size,
+                                    configuration.newlineCharacter.value() ) );
                 }
                 subchunk.newlineCount = newlineCount;
+                newlineCountDuration += duration( tNewlineStart );
             }
         }
-        statistics.compressWindowDuration += duration( tWindowCompressionStart );
+        statistics.newlineCountDuration += newlineCountDuration;
+        statistics.windowExtractionDuration += duration( tWindowProcessingStart ) - newlineCountDuration;
 
         /* Check that it counts as fully post-processed from here on. */
         if ( !hasBeenPostProcessed() ) {
@@ -387,8 +425,13 @@ public:
                         << "[Info]    Used window symbols empty : " << subchunk.usedWindowSymbols.empty() << "\n"
                         << "[Info]    Has newline count : " << subchunk.newlineCount.has_value() << "\n";
                 if ( configuration.newlineCharacter.has_value() ) {
-                    message << "[Info]    Newline character : " << static_cast<int>( subchunk.newlineCount.value() )
-                            << "\n";
+                    message << "[Info]    Newline character : ";
+                    if ( subchunk.newlineCount ) {
+                        message << static_cast<int>( *subchunk.newlineCount );
+                    } else {
+                        message << "none";
+                    }
+                    message << "\n";
                 }
             }
         #ifdef RAPIDGZIP_FATAL_PERFORMANCE_WARNINGS
@@ -400,16 +443,16 @@ public:
     }
 
     [[nodiscard]] bool
-    matchesEncodedOffset( size_t offset ) const noexcept
+    matchesEncodedOffset( uint64_t offset ) const noexcept
     {
-        if ( maxEncodedOffsetInBits == std::numeric_limits<size_t>::max() ) {
+        if ( maxEncodedOffsetInBits == std::numeric_limits<uint64_t>::max() ) {
             return offset == encodedOffsetInBits;
         }
         return ( encodedOffsetInBits <= offset ) && ( offset <= maxEncodedOffsetInBits );
     }
 
     void
-    setEncodedOffset( size_t offset );
+    setEncodedOffset( uint64_t offset );
 
     void
     setSubchunks( std::vector<Subchunk>&& newSubchunks )
@@ -421,7 +464,7 @@ public:
      * @note Probably should not be called internally because it is allowed to be shadowed by a child class method.
      */
     void
-    finalize( size_t newEncodedEndOffsetInBits )
+    finalize( uint64_t newEncodedEndOffsetInBits )
     {
         const auto oldMarkerSize = BaseType::dataWithMarkersSize();
         cleanUnmarkedData();
@@ -459,8 +502,8 @@ public:
      * @return true if it was appended, false if the last boundary is identical to the given one.
      */
     bool
-    appendDeflateBlockBoundary( const size_t encodedOffset,
-                                const size_t decodedOffset )
+    appendDeflateBlockBoundary( const uint64_t encodedOffset,
+                                const size_t   decodedOffset )
     {
         if ( blockBoundaries.empty()
              || ( blockBoundaries.back().encodedOffset != encodedOffset )
@@ -495,8 +538,8 @@ public:
     }
 
     /**
-     * @return When true is returned, @ref GzipChunkFetcher will queue the call to @ref applyWindow in the thread pool.
-     *         After the call to @ref applyWindow, this function must return true!
+     * @return When true is returned, @ref GzipChunkFetcher will queue the call to @ref applyWindowAndPostProcess
+     *         in the thread pool. After the call to @ref applyWindowAndPostProcess, this function must return true!
      */
     [[nodiscard]] bool
     hasBeenPostProcessed() const
@@ -544,20 +587,20 @@ protected:
     split( size_t spacing ) const;
 
 public:
-    size_t encodedOffsetInBits{ std::numeric_limits<size_t>::max() };
-    size_t encodedSizeInBits{ 0 };
+    uint64_t encodedOffsetInBits{ std::numeric_limits<uint64_t>::max() };
+    uint64_t encodedSizeInBits{ 0 };
 
-    /* This should only be evaluated when it is unequal std::numeric_limits<size_t>::max() and unequal
+    /* This should only be evaluated when it is unequal std::numeric_limits<uint64_t>::max() and unequal
      * Base::encodedOffsetInBits. Then, [Base::encodedOffsetInBits, maxEncodedOffsetInBits] specifies a valid range
      * for the block offset. Such a range might happen for finding uncompressed deflate blocks because of the
      * byte-padding. */
-    size_t maxEncodedOffsetInBits{ std::numeric_limits<size_t>::max() };
+    uint64_t maxEncodedOffsetInBits{ std::numeric_limits<uint64_t>::max() };
     /* Initialized with size() after thread has finished writing into ChunkData. Redundant but avoids a lock
      * because the marker replacement will momentarily lead to different results returned by size! */
     size_t decodedSizeInBytes{ 0 };
     /* This is currently only set in @ref finalize and used in @ref setEncodedOffset to initialize
      * @ref encodedSizeInBits. */
-    size_t encodedEndOffsetInBits{ std::numeric_limits<size_t>::max() };
+    uint64_t encodedEndOffsetInBits{ std::numeric_limits<uint64_t>::max() };
 
     Configuration configuration;
 
@@ -607,13 +650,13 @@ operator<<( std::ostream&    out,
 
 
 inline void
-ChunkData::setEncodedOffset( size_t offset )
+ChunkData::setEncodedOffset( uint64_t offset )
 {
     if ( !matchesEncodedOffset( offset ) ) {
         throw std::invalid_argument( "The real offset to correct to should lie inside the offset range!" );
     }
 
-    if ( encodedEndOffsetInBits == std::numeric_limits<size_t>::max() ) {
+    if ( encodedEndOffsetInBits == std::numeric_limits<uint64_t>::max() ) {
         throw std::invalid_argument( "Finalize must be called before setEncodedOffset!" );
     }
 
@@ -642,7 +685,7 @@ ChunkData::setEncodedOffset( size_t offset )
 [[nodiscard]] inline std::vector<ChunkData::Subchunk>
 ChunkData::split( [[maybe_unused]] const size_t spacing ) const
 {
-    if ( encodedEndOffsetInBits == std::numeric_limits<size_t>::max() ) {
+    if ( encodedEndOffsetInBits == std::numeric_limits<uint64_t>::max() ) {
         throw std::invalid_argument( "Finalize must be called before splitting the chunk!" );
     }
 
@@ -663,7 +706,7 @@ ChunkData::split( [[maybe_unused]] const size_t spacing ) const
     wholeChunkAsSubchunk.decodedSize = decodedSizeInBytes;
     /* blockBoundaries does not contain the first block begin but all thereafter including the boundary after
      * the last block, i.e., the begin of the next deflate block not belonging to this ChunkData. */
-    if ( ( nBlocks <= 1 ) || blockBoundaries.empty() ) {
+    if ( ( nBlocks <= 1 ) || blockBoundaries.empty() || ( spacing >= decodedSizeInBytes ) ) {
         return { wholeChunkAsSubchunk };
     }
 
@@ -739,8 +782,8 @@ ChunkData::split( [[maybe_unused]] const size_t spacing ) const
     }
 
     const auto subchunkEncodedSizeSum =
-        std::accumulate( result.begin(), result.end(), size_t( 0 ),
-                         [] ( size_t sum, const auto& block ) { return sum + block.encodedSize; } );
+        std::accumulate( result.begin(), result.end(), uint64_t( 0 ),
+                         [] ( uint64_t sum, const auto& block ) { return sum + block.encodedSize; } );
     const auto subchunkDecodedSizeSum =
         std::accumulate( result.begin(), result.end(), size_t( 0 ),
                          [] ( size_t sum, const auto& block ) { return sum + block.decodedSize; } );
@@ -773,51 +816,36 @@ ChunkData::split( [[maybe_unused]] const size_t spacing ) const
 static_assert( !std::is_polymorphic_v<ChunkData>, "Simply making it polymorphic halves performance!" );
 
 
-#if defined( HAVE_VMSPLICE )
-/**
- * Tries to use writeAllSpliceUnsafe and, if successful, also extends lifetime by adding the block data
- * shared_ptr into a list.
- *
- * @note Limitations:
- *  - To avoid querying the pipe buffer size, it is only done once. This might introduce subtle errors when it is
- *    dynamically changed after this point.
- *  - The lifetime can only be extended on block granularity even though chunks would be more suited.
- *    This results in larger peak memory than strictly necessary.
- *  - In the worst case we would read only 1B out of each block, which would extend the lifetime
- *    of thousands of large blocks resulting in an out of memory issue.
- *    - This would only be triggerable by using the API. The current CLI and not even the Python
- *      interface would trigger this because either they don't splice to a pipe or only read
- *      sequentially.
- * @note It *does* account for pages to be spliced into yet another pipe buffer by waiting for buffer size
- *       amount of data being written before freeing, and likely reusing, the memory.
- */
 [[nodiscard]] inline int
-writeAllSplice( [[maybe_unused]] const int                         outputFileDescriptor,
-                [[maybe_unused]] const std::shared_ptr<ChunkData>& chunkData,
-                [[maybe_unused]] const std::vector<::iovec>&       buffersToWrite )
-{
-    return SpliceVault::getInstance( outputFileDescriptor ).first->splice( buffersToWrite, chunkData );
-}
-#endif  // HAVE_VMSPLICE
-
-
-[[nodiscard]] inline int
-writeAll( const std::shared_ptr<ChunkData>& chunkData,
-          const int                         outputFileDescriptor,
-          const size_t                      offsetInBlock,
-          const size_t                      dataToWriteSize )
+writeAll( const std::shared_ptr<ChunkData>&   chunkData,
+          const int                           outputFileDescriptor,
+          const size_t                        offsetInBlock,
+          const size_t                        dataToWriteSize,
+          [[maybe_unused]] SpliceVault* const spliceVault = nullptr )
 {
     if ( ( outputFileDescriptor < 0 ) || ( dataToWriteSize == 0 ) ) {
         return 0;
     }
 
-#ifdef HAVE_VMSPLICE
-    const auto buffersToWrite = toIoVec( *chunkData, offsetInBlock, dataToWriteSize );
-    const auto errorCode = writeAllSplice( outputFileDescriptor, chunkData, buffersToWrite );
-    if ( errorCode != 0 ) {
-        return writeAllToFdVector( outputFileDescriptor, buffersToWrite );
+#ifdef LIBRAPIDARCHIVE_WITH_VMSPLICE
+    /* vmsplice retains the whole chunk. Only use it for full-chunk sequential writes so that partial
+     * ranges do not pin many whole chunks in the SpliceVault. */
+    if ( ( spliceVault != nullptr )
+         && ( offsetInBlock == 0 )
+         && ( dataToWriteSize == chunkData->decodedSizeInBytes ) ) {
+        const auto buffersToWrite = toIoVec( *chunkData, offsetInBlock, dataToWriteSize );
+        const auto result = writeAllSplice( *spliceVault, chunkData, buffersToWrite );
+        if ( result.errorCode != 0 ) {
+            /* Never rewrite a prefix that was already accepted by vmsplice. */
+            if ( result.bytesWritten > 0 ) {
+                return result.errorCode;
+            }
+            return writeAllToFdVector( outputFileDescriptor, buffersToWrite );
+        }
+        return 0;
     }
-#else
+#endif
+
     using rapidgzip::deflate::DecodedData;
 
     for ( auto it = DecodedData::Iterator( *chunkData, offsetInBlock, dataToWriteSize );
@@ -829,7 +857,6 @@ writeAll( const std::shared_ptr<ChunkData>& chunkData,
             return errorCode;
         }
     }
-#endif
 
     return 0;
 }
@@ -889,7 +916,7 @@ struct ChunkDataCounter final :
     }
 
     void
-    finalize( size_t newEncodedEndOffsetInBits )
+    finalize( uint64_t newEncodedEndOffsetInBits )
     {
         encodedEndOffsetInBits = newEncodedEndOffsetInBits;
         encodedSizeInBits = encodedEndOffsetInBits - encodedOffsetInBits;

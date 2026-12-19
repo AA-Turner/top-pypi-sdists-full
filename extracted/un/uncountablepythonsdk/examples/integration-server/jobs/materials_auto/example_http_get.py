@@ -19,7 +19,7 @@ class HttpGetExample(CustomHttpJob):
     def validate_request(
         *,
         request: GenericHttpRequest,
-        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-argument]
+        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-parameter]
         profile_meta: job_definition_t.ProfileMetadata,
     ) -> None:
         if (
@@ -37,8 +37,8 @@ class HttpGetExample(CustomHttpJob):
     def handle_request(
         *,
         request: GenericHttpRequest,
-        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-argument]
-        profile_meta: job_definition_t.ProfileMetadata,  # ruff:ignore[unused-static-method-argument]
+        job_definition: job_definition_t.HttpJobDefinitionBase,  # ruff:ignore[unused-static-method-parameter]
+        profile_meta: job_definition_t.ProfileMetadata,  # ruff:ignore[unused-static-method-parameter]
     ) -> GenericHttpResponse:
         return GenericHttpResponse(
             response=json.dumps(request.query_params),

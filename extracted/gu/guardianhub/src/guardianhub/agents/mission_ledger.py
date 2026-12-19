@@ -475,9 +475,14 @@ def ledger_phase(phase: str, title: Optional[str] = None):
                                   trace=obs.mission_trace(session_id, ctx["agent_name"], ctx["user_id"],
                                                           [ctx["agent_name"], contract.get("template_id")]),
                                   tenant_id=ctx["tenant_id"])
-            token = obs.MISSION.set({"session_id": session_id, "tenant_id": ctx["tenant_id"],
-                                     "agent": ctx["agent_name"], "phase": phase,
-                                     "span_id": obs.span_id(span), "memory_counts": {}})
+            mission_ctx = {"session_id": session_id, "tenant_id": ctx["tenant_id"],
+                           "agent": ctx["agent_name"], "phase": phase,
+                           "span_id": obs.span_id(span), "memory_counts": {}}
+            if phase == "debrief":
+                # The evaluators chosen for this mission mark its debrief generations (eval_selection.py)
+                from guardianhub.agents import eval_selection
+                mission_ctx["eval_marks"] = eval_selection.marks(contract.get("metadata"), session_id)
+            token = obs.MISSION.set(mission_ctx)
             client = MissionLedgerClient(ctx["tenant_id"]) if (ledger_enabled() and session_id and ctx["tenant_id"]) else None
             meta = {"step_name": step_name, "tool_name": fn.__name__, "agent_name": ctx["agent_name"]}
 

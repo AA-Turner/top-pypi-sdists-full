@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-import extra_platforms
+import extra_platforms.pytest
 from extra_platforms import (
     ALL_GROUPS,
     ALL_TRAITS,
@@ -74,8 +74,8 @@ def importable(module: str) -> bool:
         return False
 
 
-# The docs workflow builds on ubuntu-slim with Python >= 3.12 (the docs dependency
-# group minimum). Only run sphinx tests under the same conditions.
+# The docs workflow builds on Linux with Python >= 3.12 (the docs dependency group
+# minimum). Only run sphinx tests under the same conditions.
 pytestmark = [
     unless_linux,
     pytest.mark.skipif(
@@ -89,8 +89,8 @@ pytestmark = [
         reason="needs the docs dependency group to build the docs",
     ),
     # Keep the tests of this module on one xdist worker, which then reads a single
-    # build. With pytest 9.2.0 and pytest-xdist 3.8.0 the grouping has no effect
-    # (pytest-dev/pytest-xdist#1407), so built_docs also serializes the build.
+    # build. Only --dist=loadgroup reads the group, and under pytest 9.2 only from
+    # pytest-xdist 3.9.0 on, so built_docs also serializes the build.
     pytest.mark.xdist_group("sphinx"),
 ]
 
@@ -155,7 +155,7 @@ def find_links_with_text(html: str, link_text: str) -> list[str]:
     The function handles nested tags, like
     <a href="..."><code><span>text</span></code></a>.
     """
-    results = []
+    results: list[str] = []
     # Pattern to match <a ...href="..."...>...</a> including nested tags.
     pattern = r'<a\s[^>]*href="([^"]*)"[^>]*>(.*?)</a>'
     for match in re.finditer(pattern, html, re.DOTALL):
@@ -456,7 +456,7 @@ def _reference_matrix_rows() -> list[tuple[str, str, str]]:
     page = Path(__file__).parent.parent / "docs" / "sphinx.md"
     section = page.read_text(encoding="UTF-8").split("## Reference matrix", 1)[1]
     section = section.split("\n## ", 1)[0]
-    rows = []
+    rows: list[tuple[str, str, str]] = []
     for myst in re.findall(r"^\|\s*`` (\{\w+\}`[^`]+`) ``\s*\|", section, re.MULTILINE):
         role_match = re.fullmatch(r"\{(\w+)\}`~?([^`]+)`", myst)
         assert role_match, f"Unparsable Reference matrix example: {myst}"
@@ -488,7 +488,7 @@ def _extract_reference_table_rows(html: str, myst: str) -> tuple[str, str, str]:
     table_html = html[table_start : table_end + len("</table>")]
 
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table_html, re.DOTALL):
-        tds = re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
+        tds: list[str] = re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
         if len(tds) < 3:
             continue
         first = re.sub(r"<[^>]+>", "", tds[0]).strip()

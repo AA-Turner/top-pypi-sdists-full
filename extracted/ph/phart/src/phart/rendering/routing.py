@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional, Set, Tuple
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from phart.renderer import ASCIIRenderer
@@ -287,48 +288,267 @@ def _paint_label_text(
         renderer._paint_edge_cell(x + offset, y, char, color)
 
 
-def _draw_edge_label(
+@dataclass
+class PendingEdgeLabel:
+    """An edge label waiting to be placed once every edge and node is drawn."""
+
+    edge: Tuple[Any, Any]
+    text: str
+    start_x: int
+    start_y: int
+    end_x: int
+    end_y: int
+    jog_y: Optional[int]
+    color: Optional[str]
+
+
+def _centered_on_span(lo: int, hi: int, width: int) -> Optional[int]:
+    """Start column for ``width`` cells centred within columns lo..hi."""
+    if hi - lo + 1 < width:
+        return None
+    center = (lo + hi) // 2
+    return max(lo, center - (width // 2))
+
+
+def _label_candidates(
     renderer: ASCIIRenderer,
-    *,
-    text: str,
-    start_x: int,
-    start_y: int,
-    end_x: int,
-    end_y: int,
-    jog_y: Optional[int],
-    color: Optional[str],
+    label: PendingEdgeLabel,
+    own: List[Tuple[int, int]],
+) -> Iterator[Tuple[int, int, bool]]:
+    """Places to try for a label, best first, as (x, y, on_own_line).
+
+    The first two are where labels have always gone, so renders that were
+    already correct don't change. ``on_own_line`` means the label replaces
+    part of its own edge's straight line; otherwise it needs empty cells.
+    """
+    width = len(label.text)
+    lo_x = min(label.start_x, label.end_x)
+    hi_x = max(label.start_x, label.end_x)
+    mid_y = (min(label.start_y, label.end_y) + max(label.start_y, label.end_y)) // 2
+
+    if label.start_y == label.end_y:
+        x = _centered_on_span(lo_x + 1, hi_x - 1, width)
+        if x is not None:
+            yield x, label.start_y, True
+    elif label.jog_y is not None and label.start_x != label.end_x:
+        x = _centered_on_span(lo_x + 1, hi_x - 1, width)
+        if x is not None:
+            yield x, label.jog_y, True
+    yield hi_x + 2, mid_y, False
+
+    # Beside the edge's own vertical segments, nearest the middle first.
+    vertical = sorted(
+        (
+            cell
+            for cell in own
+            if renderer._line_dirs_for_char(renderer.canvas[cell[1]][cell[0]])
+            == {"up", "down"}
+        ),
+        key=lambda cell: (abs(cell[1] - mid_y), cell[1], cell[0]),
+    )
+    for x, y in vertical:
+        yield x + 2, y, False
+        yield x - 1 - width, y, False
+
+    yield lo_x - 1 - width, mid_y, False
+
+    # On the edge's own horizontal runs.
+    horizontal = sorted(
+        (
+            cell
+            for cell in own
+            if renderer._line_dirs_for_char(renderer.canvas[cell[1]][cell[0]])
+            == {"left", "right"}
+        ),
+        key=lambda cell: (cell[1], cell[0]),
+    )
+    run: List[Tuple[int, int]] = []
+    for cell in horizontal + [(-2, -2)]:
+        if run and (cell[1] != run[-1][1] or cell[0] != run[-1][0] + 1):
+            x = _centered_on_span(run[0][0], run[-1][0], width)
+            if x is not None:
+                yield x, run[0][1], True
+            run = []
+        run.append(cell)
+
+
+def _label_fits(
+    renderer: ASCIIRenderer,
+    label: PendingEdgeLabel,
+    x: int,
+    y: int,
+    on_own_line: bool,
+    node_cells: Set[Tuple[int, int]],
+    taken: Set[Tuple[int, int]],
+) -> bool:
+    width = len(label.text)
+    if y < 0 or y >= len(renderer.canvas):
+        return False
+    row = renderer.canvas[y]
+    if x < 0 or x + width > len(row):
+        return False
+
+    def in_node(cx: int) -> bool:
+        return (cx, y) in node_cells
+
+    for cx in range(x, x + width):
+        cell = (cx, y)
+        if cell in taken or in_node(cx) or cell in renderer._locked_arrow_cells:
+            return False
+        owners = renderer._edge_cell_owners.get(cell)
+        if on_own_line:
+            if owners != {label.edge}:
+                return False
+            if renderer._line_dirs_for_char(row[cx]) != {"left", "right"}:
+                return False
+        elif owners or row[cx] != " ":
+            return False
+
+    # Keep a gap so the text doesn't run into another label, a node or an
+    # arrowhead (``vSKIP`` reads as one word). Touching a line is fine.
+    for cx in (x - 1, x + width):
+        if (cx, y) in taken:
+            return False
+        if on_own_line or not 0 <= cx < len(row):
+            continue
+        if in_node(cx) or renderer._is_arrow_glyph(row[cx]):
+            return False
+    return True
+
+
+def _node_cells(
+    renderer: ASCIIRenderer, positions: Dict[Any, Tuple[int, int]]
+) -> Set[Tuple[int, int]]:
+    """Every canvas cell inside a node's bounds."""
+    cells: Set[Tuple[int, int]] = set()
+    for node in positions:
+        bounds = renderer._get_node_bounds(node, positions)
+        for y in range(bounds["top"], bounds["bottom"] + 1):
+            for x in range(bounds["left"], bounds["right"] + 1):
+                cells.add((x, y))
+    return cells
+
+
+def _edge_ref(renderer: ASCIIRenderer, edge: Tuple[Any, Any]) -> str:
+    arrow = "->" if renderer.graph.is_directed() else "--"
+    return f"{edge[0]} {arrow} {edge[1]}"
+
+
+def report_undrawn_edges(
+    renderer: ASCIIRenderer, positions: Dict[Any, Tuple[int, int]]
+) -> int:
+    """Annotate every edge that left no visible mark.
+
+    Returns how many of them more room might fix (self-loops excluded).
+
+    An edge whose cells all lie inside nodes (or that painted none, when
+    there was no room between its endpoints) can't be seen at all. Its
+    label isn't placed either, since it would label nothing.
+    """
+    from phart.annotations import Annotation
+
+    node_cells = _node_cells(renderer, positions)
+    visible: Set[Tuple[Any, Any]] = set()
+    for cell, owners in renderer._edge_cell_owners.items():
+        if cell not in node_cells:
+            visible.update(owners)
+
+    undrawn = [edge for edge in renderer._drawn_edges if edge not in visible]
+    if not undrawn:
+        return 0
+    labels = {label.edge: label.text for label in renderer._pending_edge_labels}
+    undrawn_set = set(undrawn)
+    renderer._pending_edge_labels = [
+        label
+        for label in renderer._pending_edge_labels
+        if label.edge not in undrawn_set
+    ]
+    for edge in undrawn:
+        reason = "self-loop" if edge[0] == edge[1] else "no room"
+        text = f"Edge not drawn ({reason}): {_edge_ref(renderer, edge)}"
+        if edge in labels:
+            text += f' "{labels[edge]}"'
+        renderer._render_annotations.append(
+            Annotation(kind="undrawn_edge", text=text, needed=True)
+        )
+    # More room doesn't help a self-loop, so those don't count toward the hint.
+    return sum(1 for start, end in undrawn if start != end)
+
+
+def add_layout_hint(
+    renderer: ASCIIRenderer, *, undrawn_edges: int, unplaced_labels: int
 ) -> None:
-    if not text:
+    """Suggest how to make room, when edges or labels didn't fit."""
+    from phart.annotations import Annotation
+
+    if undrawn_edges and unplaced_labels:
+        subject = "edges and edge labels"
+    elif undrawn_edges:
+        subject = "edges"
+    elif unplaced_labels:
+        subject = "edge labels"
+    else:
         return
+    renderer._render_annotations.append(
+        Annotation(
+            kind="layout_hint",
+            text=(
+                f"To make room for {subject}, try more spacing "
+                "(--node-spacing 8 --layer-spacing 6), panels "
+                "(--constrained --target-canvas-width N), or another layout "
+                "(--layout kamada_kawai, --flow right)."
+            ),
+            needed=True,
+        )
+    )
 
-    def _fallback_label() -> None:
-        mid_y = (min(start_y, end_y) + max(start_y, end_y)) // 2
-        label_x = max(start_x, end_x) + 2
-        _paint_label_text(renderer, label_x, mid_y, text, color)
 
-    if start_y == end_y:
-        min_x = min(start_x, end_x) + 1
-        max_x = max(start_x, end_x) - 1
-        available = max_x - min_x + 1
-        if available < len(text):
-            _fallback_label()
-            return
-        center_x = (min_x + max_x) // 2
-        label_start = max(min_x, center_x - (len(text) // 2))
-        _paint_label_text(renderer, label_start, start_y, text, color)
-        return
+def place_edge_labels(
+    renderer: ASCIIRenderer, positions: Dict[Any, Tuple[int, int]]
+) -> int:
+    """Paint queued edge labels where they fit intact, after all drawing.
 
-    if jog_y is not None and start_x != end_x:
-        min_x = min(start_x, end_x) + 1
-        max_x = max(start_x, end_x) - 1
-        available = max_x - min_x + 1
-        if available >= len(text):
-            center_x = (min_x + max_x) // 2
-            label_start = max(min_x, center_x - (len(text) // 2))
-            _paint_label_text(renderer, label_start, jog_y, text, color)
-            return
+    A label is never cut, and never covers a node, an arrowhead, a junction,
+    another edge or another label. A label with no such place is left out
+    and reported in an annotation instead. Returns how many were left out.
+    """
+    from phart.annotations import Annotation
 
-    _fallback_label()
+    pending = renderer._pending_edge_labels
+    renderer._pending_edge_labels = []
+    if not pending:
+        return 0
+
+    node_cells = _node_cells(renderer, positions)
+
+    # Cells only one edge painted, by edge.
+    own_cells: Dict[Tuple[Any, Any], List[Tuple[int, int]]] = {}
+    for cell, owners in renderer._edge_cell_owners.items():
+        if len(owners) == 1:
+            own_cells.setdefault(next(iter(owners)), []).append(cell)
+
+    unplaced = 0
+    taken: Set[Tuple[int, int]] = set()
+    for label in pending:
+        own = own_cells.get(label.edge, [])
+        for x, y, on_own_line in _label_candidates(renderer, label, own):
+            if _label_fits(renderer, label, x, y, on_own_line, node_cells, taken):
+                _paint_label_text(renderer, x, y, label.text, label.color)
+                taken.update((cx, y) for cx in range(x, x + len(label.text)))
+                break
+        else:
+            unplaced += 1
+            renderer._render_annotations.append(
+                Annotation(
+                    kind="unplaced_edge_label",
+                    text=(
+                        "Edge label not shown (no room): "
+                        f'{_edge_ref(renderer, label.edge)}: "{label.text}"'
+                    ),
+                    needed=True,
+                )
+            )
+    return unplaced
 
 
 def draw_edge(
@@ -475,15 +695,17 @@ def draw_edge(
                     )
 
         if edge_label:
-            _draw_edge_label(
-                renderer,
-                text=edge_label,
-                start_x=start_x,
-                start_y=start_y,
-                end_x=end_x,
-                end_y=end_y,
-                jog_y=jog_y,
-                color=renderer._label_color_override or edge_color,
+            renderer._pending_edge_labels.append(
+                PendingEdgeLabel(
+                    edge=(start, end),
+                    text=edge_label,
+                    start_x=start_x,
+                    start_y=start_y,
+                    end_x=end_x,
+                    end_y=end_y,
+                    jog_y=jog_y,
+                    color=renderer._label_color_override or edge_color,
+                )
             )
 
     except IndexError as exc:

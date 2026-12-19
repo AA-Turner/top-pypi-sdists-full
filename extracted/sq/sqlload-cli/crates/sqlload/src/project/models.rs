@@ -157,8 +157,10 @@ pub enum MotherDuckLoadMethod {
 pub enum ConnectionConfig {
     Snowflake {
         account: String,
+        /// The user to sign in as; a token or OAuth sign-in may leave it out, as in the Snowflake connector.
+        #[serde(default)]
         user: String,
-        /// How to sign in, as the Snowflake connector names it: `snowflake` (a password, the default), `username_password_mfa`, `snowflake_jwt` (a key pair, which a private key alone implies), `programmatic_access_token`, `oauth`, `oauth_client_credentials` or `oauth_authorization_code`.
+        /// How to sign in, as the Snowflake connector names it: `snowflake` (a password, the default), `username_password_mfa`, `snowflake_jwt` (a key pair, which a private key alone implies), `programmatic_access_token`, `oauth`, `oauth_client_credentials`, `oauth_authorization_code` or `workload_identity`.
         #[serde(default)]
         authenticator: Option<String>,
         /// The user's password, with `authenticator` unset, `snowflake` or `username_password_mfa`. It signs in to read a Snowflake source, not to load a target.
@@ -173,7 +175,7 @@ pub enum ConnectionConfig {
         /// With `authenticator = "username_password_mfa"`, cache the MFA token Snowflake returns so later runs skip the push; on unless set to false, as in SQLBuild.
         #[serde(default)]
         client_request_mfa_token: Option<bool>,
-        /// The programmatic access token, with `authenticator = "programmatic_access_token"`.
+        /// The programmatic access token, with `authenticator = "programmatic_access_token"`; the OAuth token with `oauth`, or the OIDC token with `workload_identity`.
         #[serde(default)]
         token: Option<sqlload_auth::auth::models::Secret>,
         /// The key pair's private key, a PEM file; `~/` is the home folder.
@@ -202,6 +204,15 @@ pub enum ConnectionConfig {
         /// The scope `oauth_client_credentials` asks for; `session:role:ROLE` when unset and the connection names a role.
         #[serde(default)]
         oauth_scope: Option<String>,
+        /// The workload's cloud, with `authenticator = "workload_identity"`: `AWS`, `GCP`, `AZURE` or `OIDC` (with `token`), in any case.
+        #[serde(default)]
+        workload_identity_provider: Option<String>,
+        /// The Entra ID resource an Azure workload identity's token is asked for; Snowflake's own application when unset.
+        #[serde(default)]
+        workload_identity_entra_resource: Option<String>,
+        /// The STS host an AWS workload identity's attestation is made out to: `host`, `host:port`, or an http or https URL with no path, query or fragment; a bare host means https. The region's own when unset.
+        #[serde(default)]
+        workload_identity_host: Option<String>,
         #[serde(default)]
         role: Option<String>,
         #[serde(default)]
@@ -225,12 +236,18 @@ pub enum ConnectionConfig {
         #[serde(default)]
         network_timeout: Option<u64>,
     },
-    /// A Databricks SQL warehouse with Unity Catalog, reached with OAuth machine-to-machine credentials.
+    /// A Databricks SQL warehouse with Unity Catalog, reached with a service principal's OAuth machine-to-machine credentials or a token.
     Databricks {
         /// The workspace's host name, such as `dbc-1234.cloud.databricks.com`, as its connection details show it.
         server_hostname: String,
-        client_id: String,
-        client_secret: sqlload_auth::auth::models::Secret,
+        /// The service principal's OAuth client ID, with `client_secret`; instead of `token`.
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        client_secret: Option<sqlload_auth::auth::models::Secret>,
+        /// A token used as is, such as a personal access token, instead of `client_id` and `client_secret`.
+        #[serde(default)]
+        token: Option<sqlload_auth::auth::models::Secret>,
         /// The HTTP path of the SQL warehouse statements run on, such as `/sql/1.0/warehouses/abc123`.
         http_path: String,
         /// The Unity Catalog catalog tables load into.
@@ -245,8 +262,9 @@ pub enum ConnectionConfig {
         /// The project tables load into and jobs run in; the key's own project when `None`.
         #[serde(default)]
         project: Option<String>,
-        /// Where jobs run and datasets are created, such as `EU` or `europe-west2`.
-        location: String,
+        /// Where jobs run and datasets are created, such as `EU` or `europe-west2`; when unset, BigQuery picks each job's location from the tables it reads, and creates datasets in `US`.
+        #[serde(default)]
+        location: Option<String>,
         /// A service-account key file's JSON text, such as `${ENV:BIGQUERY_KEY}`; without it, Google's application default credentials: the file `GOOGLE_APPLICATION_CREDENTIALS` names, gcloud's login, else the machine's service account.
         #[serde(default)]
         service_account_key: Option<sqlload_auth::auth::models::Secret>,
@@ -589,6 +607,9 @@ pub struct TargetConfig {
     /// The type `json` columns get on a DuckDB or MotherDuck target: `JSON` text (default) or `VARIANT`.
     #[serde(default)]
     pub json_type: Option<JsonType>,
+    /// Load an existing table SQLLoad didn't create (one without `_sqlload_load_id`) as it is, on any warehouse, as Postgres always does: never altered, widened, rebuilt or swapped, its columns written only where they fit exactly. `append` and `merge` load it, and `deletes_from` with `deletes = "hard"` deletes the rows its tombstones name by key; refused at plan: `replace`, `delete_insert`, `--reload`, every `postgres_cdc` load, `--sync-deletes`, `deletes = "soft"`, `unnest`, and on ClickHouse `append` and `merge` (warehouse targets).
+    #[serde(default)]
+    pub keep_existing_tables: Option<bool>,
 }
 
 /// The type `json` columns get on a DuckDB or MotherDuck target.
@@ -818,7 +839,7 @@ impl SourceConfig {
             .unwrap_or_default()
     }
 
-    /// Whether the source finds its tables in a database's catalog with `include` patterns (every database source kind).
+    /// Whether the source finds its tables in a database's catalog with `include` patterns (every database source kind, and a caller's session).
     pub fn discovers_tables(&self) -> bool {
         matches!(
             self.kind,
@@ -830,6 +851,7 @@ impl SourceConfig {
                 | SourceKind::Databricks
                 | SourceKind::DuckDb
                 | SourceKind::MotherDuck
+                | SourceKind::Session
         )
     }
 
@@ -890,6 +912,7 @@ impl SourceConfig {
                 | SourceKind::Databricks
                 | SourceKind::DuckDb
                 | SourceKind::MotherDuck
+                | SourceKind::Session
                 | SourceKind::Python,
             ) => DEFAULT_TABLE_NAME,
             (None, SourceKind::Files) => DEFAULT_FILES_TABLE_NAME,
@@ -922,6 +945,8 @@ pub enum SourceKind {
     /// Tables, views and queries of a MotherDuck database, read as Arrow through the MotherDuck bridge.
     #[serde(rename = "motherduck")]
     MotherDuck,
+    /// Tables, views and queries read through a connection the caller attaches as a session (DuckDB, MotherDuck, Snowflake, BigQuery or Databricks), which writes each read to Parquet or Arrow files that SQLLoad reads on this machine; SQLLoad signs in to nothing for it.
+    Session,
     /// Declared in Python with `sl.source` or `@sl.table`; never written in `sqlload.toml`.
     Python,
     /// Tabs or ranges of a Google Sheets spreadsheet, one table each.
@@ -941,6 +966,7 @@ impl SourceKind {
             Self::Databricks => "databricks",
             Self::DuckDb => "duckdb",
             Self::MotherDuck => "motherduck",
+            Self::Session => "session",
             Self::Python => "python",
             Self::GoogleSheets => "google_sheets",
         }

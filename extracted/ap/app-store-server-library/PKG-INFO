@@ -1,10 +1,14 @@
 Metadata-Version: 2.4
 Name: app-store-server-library
-Version: 3.1.2
+Version: 4.0.0
 Summary: The App Store Server Library
 License: MIT
+Project-URL: Documentation, https://apple.github.io/app-store-server-library-python/
+Project-URL: Repository, https://github.com/apple/app-store-server-library-python
+Project-URL: Issues, https://github.com/apple/app-store-server-library-python/issues
+Project-URL: Changelog, https://github.com/apple/app-store-server-library-python/blob/main/CHANGELOG.md
 Classifier: License :: OSI Approved :: MIT License
-Requires-Python: <4,>=3.7
+Requires-Python: <4,>=3.8
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 License-File: NOTICE.txt
@@ -13,14 +17,14 @@ Requires-Dist: PyJWT<3,>=2.6.0
 Requires-Dist: requests<3,>=2.28.0
 Requires-Dist: cryptography>=43.0.0
 Requires-Dist: pyOpenSSL>=23.1.1
-Requires-Dist: asn1==3.2.0
+Requires-Dist: asn1==3.3.0
 Requires-Dist: cattrs>=23.1.2
 Provides-Extra: async
 Requires-Dist: httpx; extra == "async"
 Dynamic: license-file
 
 # Apple App Store Server Python Library
-The [Python](https://github.com/apple/app-store-server-library-python) server library for the [App Store Server API](https://developer.apple.com/documentation/appstoreserverapi), [App Store Server Notifications](https://developer.apple.com/documentation/appstoreservernotifications), [Retention Messaging API](https://developer.apple.com/documentation/retentionmessaging), and [Advanced Commerce API](https://developer.apple.com/documentation/AdvancedCommerceAPI). Also available in [Swift](https://github.com/apple/app-store-server-library-swift), [Node.js](https://github.com/apple/app-store-server-library-node), and [Java](https://github.com/apple/app-store-server-library-java).
+The [Python](https://github.com/apple/app-store-server-library-python) server library for the [App Store Server API](https://developer.apple.com/documentation/appstoreserverapi), [App Store Server Notifications](https://developer.apple.com/documentation/appstoreservernotifications), [Retention Messaging API](https://developer.apple.com/documentation/retentionmessaging), and [Advanced Commerce API](https://developer.apple.com/documentation/advancedcommerceapi). Also available in [Swift](https://github.com/apple/app-store-server-library-swift), [Node.js](https://github.com/apple/app-store-server-library-node), and [Java](https://github.com/apple/app-store-server-library-java).
 
 ## Table of Contents
 1. [Installation](#installation)
@@ -134,6 +138,8 @@ try:
             for transaction in response.signedTransactions:
                 transactions.append(transaction)
         print(transactions)
+except ValueError as e:
+    print(e)
 except APIException as e:
     print(e)
 

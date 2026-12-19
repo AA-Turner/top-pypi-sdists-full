@@ -117,6 +117,26 @@ def remove_sign_in(context: Mapping, device_id: str | None) -> dict:
     return changed if changed.get(TOKEN_KEY) or has_slot_key else {}
 
 
+def remove_owned_key(context: Mapping, device_id: str | None, token: str) -> dict:
+    """`context` without `token` where it is this computer's own: its slot holding that key, or the top-level key
+    machine-marked as this computer's. Nothing else changes and the context never empties: the shared keys stay for
+    the other computers on the home (F1 N-D8). A key that is not where it was planned is left alone, so a config
+    changed since the plan never loses a key the plan did not name."""
+    changed = dict(context)
+    slot = get_slot(changed, device_id)
+    if slot is not None and str(slot.get(TOKEN_KEY)).strip() == token:
+        machines = {name: value for name, value in (changed.get(MACHINES_KEY) or {}).items() if name != device_id}
+        if machines:
+            changed[MACHINES_KEY] = machines
+        else:
+            changed.pop(MACHINES_KEY, None)
+    elif (device_id and str(changed.get(TOKEN_KEY) or "").strip() == token and is_machine_marked(changed)
+          and changed.get(TOKEN_DEVICE_KEY) == device_id):
+        for field in (*SLOT_FIELDS, TOKEN_DEVICE_KEY):
+            changed.pop(field, None)
+    return changed
+
+
 def _merge(target: dict, updates: Mapping) -> None:
     for name, value in updates.items():
         if value is None:

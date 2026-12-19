@@ -7,12 +7,12 @@ from collections.abc import Sequence
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import filter_finer_row_args
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
@@ -136,7 +136,7 @@ def _staged_condition_labels(
     atoms, and its single population needs no split.
 
     The map is keyed by ADDRESS, so it relies on one computation never gating
-    two stages; `_validate_staged_where` (parsing/v2/select_finalize.py) owns
+    two stages; `_validate_staged_where` (parsing/v2/select_finalize/clauses.py) owns
     that invariant. Without it the later stage's label would silently answer
     for the earlier stage's gate too."""
     if not staged_conditions or len(staged_conditions) < 2:

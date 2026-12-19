@@ -1148,7 +1148,7 @@ namespace numerical {
         const auto        start {[this, slice, slices, cols, lower](std::size_t s) {
                                    return lower ? lower_slice_start(s, slices, cols) : std::min(cols, s * slice);
                                  }};
-        detail::parallel_for(lower ? slices : (cols + slice - 1) / slice, n_ * n_ * slice / detail::gemm_kernel_speedup, [&](std::size_t s) {
+        detail::parallel_for(lower ? slices : (cols + slice - 1) / slice, detail::multiply_add_weight<T> * n_ * n_ * slice / detail::gemm_kernel_speedup, [&](std::size_t s) {
                                solve_columns(y, cols, start(s), start(s + 1), lower);
                              });
         return;
@@ -1220,7 +1220,7 @@ namespace numerical {
         if (reach <= c0) {
           continue; // the slice's columns are zero in these rows and every row past them
         }
-        detail::parallel_for((reach - c0 + width - 1) / width, (end - k0) * (end - k0) * width / 2, [&](std::size_t chunk) {
+        detail::parallel_for((reach - c0 + width - 1) / width, detail::multiply_add_weight<T> * (end - k0) * (end - k0) * width / 2, [&](std::size_t chunk) {
                                const std::size_t first {c0 + (chunk * width)};
                                const std::size_t last {std::min(first + width, reach)};
                                for (std::size_t i {k0 + 1}; i < end; ++i) {
@@ -1231,7 +1231,7 @@ namespace numerical {
       }
       for (std::size_t k1 {n_}; k1 > 0;) { // backward: upper U, the blocks of the forward pass, last first
         const std::size_t k0 {panel_of(k1 - 1)};
-        detail::parallel_for(chunks, (k1 - k0) * (k1 - k0) * width / 2, [&](std::size_t chunk) {
+        detail::parallel_for(chunks, detail::multiply_add_weight<T> * (k1 - k0) * (k1 - k0) * width / 2, [&](std::size_t chunk) {
                                const std::size_t first {c0 + (chunk * width)};
                                const std::size_t last {std::min(first + width, c1)};
                                for (std::size_t i {k1}; i-- > k0;) {
@@ -1421,7 +1421,7 @@ namespace numerical {
         // About two blocks of columns for each thread the work pays for: a product too small to share ran one block for
         // each thread the machine has (order 256 on eight arm64 threads: 329 → 311 µs); two, not one, as on x86-64 a
         // block of half the columns stays in its cache, and the balance beat one (six AVX2 cores, order 1000: 12 %).
-        const std::size_t work    {(n_ - end) * right * (end - k0) / detail::lu_update_speedup};
+        const std::size_t work    {detail::multiply_add_weight<T> * (n_ - end) * right * (end - k0) / detail::lu_update_speedup};
         const std::size_t helpers {std::clamp(work / detail::work_per_thread, std::size_t {1}, max_threads())};
         const std::size_t width   {std::max(block_, (right + (2 * helpers) - 1) / (2 * helpers))};
         const std::size_t blocks  {(right + width - 1) / width};
@@ -1432,7 +1432,7 @@ namespace numerical {
         // the columns of a block depend on no other's, and the rows they read from the panel's L are above every swap
         // the next panel makes. On one thread, all of U₁₂ first (in that order, orders 200 and 300 on one AVX-512 core:
         // 4 to 5 %).
-        const std::size_t per_block {((n_ - end) * width * (end - k0) / detail::lu_update_speedup) + ((end - k0) * (end - k0) * width / 2)};
+        const std::size_t per_block {detail::multiply_add_weight<T> * (((n_ - end) * width * (end - k0) / detail::lu_update_speedup) + ((end - k0) * (end - k0) * width / 2))};
         const bool        fused     {right <= detail::lu_fused_columns && detail::parallel_threads(blocks, per_block) >= 2};
         if (fused) {
           solve_columns(k0, end, end, next);
@@ -1657,7 +1657,7 @@ namespace numerical {
     {
       constexpr std::size_t width  {64};
       const std::size_t     blocks {((n_ - end) + width - 1) / width};
-      detail::parallel_for(blocks, (end - k0) * (end - k0) * width / 2, [&](std::size_t block) {
+      detail::parallel_for(blocks, detail::multiply_add_weight<T> * (end - k0) * (end - k0) * width / 2, [&](std::size_t block) {
                              const std::size_t first {end + (block * width)};
                              solve_columns(k0, end, first, std::min(first + width, n_));
                            });
@@ -2035,7 +2035,7 @@ namespace numerical {
       }
       // The columns apart, a block of them to a thread, each solved by halves: the same operations on each element
       // whatever the threads.
-      parallel_for((k + triangular_slice - 1) / triangular_slice, n * n * triangular_slice / 2, [&](std::size_t block) {
+      parallel_for((k + triangular_slice - 1) / triangular_slice, multiply_add_weight<T> * n * n * triangular_slice / 2, [&](std::size_t block) {
                      const std::size_t start {block * triangular_slice};
                      const std::size_t count {std::min(triangular_slice, k - start)};
                      buffer<T>         minus((((n + 1) / 2) + triangular_block) * count); // a half's solution, negated
@@ -2765,7 +2765,7 @@ namespace numerical {
       buffer<T>         x(b.begin(), b.end());
       const std::size_t slices {std::max<std::size_t>(1, std::min(max_threads(), cols / 8))};
       const std::size_t slice  {(cols + slices - 1) / slices};
-      detail::parallel_for(slices, n_ * n_ * slice, [&](std::size_t s) {
+      detail::parallel_for(slices, detail::multiply_add_weight<T> * n_ * n_ * slice, [&](std::size_t s) {
                              const std::size_t c0 {s * slice};
                              const std::size_t c1 {std::min(cols, c0 + slice)};
                              for (std::size_t i {0}; i < n_; ++i) { // forward: L Y = B
@@ -2933,7 +2933,7 @@ namespace numerical {
     {
       const std::size_t width  {end - k0};
       const std::size_t chunks {((n_ - end) + detail::cholesky_rows - 1) / detail::cholesky_rows};
-      detail::parallel_for(chunks, detail::cholesky_rows * width * width / 2, [&](std::size_t chunk) {
+      detail::parallel_for(chunks, detail::multiply_add_weight<T> * detail::cholesky_rows * width * width / 2, [&](std::size_t chunk) {
                              const std::size_t first {end + (chunk * detail::cholesky_rows)};
                              const std::size_t height {std::min(detail::cholesky_rows, n_ - first)};
                              buffer<T>    panel(height * width); // column j at panel[j * height], every element written
@@ -3044,7 +3044,7 @@ namespace numerical {
           tiles.emplace_back(jb, r0);
         }
       }
-      detail::parallel_for(tiles.size(), height * step * depth / detail::gemm_kernel_speedup, [&](std::size_t t) {
+      detail::parallel_for(tiles.size(), detail::multiply_add_weight<T> * height * step * depth / detail::gemm_kernel_speedup, [&](std::size_t t) {
                              const auto [jb, r0] {tiles[t]};
                              detail::gemm_with(detail::left_rows(left, r0, std::min(height, rows - r0)), std::min(step, rows - jb),
                                                minus_adjoint.data() + jb, rows, lower_.data() + ((end + r0) * n_) + end + jb, n_);
@@ -3135,7 +3135,7 @@ namespace numerical {
     {
       constexpr std::size_t width {64};
       const std::size_t     span  {cols - from};
-      parallel_for((span + width - 1) / width, 2 * v.size() * width, [&](std::size_t chunk) {
+      parallel_for((span + width - 1) / width, multiply_add_weight<T> * 2 * v.size() * width, [&](std::size_t chunk) {
                      const std::size_t start {from + (chunk * width)};
                      const std::size_t count {std::min(width, cols - start)};
                      buffer<T>    w(count, T {});
@@ -3480,7 +3480,7 @@ namespace numerical {
         const std::size_t         slices {(rest + slice - 1) / slice};
         const reflector_block<T>& block  {blocks.back()};
         reflector_block<T>        next   {};
-        parallel_for(1 + slices, rows * slice * qr_block / 4, [&](std::size_t task) {
+        parallel_for(1 + slices, multiply_add_weight<T> * rows * slice * qr_block / 4, [&](std::size_t task) {
                        if (task == 0) {
                          apply_transposed_reflector_block(block, columns, rows, k1, n1, true);
                          factor_qr_panel(columns.data() + (k1 * rows), rows, 0, reflections, taus, k1, n1);
@@ -3504,8 +3504,70 @@ namespace numerical {
     //!        stay in the cache, where a whole column read across rows misses on every element.
     inline constexpr std::size_t qr_transpose_tile {32};
 
+#if defined(NUMERICAL_NEON_COMPILED)
+    /*!
+     * \brief The `4 × 4` doubles at \p from (rows \p cols apart) into \p to (rows \p rows apart) as their transpose, by
+     *        `2 × 2` blocks in the vector registers: two runs of two read, two written. On arm64 a tile's column read
+     *        across its rows, one element a row, took 1.7 times as long (order 1000: 187 µs, 96 so; order 2000 1050,
+     *        685), under clang and GCC alike.
+     */
+    inline void transpose_four(const double* from,
+                               std::size_t   cols,
+                               double*       to,
+                               std::size_t   rows) noexcept
+    {
+      for (std::size_t r {0}; r < 4; r += 2) {
+        for (std::size_t c {0}; c < 4; c += 2) {
+          const float64x2_t upper {vld1q_f64(from + (r * cols) + c)};
+          const float64x2_t lower {vld1q_f64(from + ((r + 1) * cols) + c)};
+          vst1q_f64(to + (c * rows) + r, vzip1q_f64(upper, lower));
+          vst1q_f64(to + ((c + 1) * rows) + r, vzip2q_f64(upper, lower));
+        }
+      }
+    }
+
+#endif
+
+    //! \brief The rows \p i0 to \p i1 and columns \p j0 to \p j1 of a tile of \ref transpose_into, four rows at a time by
+    //!        `4 × 4` blocks of doubles on arm64 (`transpose_four`, compiled there alone). \return The first row left
+    //!        to the plain loop: \p i0 for any other type or processor.
+    template <typename T>
+    [[nodiscard]] std::size_t transpose_by_fours([[maybe_unused]] const T   * from,
+                                                 [[maybe_unused]] std::size_t rows,
+                                                 [[maybe_unused]] std::size_t cols,
+                                                 [[maybe_unused]] T*          to,
+                                                 std::size_t                  i0,
+                                                 [[maybe_unused]] std::size_t i1,
+                                                 [[maybe_unused]] std::size_t j0,
+                                                 [[maybe_unused]] std::size_t j1) noexcept
+    {
+#if defined(NUMERICAL_NEON_COMPILED)
+      if constexpr (std::is_same_v<T, double>) {
+        std::size_t i {i0};
+        for (; i + 4 <= i1; i += 4) {
+          std::size_t j {j0};
+          for (; j + 4 <= j1; j += 4) {
+            transpose_four(from + (i * cols) + j, cols, to + (j * rows) + i, rows);
+          }
+          for (; j < j1; ++j) {
+            for (std::size_t r {i}; r < i + 4; ++r) {
+              to[(j * rows) + r] = from[(r * cols) + j];
+            }
+          }
+        }
+        return i;
+      }
+      else {
+        return i0;
+      }
+#else
+      return i0;
+#endif
+    }
+
     //! \brief The row-major `rows × cols` \p from into \p to as its transpose, `cols × rows` row-major, by tiles,
-    //!        bands of them on the threads (a pass bound by the memory, its bounds captured by value).
+    //!        bands of them on the threads (a pass bound by the memory, its bounds captured by value); on arm64, doubles
+    //!        by `4 × 4` blocks within a tile (\ref transpose_by_fours).
     template <typename T>
     void transpose_into(const T*    from,
                         std::size_t rows,
@@ -3518,10 +3580,13 @@ namespace numerical {
       }
       parallel_for((rows + qr_transpose_tile - 1) / qr_transpose_tile, memory_element_weight * qr_transpose_tile * cols, [from, rows, cols, to](std::size_t band) {
                      const std::size_t i0 {band * qr_transpose_tile};
+                     const std::size_t i1 {std::min(i0 + qr_transpose_tile, rows)};
                      for (std::size_t j0 {0}; j0 < cols; j0 += qr_transpose_tile) {
-                       for (std::size_t j {j0}; j < std::min(j0 + qr_transpose_tile, cols); ++j) {
-                         for (std::size_t i {i0}; i < std::min(i0 + qr_transpose_tile, rows); ++i) {
-                           to[(j * rows) + i] = from[(i * cols) + j];
+                       const std::size_t j1 {std::min(j0 + qr_transpose_tile, cols)};
+                       const std::size_t i  {transpose_by_fours(from, rows, cols, to, i0, i1, j0, j1)};
+                       for (std::size_t j {j0}; j < j1; ++j) {
+                         for (std::size_t r {i}; r < i1; ++r) {
+                           to[(j * rows) + r] = from[(r * cols) + j];
                          }
                        }
                      }
@@ -3622,7 +3687,7 @@ namespace numerical {
         const std::size_t         slices {(rest + slice - 1) / slice};
         const reflector_block<T>& block  {blocks.back()};
         reflector_block<T>        next   {};
-        parallel_for(1 + slices, rows * slice * qr_block / 4, [&](std::size_t task) {
+        parallel_for(1 + slices, multiply_add_weight<T> * rows * slice * qr_block / 4, [&](std::size_t task) {
                        if (task == 0) {
                          apply_reflector_block(block, true, a, cols, k1, n1);
                          factor_row_major_panel(a, rows, cols, reflections, taus, k1, n1);
@@ -4202,7 +4267,6 @@ namespace numerical {
         current[j]      = detail::scaled_norm(w.data() + (j * m), m);
         reference[j]    = current[j];
       }
-      const double           tolerance {std::sqrt(std::numeric_limits<double>::epsilon())};
       std::vector<buffer<T>> reflectors(k);
       std::vector<T>         taus(k);
       const std::size_t      top   {k > pivoted_qr_crossover ? k - pivoted_qr_crossover : 0};
@@ -4236,25 +4300,21 @@ namespace numerical {
           head[step] = beta;
           std::fill(head + step + 1, head + m, T {});
         }
-        // Hᴴ = I − τ̄ v vᴴ on the columns right of the pivot: their products with v first (\ref detail::reflector_dots),
-        // a column's update touching no other's product
-        detail::reflector_dots(v.data(), w.data() + ((step + 1) * m) + step, m, n - (step + 1), m - step, dots.data());
-        for (std::size_t j {step + 1}; j < n; ++j) {
-          T* const column {w.data() + (j * m)};
-          const T  dot    {dots[j - (step + 1)]};
-          detail::subtract_product(column + step, detail::conj_of(tau) * dot, v.data(), m - step);
-          if (current[j] != 0.0) { // LAPACK's downdate of the norm by the entry the reflection took into row step
-            const double ratio {std::abs(column[step]) / current[j]};
-            const double left  {std::max(0.0, (1.0 + ratio) * (1.0 - ratio))};
-            const double drift {left * (current[j] / reference[j]) * (current[j] / reference[j])};
-            if (drift <= tolerance) {
-              current[j]   = detail::scaled_norm(column + step + 1, m - step - 1);
-              reference[j] = current[j];
-            }
-            else {
-              current[j] *= std::sqrt(left);
-            }
-          }
+        // Hᴴ = I − τ̄ v vᴴ on the columns right of the pivot (\ref reflect_columns): one band of columns for each
+        // thread the work pays for, the same bits on any number of threads; on one thread, the products in one call
+        // (by bands of 16, order 100 took 3 % longer).
+        const std::size_t later   {n - (step + 1)};
+        const std::size_t per     {detail::multiply_add_weight<T> * 2 * (m - step)};
+        const std::size_t threads {detail::parallel_threads(later, per)};
+        const std::size_t width   {threads <= 1 ? later : ((later + threads - 1) / threads)};
+        if (threads <= 1) {
+          reflect_columns(w.data(), m, step, step + 1, n, v.data(), detail::conj_of(tau), dots.data(), current.data(), reference.data());
+        }
+        else {
+          detail::parallel_for((later + width - 1) / width, per * width, [&](std::size_t band) {
+                                 const std::size_t first {step + 1 + (band * width)};
+                                 reflect_columns(w.data(), m, step, first, std::min(n, first + width), v.data(), detail::conj_of(tau), dots.data(), current.data(), reference.data());
+                               });
         }
         reflectors[step] = std::move(v);
         taus[step]       = tau;
@@ -4324,6 +4384,44 @@ namespace numerical {
     static constexpr std::size_t pivoted_qr_band      {16};  //!< The columns one thread takes of a block's updates.
 
     /*!
+     * \brief Hᴴ = I − \p scale v vᴴ, \p v from row \p step, on columns \p first to \p last of the column-major \p w
+     *        (\p m rows), each column's norm downdated as `laqp2` downdates it: their products with v first
+     *        (\ref detail::reflector_dots, into \p dots from column `step + 1`), a column's update touching no other's
+     *        product, so a band of columns gives each column the bits the whole range gives it. A function, not the
+     *        caller's lambda: with the band as a lambda, one thread took 3 % longer (real 75 × 615 and 100 × 100).
+     */
+    static void reflect_columns(T* const       w,
+                                std::size_t    m,
+                                std::size_t    step,
+                                std::size_t    first,
+                                std::size_t    last,
+                                const T* const v,
+                                const T        scale,
+                                T* const       dots,
+                                double* const  current,
+                                double* const  reference)
+    {
+      const double tolerance {std::sqrt(std::numeric_limits<double>::epsilon())};
+      detail::reflector_dots(v, w + (first * m) + step, m, last - first, m - step, dots + (first - (step + 1)));
+      for (std::size_t j {first}; j < last; ++j) {
+        T* const column {w + (j * m)};
+        detail::subtract_product(column + step, scale * dots[j - (step + 1)], v, m - step);
+        if (current[j] != 0.0) { // LAPACK's downdate of the norm by the entry the reflection took into row step
+          const double ratio {std::abs(column[step]) / current[j]};
+          const double left  {std::max(0.0, (1.0 + ratio) * (1.0 - ratio))};
+          const double drift {left * (current[j] / reference[j]) * (current[j] / reference[j])};
+          if (drift <= tolerance) {
+            current[j]   = detail::scaled_norm(column + step + 1, m - step - 1);
+            reference[j] = current[j];
+          }
+          else {
+            current[j] *= std::sqrt(left);
+          }
+        }
+      }
+    }
+
+    /*!
      * \brief Up to \p width steps from column \p start of the column-major `m × n` \p w, as LAPACK's `laqps`: the
      *        reflections kept aside in `F` (`A ← A − V Fᴴ`, `F(j, ·) = τ A(:, j)ᴴ v` less the earlier reflectors'
      *        share), each step's pivot column and pivot row brought up to date alone, the rest of the matrix by one
@@ -4387,7 +4485,7 @@ namespace numerical {
         // each load of v): by bands of columns on the threads
         T* const          fresh {column_of_f(kk)};
         const std::size_t later {cols - (kk + 1)};
-        detail::parallel_for((later + pivoted_qr_band - 1) / pivoted_qr_band, (m - step) * pivoted_qr_band, [&](std::size_t band) {
+        detail::parallel_for((later + pivoted_qr_band - 1) / pivoted_qr_band, detail::multiply_add_weight<T> * (m - step) * pivoted_qr_band, [&](std::size_t band) {
                                const std::size_t first {kk + 1 + (band * pivoted_qr_band)};
                                const std::size_t last {std::min(cols, first + pivoted_qr_band)};
                                detail::adjoint_dots(w.data() + ((start + first) * m) + step, m, last - first, v.data(), m - step, fresh + first);
@@ -4447,6 +4545,8 @@ namespace numerical {
       }
       const std::size_t below {start + done}; // the rows below the block's, the columns right of it: A −= V Fᴴ
       const std::size_t right {cols - done};  // each column on its own: by bands of columns on the threads
+      // Weighed in multiply-adds of T, a complex one as one: as four real ones, more threads took the bands than they
+      // paid for (complex order 158 on four AVX2 cores, 3.86 → 4.06 ms; order 300 the same).
       detail::parallel_for((right + pivoted_qr_band - 1) / pivoted_qr_band, (m - below) * done * pivoted_qr_band, [&](std::size_t band) {
                              std::array<T, pivoted_qr_block> terms {};
                              const std::size_t                first {done + (band * pivoted_qr_band)};
@@ -6726,7 +6826,7 @@ namespace numerical {
       // Each block's L₂₂⁻¹ C₂₁, L₂₂ read where it lies: a block's rows below it are its own once the rank-2k update
       // has read them, so the blocks are solved together, the largest first, each on one thread.
       const std::size_t below {(std::max(n, std::size_t {1}) - 1) / pencil_block}; // the blocks with rows below them
-      parallel_for(below, n * n * pencil_block / 2, [&](std::size_t index) {
+      parallel_for(below, multiply_add_weight<T> * n * n * pencil_block / 2, [&](std::size_t index) {
                      const std::size_t k0 {index * pencil_block};
                      const std::size_t k1 {k0 + pencil_block};
                      const std::size_t m  {n - k1};

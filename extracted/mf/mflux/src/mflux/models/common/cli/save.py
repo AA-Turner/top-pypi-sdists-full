@@ -8,9 +8,11 @@ from mflux.models.common.config import ModelConfig
 from mflux.models.common.config.model_config import AVAILABLE_MODELS
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.common.resolution.lora_resolution import LoraResolution
+from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 from mflux.models.common.resolution.quantization_resolution import QuantizationResolution
 from mflux.models.common.weights.saving.hf_cache_alias import HfCacheAlias
 from mflux.models.common.weights.saving.saved_model_info import SavedModelInfo, SaveTarget
+from mflux.models.dreamlite.variants.txt2img.dreamlite import DreamLite
 from mflux.models.ernie_image.variants.txt2img.ernie_image import ErnieImage
 from mflux.models.fibo.variants.edit.fibo_edit import FIBOEdit
 from mflux.models.fibo.variants.txt2img.fibo import FIBO
@@ -23,6 +25,7 @@ from mflux.models.flux2.variants.txt2img.flux2_klein import Flux2Klein
 from mflux.models.flux3.variants.txt2img.flux3_klein import Flux3Klein
 from mflux.models.ideogram4.variants.txt2img.ideogram4 import Ideogram4
 from mflux.models.ideogram4.weights.ideogram4_weight_definition import Ideogram4WeightDefinition
+from mflux.models.ideogram4_6.variants.txt2img.ideogram4_6 import Ideogram46
 from mflux.models.iris.variants.txt2img.iris import Iris
 from mflux.models.krea2.variants.txt2img.krea2 import Krea2
 from mflux.models.ming_image import MingImage
@@ -32,6 +35,7 @@ from mflux.models.qwen.variants.txt2img.qwen_image import QwenImage
 from mflux.models.qwen21.variants.controlnet.qwen_image_21_controlnet import QwenImage21Controlnet
 from mflux.models.qwen21.variants.edit.qwen_image_21_edit import QwenImage21Edit
 from mflux.models.seedvr2.variants.upscale.seedvr2 import SeedVR2
+from mflux.models.sensenova.variants.txt2img.sensenova import SenseNova
 from mflux.models.z_image import ZImage, ZImageTurbo, ZImageTurboControlnet
 from mflux.utils.exceptions import ModelConfigError
 
@@ -56,6 +60,8 @@ MODEL_CLASSES: dict[str, type] = {
     "dev-fill-catvton": Flux1,
     "dev-kontext": Flux1,
     "dev-redux": Flux1Redux,
+    "dreamlite": DreamLite,
+    "dreamlite-mobile": DreamLite,
     "ernie-image": ErnieImage,
     "ernie-image-turbo": ErnieImage,
     "fibo": FIBO,
@@ -72,6 +78,8 @@ MODEL_CLASSES: dict[str, type] = {
     "flux3-image-klein": Flux3Klein,
     "flux3-image-klein-base": Flux3Klein,
     "ideogram-4-fp8": Ideogram4,
+    # One Ideogram 4.6 checkpoint does text-to-image and editing; both classes load the same components.
+    "ideogram-4.6-dev": Ideogram46,
     "iris-3b-base": Iris,
     "iris-3b": Iris,
     "krea-2": Krea2,
@@ -91,6 +99,7 @@ MODEL_CLASSES: dict[str, type] = {
     "qwen-image-edit-2511": QwenImageEdit,
     "schnell": Flux1,
     "schnell-controlnet-canny": Flux1Controlnet,
+    "sensenova-u1.5": SenseNova,
     "seedvr2-3b": SeedVR2,
     "seedvr2-7b": SeedVR2,
     "z-image": ZImage,
@@ -149,6 +158,12 @@ class SaveDispatch:
 
 
 def main():
+    # Saving keeps the upstream weights in this release (#938)
+    with PrequantizedResolution.disabled():
+        _main()
+
+
+def _main():
     # 0. Parse command line arguments
     parser = CommandLineParser(description="Save a quantized version of a model to disk.")  # fmt: off
     parser.add_model_arguments(path_type="save", require_model_arg=True)
@@ -198,6 +213,11 @@ def main():
     if args.lora_paths and "lora_paths" not in accepted:
         parser.error(f"argument --lora: mflux-save cannot apply LoRA weights to {key}; mflux has no LoRA support for that model.")  # fmt: skip
     lora_kwargs = {name: value for name, value in lora_init_kwargs_from_args(args).items() if name in accepted}
+    if model_class is Iris and args.lora_paths:
+        try:
+            Iris.check_save(model_config, LoraResolution.resolve_paths(args.lora_paths), args.lora_scales)
+        except ValueError as error:
+            parser.error(f"argument --lora: {error}")
     model = model_class(
         quantize=args.quantize,
         **lora_kwargs,

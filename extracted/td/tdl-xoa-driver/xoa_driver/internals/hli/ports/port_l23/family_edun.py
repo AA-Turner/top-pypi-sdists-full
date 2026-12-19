@@ -23,7 +23,11 @@ __all__ = (
     "PEdun1600G4S1POSFP_RHS_a",
     "PEdun1600G4S1POSFP_IHS_c",
     "PEdun1600G4S1POSFP_RHS_c",
+    "PEdun800G3S1PUAL_c",
 )
+
+
+Self = typing.TypeVar("Self", bound="FamilyEdun")
 
 
 class FamilyEdun(BasePortL23Genuine):
@@ -53,7 +57,7 @@ class FamilyEdun(BasePortL23Genuine):
         :type: P_TPLDOFFSET
         """
 
-    async def _setup(self) -> typing.Self:
+    async def _setup(self: Self) -> Self:
         await super()._setup()
 
         self.layer1 = Layer1(self._conn, self)
@@ -107,5 +111,11 @@ class PEdun1600G4S1POSFP_IHS_c(FamilyEdun):
 @typing.final
 class PEdun1600G4S1POSFP_RHS_c(FamilyEdun):
     """L23 port on Edun-1600G-4S-1P-OSFP-RHS[c] module.
+    """
+    ...
+
+@typing.final
+class PEdun800G3S1PUAL_c(FamilyEdun):
+    """L23 port on Edun-800G-3S-1P-UAL[c] module.
     """
     ...

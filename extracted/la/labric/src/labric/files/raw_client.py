@@ -190,7 +190,8 @@ class RawFilesClient:
         records provenance linking the file to that execution, and pass an
         instrument_id for data captured off-platform by an instrument the Sync app
         cannot reach, which attaches the file to that instrument so instrument
-        triggers and parsers pick it up.
+        triggers and parsers pick it up. Nothing can be uploaded under a parser
+        job's execution.
 
         An upload to an instrument path that holds an API-uploaded file replaces
         that file's contents. Triggers and parsers are notified again unless the
@@ -356,7 +357,8 @@ class RawFilesClient:
         records provenance linking the file to that execution, and pass an
         instrument_id for data captured off-platform by an instrument the Sync app
         cannot reach, which attaches the file to that instrument so instrument
-        triggers and parsers pick it up.
+        triggers and parsers pick it up. Nothing can be uploaded under a parser
+        job's execution.
 
         Requires an API key with the `write` scope.
 
@@ -888,7 +890,8 @@ class AsyncRawFilesClient:
         records provenance linking the file to that execution, and pass an
         instrument_id for data captured off-platform by an instrument the Sync app
         cannot reach, which attaches the file to that instrument so instrument
-        triggers and parsers pick it up.
+        triggers and parsers pick it up. Nothing can be uploaded under a parser
+        job's execution.
 
         An upload to an instrument path that holds an API-uploaded file replaces
         that file's contents. Triggers and parsers are notified again unless the
@@ -1054,7 +1057,8 @@ class AsyncRawFilesClient:
         records provenance linking the file to that execution, and pass an
         instrument_id for data captured off-platform by an instrument the Sync app
         cannot reach, which attaches the file to that instrument so instrument
-        triggers and parsers pick it up.
+        triggers and parsers pick it up. Nothing can be uploaded under a parser
+        job's execution.
 
         Requires an API key with the `write` scope.
 

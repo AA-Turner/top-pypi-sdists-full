@@ -10,6 +10,7 @@ from dagster._cli.api import _execute_run_command_body, _resume_run_command_body
 from dagster._core.definitions.reconstruct import ReconstructableJob
 from dagster._core.events import EngineEventData
 from dagster._core.execution.api import create_execution_plan, execute_plan_iterator
+from dagster._core.execution.resume_mode import ResumeMode
 from dagster._grpc.types import ExecuteRunArgs, ExecuteStepArgs, ResumeRunArgs
 from dagster._serdes import serialize_value, unpack_value
 from dagster_shared.serdes.serdes import JsonSerializableValue
@@ -48,7 +49,7 @@ def create_task(celery_app, **task_kwargs):
 
         execution_plan = create_execution_plan(
             recon_job,
-            dagster_run.run_config,  # ty: ignore[unresolved-attribute]
+            dagster_run.run_config,  # ty: ignore[missing-attribute, missing-union-attribute]
             step_keys_to_execute=execute_step_args.step_keys_to_execute,
             known_state=execute_step_args.known_state,
         )
@@ -64,7 +65,7 @@ def create_task(celery_app, **task_kwargs):
                 marker_end=DELEGATE_MARKER,
             ),
             CeleryExecutor,
-            step_key=execution_plan.step_handle_for_single_step_plans().to_key(),  # ty: ignore[unresolved-attribute]
+            step_key=execution_plan.step_handle_for_single_step_plans().to_key(),  # ty: ignore[missing-attribute, missing-union-attribute]
         )
 
         events = [engine_event]
@@ -74,7 +75,7 @@ def create_task(celery_app, **task_kwargs):
             dagster_run=dagster_run,  # ty: ignore[invalid-argument-type]
             instance=instance,
             retry_mode=retry_mode,
-            run_config=dagster_run.run_config,  # ty: ignore[unresolved-attribute]
+            run_config=dagster_run.run_config,  # ty: ignore[missing-attribute, missing-union-attribute]
         ):
             events.append(step_event)
 
@@ -137,6 +138,8 @@ def create_resume_job_task(celery: Celery, **task_kwargs: dict) -> celery.Task:
                     if args.set_exit_code_on_failure is not None
                     else True
                 ),
+                resume_mode=args.resume_mode or ResumeMode.FAILURE,
+                resume_attempt_number=args.resume_attempt_number,
             )
 
     return cast("celery.Task", _resume_job)

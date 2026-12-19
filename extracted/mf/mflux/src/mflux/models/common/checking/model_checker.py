@@ -286,6 +286,10 @@ class ModelChecker:
             from mflux.models.fibo2.weights.fibo2_weight_definition import Fibo2WeightDefinition
 
             return Fibo2WeightDefinition
+        if key in {"dreamlite", "dreamlite-mobile"}:
+            from mflux.models.dreamlite.weights.dreamlite_weight_definition import DreamLiteWeightDefinition
+
+            return DreamLiteWeightDefinition
         if key in {"ernie-image", "ernie-image-turbo"}:
             from mflux.models.ernie_image.weights.ernie_weight_definition import ErnieWeightDefinition
 
@@ -298,6 +302,10 @@ class ModelChecker:
             from mflux.models.ideogram4.weights.ideogram4_weight_definition import Ideogram4WeightDefinition
 
             return Ideogram4WeightDefinition
+        if key == "ideogram-4.6-dev":
+            from mflux.models.ideogram4_6.weights.ideogram4_6_weight_definition import Ideogram46WeightDefinition
+
+            return Ideogram46WeightDefinition
         if key in {"flux3-image-klein", "flux3-image-klein-base"}:
             from mflux.models.flux3.weights.flux3_weight_definition import (
                 Flux3KleinBaseWeightDefinition,
@@ -337,6 +345,10 @@ class ModelChecker:
             )
 
             return IrisTurboWeightDefinition if key == "iris-3b" else IrisWeightDefinition
+        if key == "sensenova-u1.5":
+            from mflux.models.sensenova.weights.sensenova_weight_definition import SenseNovaUpstreamWeightDefinition
+
+            return SenseNovaUpstreamWeightDefinition
         return None
 
     @staticmethod

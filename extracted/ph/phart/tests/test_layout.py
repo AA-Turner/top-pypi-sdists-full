@@ -2,9 +2,11 @@
 
 import math
 import unittest
+import warnings
 
 import networkx as nx  # type: ignore
 
+from phart import ASCIIRenderer
 from phart.layout import LayoutManager
 from phart.styles import LayoutOptions, NodeStyle
 
@@ -782,3 +784,120 @@ class TestLayoutManager(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVerticalStrategy(unittest.TestCase):
+    """'vertical' is a legacy triad layout: it places exactly three nodes."""
+
+    def render(self, graph):
+        renderer = ASCIIRenderer(
+            graph, options=LayoutOptions(use_ascii=False, layout_strategy="vertical")
+        )
+        return renderer.render()
+
+    def test_other_graphs_use_auto_with_a_warning_instead_of_losing_nodes(self):
+        graphs = {
+            "two nodes": nx.DiGraph([("a", "b")]),
+            "four nodes": nx.DiGraph([(0, 1), (1, 2), (2, 3)]),
+            "undirected triad": nx.path_graph(3),
+        }
+        for name, graph in graphs.items():
+            with self.subTest(graph=name):
+                with self.assertWarnsRegex(UserWarning, "only lays out 3-node"):
+                    text = self.render(graph)
+                auto = ASCIIRenderer(
+                    graph, options=LayoutOptions(use_ascii=False)
+                ).render()
+                self.assertEqual(text, auto)
+                for node in graph.nodes:
+                    self.assertIn(f"[{node}]", text)
+
+    def test_three_node_digraph_is_unchanged_and_silent(self):
+        graph = nx.DiGraph([(0, 1), (0, 2)])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            text = self.render(graph)
+        self.assertEqual(text, "   [0]\n ┌──┴───┐\n v      v\n[1]    [2]\n\n")
+
+
+class TestMultipartiteIsStable(unittest.TestCase):
+    def test_same_drawing_in_every_process(self):
+        # networkx puts each layer's nodes in a set; phart must not let that
+        # order (which depends on string hashing) reach the drawing.
+        import os
+        import subprocess
+        import sys
+
+        script = (
+            "import networkx as nx\n"
+            "from phart import ASCIIRenderer, LayoutOptions\n"
+            "g = nx.DiGraph()\n"
+            "for i in range(12):\n"
+            "    g.add_node(f'n{i}', group='a' if i % 2 else 'b')\n"
+            "g.add_edges_from((f'n{i}', f'n{i + 1}') for i in range(11))\n"
+            "opts = LayoutOptions(layout_strategy='multipartite', use_ascii=True)\n"
+            "print(ASCIIRenderer(g, options=opts).render())\n"
+        )
+        outputs = set()
+        for seed in ("1", "2", "3"):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            outputs.add(result.stdout)
+        self.assertEqual(len(outputs), 1)
+
+
+class TestComponentsAreStable(unittest.TestCase):
+    def _outputs(self, script, *args):
+        import os
+        import subprocess
+        import sys
+
+        outputs = set()
+        for seed in ("1", "2", "3", "4", "5", "6"):
+            result = subprocess.run(
+                [sys.executable, "-c", script, *args],
+                env=dict(os.environ, PYTHONHASHSEED=seed),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            outputs.add(result.stdout)
+        return outputs
+
+    def test_several_components_draw_the_same_every_run(self):
+        # networkx returns connected components as sets, and building each
+        # component's subgraph from that set let string hashing decide the
+        # node order: 8 runs of this graph gave 5 different drawings.
+        script = (
+            "import networkx as nx\n"
+            "from phart import ASCIIRenderer, LayoutOptions\n"
+            "g = nx.Graph()\n"
+            "g.add_edges_from([('n1', 'n2'), ('x7', 'y3'), ('y3', 'zz'),\n"
+            "                  ('q', 'r'), ('r', 's'), ('s', 'q'), ('m', 'k')])\n"
+            "print(ASCIIRenderer(g, options=LayoutOptions(use_ascii=True)).render())\n"
+        )
+        self.assertEqual(len(self._outputs(script)), 1)
+
+    def test_dot_names_differing_only_in_case_keep_their_order(self):
+        # examples/fdpclust.dot swapped a and b between runs. Besides the
+        # component order above, the DOT loader sorted "d" and "D" as equal
+        # and left the tie to set order.
+        dot = (
+            "graph G { e; "
+            "subgraph clusterA { a -- b; subgraph clusterC { C -- D; } } "
+            "subgraph clusterB { d -- f } "
+            "d -- D }"
+        )
+        script = (
+            "import sys\n"
+            "from phart import ASCIIRenderer, LayoutOptions\n"
+            "opts = LayoutOptions(bboxes=True, use_ascii=True)\n"
+            "print(ASCIIRenderer.from_dot(sys.argv[1], options=opts).render())\n"
+        )
+        self.assertEqual(len(self._outputs(script, dot)), 1)

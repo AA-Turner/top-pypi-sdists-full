@@ -139,7 +139,7 @@ def _load_qpy(file_obj: BinaryIO) -> list[Any]:
         file_obj: Binary stream containing QPY data.
 
     Returns:
-        The programs deserialized from the QPY payload.
+        The programs deserialized from the QPY payload (with no ``metadata_deserializer`` applied).
     """
     qpy_version = get_qpy_version(file_obj)
     if qpy_version > QISKIT_QPY_VERSION:
@@ -508,7 +508,7 @@ class RuntimeDecoder(json.JSONDecoder):
                     calibrator_converter = CALIBRATOR_PARAMS_CONVERTERS[params["schema_version"]]
                     calibrator_model = calibrator_converter.model(**params)
                     calibrator_options = calibrator_converter.decoder(calibrator_model)
-                    decoded["params"]["options"] = calibrator_options  # type: ignore[assignment]
+                    decoded["params"]["options"] = calibrator_options
                 except Exception as exception:
                     warnings.warn(
                         "Unable to convert executor 'params' to a pair of quantum program and "

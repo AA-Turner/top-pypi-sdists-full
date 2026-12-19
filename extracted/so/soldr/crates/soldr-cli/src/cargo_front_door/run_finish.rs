@@ -34,7 +34,8 @@ impl FrontDoorBuildSession {
         // BuildSessionEnd and clear build_active, so a rejected preflight cannot
         // strand daemon maintenance in the "build active" state.
         let session_id = generate_build_session_id();
-        prepared.command.env_key(crate::core::EnvKey::SoldrBuildSessionId,
+        prepared.command.env_key(
+            crate::core::EnvKey::SoldrBuildSessionId,
             session_id.to_string(),
         );
         let started_at_ms = current_unix_ms();
@@ -47,8 +48,11 @@ impl FrontDoorBuildSession {
         let target_build_lease = prepared
             .cache_plan
             .target_dir_for_hooks(&prepared.args)
-            .and_then(|target_dir| {
-                match crate::cache_lib::target_lease::TargetBuildLease::acquire(paths, &target_dir) {
+            .and_then(
+                |target_dir| match crate::cache_lib::target_lease::TargetBuildLease::acquire(
+                    paths,
+                    &target_dir,
+                ) {
                     Ok(lease) => Some(lease),
                     Err(error) => {
                         kernal_api::log::tracing::warn!(
@@ -58,8 +62,8 @@ impl FrontDoorBuildSession {
                         );
                         None
                     }
-                }
-            });
+                },
+            );
         let build_activity_lease = begin_build_activity_lease(paths, session_id)?;
         profile.mark("build_activity_lease");
         // soldr#1843: publish BuildSessionStart concurrently with cargo (its ~740 ms IPC off the critical path), joined before BuildSessionEnd below.
@@ -419,7 +423,17 @@ fn complete_cargo_run(
         status.success(),
         captured_stderr_for_diagnosis.as_deref(),
     );
-    let effective_exit_code = strip_outcome.effective_exit_code(&status);
+    let hollow_dylint_reason = detect_hollow_dylint_pass(
+        prepared,
+        &status,
+        &session.repo_root,
+        captured_stderr_for_diagnosis.as_deref(),
+    );
+    let effective_exit_code = if hollow_dylint_reason.is_some() {
+        1
+    } else {
+        strip_outcome.effective_exit_code(&status)
+    };
     let porcelain_report = porcelain::captured_run_report(
         porcelain_log.as_ref(),
         &porcelain::command_string(&prepared.args),
@@ -460,40 +474,16 @@ fn complete_cargo_run(
         .cache_plan
         .finish_zccache_session(setup.command_lifetime_shutdown_timeout, end_stats);
     profile.mark("finish_zccache_session");
-    let build_log_paths =
-        session.persist_history(prepared, effective_exit_code, ended_at_ms, daemon_finalized);
-    profile.mark("persist_history");
-    let build_log = session.write_build_log(
+    finalize_session_logs_and_stats(
         prepared,
-        ended_at_ms,
+        &mut session,
         effective_exit_code,
-        captured_stderr_for_diagnosis
-            .as_deref()
-            .map(fingerprint_noise::extract_dirty_records)
-            .unwrap_or_default(),
+        ended_at_ms,
+        daemon_finalized,
+        captured_stderr_for_diagnosis.as_deref(),
+        compile_fallback_log,
+        &mut profile,
     );
-    profile.mark("write_build_log");
-    // soldr#2302: automatic cache-stats summary from the session baseline-diff
-    // (precisely build-scoped), printed just above the log-paths block.
-    finish_tail_and_emit_stats(prepared, &mut session);
-    profile.mark("tail_and_stats");
-    // soldr#1813: tell the user where the logs went. Printed here because this
-    // is the last point both the success and the compiler-failure paths pass
-    // through — everything below can bail out via `?` or the zthreads retry.
-    //
-    // Porcelain suppresses this block: the run log's path is already the
-    // JSON `log_path`, so the human summary would be pure noise a caller
-    // asked not to receive.
-    if !prepared.porcelain {
-        log_summary::emit_session_log_summary(
-            &log_summary::SessionLogs {
-                build_log,
-                build_log_paths,
-                compile_fallback_log,
-            },
-            effective_exit_code,
-        );
-    }
     // History is now copied, sanitized, indexed, and marked complete. Keep the
     // lease through that publication boundary so migration GC cannot remove a
     // half-written archive.
@@ -505,11 +495,10 @@ fn complete_cargo_run(
     finish_result?;
     post_cargo_result?;
     strip_outcome.into_result()?;
-    if status.success() && prepared.dylint_entrypoint {
-        if let Some(plan) = prepared.dylint_plan.as_ref() {
-            crate::dylint_toolchain::write_success_marker(plan)?;
-        }
+    if let Some(reason) = hollow_dylint_reason {
+        return Err(SoldrError::Other(reason));
     }
+    maybe_write_dylint_marker(&status, prepared)?;
     if !status.success() {
         if let Some(retried) = maybe_retry_without_zthreads(
             captured_stderr_for_diagnosis.as_deref(),
@@ -519,9 +508,64 @@ fn complete_cargo_run(
             return retried;
         }
     }
-    emit_final_reports(&status, prepared, session.started_at_ms, porcelain_report.as_ref());
+    emit_final_reports(
+        &status,
+        prepared,
+        session.started_at_ms,
+        porcelain_report.as_ref(),
+    );
     drop(normalized);
     Ok(status.code().unwrap_or(1))
+}
+
+/// Detect a hollow `cargo-dylint` exit-0 pass where no libraries ran despite
+/// declared `[workspace.metadata.dylint].libraries` (soldr#4175).
+fn detect_hollow_dylint_pass(
+    prepared: &PreparedCargo,
+    status: &std::process::ExitStatus,
+    repo_root: &std::path::Path,
+    captured_output: Option<&str>,
+) -> Option<String> {
+    (prepared.dylint_entrypoint && status.success())
+        .then(|| crate::dylint_libraries::hollow_pass_reason(repo_root, captured_output))
+        .flatten()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_session_logs_and_stats(
+    prepared: &PreparedCargo,
+    session: &mut FrontDoorBuildSession,
+    effective_exit_code: i32,
+    ended_at_ms: i64,
+    daemon_finalized: bool,
+    captured_stderr: Option<&str>,
+    compile_fallback_log: Option<std::path::PathBuf>,
+    profile: &mut crate::startup_profile::WrapperProfile,
+) {
+    let build_log_paths =
+        session.persist_history(prepared, effective_exit_code, ended_at_ms, daemon_finalized);
+    profile.mark("persist_history");
+    let build_log = session.write_build_log(
+        prepared,
+        ended_at_ms,
+        effective_exit_code,
+        captured_stderr
+            .map(fingerprint_noise::extract_dirty_records)
+            .unwrap_or_default(),
+    );
+    profile.mark("write_build_log");
+    finish_tail_and_emit_stats(prepared, session);
+    profile.mark("tail_and_stats");
+    if !prepared.porcelain {
+        log_summary::emit_session_log_summary(
+            &log_summary::SessionLogs {
+                build_log,
+                build_log_paths,
+                compile_fallback_log,
+            },
+            effective_exit_code,
+        );
+    }
 }
 
 /// Best-effort post-build registry touch + auto-GC sweeper trigger. Extracted
@@ -605,11 +649,29 @@ fn publish_cargo_outputs(
         // `--extern X=orphan.rmeta` to dependents and rustc cannot link
         // an rmeta-only crate. Sweep them so the next build rebuilds
         // cleanly. See soldr#410.
+        maybe_prune_orphan_rmetas(prepared);
+    }
+    Ok(())
+}
+
+fn maybe_write_dylint_marker(
+    status: &std::process::ExitStatus,
+    prepared: &PreparedCargo,
+) -> Result<(), SoldrError> {
+    if status.success() && prepared.dylint_entrypoint {
+        if let Some(plan) = prepared.dylint_plan.as_ref() {
+            crate::dylint_toolchain::write_success_marker(plan)?;
+        }
+    }
+    Ok(())
+}
+
+fn maybe_prune_orphan_rmetas(prepared: &PreparedCargo) {
+    if orphan_rmeta::should_prune_orphan_rmetas(&prepared.args) {
         if let Some(target_dir) = prepared.cache_plan.target_dir_for_hooks(&prepared.args) {
             orphan_rmeta::prune_orphan_rmetas_after_failed_build(&target_dir);
         }
     }
-    Ok(())
 }
 
 /// After cargo fails, look at whatever stderr we captured for a

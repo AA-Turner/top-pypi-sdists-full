@@ -183,5 +183,5 @@ VIEW_PURPOSE: dict[View, str] = {
 
 #: A tool renamed outright -> the call its refusal names (`server/retired.py`).
 RENAMED_TOOL_CALLS: dict[str, str] = {
-    "samples": 'episodes(view="branches"|"branch"|"live_turns"|"task_branches", branch=..., rollout=...)',
+    "episodes": 'samples(view="episodes" for old "list", "list" for old "branches", "show" for old "branch", "task_samples" for old "task_branches"; sample=... for old branch=...)',
 }

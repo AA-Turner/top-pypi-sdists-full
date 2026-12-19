@@ -5,6 +5,7 @@ Uses existing modules but with a simple, flat training loop.
 
 import logging
 import time
+from collections import deque
 
 import chz
 import datasets
@@ -18,6 +19,8 @@ from tinker_cookbook.utils import ml_log
 from tinker_cookbook.utils.git_rev import recipe_user_metadata
 from tinker_cookbook.utils.session_naming import default_cookbook_session_name
 
+DEFAULT_MODEL_NAME = "thinkingmachines/Inkling-2-Mini-Base"
+
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARN)
 
@@ -26,7 +29,7 @@ logging.getLogger("httpx").setLevel(logging.WARN)
 class Config:
     base_url: str | None = None
     log_path: str = cli_utils.runs_path("sl-loop")
-    model_name: str = "Qwen/Qwen3.5-9B-Base"
+    model_name: str = DEFAULT_MODEL_NAME
     batch_size: int = 128
     learning_rate: float = 1e-4
     max_length: int = 32768
@@ -54,7 +57,12 @@ def main(config: Config):
 
     # Get tokenizer and renderer
     tokenizer = get_tokenizer(config.model_name)
-    renderer_name = model_info.get_recommended_renderer_name(config.model_name)
+    # The recipe teaches Mini-Base the Inkling chat format; its registry renderer is role colon.
+    renderer_name = (
+        "tml_v0"
+        if config.model_name.split(":", 1)[0] == DEFAULT_MODEL_NAME
+        else model_info.get_recommended_renderer_name(config.model_name)
+    )
     renderer = renderers.get_renderer(renderer_name, tokenizer)
     logger.info(f"Using renderer: {renderer_name}")
 
@@ -105,16 +113,51 @@ def main(config: Config):
     # Shuffle dataset
     train_dataset = train_dataset.shuffle(seed=0)
 
-    for batch_idx in range(start_batch, n_train_batches):
-        if config.max_steps is not None and batch_idx >= config.max_steps:
-            break
+    next_batch = start_batch
+    pending = deque()
 
-        start_time = time.time()
-        step = batch_idx
+    def finish_batch(
+        step: int,
+        batch: list[tinker.Datum],
+        current_lr: float,
+        start_time: float,
+        fwd_bwd_future: tinker.APIFuture[tinker.ForwardBackwardOutput],
+        optim_step_future: tinker.APIFuture[tinker.OptimStepResponse],
+    ) -> None:
+        nonlocal next_batch
+        fwd_bwd_result = fwd_bwd_future.result()
+        optim_result = optim_step_future.result()
+        next_batch = step + 1
         metrics = {}
+        if optim_result.metrics:
+            metrics.update(optim_result.metrics)
 
-        # Save checkpoint
+        # Compute train metrics
+        train_logprobs = [x["logprobs"] for x in fwd_bwd_result.loss_fn_outputs]
+        train_weights = [d.loss_fn_inputs["weights"] for d in batch]
+        train_target_tokens = [d.loss_fn_inputs["target_tokens"] for d in batch]
+        train_nll = compute_mean_nll(train_logprobs, train_weights)
+        # Bits per byte: a tokenizer-independent counterpart to train_mean_nll.
+        train_bpb = compute_bpb(train_logprobs, train_weights, train_target_tokens, tokenizer)
+
+        metrics.update(
+            num_sequences=len(batch),
+            num_tokens=sum(d.model_input.length for d in batch),
+            learning_rate=current_lr,
+            train_mean_nll=train_nll,
+            train_mean_bpb=train_bpb,
+            progress=step / n_train_batches,
+            time_latency=time.time() - start_time,
+        )
+        ml_logger.log_metrics(metrics=metrics, step=step)
+
+    for batch_idx in range(start_batch, total_steps):
+        step = batch_idx
+
+        # Drain before submitting this batch so weights and the resume cursor agree.
         if config.save_every > 0 and step % config.save_every == 0 and step > 0:
+            while pending:
+                finish_batch(*pending.popleft())
             checkpoint_utils.save_checkpoint(
                 training_client=training_client,
                 name=f"{step:06d}",
@@ -123,6 +166,8 @@ def main(config: Config):
                 loop_state={"batch": batch_idx},
                 ttl_seconds=config.ttl_seconds,
             )
+
+        start_time = time.time()
 
         # Linear learning rate schedule
         lr_mult = max(0.0, 1.0 - step / n_train_batches)
@@ -145,35 +190,15 @@ def main(config: Config):
             )
         ]
 
-        # Training step
+        # Submit one step ahead before waiting; this client's requests run in order.
         fwd_bwd_future = training_client.forward_backward(batch, loss_fn="cross_entropy")
         optim_step_future = training_client.optim_step(adam_params)
+        pending.append((step, batch, current_lr, start_time, fwd_bwd_future, optim_step_future))
+        if len(pending) >= 2:
+            finish_batch(*pending.popleft())
 
-        fwd_bwd_result = fwd_bwd_future.result()
-        optim_result = optim_step_future.result()
-
-        if optim_result.metrics:
-            metrics.update(optim_result.metrics)
-
-        # Compute train metrics
-        train_logprobs = [x["logprobs"] for x in fwd_bwd_result.loss_fn_outputs]
-        train_weights = [d.loss_fn_inputs["weights"] for d in batch]
-        train_target_tokens = [d.loss_fn_inputs["target_tokens"] for d in batch]
-        train_nll = compute_mean_nll(train_logprobs, train_weights)
-        # Bits per byte: a tokenizer-independent counterpart to train_mean_nll.
-        train_bpb = compute_bpb(train_logprobs, train_weights, train_target_tokens, tokenizer)
-
-        # Log metrics
-        metrics.update(
-            num_sequences=len(batch),
-            num_tokens=sum(d.model_input.length for d in batch),
-            learning_rate=current_lr,
-            train_mean_nll=train_nll,
-            train_mean_bpb=train_bpb,
-            progress=step / n_train_batches,
-            time_total=time.time() - start_time,
-        )
-        ml_logger.log_metrics(metrics=metrics, step=step)
+    while pending:
+        finish_batch(*pending.popleft())
 
     # Save final checkpoint
     checkpoint_utils.save_checkpoint(
@@ -181,7 +206,7 @@ def main(config: Config):
         name="final",
         log_path=config.log_path,
         kind="both",
-        loop_state={"batch": n_train_batches},
+        loop_state={"batch": next_batch},
         ttl_seconds=None,
     )
 

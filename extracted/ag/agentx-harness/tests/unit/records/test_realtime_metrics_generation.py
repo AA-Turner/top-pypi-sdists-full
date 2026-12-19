@@ -165,17 +165,14 @@ async def test_generate_realtime_metrics_can_scope_to_phase_index(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase_index", [None, 2])
-@pytest.mark.parametrize("scenario", [None, "inferencex-agentx-mvp", "agentx"])
 @pytest.mark.parametrize("ui", [UIType.NONE, UIType.SIMPLE, UIType.DASHBOARD])
 async def test_live_metrics_skip_unused_work_and_preserve_final_export(
     _mock_registry_for_accumulator: Mock,
     benchmark_run,
     phase_index: int | None,
-    scenario: str | None,
     ui: UIType,
 ) -> None:
     benchmark_run.cfg.artifacts.slice_duration = 1.0
-    benchmark_run.cfg.scenario = scenario
     benchmark_run.cfg.runtime.ui = ui
     accumulator = create_accumulator_with_metrics(
         benchmark_run, RequestLatencyMetric, InterChunkLatencyMetric
@@ -209,7 +206,6 @@ async def test_live_metrics_skip_unused_work_and_preserve_final_export(
     assert "effective_concurrency" in before.results
     assert "network_adjusted_request_latency" in before.results
 
-    # Failing at the expensive entry point proves it is skipped, not discarded.
     with (
         patch.object(
             accumulator,
@@ -224,7 +220,7 @@ async def test_live_metrics_skip_unused_work_and_preserve_final_export(
         live = await generate_realtime_metrics([accumulator], phase_index=phase_index)
         timeslices.assert_not_called()
     expected = before.results.copy()
-    if scenario == "agentx" and ui != UIType.DASHBOARD:
+    if ui != UIType.DASHBOARD:
         sweeps.assert_not_called()
         sweep_tags = {
             tag

@@ -1,40 +1,54 @@
 # Copyright (c) 2026 Apple Inc. Licensed under MIT License.
 
-from typing import Optional, List
+from typing import Optional
 
 from attr import define
 import attr
 
+from .AdvancedCommerceRefundItem import AdvancedCommerceRefundItem
 from .AdvancedCommerceRequest import AdvancedCommerceRequest
-from .AdvancedCommerceRequestRefundItem import AdvancedCommerceRequestRefundItem
-from .HelperValidationUtils import HelperValidationUtils
+from .AdvancedCommerceRequestInfo import AdvancedCommerceRequestInfo
+from .LibraryUtility import validate_not_none
 
 @define
 class AdvancedCommerceRequestRefundRequest(AdvancedCommerceRequest):
     """
     The request body for requesting a refund for a transaction.
-    
+
     https://developer.apple.com/documentation/advancedcommerceapi/requestrefundrequest
     """
 
-    items: List[AdvancedCommerceRequestRefundItem] = attr.ib(validator=HelperValidationUtils.items_validator)
+    requestInfo: AdvancedCommerceRequestInfo = attr.ib(kw_only=True, validator=validate_not_none)
     """
-    https://developer.apple.com/documentation/advancedcommerceapi/requestrefunditem
+    The metadata to include in server requests.
+
+    https://developer.apple.com/documentation/advancedcommerceapi/requestinfo
     """
 
-    refundRiskingPreference: bool = attr.ib()
+    refundItem: AdvancedCommerceRefundItem = attr.ib(kw_only=True, validator=validate_not_none)
     """
-    https://developer.apple.com/documentation/advancedcommerceapi/refundriskingpreference
+    Information about the item to refund, such as its SKU, the type of refund, and whether to revoke entitlement.
+
+    https://developer.apple.com/documentation/advancedcommerceapi/refunditem
     """
 
-    currency: Optional[str] = attr.ib(default=None)
+    currency: Optional[str] = attr.ib(default=None, kw_only=True)
     """
     The currency of the transaction.
-    
+
     https://developer.apple.com/documentation/advancedcommerceapi/currency
     """
 
-    storefront: Optional[str] = attr.ib(default=None)
+    refundRiskingPreference: Optional[bool] = attr.ib(default=None, kw_only=True)
     """
+    A Boolean value that indicates whether the App Store asks you for consumption data to help inform the refund decision.
+
+    https://developer.apple.com/documentation/advancedcommerceapi/refundriskingpreference
+    """
+
+    storefront: Optional[str] = attr.ib(default=None, kw_only=True)
+    """
+    A three-letter code that represents the country or region associated with the App Store storefront.
+
     https://developer.apple.com/documentation/advancedcommerceapi/storefront
     """

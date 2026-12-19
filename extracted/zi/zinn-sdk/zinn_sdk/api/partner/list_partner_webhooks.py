@@ -67,8 +67,10 @@ def sync_detailed(
     """Your webhook subscriptions, and every event type you may ask for.
 
      The push half of `/v1/partner/events`. The poll feed remains the authoritative catch-up — a webhook
-    is a convenience, and delivery is at least once, so de-duplicate on the event `id` (also sent as
-    `X-Zinn-Delivery`). Never returns a signing secret. Requires `partner.domains`.
+    is a convenience, and delivery is at least once. Each POST is the envelope `{id, type, topic,
+    org_id, subject, text, html, data}` and the event (the `/v1/partner/events` row) is its `data`: de-
+    duplicate on `data.id`. The envelope `id` and `X-Zinn-Delivery` are `<subscription id>:<event id>`.
+    Never returns a signing secret. Requires `partner.domains`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -94,8 +96,10 @@ def sync(
     """Your webhook subscriptions, and every event type you may ask for.
 
      The push half of `/v1/partner/events`. The poll feed remains the authoritative catch-up — a webhook
-    is a convenience, and delivery is at least once, so de-duplicate on the event `id` (also sent as
-    `X-Zinn-Delivery`). Never returns a signing secret. Requires `partner.domains`.
+    is a convenience, and delivery is at least once. Each POST is the envelope `{id, type, topic,
+    org_id, subject, text, html, data}` and the event (the `/v1/partner/events` row) is its `data`: de-
+    duplicate on `data.id`. The envelope `id` and `X-Zinn-Delivery` are `<subscription id>:<event id>`.
+    Never returns a signing secret. Requires `partner.domains`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,8 +121,10 @@ async def asyncio_detailed(
     """Your webhook subscriptions, and every event type you may ask for.
 
      The push half of `/v1/partner/events`. The poll feed remains the authoritative catch-up — a webhook
-    is a convenience, and delivery is at least once, so de-duplicate on the event `id` (also sent as
-    `X-Zinn-Delivery`). Never returns a signing secret. Requires `partner.domains`.
+    is a convenience, and delivery is at least once. Each POST is the envelope `{id, type, topic,
+    org_id, subject, text, html, data}` and the event (the `/v1/partner/events` row) is its `data`: de-
+    duplicate on `data.id`. The envelope `id` and `X-Zinn-Delivery` are `<subscription id>:<event id>`.
+    Never returns a signing secret. Requires `partner.domains`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,8 +148,10 @@ async def asyncio(
     """Your webhook subscriptions, and every event type you may ask for.
 
      The push half of `/v1/partner/events`. The poll feed remains the authoritative catch-up — a webhook
-    is a convenience, and delivery is at least once, so de-duplicate on the event `id` (also sent as
-    `X-Zinn-Delivery`). Never returns a signing secret. Requires `partner.domains`.
+    is a convenience, and delivery is at least once. Each POST is the envelope `{id, type, topic,
+    org_id, subject, text, html, data}` and the event (the `/v1/partner/events` row) is its `data`: de-
+    duplicate on `data.id`. The envelope `id` and `X-Zinn-Delivery` are `<subscription id>:<event id>`.
+    Never returns a signing secret. Requires `partner.domains`.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

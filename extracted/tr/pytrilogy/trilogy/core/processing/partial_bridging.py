@@ -39,14 +39,16 @@ from functools import cached_property
 from trilogy.core.enums import Derivation, Modifier
 from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_domains import NULL_MEMBER, gate_allowed_values
+from trilogy.core.models.build.condition_implication import (
+    conditions_mutually_exclusive,
+)
+from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_domains import NULL_MEMBER, gate_allowed_values
-from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
 from trilogy.core.processing.v4_helper.keyspace import build_keyspace
 from trilogy.core.processing.v4_helper.keyspace_facts import ModelFacts, scope_facts
@@ -243,6 +245,60 @@ class _AuthoredKeyspace:
         )
 
 
+def _healed_spans(
+    ds: BuildDatasource,
+    killers: set[str],
+    component_refs: set[str],
+    facts: ModelFacts,
+    environment: BuildEnvironment,
+    datasources: Sequence[BuildDatasource],
+    authored: _AuthoredKeyspace,
+) -> set[str]:
+    """The ``~`` spellings of ``ds`` this WHERE completes: no sibling the
+    statement reads supplies a killer, and the keyspace proves it complete."""
+    healed: set[str] = set()
+    for column in ds.columns:
+        span = _partial_spelling(ds, column)
+        if span is None:
+            continue
+        key = column.concept
+        anchors, partials = _pair_siblings(key.all_spellings, ds, datasources)
+        # A sibling's rows the WHERE keeps hold members ``ds`` may lack: an
+        # anchor's always, a `~` sibling's only when the statement reads it.
+        read = anchors + _read_partials(
+            ds, partials, component_refs, facts, environment
+        )
+        span_binders = {ds.identifier} | {p.identifier for p in partials}
+        if _any_supplies_killers(read, killers, facts, span_binders, datasources):
+            continue
+        if authored.keyspace.binding_is_complete(ds.identifier, span):
+            healed.add(span)
+    return healed
+
+
+def _healed_binding(ds: BuildDatasource, healed: set[str]) -> BuildDatasource:
+    """``ds`` with the ``~`` dropped from its ``healed`` spellings."""
+    new_columns = [
+        (
+            BuildColumnAssignment(
+                alias=c.alias,
+                concept=c.concept,
+                modifiers=c.modifiers - {Modifier.PARTIAL},
+                origin_address=c.origin_address,
+            )
+            if _partial_spelling(ds, c) in healed
+            else c
+        )
+        for c in ds.columns
+    ]
+    return dataclasses.replace(
+        ds,
+        columns=new_columns,
+        column_level_partial_addresses=set(ds.column_level_partial_addresses) - healed,
+        subset_merge_addresses=ds.subset_merge_addresses - healed,
+    )
+
+
 def decide_heal(
     environment: BuildEnvironment,
     scope: ScopeDatasources,
@@ -287,45 +343,12 @@ def decide_heal(
         component_refs = {
             a for a in referenced_bound if facts.canonical.get(a, a) in reach
         }
-        healed: set[str] = set()
-        for column in ds.columns:
-            span = _partial_spelling(ds, column)
-            if span is None:
-                continue
-            key = column.concept
-            anchors, partials = _pair_siblings(key.all_spellings, ds, datasources)
-            # A sibling's rows the WHERE keeps hold members ``ds`` may lack: an
-            # anchor's always, a `~` sibling's only when the statement reads it.
-            read = anchors + _read_partials(
-                ds, partials, component_refs, facts, environment
-            )
-            span_binders = {ds.identifier} | {p.identifier for p in partials}
-            if _any_supplies_killers(read, killers, facts, span_binders, datasources):
-                continue
-            if authored.keyspace.binding_is_complete(ds.identifier, span):
-                healed.add(span)
+        healed = _healed_spans(
+            ds, killers, component_refs, facts, environment, datasources, authored
+        )
         if not healed:
             continue
-        new_columns = [
-            (
-                BuildColumnAssignment(
-                    alias=c.alias,
-                    concept=c.concept,
-                    modifiers=c.modifiers - {Modifier.PARTIAL},
-                    origin_address=c.origin_address,
-                )
-                if _partial_spelling(ds, c) in healed
-                else c
-            )
-            for c in ds.columns
-        ]
-        replacements[ds.identifier] = dataclasses.replace(
-            ds,
-            columns=new_columns,
-            column_level_partial_addresses=set(ds.column_level_partial_addresses)
-            - healed,
-            subset_merge_addresses=ds.subset_merge_addresses - healed,
-        )
+        replacements[ds.identifier] = _healed_binding(ds, healed)
     return replacements
 
 

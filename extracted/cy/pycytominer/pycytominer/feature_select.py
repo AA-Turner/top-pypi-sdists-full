@@ -33,13 +33,13 @@ def feature_select(
     output_file: Optional[str] = None,
     output_type: Optional[
         Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-    ] = "csv",
+    ] = None,
     na_cutoff: float = 0.05,
     corr_threshold: float = 0.9,
     corr_method: str = "pearson",
     freq_cut: float = 0.05,
     unique_cut: float = 0.01,
-    compression_options: Optional[Union[str, dict[str, Any]]] = None,
+    compression_options: Optional[Union[str, dict[str, Any]]] = "infer",
     float_format: Optional[str] = None,
     blocklist: Optional[Union[str, list[str], Blocklist]] = None,
     blocklist_name: Optional[Union[str, list[str]]] = None,
@@ -68,15 +68,18 @@ def feature_select(
         OME-Arrow-backed inputs.
     samples : str, default "all"
         Samples to provide operation on.
-    operation: list of str or str, default "variance_threshold
-        Operations to perform on the input profiles.
+    operation : list of str or str, default "variance_threshold"
+        Operations to perform on the input profiles. They run in the order given,
+        and each one only checks the features that earlier ones kept. Run
+        ``drop_na_columns`` before ``correlation_threshold``: it is faster.
     output_file : str, optional
         If provided, will write feature selected profiles to file. If not specified, will
         return the feature selected profiles as output. We recommend that this output file be
         suffixed with "_normalized_variable_selected.csv".
     output_type : str, optional
         If provided, will write feature selected profiles as a specified file type (either CSV or parquet).
-        If not specified and output_file is provided, then the file will be outputed as CSV as default.
+        If not specified, it is inferred from the output_file suffix: ".csv",
+        ".tsv" or ".gz" give CSV, ".h5ad" or ".zarr" give AnnData, otherwise parquet.
     na_cutoff : float, default 0.05
         Proportion of missing values in a column to tolerate before removing.
     corr_threshold : float, default 0.9
@@ -92,9 +95,11 @@ def feature_select(
         Ratio (num unique features / num samples). Must range between 0 and 1.
         Remove features less than unique cut. A low unique_cut will remove features
         that have very few different measurements compared to the number of samples.
-    compression_options : str or dict, optional
+    compression_options : str or dict, default "infer"
         Contains compression options as input to
         pd.DataFrame.to_csv(compression=compression_options). pandas version >= 1.2.
+        "infer" gzip-compresses CSV output whose name ends in ".gz". None turns
+        compression off and raises a ValueError for such a name.
     float_format : str, optional
         Decimal precision to use in writing output file as input to
         pd.DataFrame.to_csv(float_format=float_format). For example, use "%.3g" for 3
@@ -193,14 +198,14 @@ def feature_select(
     for op in operation:
         if op == "variance_threshold":
             exclude = variance_threshold(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 min_variance=min_variance,
             )
         if op == "frequency_threshold":
             exclude = frequency_threshold(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 freq_cut=freq_cut,
@@ -208,14 +213,14 @@ def feature_select(
             )
         elif op == "drop_na_columns":
             exclude = get_na_columns(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 cutoff=na_cutoff,
             )
         elif op == "correlation_threshold":
             exclude = correlation_threshold(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 threshold=corr_threshold,
@@ -223,14 +228,14 @@ def feature_select(
             )
         elif op == "blocklist":
             exclude = get_blocklist_features(
-                population_df=profiles,
+                profiles=profiles,
                 blocklist=blocklist,
                 blocklist_name=blocklist_name,
                 blocklist_file=blocklist_file,
             )
         elif op == "drop_outliers":
             exclude = drop_outlier_features(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 outlier_cutoff=outlier_cutoff,
@@ -245,7 +250,7 @@ def feature_select(
                 )
 
             exclude = noise_removal(
-                population_df=profiles,
+                profiles=profiles,
                 features=features,
                 samples=samples,
                 noise_removal_perturb_groups=noise_removal_perturb_groups,

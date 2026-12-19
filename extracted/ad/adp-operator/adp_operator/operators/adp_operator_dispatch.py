@@ -294,9 +294,9 @@ class AdpOperatorDispatch(
         if not isinstance(parent_instance_id, str) or not parent_instance_id:
             raise RuntimeError("AdpOperatorDispatch 不在业务 Generation 中")
         with self._client.registry.open_connection(
-            parent_instance_id, timeout=2,
+            parent_instance_id, timeout=10,
         ) as connection:
-            connection.settimeout(2)
+            connection.settimeout(10)
             send_json(connection, {
                 **message,
                 "identifier": parent_instance_id,

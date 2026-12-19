@@ -41,7 +41,7 @@ from .subscription_stripe_id import (
     WarningT,
     WarningTTypedDict,
 )
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL
+from autumn_sdk.types import BaseModel, Nullable, OptionalNullable, UNSET_SENTINEL
 from pydantic import model_serializer
 from typing import List, Optional
 from typing_extensions import NotRequired, TypedDict
@@ -113,8 +113,6 @@ class PreviewSetPlansResponseTypedDict(TypedDict):
     r"""The Stripe subscriptions and subscription schedules the request would create, update, release or cancel."""
     redirect_to_checkout: bool
     r"""Whether the customer will be redirected to a checkout page if attach is called."""
-    checkout_type: Nullable[PreviewSetPlansCheckoutType]
-    r"""The type of checkout that will be used if the customer is redirected to a checkout page."""
     phases: List[PreviewSetPlansPhaseResponseTypedDict]
     r"""Each phase in start order, with the plans, balances and Stripe items it would hold."""
     removed_phases: List[RemovedPhaseTypedDict]
@@ -132,6 +130,8 @@ class PreviewSetPlansResponseTypedDict(TypedDict):
     r"""True when invoice_mode is requested and the customer has no email, so the request would be rejected. Set the customer's email first."""
     expand: NotRequired[List[str]]
     r"""Expand the response with additional data."""
+    checkout_type: NotRequired[Nullable[PreviewSetPlansCheckoutType]]
+    r"""The type of checkout that will be used if the customer is redirected to a checkout page."""
     tax: NotRequired[PreviewSetPlansTaxResponseTypedDict]
     r"""Tax preview for the immediate charge. Contact us to enable the tax flag on your organisation. Shows only with flag enabled, a Stripe customer exists and has a location."""
     invoice_credits: NotRequired[PreviewSetPlansInvoiceCreditsTypedDict]
@@ -174,9 +174,6 @@ class PreviewSetPlansResponse(BaseModel):
     redirect_to_checkout: bool
     r"""Whether the customer will be redirected to a checkout page if attach is called."""
 
-    checkout_type: Nullable[PreviewSetPlansCheckoutType]
-    r"""The type of checkout that will be used if the customer is redirected to a checkout page."""
-
     phases: List[PreviewSetPlansPhaseResponse]
     r"""Each phase in start order, with the plans, balances and Stripe items it would hold."""
 
@@ -203,6 +200,9 @@ class PreviewSetPlansResponse(BaseModel):
     expand: Optional[List[str]] = None
     r"""Expand the response with additional data."""
 
+    checkout_type: OptionalNullable[PreviewSetPlansCheckoutType] = None
+    r"""The type of checkout that will be used if the customer is redirected to a checkout page."""
+
     tax: Optional[PreviewSetPlansTaxResponse] = None
     r"""Tax preview for the immediate charge. Contact us to enable the tax flag on your organisation. Shows only with flag enabled, a Stripe customer exists and has a location."""
 
@@ -223,6 +223,7 @@ class PreviewSetPlansResponse(BaseModel):
                 "requires_payment_method",
                 "requires_email",
                 "expand",
+                "checkout_type",
                 "tax",
                 "invoice_credits",
                 "billing_group",
@@ -230,6 +231,7 @@ class PreviewSetPlansResponse(BaseModel):
             ]
         )
         nullable_fields = set(["checkout_type"])
+        null_default_fields = set(["checkout_type"])
         serialized = handler(self)
         m = {}
 
@@ -238,7 +240,10 @@ class PreviewSetPlansResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

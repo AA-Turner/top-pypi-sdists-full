@@ -1196,11 +1196,7 @@ def _user_agent_metadata_paths(
         )
         or config.get("CHROME_BINARY")
     )
-    if (
-        not config.get("ABXPKG_LIB_DIR")
-        or not candidate
-        or not Path(str(candidate)).is_absolute()
-    ):
+    if not candidate or not Path(str(candidate)).is_absolute():
         return
     keys = (
         "CHROME_BINARY",
@@ -1241,10 +1237,26 @@ def _user_agent_metadata_paths(
     key = hashlib.sha256(
         json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode(),
     ).hexdigest()
-    yield (
-        Path(str(config["ABXPKG_LIB_DIR"])).expanduser()
-        / f"chrome-user-agent-{key}.json"
+    # Match chromeRuntimeRoot in utils.js. Never trust another user's cache
+    # or a symlink under a shared system temp directory.
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    # The hook's HOME and TMPDIR can differ from the orchestrator's.
+    tmp = str(
+        config.get("TMP_DIR")
+        or environ.get("TMPDIR")
+        or environ.get("TMP")
+        or environ.get("TEMP")
+        or tempfile.gettempdir(),
     )
+    if tmp == "~" or tmp.startswith("~/"):
+        tmp = str(Path(environ.get("HOME") or Path.home()) / tmp[2:])
+    root = Path(tmp) / f"abx-chrome-{uid}"
+    try:
+        if root.is_symlink() or (uid != "user" and root.stat().st_uid != uid):
+            return
+    except OSError:
+        return
+    yield root / f"chrome-user-agent-{key}.json"
 
 
 def resolve_user_agent(
@@ -1395,6 +1407,68 @@ TEXT_SOURCE_MIME_TYPES = {
 }
 
 
+def captured_document_path(base: Path, url: str | None = None) -> Path | None:
+    """Find the raw document for this navigation, retaining HTTP for unrelated URLs."""
+    # HTML deliberately has no staticfile result. Reuse the exact raw response,
+    # not DOM/SingleFile (which can transform feeds or bookmark exports). The
+    # response index is reset for each capture and records only completed bodies.
+    try:
+        navigation = json.loads((base / "chrome/navigation.json").read_text())
+        if (
+            isinstance(navigation, dict)
+            and (
+                url is None
+                or (navigation.get("url") == url and not navigation.get("error"))
+            )
+            and isinstance(navigation.get("finalUrl"), str)
+            and 200 <= navigation.get("status", 0) < 300
+        ):
+            final_url = urldefrag(navigation["finalUrl"])[0]
+            response_dir = base / "responses"
+            document_paths: set[Path] = set()
+            with (response_dir / "index.jsonl").open() as index:
+                for line in index:
+                    try:
+                        entry = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(entry, dict):
+                        continue
+                    mime_type = str(entry.get("mimeType", "")).split(";", 1)[0].lower()
+                    if (
+                        entry.get("resourceType") == "document"
+                        and entry.get("method") == "GET"
+                        and entry.get("status") == 200
+                        and isinstance(entry.get("url"), str)
+                        and urldefrag(entry.get("url", ""))[0] == final_url
+                        and (
+                            mime_type.startswith("text/")
+                            or mime_type in TEXT_SOURCE_MIME_TYPES
+                        )
+                        and isinstance(entry.get("path"), str)
+                    ):
+                        path = (response_dir / entry["path"]).resolve()
+                        if (
+                            path.is_relative_to(base / "responses" / "all")
+                            and path.is_file()
+                            and path.stat().st_size > 0
+                        ):
+                            # Responses records completed requests in order.
+                            # Use the original top-level document even when a
+                            # viewport change later reloads the same URL.
+                            if entry.get("isMainNavigationResponse") is True:
+                                return path
+                            document_paths.add(path)
+            # Older indexes do not identify frames. Multiple same-URL
+            # documents can include an iframe, so retain HTTP if ambiguous.
+            if len(document_paths) == 1:
+                return document_paths.pop()
+    except (OSError, ValueError, TypeError, KeyError):
+        # Missing/malformed optional capture artifacts retain HTTP fallback.
+        pass
+    return None
+
+
 def iter_staticfile_text_inputs(snap_dir: Path | str | None = None) -> tuple[Path, ...]:
     """Return imported text and the captured main document's raw text body."""
     base = Path(snap_dir or os.environ.get("SNAP_DIR") or ".").expanduser().resolve()
@@ -1428,53 +1502,9 @@ def iter_staticfile_text_inputs(snap_dir: Path | str | None = None) -> tuple[Pat
             path = (base / output).resolve()
             if path.is_relative_to(base):
                 paths.add(path)
-    # HTML deliberately has no staticfile result. Reuse the exact raw response,
-    # not DOM/SingleFile (which can transform feeds or bookmark exports). The
-    # response index is reset for each capture and records only completed bodies.
-    try:
-        navigation = json.loads((base / "chrome/navigation.json").read_text())
-        if (
-            isinstance(navigation, dict)
-            and isinstance(navigation.get("finalUrl"), str)
-            and 200 <= navigation.get("status", 0) < 300
-        ):
-            final_url = urldefrag(navigation["finalUrl"])[0]
-            response_dir = base / "responses"
-            document_paths: set[Path] = set()
-            for line in (response_dir / "index.jsonl").read_text().split("\n"):
-                try:
-                    entry = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(entry, dict):
-                    continue
-                mime_type = str(entry.get("mimeType", "")).split(";", 1)[0].lower()
-                if (
-                    entry.get("resourceType") == "document"
-                    and entry.get("method") == "GET"
-                    and 200 <= entry.get("status", 0) < 300
-                    and isinstance(entry.get("url"), str)
-                    and urldefrag(entry.get("url", ""))[0] == final_url
-                    and (
-                        mime_type.startswith("text/")
-                        or mime_type in TEXT_SOURCE_MIME_TYPES
-                    )
-                    and isinstance(entry.get("path"), str)
-                ):
-                    path = (response_dir / entry["path"]).resolve()
-                    if (
-                        path.is_relative_to(base)
-                        and path.is_file()
-                        and path.stat().st_size > 0
-                    ):
-                        document_paths.add(path)
-            # The index does not identify frames. Multiple same-URL documents
-            # can include an iframe, so retain HTTP fallback when ambiguous.
-            if len(document_paths) == 1:
-                paths.update(document_paths)
-    except (OSError, ValueError, TypeError, KeyError):
-        # Missing/malformed optional capture artifacts retain HTTP fallback.
-        pass
+    document = captured_document_path(base)
+    if document:
+        paths.add(document)
     return tuple(
         path
         for path in sorted(paths)
@@ -1484,7 +1514,12 @@ def iter_staticfile_text_inputs(snap_dir: Path | str | None = None) -> tuple[Pat
     )
 
 
-def has_failed_source_navigation(url: str, snap_dir: Path) -> bool:
+def has_failed_source_navigation(
+    url: str,
+    snap_dir: Path,
+    *,
+    connection_only: bool = False,
+) -> bool:
     """Whether this source already failed navigation or returned an HTTP error."""
     try:
         navigation = json.loads((snap_dir / "chrome/navigation.json").read_text())
@@ -1493,6 +1528,15 @@ def has_failed_source_navigation(url: str, snap_dir: Path) -> bool:
     if not isinstance(navigation, dict) or navigation.get("url") != url:
         return False
     status = navigation.get("status")
+    if connection_only:
+        # Browser policy failures, HTTP errors and download aborts can still
+        # leave a working origin for independent feed and icon requests.
+        return status is None and bool(
+            re.search(
+                r"\bnet::ERR_(?:TIMED_OUT|CONNECTION_TIMED_OUT|CONNECTION_REFUSED|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE)\b",
+                str(navigation.get("error", "")),
+            ),
+        )
     # Capture already tried this source. An HTTP error must not turn each
     # parser into another network retry; saved/imported text takes precedence.
     return (isinstance(status, int) and 400 <= status < 600) or (
@@ -1934,11 +1978,30 @@ def find_html_source(*, prefer_dom: bool = False) -> str | None:
         *wget_patterns,
     ]
 
+    from concurrent.futures import ThreadPoolExecutor
+
+    def provider_export(directory: Path) -> Path | None:
+        # A literal */downloads.json glob repeats one remote lookup per missing
+        # manifest in every extractor. A mount can reuse a shallow listing across
+        # all of them, even when the directory contains no manifest.
+        try:
+            with os.scandir(directory) as entries:
+                if not any(entry.name.lower() == "downloads.json" for entry in entries):
+                    return None
+        except OSError:
+            # A directory may allow an exact lookup without allowing a listing.
+            pass
+        # Keep the original filesystem's case and symlink handling.
+        return directory if next(directory.glob("downloads.json"), None) else None
+
     for base in (Path.cwd(), Path.cwd().parent):
         # Provider exports include virtualized content that the current DOM may
         # omit (for example Notion tables), so prefer their published HTML.
-        for manifest in sorted(base.glob("*/downloads.json")):
-            for match in sorted((manifest.parent / "files").rglob("*")):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            exports = pool.map(provider_export, base.glob("*/"))
+            providers = sorted(path for path in exports if path is not None)
+        for provider in providers:
+            for match in sorted((provider / "files").rglob("*")):
                 if (
                     match.suffix.lower() in {".html", ".htm"}
                     and match.is_file()

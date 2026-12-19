@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include <core/Error.hpp>
+
 #include "definitions.hpp"
 
 
@@ -61,7 +63,7 @@ createDistanceLUT() noexcept
 }
 
 
-alignas( 8 ) static constexpr DistanceLUT
+alignas( 64 ) static constexpr DistanceLUT
 distanceLUT = createDistanceLUT();
 
 
@@ -90,7 +92,7 @@ createLengthLUT() noexcept
 }
 
 
-alignas( 8 ) static constexpr LengthLUT
+alignas( 64 ) static constexpr LengthLUT
 lengthLUT = createLengthLUT();
 
 
@@ -104,7 +106,7 @@ getLength( uint16_t         code,
     if ( code < 285 ) {
         code -= 261;
         const auto extraBits = code / 4;
-        return calculateLength( code ) + bitReader.read( extraBits );
+        return static_cast<uint16_t>( calculateLength( code ) + bitReader.read( extraBits ) );
     }
     if ( code == 285 ) {
         return 258;

@@ -1,6 +1,5 @@
 # python3
 
-import errno
 import logging
 import multiprocessing as mp
 from typing import (
@@ -36,6 +35,14 @@ class ProcFunc:
 
         return self.proc, self.parent_conn
 
+    def stopProc(self) -> None:
+        # close our end and reap the child, so restarts leave no zombie processes or open pipes
+        self.parent_conn.close()
+        self.proc.join(timeout=5)
+        if self.proc.is_alive():
+            self.proc.terminate()
+            self.proc.join(timeout=5)
+
     def oneItem(
         self,
         domain: str,
@@ -59,7 +66,7 @@ class ProcFunc:
             # possibly re convert this into a Domain object.
             return reply["result"]
 
-        raise Exception(reply["exception"])  # noqa: TRY002
+        raise Exception(reply["exception"])  # ruff: ignore[raise-exception-or-base-exception]
 
     def makeHandler(
         self,
@@ -75,11 +82,10 @@ class ProcFunc:
             nonlocal self
             try:
                 return self.oneItem(domain, pc)
-            except OSError as e:
-                if e.errno != errno.ECONNRESET:
-                    log.info("restart process %s", e)
-                    raise
-
+            except (EOFError, BrokenPipeError, ConnectionResetError) as e:
+                # the child is gone: it exits after max_requests (EOF), or died (broken pipe / reset)
+                log.info("restart process: %r", e)
+                self.stopProc()
                 self.startProc(f, max_requests)
                 return self.oneItem(domain, pc)
 

@@ -1,4 +1,5 @@
-"""Renamed SDK methods kept one release: `make_renamed` builds an old name that warns and calls the new one."""
+"""Renamed SDK methods kept one release: `make_renamed` builds an old name that warns, naming the new one, and calls
+it."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ def make_renamed(method: Callable[..., Any], old_name: str) -> Callable[..., Any
     @functools.wraps(method)
     def call_renamed(self: Any, *args: Any, **kwargs: Any) -> Any:
         warnings.warn(
-            f"`{old_name}` is renamed `{method.__name__}` (the Episodes page's words); the old name goes next release",
+            f"`{old_name}` is renamed `{method.__name__}`; the old name goes next release",
             DeprecationWarning,
             stacklevel=2,
         )

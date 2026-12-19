@@ -31,6 +31,11 @@ def _nax_available():
     return nax.nax_available()
 
 
+def _stock_qmm_mirrored():
+    if _METAL: from unsloth_zoo.mlx import nax
+    return _METAL and nax.stock_qmm_mirrored()
+
+
 # NAX needs MetalPerformancePrimitives: not built on macOS 15, not loaded on paravirtual/pre-M5 GPUs.
 nax_only = pytest.mark.skipif(not _nax_available(), reason="requires an Apple GPU with neural accelerators")
 MODEL = "mlx-community/SmolLM-135M-Instruct-4bit"
@@ -4396,15 +4401,19 @@ def test_generation_mode_discovers_fusion_modules_once_per_entry(monkeypatch):
         root.layers[1] = ResidualNormBlock(128)
 
 
+@pytest.mark.parametrize("nax_gpu, groups", [(True, (2, 2)), (False, (8, 2))])
 @metal_only
-def test_qmv_rows_prefetch_with_word_offset(monkeypatch):
+def test_qmv_rows_prefetch_with_word_offset(monkeypatch, nax_gpu, groups):
     from unsloth_zoo.mlx import matmul
-    monkeypatch.setattr(matmul.nax, "_nax_gpu", lambda: True)
+    monkeypatch.setattr(matmul.nax, "_nax_gpu", lambda: nax_gpu)
     monkeypatch.setattr(matmul, "_qmv_rows_launch", matmul._qmv_rows_launch.__wrapped__)
     x = mx.random.normal((4, 768), key = mx.random.key(4)).astype(mx.bfloat16)
     w, s, b = _quantized(4096, 768, 64, x.dtype, 8)
+    assert (":narrow_w4:" in matmul.qmv_rows_probe(x.dtype, 64, 8)[0]) == (not nax_gpu)
+    assert tuple(matmul._qmv_rows_launch((m,), 4096, x.dtype, 64, 8, False)["threadgroup"][1] for m in (3, 4)) == groups
     enabled = lambda n, inline: dict(matmul._qmv_rows_launch((4,), n, x.dtype, 64, 8, False, inline)["template"])["PREFETCH"]
-    assert enabled(4096, True) and enabled(8192, True) and not enabled(4096, False) and not enabled(248320, True)
+    assert enabled(4096, True) == enabled(8192, True) == nax_gpu
+    assert not enabled(4096, False) and not enabled(248320, True)
     assert matmul.qmv_rows_matches(x, mx.pad(w.flatten(), (1, 0))[1:].reshape(w.shape), s, b, 64, 8, kinds = ("inline",))
 
 
@@ -4417,7 +4426,10 @@ def test_qmv_rows_gives_each_row_its_one_row_stock_bits(bits, group_size, dtype)
 
     K = 3 * (512 if bits in (2, 3, 4, 5) else 256)  # three of qmv_fast's K steps
     groups = lambda m, n = 544, staged = False: matmul._qmv_rows_launch((m,), n, dtype, group_size, bits, staged)["threadgroup"][1]
-    assert [groups(m) for m in range(2, 6)] == ([8, 2, 2, 8] if bits == 8 and group_size == 64 and dtype == mx.bfloat16 and matmul.nax._nax_gpu() else [8] * 4)
+    expected = [8] * 4
+    if bits == 8 and group_size == 64 and dtype == mx.bfloat16:
+        expected = [8, 2, 2, 8] if matmul.nax._nax_gpu() else [8, 8, 2, 8]
+    assert [groups(m) for m in range(2, 6)] == expected
     assert (groups(4, 520), groups(4, 528), groups(4, staged = True)) == (2, 4, 4)
     for N in (520, 544):
         w, scales, biases = _quantized(N, K, group_size, dtype, bits, seed = group_size)
@@ -5212,14 +5224,14 @@ def test_stock_probe_comparisons_raise_a_failed_command_buffer(monkeypatch):
     for compare in (matmul._settled_equal, repack._same):
         with pytest.raises(RuntimeError, match = "Command buffer execution failed"):
             compare(a, a + 1)
-    if mx.__version__ == "0.32.5":
+    if _stock_qmm_mirrored():
         monkeypatch.setattr(repack, "_stock_split_budget", lambda: 96)
         assert repack._native_qmm_splits(64, 2048, 2048, 64) == -2
         assert repack._native_qmm_splits(192, 2048, 2048, 64) == 1
 
 
 @nax_only
-@pytest.mark.skipif(mx.__version__ != "0.32.5", reason = "MLX 0.32.5 offset dispatch")
+@pytest.mark.skipif(not _stock_qmm_mirrored(), reason = "pinned MLX offset dispatch")
 def test_repacked_staged_first_use_rejects_an_offset_mismatch(monkeypatch):
     import numpy as np
     _, tile = _packed_pair(2048, k = 2048)
@@ -5368,7 +5380,7 @@ def test_repacked_batched_singletons(monkeypatch):
 
 
 @nax_only
-@pytest.mark.skipif(mx.__version__ != "0.32.5", reason = "MLX 0.32.5 local NAX dispatch")
+@pytest.mark.skipif(not _stock_qmm_mirrored(), reason = "pinned MLX local NAX dispatch")
 def test_repacked_strided_batch_uses_local_wide_reader(monkeypatch):
     stock = _qlinear(2048, 4096, freeze = True)
     tile = repack.RepackedLinear.from_stock(stock)

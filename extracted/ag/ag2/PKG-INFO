@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ag2
-Version: 1.4.3
+Version: 1.4.4
 Summary: A programming framework for agentic AI
 Keywords: ai,agent,autogen,ag2,ag2.ai,ag2ai,agentic
 Author: Chi Wang & Qingyun Wu
@@ -54,7 +54,6 @@ Requires-Dist: mcp-ui-server>=1.0.0 ; extra == 'mcp-ui'
 Requires-Dist: mcp>=2.3.0,<3 ; extra == 'mcp-ui'
 Requires-Dist: prometheus-client>=0.20.0,<0.30.0 ; extra == 'metrics'
 Requires-Dist: mistralai>=3.9.0,<4 ; extra == 'mistral'
-Requires-Dist: pydantic-monty>=1.7.0,<2 ; extra == 'monty'
 Requires-Dist: ollama>=0.5.2,<1 ; extra == 'ollama'
 Requires-Dist: openai>=3.67.0,<4 ; extra == 'openai'
 Requires-Dist: perplexityai>=0.30.0,<1 ; extra == 'perplexity'
@@ -84,7 +83,6 @@ Provides-Extra: mcp
 Provides-Extra: mcp-ui
 Provides-Extra: metrics
 Provides-Extra: mistral
-Provides-Extra: monty
 Provides-Extra: ollama
 Provides-Extra: openai
 Provides-Extra: perplexity

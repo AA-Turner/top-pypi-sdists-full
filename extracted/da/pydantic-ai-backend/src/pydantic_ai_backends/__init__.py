@@ -2,9 +2,9 @@
 
 A workspace is the environment an agent run works in, which every tool reaches
 through `ctx.workspace`. This library supplies workspaces Pydantic AI does not
-ship — a Docker container, a `sandboxd` session, a Kubernetes pod, a Daytona
-sandbox, a JSON document — and `ConsoleCapability`, file and shell tools that run
-in whichever workspace the run has.
+ship — a Docker container, a `sandboxd` session, a Kubernetes pod, a Daytona,
+Floo or SandboxPlease sandbox, a boxd machine, a JSON document — and `ConsoleCapability`,
+file and shell tools that run in whichever workspace the run has.
 
 Requires `pip install "pydantic-ai-backend[console]"`; each workspace names its
 own extra.
@@ -26,13 +26,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pydantic_ai_backends.backends.state import StateBackend
-from pydantic_ai_backends.protocol import CommandRunner, SandboxProbeError, SandboxUnavailableError
+from pydantic_ai_backends.protocol import (
+    CommandRunner,
+    DeclaresCommands,
+    SandboxProbeError,
+    SandboxUnavailableError,
+)
 from pydantic_ai_backends.types import (
+    CommandDeclaration,
     CommandOutcome,
     FileData,
     FileInfo,
     RuntimeConfig,
     SandboxUsage,
+    ShellType,
 )
 
 if TYPE_CHECKING:
@@ -64,7 +71,7 @@ if TYPE_CHECKING:
         PermissionAskError,
         PermissionChecker,
         PermissionDeniedError,
-        PermissionError,
+        PermissionError,  # ty: ignore[deprecated] -- public compatibility export
         PermissionOperation,
         PermissionRule,
         PermissionRuleset,
@@ -91,18 +98,26 @@ if TYPE_CHECKING:
         ConsoleToolset,
         EditFormat,
         create_console_toolset,
+        get_available_commands_prompt,
         get_console_system_prompt,
+        render_command_declaration,
     )
     from pydantic_ai_backends.toolsets.descriptions import TOOL_TEXT, Profile, ToolText
     from pydantic_ai_backends.workspaces import (
+        BoxdWorkspace,
+        BoxdWorkspaceBackend,
         DaytonaWorkspace,
         DaytonaWorkspaceBackend,
         DockerWorkspace,
         DockerWorkspaceBackend,
+        FlooWorkspace,
+        FlooWorkspaceBackend,
         KubernetesWorkspace,
         KubernetesWorkspaceBackend,
         SandboxdWorkspace,
         SandboxdWorkspaceBackend,
+        SandboxPleaseWorkspace,
+        SandboxPleaseWorkspaceBackend,
         StateWorkspace,
         StateWorkspaceBackend,
     )
@@ -110,14 +125,20 @@ if TYPE_CHECKING:
 _LAZY_MODULES: dict[str, tuple[str, ...]] = {
     "pydantic_ai_backends._confined": ("ConfinedWorkspace", "WorkspacePathError"),
     "pydantic_ai_backends.workspaces": (
+        "BoxdWorkspace",
+        "BoxdWorkspaceBackend",
         "DaytonaWorkspace",
         "DaytonaWorkspaceBackend",
         "DockerWorkspace",
         "DockerWorkspaceBackend",
+        "FlooWorkspace",
+        "FlooWorkspaceBackend",
         "KubernetesWorkspace",
         "KubernetesWorkspaceBackend",
         "SandboxdWorkspace",
         "SandboxdWorkspaceBackend",
+        "SandboxPleaseWorkspace",
+        "SandboxPleaseWorkspaceBackend",
         "StateWorkspace",
         "StateWorkspaceBackend",
     ),
@@ -147,7 +168,9 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "READ_FILE_DESCRIPTION",
         "WRITE_FILE_DESCRIPTION",
         "create_console_toolset",
+        "get_available_commands_prompt",
         "get_console_system_prompt",
+        "render_command_declaration",
     ),
     "pydantic_ai_backends.toolsets.descriptions": ("TOOL_TEXT", "Profile", "ToolText"),
     "pydantic_ai_backends.capability": ("ConsoleCapability",),
@@ -186,7 +209,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
 """Exports loaded on first use, grouped by the module that defines them.
 
 Importing these eagerly would pull in optional dependencies — docker, kubernetes,
-daytona, httpx, pydantic-ai — that most callers do not have installed.
+daytona, boxd, floo, sandboxplease, httpx, pydantic-ai — that most callers do not have installed.
 """
 
 _LAZY_IMPORTS = {name: module for module, names in _LAZY_MODULES.items() for name in names}
@@ -220,6 +243,7 @@ __all__ = [
     "WRITE_FILE_DESCRIPTION",
     "AskCallback",
     "AskFallback",
+    "CommandDeclaration",
     "CommandOutcome",
     "CommandRunner",
     "ConfinedWorkspace",
@@ -230,12 +254,17 @@ __all__ = [
     "SandboxDesktop",
     "ConsoleCapability",
     "ConsoleToolset",
+    "BoxdWorkspace",
+    "BoxdWorkspaceBackend",
     "DaytonaWorkspace",
     "DaytonaWorkspaceBackend",
+    "DeclaresCommands",
     "DockerSandbox",
     "DockerWorkspace",
     "DockerWorkspaceBackend",
     "EditFormat",
+    "FlooWorkspace",
+    "FlooWorkspaceBackend",
     "FileData",
     "FileInfo",
     "KubernetesPodSandbox",
@@ -256,8 +285,11 @@ __all__ = [
     "SandboxProbeError",
     "SandboxUnavailableError",
     "SandboxUsage",
+    "ShellType",
     "SandboxdWorkspace",
     "SandboxdWorkspaceBackend",
+    "SandboxPleaseWorkspace",
+    "SandboxPleaseWorkspaceBackend",
     "SessionManager",
     "StateBackend",
     "StateWorkspace",
@@ -272,7 +304,9 @@ __all__ = [
     "create_console_toolset",
     "create_ruleset",
     "format_hashline_output",
+    "get_available_commands_prompt",
     "get_console_system_prompt",
+    "render_command_declaration",
     "get_runtime",
     "line_hash",
 ]

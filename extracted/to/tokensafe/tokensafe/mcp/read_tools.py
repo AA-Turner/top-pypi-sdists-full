@@ -213,6 +213,24 @@ from tokensafe.mcp._shared import (
 )
 
 
+def _stash_continuation_tail(lines: List[str], base_first: int, cut: int, source: str) -> str:
+    """Stash the lines a page left out (from `cut` to the end); return the hash.
+
+    `cut` is an absolute 1-based line number and `base_first` the line number
+    of lines[0] — a ranged read rarely starts at line 1, so the offset has to
+    be removed before slicing. Returns "" when there is nothing to stash."""
+    idx = max(0, int(cut) - int(base_first))
+    tail = "\n".join(lines[idx:])
+    if not tail:
+        return ""
+    try:
+        from tokensafe.stash import stash_block
+        hash8, _ = stash_block(tail, source=source)
+        return hash8 or ""
+    except Exception:
+        return ""
+
+
 _SENSITIVE_READ_BASENAMES = frozenset({
     ".env", ".env.local", ".env.production", ".env.staging", ".env.development",
     "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
@@ -1348,6 +1366,18 @@ def _oumv_read_hint(args: dict, result: dict) -> str:
         return ""
 
 
+def _catalog_key_filter(args: dict) -> List[str]:
+    """`keys=[...]` or `key="a.b,c.d"`: the i18n keys the caller named."""
+    raw = args.get("keys")
+    if raw is None:
+        raw = args.get("key")
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(item).strip() for item in raw if str(item).strip()][:64]
+    return [part.strip() for part in str(raw).replace("\n", ",").split(",") if part.strip()][:64]
+
+
 def handle_smart_read_file(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
     result = _handle_smart_read_file_core(name, args, tracker, quota, is_quota_exceeded)
     hint = _oumv_read_hint(args if isinstance(args, dict) else {}, result)
@@ -1455,9 +1485,8 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     )
                     if bound:
                         path = bound
+                        resolved = bound
                         resolve_err = None
-                if resolve_err and example is None:
-                    example = child_example
             if resolve_err:
                 return fget("_input_error", _input_error)(
                     "smart_read_file",
@@ -1465,13 +1494,17 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     fix="pass a valid repository-relative path with root='/abs/repo' or an existing absolute path",
                     example=example,
                 )
-        path = resolved
+        path = resolved or path
 
     if not path or not fget("os", os).path.exists(path):
+        _got = sorted(k for k in (args or {}).keys() if k not in ("cwd", "root"))
+        _msg = f"File not found: {path or '<empty>'}"
+        if not path and _got:
+            _msg += f" (no path/file_path/file argument; got keys: {', '.join(_got[:8])})"
         return fget("_input_error", _input_error)(
             "smart_read_file",
-            f"File not found: {path or '<empty>'}",
-            fix="pass `path` (or `endpoint` / `targets` / `package_name`+`symbol`) pointing to an existing file",
+            _msg,
+            fix="pass `path` (or `file_path`) or `endpoint` / `targets` / `package_name`+`symbol` pointing to an existing file",
             example={"path": "src/app.py", "symbol": "main"},
         )
     blocked_read = fget("_blocked_sensitive_read_path", _blocked_sensitive_read_path)(
@@ -1644,7 +1677,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # Bloated lockfiles (package-lock.json, Cargo.lock, poetry.lock, pnpm-lock.yaml):
     # Extract compact dependency bill with reversible hash anchor instead of a 30k token dump.
     from tokensafe.format_parsers.lockfiles import LockfileReducer
-    if LockfileReducer.is_lockfile(path) and start_line is None and end_line is None:
+    if LockfileReducer.is_lockfile(path) and start_line is None and end_line is None and not force_full:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 raw_lock_text = f.read()
@@ -1666,7 +1699,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # Tabular and database dump files (CSV, TSV, SQL, HAR):
     # Extract schema, data types, and sample rows instead of dumping 10k rows into context.
     from tokensafe.format_parsers.tabular import TabularReducer
-    if TabularReducer.is_tabular_or_dump(path) and start_line is None and end_line is None:
+    if TabularReducer.is_tabular_or_dump(path) and start_line is None and end_line is None and not force_full:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 raw_data_text = f.read()
@@ -1699,10 +1732,25 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # named a line range: that is a read (v5.8.0; the digest used to come back
     # for it too, while advising exactly that ranged read).
     from tokensafe.format_parsers.i18n_strings import StringCatalogReducer
-    if StringCatalogReducer.is_string_catalog(path) and start_line is None and end_line is None:
+    if StringCatalogReducer.is_string_catalog(path) and start_line is None and end_line is None and not force_full:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 raw_cat_text = f.read()
+            wanted_keys = _catalog_key_filter(args)
+            if wanted_keys:
+                selected_cat = StringCatalogReducer.select(raw_cat_text, wanted_keys, path)
+                if selected_cat:
+                    orig_t = fget("count_tokens", count_tokens)(raw_cat_text)
+                    opt_t = fget("count_tokens", count_tokens)(selected_cat)
+                    tracker.record_event(
+                        session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                        event_type="STRING_CATALOG_SELECT",
+                        original_tokens=orig_t,
+                        optimized_tokens=opt_t,
+                        details={"file": fget("os", os).path.basename(path),
+                                 "keys": len(wanted_keys), "saved": orig_t - opt_t}
+                    )
+                    return {"content": [{"type": "text", "text": selected_cat}]}
             reduced_cat, was_cat = StringCatalogReducer.reduce(raw_cat_text, path)
             if was_cat:
                 orig_t = fget("count_tokens", count_tokens)(raw_cat_text)
@@ -1719,7 +1767,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             pass
 
     # Kubernetes manifests (.yaml / .yml with multiple resources):
-    if path.lower().endswith((".yaml", ".yml")) and start_line is None and end_line is None:
+    if path.lower().endswith((".yaml", ".yml")) and start_line is None and end_line is None and not force_full:
         from tokensafe.format_parsers.docker_k8s import ContainerAndK8sReducer
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -1740,7 +1788,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             pass
 
     # Structured NDJSON / JSON log files (.ndjson, .log, .jsonl):
-    if path.lower().endswith((".ndjson", ".log", ".jsonl")) and start_line is None and end_line is None:
+    if path.lower().endswith((".ndjson", ".log", ".jsonl")) and start_line is None and end_line is None and not force_full:
         from tokensafe.format_parsers.json_log import JSONLogReducer
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -1766,7 +1814,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # symbol returns the exact node/object block instead of the whole scene.
     from tokensafe.format_parsers.game_assets import GameAssetSlicer
     game_kind = GameAssetSlicer.detect(path)
-    if game_kind and start_line is None and end_line is None:
+    if game_kind and start_line is None and end_line is None and not force_full:
         sliced_game, ginfo = GameAssetSlicer.slice_file(fget("os", os).path.abspath(path), symbol or "")
         if sliced_game:
             orig_t = st.st_size // 4
@@ -1786,7 +1834,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
     # `symbol` carries the target (a spec path, model, type or table); an empty
     # symbol yields a compact overview instead of a 20k-50k token dump.
     schema_kind = fget("SchemaSlicer", SchemaSlicer).detect(fget("os", os).path.abspath(path))
-    if schema_kind and start_line is None and end_line is None:
+    if schema_kind and start_line is None and end_line is None and not force_full:
         sliced, sinfo = fget("SchemaSlicer", SchemaSlicer).slice_file(fget("os", os).path.abspath(path), target=(symbol or ""))
         if sliced:
             orig_t = st.st_size // 4
@@ -1920,16 +1968,30 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         # ranged reads in the 2026-12-04 transcripts came back as 20 head +
         # 15 tail lines with a hole in the middle. The prelude goes first.
         range_hash = ""
+        _rlines = (content or "").splitlines()
+        _cut0 = 0
         if fget("_wire_bytes", _wire_bytes)(content or "") > fget("_RESPONSE_BUDGET_BYTES", _RESPONSE_BUDGET_BYTES):
-            try:
-                from tokensafe.stash import stash_block
-                _hash8, _ = stash_block(content or "", source="range_continuation")
-                range_hash = _hash8 or ""
-            except Exception:
-                range_hash = ""
+            # Probe with no hash: only the lines left after the cut are stashed,
+            # not the whole slice (stashing the whole file made every folded read
+            # look like the full body had been delivered).
+            _pf0, _pt0, _cut0 = fget("_page_range_slice", _page_range_slice)(
+                prefetch_block, fget("os", os).path.basename(path), slice_first, content or "", ""
+            )
+            if _cut0:
+                range_hash = _stash_continuation_tail(
+                    _rlines, slice_first, _cut0, "range_continuation")
         prefetch_block, page_text, cut = fget("_page_range_slice", _page_range_slice)(
             prefetch_block, fget("os", os).path.basename(path), slice_first, content or "", range_hash
         )
+        if cut and cut != _cut0:
+            # The expand hint is part of the response budget, so a page cut with
+            # the hint in place can end a line earlier than the hash-less probe:
+            # re-stash from the final cut or that line lands nowhere.
+            range_hash = _stash_continuation_tail(
+                _rlines, slice_first, cut, "range_continuation")
+            prefetch_block, page_text, cut = fget("_page_range_slice", _page_range_slice)(
+                prefetch_block, fget("os", os).path.basename(path), slice_first, content or "", range_hash
+            )
         slice_last = cut - 1 if cut else requested_last
         prefetch_block = swap_note + (prefetch_block or "")
         # Only the delivered lines count as read: hunk auto-scoping and the
@@ -2123,15 +2185,31 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             if raw_content:
                 total_lines = len(raw_content.splitlines())
                 range_hash = ""
+                _rlines = raw_content.splitlines()
+                _cut0 = 0
                 try:
-                    from tokensafe.stash import stash_block
-                    _hash8, _ = stash_block(raw_content, source="read_continuation")
-                    range_hash = _hash8 or ""
+                    _pf0, _pt0, _cut0 = fget("_page_range_slice", _page_range_slice)(
+                        "", fget("os", os).path.basename(path), 1, raw_content, ""
+                    )
+                    if _cut0:
+                        range_hash = _stash_continuation_tail(
+                            _rlines, 1, _cut0, "read_continuation")
                 except Exception:
                     range_hash = ""
                 _pf, page_text, cut = fget("_page_range_slice", _page_range_slice)(
                     "", fget("os", os).path.basename(path), 1, raw_content, range_hash
                 )
+                if cut and cut != _cut0:
+                    # Same reason as the ranged read: the hint's bytes can push
+                    # the page one line shorter than the hash-less probe.
+                    try:
+                        range_hash = _stash_continuation_tail(
+                            _rlines, 1, cut, "read_continuation")
+                    except Exception:
+                        pass
+                    _pf, page_text, cut = fget("_page_range_slice", _page_range_slice)(
+                        "", fget("os", os).path.basename(path), 1, raw_content, range_hash
+                    )
                 last_line = (cut - 1) if cut else total_lines
                 fget("_remember_read_window", _remember_read_window)(path, 1, last_line)
                 header = (

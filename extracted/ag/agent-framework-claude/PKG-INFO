@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agent-framework-claude
-Version: 1.0.0b261215
+Version: 1.0.0b261218
 Summary: Claude Agent SDK integration for Microsoft Agent Framework.
 Author-email: Microsoft <af-support@microsoft.com>
 Requires-Python: >=3.11
@@ -17,7 +17,7 @@ Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 License-File: LICENSE
 Requires-Dist: agent-framework-core>=1.28.0,<2
-Requires-Dist: claude-agent-sdk>=0.2.140,<0.3
+Requires-Dist: claude-agent-sdk>=0.2.158,<0.3
 Project-URL: homepage, https://aka.ms/agent-framework
 Project-URL: issues, https://github.com/microsoft/agent-framework/issues
 Project-URL: release_notes, https://github.com/microsoft/agent-framework/releases?q=tag%3Apython-1&expanded=true
@@ -32,9 +32,14 @@ Please install this package via pip:
 pip install agent-framework-claude --pre
 ```
 
-Requires Claude Agent SDK 0.2.140 or later for MCP 2-compatible custom-tool servers.
+Requires Claude Agent SDK 0.2.158 or later.
 
 ## Claude Agent
 
 The Claude agent enables integration with Claude Agent SDK, allowing you to interact with Claude's agentic capabilities through the Agent Framework.
+
+By default, the agent sends prompt text verbatim: Claude Code does not expand `@path` file mentions or run slash
+commands in that text. This requires Claude Code 2.1.248 or later, which the SDK bundles. Set
+`verbatim_prompts=False` in `default_options` only when every prompt comes from a trusted source; the agent logs a
+warning when you do. If you pass your own `client=`, configure it with `verbatim_prompts=True` for the same protection.
 

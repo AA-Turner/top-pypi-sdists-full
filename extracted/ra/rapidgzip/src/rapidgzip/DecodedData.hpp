@@ -6,13 +6,16 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <core/common.hpp>
 #include <core/FasterVector.hpp>
 #include <core/VectorView.hpp>
 
+#include "CompressedVector.hpp"
 #include "DecodedDataView.hpp"
 #include "gzip/definitions.hpp"
 #include "MarkerReplacement.hpp"
@@ -22,6 +25,14 @@ namespace rapidgzip::deflate
 {
 using MarkerVector = FasterVector<uint16_t>;
 using DecodedVector = FasterVector<uint8_t>;
+
+
+struct AppendStatistics
+{
+    double allocationDuration{ 0 };
+    double copyDuration{ 0 };
+    double markerAppendDuration{ 0 };
+};
 
 
 struct DecodedData
@@ -106,17 +117,21 @@ public:
     };
 
 public:
-    void
+    AppendStatistics
     append( DecodedVector&& toAppend )
     {
+        AppendStatistics result;
         if ( !toAppend.empty() ) {
+            const auto t0 = now();
             dataBuffers.emplace_back( std::move( toAppend ) );
             dataBuffers.back().shrink_to_fit();
             data.emplace_back( dataBuffers.back().data(), dataBuffers.back().size() );
+            result.allocationDuration = duration( t0 );
         }
+        return result;
     }
 
-    void
+    AppendStatistics
     append( DecodedDataView const& buffers );
 
     [[nodiscard]] size_t
@@ -162,10 +177,41 @@ public:
 
     /**
      * Replaces all 16-bit wide marker symbols by looking up the referenced 8-bit symbols in @p window.
+     *
+     * The branchy MapMarkers path avoids building the 64 KiB LUT, which is only worthwhile for small replacements.
+     * benchmarkMarkerReplacement, 32 KiB window, run-structured ~50% marker data, minimum of 20 runs,
+     * (branchy MapMarkers -> full-window LUT):
+     * @verbatim
+     * Ryzen 3900X:
+     *   Clang 20:
+     *     1K: 0.66 us -> 1.09 us (1.65x)
+     *     2K: 1.33 us -> 1.38 us (1.04x)
+     *     3K: 2.02 us -> 1.65 us (0.82x)
+     *   Clang 22:
+     *     1K: 0.68 us -> 1.08 us (1.59x)
+     *     2K: 1.29 us -> 1.36 us (1.05x)
+     *     3K: 1.95 us -> 1.65 us (0.85x)
+     *   GCC 14:
+     *     1K: 1    us -> 1.1  us (1.1x)
+     *     2K: 2.06 us -> 1.31 us (0.64x)
+     *     3K: 3.09 us -> 1.53 us (0.50x)
+     *   GCC 16:
+     *     1K: 1.1  us -> 1.09 us (0.99x)
+     *     2K: 2.19 us -> 1.3  us (0.59x)
+     *     3K: 2.78 us -> 1.52 us (0.55x)
+     * @endverbatim
+     * The automatic marker resolution in Block::read cannot happen before MAX_WINDOW_SIZE bytes have been decoded,
+     * so production marker vectors are normally at least 32 KiB. Shorter vectors are tails or synthetic inputs.
+     * Clang unrolls the LUT loop four times; GCC keeps it scalar. The benchmark below shows the crossover around
+     * 2-3 KiB, so the default is 2 KiB. The parameter allows per-target tuning.
+     *
+     * @param minimumReplacementSizeForBranchlessLUT Replacement sizes at or above this use the 64 KiB LUT
+     *        instead of the branchy MapMarkers path. Exposed so that benchmarks can vary the threshold.
      * @note Probably should not be called internally because it is allowed to be shadowed by a child class method.
      */
     void
-    applyWindow( WindowView const& window );
+    replaceMarkers( WindowView const& window,
+                    size_t const      minimumReplacementSizeForBranchlessLUT = 2_Ki );
 
     /**
      * Returns the last 32 KiB decoded bytes. This can be called after decoding a block has finished
@@ -174,7 +220,28 @@ public:
      * the data instead of views.
      */
     [[nodiscard]] DecodedVector
-    getLastWindow( WindowView const& previousWindow ) const;
+    getLastWindow( WindowView const& previousWindow ) const
+    {
+        return getWindowAt( previousWindow, size() );
+    }
+
+    /**
+     * A simple helper that takes compressed window and only bothers decompressing it when it is actually required.
+     * @tparam CompressedWindow: Anything with a decompress() method, e.g., CompressedVector<FasterVector<uint8_t> >
+     */
+    template<typename Container = FasterVector<uint8_t> >
+    [[nodiscard]] DecodedVector
+    getLastWindow( CompressedVector<Container> const& compressedPreviousWindow ) const
+    {
+        if ( dataSize() >= MAX_WINDOW_SIZE ) {
+            /* Don't bother decompressing the window if we do not need it. */
+            return getWindowAt( {}, size() );
+        }
+        if ( const auto previousWindow = compressedPreviousWindow.decompress() ) {
+            return getWindowAt( *previousWindow, size() );
+        }
+        throw std::logic_error( "[getLastWindow] Failed to decompress previous window!" );
+    }
 
     /**
      * @param skipBytes The number of bits to shift the previous window and fill it with new data.
@@ -235,10 +302,11 @@ private:
 };
 
 
-inline void
+inline AppendStatistics
 DecodedData::append( DecodedDataView const& buffers )
 {
     static constexpr auto ALLOCATION_CHUNK_SIZE = 128_Ki;
+    AppendStatistics result;
 
     const auto& appendToEquallySizedChunks =
         [] ( auto&       targetChunks,
@@ -270,9 +338,11 @@ DecodedData::append( DecodedDataView const& buffers )
                                          "has already been appended because the ordering will be wrong!" );
         }
 
+        const auto tMarkerStart = now();
         for ( const auto& buffer : buffers.dataWithMarkers ) {
             appendToEquallySizedChunks( dataWithMarkers, buffer );
         }
+        result.markerAppendDuration = duration( tMarkerStart );
     }
 
     /* Add complexity to the already complex dataBuffers + data (views) structure by trying to force the
@@ -280,13 +350,22 @@ DecodedData::append( DecodedDataView const& buffers )
      * when decompressing with rapidgzip and as soon as we have 32 KiB of symbols, the decompression should
      * delegate to ISA-L except in pathological edge cases such as very large deflate blocks. */
     if ( buffers.dataSize() > 0 ) {
+        const auto tAllocationStart = now();
         auto& copied = dataBuffers.emplace_back();
         copied.reserve( buffers.dataSize() );
+        const auto tCopyStart = now();
+
         for ( const auto& buffer : buffers.data ) {
             copied.insert( copied.end(), buffer.begin(), buffer.end() );
         }
         data.emplace_back( copied.data(), copied.size() );
+        const auto tCopyEnd = now();
+
+        result.allocationDuration += duration( tAllocationStart, tCopyStart );
+        result.copyDuration += duration( tCopyStart, tCopyEnd );
     }
+
+    return result;
 }
 
 
@@ -303,61 +382,61 @@ DecodedData::countMarkerSymbols() const
 
 
 inline void
-DecodedData::applyWindow( WindowView const& window )
+DecodedData::replaceMarkers( WindowView const& window,
+                             const size_t      minimumReplacementSizeForBranchlessLUT )
 {
-    const auto markerCount = dataWithMarkersSize();
-    if ( markerCount == 0 ) {
+    const auto replacementSize = dataWithMarkersSize();
+    if ( replacementSize == 0 ) {
         dataWithMarkers.clear();
         return;
     }
 
-    /* Because of the overhead of copying the window, avoid it for small replacements. */
-    if ( markerCount >= 128_Ki ) {
-        const std::array<uint8_t, 64_Ki> fullWindow =
-            [&window] () noexcept
-            {
-                std::array<uint8_t, 64_Ki> result{};
-                std::iota( result.begin(), result.begin() + 256, 0 );
-                std::copy( window.begin(), window.end(), result.begin() + MAX_WINDOW_SIZE );
-                return result;
-            }();
+    /* For maximum size windows, we can skip one check because even UINT16_MAX is valid. */
+    static_assert( std::numeric_limits<uint16_t>::max() - MAX_WINDOW_SIZE + 1U == MAX_WINDOW_SIZE );
+    if ( window.size() >= MAX_WINDOW_SIZE ) {
+        if ( replacementSize >= minimumReplacementSizeForBranchlessLUT ) {
+            const auto fullWindow =
+                [&window] () noexcept
+                {
+                    /* Do not zero-initialize additionally with {}. It cannot be made constexpr anyway. */
+                    std::array<uint8_t, 64_Ki> result;
+                    std::iota( result.begin(), result.begin() + 256U, 0 );
+                    if constexpr ( MAX_WINDOW_SIZE > 256U ) {
+                        std::memset( result.data() + 256U, 0, MAX_WINDOW_SIZE - 256U );
+                    }
+                    std::copy_n( window.end() - MAX_WINDOW_SIZE, MAX_WINDOW_SIZE, result.begin() + MAX_WINDOW_SIZE );
+                    return result;
+                }();
 
-        for ( auto& chunk : dataWithMarkers ) {
-            auto* const target = reinterpret_cast<uint8_t*>( chunk.data() );
-            /* Do not use std::transform because it allows out-of-order execution!
-             * std::transform might be ~3% faster for FASTQ files btu it is hard to measure as timings seem
-             * to vary a lot. Still, we need to be correct before being fast, but maybe something can be
-             * done with inline Assembler or the intermediary "compressed" marker format might also help.
-             * Note that these 3% shouldn't matter because we already are quite faster than before:
-             *     rapidgzip-v0.9.0 : 2706.3 <= 2862.5 +- 2.3 <= 2979.9
-             *     rapidgzip-v0.8.1 : 1988.2 <= 2067.8 +- 1.4 <= 2139.8
-             */
-            for ( size_t i = 0; i < chunk.size(); ++i ) {
-                target[i] = fullWindow[chunk[i]];
+            for ( auto& chunk : dataWithMarkers ) {
+                auto* const target = reinterpret_cast<uint8_t*>( chunk.data() );
+                /* By caching chunk.data() and chunk.size() in the function arguments, it already implicitly
+                 * improves aliasing issues (the store target could write over the data and size values)! */
+                simd::markerReplacement::replaceInPlace( chunk.data(), target, chunk.size(), fullWindow.data() );
             }
-        }
-    } else {
-        /* For maximum size windows, we can skip one check because even UINT16_MAX is valid. */
-        static_assert( std::numeric_limits<uint16_t>::max() - MAX_WINDOW_SIZE + 1U == MAX_WINDOW_SIZE );
-        if ( window.size() >= MAX_WINDOW_SIZE ) {
+        } else {
             const MapMarkers<true> mapMarkers( window );
             for ( auto& chunk : dataWithMarkers ) {
                 /* Do not use std::transform because it allows out-of-order execution and if a later i
                  * is computed first, it might overwrite values that are need for earlier i's because
                  * we are transforming in-place into a vector with smaller element size! */
                 auto* const target = reinterpret_cast<uint8_t*>( chunk.data() );
-                for ( size_t i = 0; i < chunk.size(); ++i ) {
-                    target[i] = mapMarkers( chunk[i] );
+                const auto chunkSize = chunk.size();
+                const auto* const chunkData = chunk.data();
+                for ( size_t i = 0; i < chunkSize; ++i ) {
+                    target[i] = mapMarkers( chunkData[i] );
                 }
             }
-        } else {
-            const MapMarkers<false> mapMarkers( window );
-            for ( auto& chunk : dataWithMarkers ) {
-                auto* const target = reinterpret_cast<uint8_t*>( chunk.data() );
-                /* Do not use std::transform because it allows out-of-order execution! */
-                for ( size_t i = 0; i < chunk.size(); ++i ) {
-                    target[i] = mapMarkers( chunk[i] );
-                }
+        }
+    } else {
+        const MapMarkers<false> mapMarkers( window );
+        for ( auto& chunk : dataWithMarkers ) {
+            auto* const target = reinterpret_cast<uint8_t*>( chunk.data() );
+            const auto chunkSize = chunk.size();
+            const auto* const chunkData = chunk.data();
+            /* Do not use std::transform because it allows out-of-order execution! */
+            for ( size_t i = 0; i < chunkSize; ++i ) {
+                target[i] = mapMarkers( chunkData[i] );
             }
         }
     }
@@ -392,13 +471,6 @@ DecodedData::applyWindow( WindowView const& window )
 
 
 [[nodiscard]] inline DecodedVector
-DecodedData::getLastWindow( WindowView const& previousWindow ) const
-{
-    return getWindowAt( previousWindow, size() );
-}
-
-
-[[nodiscard]] inline DecodedVector
 DecodedData::getWindowAt( WindowView const& previousWindow,
                           size_t const      skipBytes ) const
 {
@@ -407,33 +479,37 @@ DecodedData::getWindowAt( WindowView const& previousWindow,
     }
 
     DecodedVector window( MAX_WINDOW_SIZE );
+    const auto windowSize = window.size();
+    auto* const windowData = window.data();
+    const auto previousWindowSize = previousWindow.size();
+    const auto* const previousWindowData = previousWindow.data();
     size_t prefilled{ 0 };
     if ( skipBytes < MAX_WINDOW_SIZE ) {
         const auto lastBytesToCopyFromPrevious = MAX_WINDOW_SIZE - skipBytes;
-        if ( lastBytesToCopyFromPrevious <= previousWindow.size() ) {
-            for ( size_t j = previousWindow.size() - lastBytesToCopyFromPrevious; j < previousWindow.size();
+        if ( lastBytesToCopyFromPrevious <= previousWindowSize ) {
+            for ( size_t j = previousWindowSize - lastBytesToCopyFromPrevious; j < previousWindowSize;
                   ++j, ++prefilled )
             {
-                window[prefilled] = previousWindow[j];
+                windowData[prefilled] = previousWindowData[j];
             }
             // prefilled = lastBytesToCopyFromPrevious = MAX_WINDOW_SIZE - skipBytes
         } else {
             /* If previousWindow.size() < MAX_WINDOW_SIZE, which might happen at the start of streams,
              * then behave as if previousWindow was padded with leading zeros. */
-            const auto zerosToFill = lastBytesToCopyFromPrevious - previousWindow.size();
+            const auto zerosToFill = lastBytesToCopyFromPrevious - previousWindowSize;
             for ( ; prefilled < zerosToFill; ++prefilled ) {
-                window[prefilled] = 0;
+                windowData[prefilled] = 0;
             }
 
-            for ( size_t j = 0; j < previousWindow.size(); ++j, ++prefilled ) {
-                window[prefilled] = previousWindow[j];
+            for ( size_t j = 0; j < previousWindowSize; ++j, ++prefilled ) {
+                windowData[prefilled] = previousWindowData[j];
             }
             // prefilled = lastBytesToCopyFromPrevious - previousWindow.size() + previousWindow.size()
         }
         assert( prefilled == MAX_WINDOW_SIZE - skipBytes );
     }
 
-    const auto remainingBytes = window.size() - prefilled;
+    const auto remainingBytes = windowSize - prefilled;
 
     /* Skip over skipBytes in data and then copy the last remainingBytes before it. */
     auto offset = skipBytes - remainingBytes;
@@ -443,43 +519,47 @@ DecodedData::getWindowAt( WindowView const& previousWindow,
      *     offset = skipBytes - ( window.size() - 0 ) */
 
     const auto copyFromDataWithMarkers =
-        [this, &offset, &prefilled, &window] ( const auto& mapMarker )
+        [this, &offset, &prefilled, windowData, windowSize] ( const auto& mapMarker )
         {
             for ( const auto& chunk : dataWithMarkers ) {
-                if ( prefilled >= window.size() ) {
+                const auto chunkSize = chunk.size();
+                if ( prefilled >= windowSize ) {
                     break;
                 }
 
-                if ( offset >= chunk.size() ) {
-                    offset -= chunk.size();
+                if ( offset >= chunkSize ) {
+                    offset -= chunkSize;
                     continue;
                 }
 
-                for ( size_t i = offset; ( i < chunk.size() ) && ( prefilled < window.size() ); ++i, ++prefilled ) {
-                    window[prefilled] = mapMarker( chunk[i] );
+                const auto* const chunkData = chunk.data();
+                for ( size_t i = offset; ( i < chunkSize ) && ( prefilled < windowSize ); ++i, ++prefilled ) {
+                    windowData[prefilled] = mapMarker( chunkData[i] );
                 }
                 offset = 0;
             }
         };
 
-    if ( previousWindow.size() >= MAX_WINDOW_SIZE ) {
+    if ( previousWindowSize >= MAX_WINDOW_SIZE ) {
         copyFromDataWithMarkers( MapMarkers</* full window */ true>( previousWindow ) );
     } else {
         copyFromDataWithMarkers( MapMarkers</* full window */ false>( previousWindow ) );
     }
 
     for ( const auto& chunk : data ) {
-        if ( prefilled >= window.size() ) {
+        const auto chunkSize = chunk.size();
+        if ( prefilled >= windowSize ) {
             break;
         }
 
-        if ( offset >= chunk.size() ) {
-            offset -= chunk.size();
+        if ( offset >= chunkSize ) {
+            offset -= chunkSize;
             continue;
         }
 
-        for ( size_t i = offset; ( i < chunk.size() ) && ( prefilled < window.size() ); ++i, ++prefilled ) {
-            window[prefilled] = chunk[i];
+        const auto* const chunkData = chunk.data();
+        for ( size_t i = offset; ( i < chunkSize ) && ( prefilled < windowSize ); ++i, ++prefilled ) {
+            windowData[prefilled] = chunkData[i];
         }
         offset = 0;
     }
@@ -538,7 +618,7 @@ toIoVec( const DecodedData& decodedData,
         const auto& [data, size] = *it;
         ::iovec buffer{};
         /* The const_cast should be safe because vmsplice and writev should not modify the input data. */
-        buffer.iov_base = const_cast<void*>( reinterpret_cast<const void*>( data ) );;
+        buffer.iov_base = const_cast<void*>( reinterpret_cast<const void*>( data ) );
         buffer.iov_len = size;
         buffersToWrite.emplace_back( buffer );
     }

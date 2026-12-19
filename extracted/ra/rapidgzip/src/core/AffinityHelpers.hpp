@@ -1,9 +1,12 @@
 #pragma once
 
+#include <algorithm>
+
 
 #ifndef __linux__
 
 #include <thread>
+
 
 namespace rapidgzip
 {
@@ -19,19 +22,33 @@ availableCores()
 {
     return std::thread::hardware_concurrency();
 }
+
+
+[[nodiscard]] inline unsigned int
+availablePhysicalCores()
+{
+    return std::max( 1U, availableCores() );
+}
 }  // namespace rapidgzip
 
 #else
 
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 #include <sstream>
+#include <string>
 #include <utility>
+
+#include <thread>
 
 #ifndef _GNU_SOURCE
     #define _GNU_SOURCE
 #endif
 #include <sched.h>
+
+#include <core/common.hpp>
+
 
 namespace rapidgzip
 {
@@ -121,6 +138,37 @@ availableCores()
     const auto coreCount = CPU_COUNT( pCpuSet );
     CPU_FREE( pCpuSet );
     return static_cast<unsigned int>( coreCount );
+}
+
+
+/**
+ * @return a best-effort number of physical cores available to the calling thread.
+ *
+ * There is no portable C++ API for this. Reading the topology of every CPU is too expensive on large
+ * systems, so only read the kernel's single SMT-active flag and assume a two-way SMT width. The physical
+ * count is derived from the machine-wide online CPU count and capped by the affinity-masked logical
+ * count. This avoids underestimating affinity masks that expose one sibling per core, at the cost of
+ * counting both siblings separately when a mask contains a subset of complete sibling pairs. If the
+ * SMT-active flag is unavailable, keep the affinity-masked logical count.
+ */
+[[nodiscard]] inline unsigned int
+availablePhysicalCores()
+{
+    const auto affinityCores = availableCores();
+
+    std::ifstream smtActive( "/sys/devices/system/cpu/smt/active" );
+    int active = 0;
+    if ( !( smtActive >> active ) ) {
+        return affinityCores;
+    }
+
+    const auto totalLogicalCores = std::thread::hardware_concurrency();
+    if ( totalLogicalCores == 0 ) {
+        return affinityCores;
+    }
+
+    const auto totalPhysicalCores = active == 0 ? totalLogicalCores : ceilDiv( totalLogicalCores, 2U );
+    return std::clamp( affinityCores, 1U, totalPhysicalCores );
 }
 }  // namespace rapidgzip
 

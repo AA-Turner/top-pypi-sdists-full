@@ -317,7 +317,8 @@ _SPENT_QUEUE_ENTRIES = frozenset({
     "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill",
 })
 #: Folders a spent rank queue may hold only empty (and its credential namespace: `CREDENTIAL_NAMESPACE`).
-_EMPTY_QUEUE_ENTRIES = frozenset({".waiting-runs", "catalog", "intents", "receipts", "deferred"})
+_EMPTY_QUEUE_ENTRIES = frozenset({".waiting-runs", "catalog", "intents", "receipts", "deferred",
+                                  "uploader-slots"})  # `uploader_slot.record.SLOTS_DIR`
 #: How long the pruner waits for a queue's append lock: a wedged writer never pins one of the service's threads.
 _PRUNE_LOCK_SECONDS = 1.0
 

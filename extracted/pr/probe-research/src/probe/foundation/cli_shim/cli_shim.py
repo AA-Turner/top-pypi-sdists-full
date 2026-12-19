@@ -39,9 +39,11 @@ import time
 from probe.foundation.agent_time_left.agent_time_left import get_seconds_left
 from probe.foundation.service_api import paths, start
 from probe.foundation.service_api.service_api import Connection, ServiceError
+from probe.foundation.service_api.transports import drop
 from probe.foundation.service_api.vocabularies import Client, CommandStdio, RefusedReason, ShimExit, ShimReason
 from probe.foundation.service_api.wire import ErrorCode, Method, build_hello, encode, request
 from probe.foundation.agent_command import AGENT_COMMAND
+from probe.foundation.local_help import run_local_help
 
 #: How long the shim waits for a service it started before it says it is still starting (a warm start is
 #: ~0.3 s; P3 budgets 1 s); past it, it waits while that service's process runs (`_can_wait`).
@@ -154,7 +156,11 @@ class RetryError(Exception):
 
 
 def run_command(argv: list[str], version: str) -> int:
-    """Run `probe <argv>` in the Probe service; this process's exit status."""
+    """Run `probe <argv>` in the Probe service; this process's exit status. `--version` is answered here,
+    and help no service could print comes from a local help child (D15)."""
+    if _is_version_call(argv):
+        print(f"probe {version}")
+        return 0
     try:
         choose_service_root(version)
         try:
@@ -162,11 +168,19 @@ def run_command(argv: list[str], version: str) -> int:
                 return _run_handed_over_twice(argv, version)
             except FencedShim:
                 return _run_fenced(argv, version)
-        except FencedHereError:
+        except FencedHereError as fenced:
             if start.get_command_word(argv) in MACHINE_COMMANDS:
                 raise
-            return _run_privately(argv, version)
+            try:
+                return _run_privately(argv, version)
+            except SandboxedError:
+                if isinstance(fenced, SandboxedError):
+                    raise fenced from None  # the fence's refusal says what to do, not the socket its sandbox blocked
+                raise
     except ShimError as exc:
+        status = None if exc.status == ShimExit.SERVICE_LOST else run_local_help(argv)
+        if status is not None:
+            return status
         if exc.cause is not None and exc.status in PRELAUNCH_EXITS and _is_launch(argv):
             return _say_never_started(exc.status, exc.cause, argv)
         message = _add_paper_find_hint(str(exc), exc.status, argv)
@@ -177,6 +191,9 @@ def run_command(argv: list[str], version: str) -> int:
     except OSError as exc:
         # A folder it could not make (a read-only home), a socket it could not open: never a traceback.
         # One after a program started comes as a ShimError with no cause (`_run_handed_over`).
+        status = run_local_help(argv)
+        if status is not None:
+            return status
         if _is_launch(argv):
             return _say_never_started(ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})", argv)
         message = _add_paper_find_hint(f"could not reach the Probe service ({exc})", ShimExit.UNAVAILABLE, argv)
@@ -309,9 +326,12 @@ def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.s
     more try when the service went away before it answered (a restart onto an update). `connect`: `_connect`
     unless named."""
     connect = connect or _connect
+    env = dict(os.environ)
+    if start.get_command_word(argv) == DOCTOR_COMMAND:
+        env[drop.CALLER_DROP_ACCESS_ENV] = drop.get_caller_drop_access()
     parameters = {
         "argv": list(argv), "argv0": sys.argv[0] if sys.argv else "probe", "cwd": _get_cwd(),
-        "env": dict(os.environ), "stdio": CommandStdio.FDS,
+        "env": env, "stdio": CommandStdio.FDS,
     }
     nofile = _get_open_files_limit()
     if nofile is not None:
@@ -360,6 +380,10 @@ def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.s
             connection.close()
             raise ShimError(f"could not pass this terminal to the Probe service: {exc}") from None
     raise ShimError("the Probe service could not be reached")
+
+
+#: The command whose report records this process's drop-folder access (anthrogen 12-17 J).
+DOCTOR_COMMAND = "doctor"
 
 
 #: How long a sandboxed agent's command, asked through the drop folder, may take to answer.
@@ -723,6 +747,9 @@ def _finish(end: dict | None, argv: list[str] | None = None, *, is_unlaunched: b
         print(f"probe: {why}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.SERVICE_LOST, why)
     if end.get("reason") == NO_HOST:
+        status = run_local_help(argv or [])
+        if status is not None:
+            return status
         if is_prelaunch:
             return _say_never_started(ShimExit.UNAVAILABLE, NO_ANSWER, argv)
         why = _add_paper_find_hint(end.get("message") or "the Probe service could not start this command",
@@ -831,6 +858,26 @@ def _is_paper_find(argv: list[str] | None) -> bool:
         elif len(words) < 2:
             words.append(token)
     return words == ["paper", "find"]
+
+
+#: The root flags that may come before `--version` (`probe --async --version` prints it too).
+ROOT_FLAGS = frozenset({"--async", "--sync"})
+
+
+def _is_version_call(argv: list[str]) -> bool:
+    """Is `probe <argv>` the root `--version`, after only root options (`--base-url URL`, `--async`)? click prints
+    the version there before anything runs. Anything else (a command, `--help`, a word click would refuse) is not."""
+    is_value = False
+    for token in argv:
+        if is_value:
+            is_value = False
+        elif token == "--version":
+            return True
+        elif token in ROOT_VALUE_OPTIONS:
+            is_value = True
+        elif token not in ROOT_FLAGS and token.split("=", 1)[0] not in ROOT_VALUE_OPTIONS:
+            return False
+    return False
 
 
 def _is_launch(argv: list[str] | None) -> bool:

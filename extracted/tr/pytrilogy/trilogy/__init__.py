@@ -2,12 +2,13 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from trilogy.constants import CONFIG
-    from trilogy.core.models.environment import Environment, EnvironmentConfig
+    from trilogy.core.models.environment.environment import Environment
+    from trilogy.core.models.environment.imports import EnvironmentConfig
     from trilogy.dialect.enums import Dialects
     from trilogy.executor import Executor
     from trilogy.parser import parse
 
-__version__ = "0.3.593"
+__version__ = "0.3.598"
 
 __all__ = [
     "CONFIG",
@@ -26,8 +27,8 @@ __all__ = [
 _LAZY_ATTRS: dict[str, str] = {
     "CONFIG": "trilogy.constants",
     "Dialects": "trilogy.dialect.enums",
-    "Environment": "trilogy.core.models.environment",
-    "EnvironmentConfig": "trilogy.core.models.environment",
+    "Environment": "trilogy.core.models.environment.environment",
+    "EnvironmentConfig": "trilogy.core.models.environment.imports",
     "Executor": "trilogy.executor",
     "parse": "trilogy.parser",
 }

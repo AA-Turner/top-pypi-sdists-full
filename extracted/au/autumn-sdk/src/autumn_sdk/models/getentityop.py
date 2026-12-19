@@ -173,21 +173,21 @@ class GetEntitySubscriptionTypedDict(TypedDict):
     r"""Current status of the subscription."""
     past_due: bool
     r"""Whether the subscription has overdue payments."""
-    canceled_at: Nullable[float]
-    r"""Timestamp when the subscription was canceled, or null if not canceled."""
-    expires_at: Nullable[float]
-    r"""Timestamp when the subscription will expire, or null if no expiry set."""
-    trial_ends_at: Nullable[float]
-    r"""When the trial ends or ended. Null if the subscription never had a trial. Compare with the current time to know whether it's still trialing."""
     started_at: float
     r"""Timestamp when the subscription started."""
-    current_period_start: Nullable[float]
-    r"""Start timestamp of the current billing period."""
-    current_period_end: Nullable[float]
-    r"""End timestamp of the current billing period."""
     quantity: float
     r"""Number of units of this subscription (for per-seat plans)."""
     plan: NotRequired[PlanTypedDict]
+    canceled_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the subscription was canceled, or null if not canceled."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the subscription will expire, or null if no expiry set."""
+    trial_ends_at: NotRequired[Nullable[float]]
+    r"""When the trial ends or ended. Null if the subscription never had a trial. Compare with the current time to know whether it's still trialing."""
+    current_period_start: NotRequired[Nullable[float]]
+    r"""Start timestamp of the current billing period."""
+    current_period_end: NotRequired[Nullable[float]]
+    r"""End timestamp of the current billing period."""
     scope: NotRequired[GetEntitySubscriptionScope]
     r"""Whether this subscription is attached at the customer level or entity level."""
     processor: NotRequired[Nullable[GetEntitySubscriptionProcessorTypedDict]]
@@ -213,28 +213,28 @@ class GetEntitySubscription(BaseModel):
     past_due: bool
     r"""Whether the subscription has overdue payments."""
 
-    canceled_at: Nullable[float]
-    r"""Timestamp when the subscription was canceled, or null if not canceled."""
-
-    expires_at: Nullable[float]
-    r"""Timestamp when the subscription will expire, or null if no expiry set."""
-
-    trial_ends_at: Nullable[float]
-    r"""When the trial ends or ended. Null if the subscription never had a trial. Compare with the current time to know whether it's still trialing."""
-
     started_at: float
     r"""Timestamp when the subscription started."""
-
-    current_period_start: Nullable[float]
-    r"""Start timestamp of the current billing period."""
-
-    current_period_end: Nullable[float]
-    r"""End timestamp of the current billing period."""
 
     quantity: float
     r"""Number of units of this subscription (for per-seat plans)."""
 
     plan: Optional[Plan] = None
+
+    canceled_at: OptionalNullable[float] = None
+    r"""Timestamp when the subscription was canceled, or null if not canceled."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when the subscription will expire, or null if no expiry set."""
+
+    trial_ends_at: OptionalNullable[float] = None
+    r"""When the trial ends or ended. Null if the subscription never had a trial. Compare with the current time to know whether it's still trialing."""
+
+    current_period_start: OptionalNullable[float] = None
+    r"""Start timestamp of the current billing period."""
+
+    current_period_end: OptionalNullable[float] = None
+    r"""End timestamp of the current billing period."""
 
     scope: Optional[GetEntitySubscriptionScope] = None
     r"""Whether this subscription is attached at the customer level or entity level."""
@@ -244,7 +244,18 @@ class GetEntitySubscription(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope", "processor"])
+        optional_fields = set(
+            [
+                "plan",
+                "canceled_at",
+                "expires_at",
+                "trial_ends_at",
+                "current_period_start",
+                "current_period_end",
+                "scope",
+                "processor",
+            ]
+        )
         nullable_fields = set(
             [
                 "canceled_at",
@@ -255,6 +266,15 @@ class GetEntitySubscription(BaseModel):
                 "processor",
             ]
         )
+        null_default_fields = set(
+            [
+                "canceled_at",
+                "expires_at",
+                "trial_ends_at",
+                "current_period_start",
+                "current_period_end",
+            ]
+        )
         serialized = handler(self)
         m = {}
 
@@ -263,7 +283,10 @@ class GetEntitySubscription(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -341,13 +364,13 @@ class GetEntityPurchaseProcessor(BaseModel):
 class GetEntityPurchaseTypedDict(TypedDict):
     plan_id: str
     r"""The unique identifier of the purchased plan."""
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
     started_at: float
     r"""Timestamp when the purchase was made."""
     quantity: float
     r"""Number of units purchased."""
     plan: NotRequired[PlanTypedDict]
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
     scope: NotRequired[GetEntityPurchaseScope]
     r"""Whether this purchase is attached at the customer level or entity level."""
     processor: NotRequired[Nullable[GetEntityPurchaseProcessorTypedDict]]
@@ -358,9 +381,6 @@ class GetEntityPurchase(BaseModel):
     plan_id: str
     r"""The unique identifier of the purchased plan."""
 
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
-
     started_at: float
     r"""Timestamp when the purchase was made."""
 
@@ -368,6 +388,9 @@ class GetEntityPurchase(BaseModel):
     r"""Number of units purchased."""
 
     plan: Optional[Plan] = None
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
 
     scope: Optional[GetEntityPurchaseScope] = None
     r"""Whether this purchase is attached at the customer level or entity level."""
@@ -377,8 +400,9 @@ class GetEntityPurchase(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan", "scope", "processor"])
+        optional_fields = set(["plan", "expires_at", "scope", "processor"])
         nullable_fields = set(["expires_at", "processor"])
+        null_default_fields = set(["expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -387,7 +411,10 @@ class GetEntityPurchase(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1002,12 +1029,12 @@ class GetEntityFeature(BaseModel):
 class GetEntityFlagsTypedDict(TypedDict):
     id: str
     r"""The unique identifier for this flag."""
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
     feature_id: str
     r"""The feature ID this flag is for."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when this flag expires, or null for no expiration."""
     feature: NotRequired[GetEntityFeatureTypedDict]
     r"""The full feature object if expanded."""
 
@@ -1016,22 +1043,23 @@ class GetEntityFlags(BaseModel):
     id: str
     r"""The unique identifier for this flag."""
 
-    plan_id: Nullable[str]
-    r"""The plan ID this flag originates from, or null for standalone flags."""
-
-    expires_at: Nullable[float]
-    r"""Timestamp when this flag expires, or null for no expiration."""
-
     feature_id: str
     r"""The feature ID this flag is for."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan ID this flag originates from, or null for standalone flags."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when this flag expires, or null for no expiration."""
 
     feature: Optional[GetEntityFeature] = None
     r"""The full feature object if expanded."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["feature"])
+        optional_fields = set(["plan_id", "expires_at", "feature"])
         nullable_fields = set(["plan_id", "expires_at"])
+        null_default_fields = set(["plan_id", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -1040,7 +1068,10 @@ class GetEntityFlags(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1474,8 +1505,6 @@ class GetEntityInvoiceTypedDict(TypedDict):
     r"""The status of the invoice"""
     total: float
     r"""The total amount of the invoice"""
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
     currency: str
@@ -1484,6 +1513,8 @@ class GetEntityInvoiceTypedDict(TypedDict):
     r"""Timestamp when the invoice was created"""
     processor_type: NotRequired[GetEntityProcessorType]
     r"""The billing processor that owns this invoice."""
+    amount_paid: NotRequired[Nullable[float]]
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the Stripe-hosted invoice page"""
 
@@ -1504,9 +1535,6 @@ class GetEntityInvoice(BaseModel):
     total: float
     r"""The total amount of the invoice"""
 
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
-
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
 
@@ -1519,13 +1547,17 @@ class GetEntityInvoice(BaseModel):
     processor_type: Optional[GetEntityProcessorType] = "stripe"
     r"""The billing processor that owns this invoice."""
 
+    amount_paid: OptionalNullable[float] = None
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
+
     hosted_invoice_url: OptionalNullable[str] = UNSET
     r"""URL to the Stripe-hosted invoice page"""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["processor_type", "hosted_invoice_url"])
+        optional_fields = set(["processor_type", "amount_paid", "hosted_invoice_url"])
         nullable_fields = set(["amount_paid", "hosted_invoice_url"])
+        null_default_fields = set(["amount_paid"])
         serialized = handler(self)
         m = {}
 
@@ -1534,7 +1566,10 @@ class GetEntityInvoice(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1551,10 +1586,6 @@ class GetEntityInvoice(BaseModel):
 class GetEntityResponseTypedDict(TypedDict):
     r"""OK"""
 
-    id: Nullable[str]
-    r"""The unique identifier of the entity"""
-    name: Nullable[str]
-    r"""The name of the entity"""
     created_at: float
     r"""Unix timestamp when the entity was created"""
     env: GetEntityEnv
@@ -1563,6 +1594,10 @@ class GetEntityResponseTypedDict(TypedDict):
     purchases: List[GetEntityPurchaseTypedDict]
     balances: Dict[str, BalanceTypedDict]
     flags: Dict[str, GetEntityFlagsTypedDict]
+    id: NotRequired[Nullable[str]]
+    r"""The unique identifier of the entity"""
+    name: NotRequired[Nullable[str]]
+    r"""The name of the entity"""
     customer_id: NotRequired[Nullable[str]]
     r"""The customer ID this entity belongs to"""
     feature_id: NotRequired[Nullable[str]]
@@ -1575,12 +1610,6 @@ class GetEntityResponseTypedDict(TypedDict):
 
 class GetEntityResponse(BaseModel):
     r"""OK"""
-
-    id: Nullable[str]
-    r"""The unique identifier of the entity"""
-
-    name: Nullable[str]
-    r"""The name of the entity"""
 
     created_at: float
     r"""Unix timestamp when the entity was created"""
@@ -1595,6 +1624,12 @@ class GetEntityResponse(BaseModel):
     balances: Dict[str, Balance]
 
     flags: Dict[str, GetEntityFlags]
+
+    id: OptionalNullable[str] = None
+    r"""The unique identifier of the entity"""
+
+    name: OptionalNullable[str] = None
+    r"""The name of the entity"""
 
     customer_id: OptionalNullable[str] = UNSET
     r"""The customer ID this entity belongs to"""
@@ -1611,9 +1646,10 @@ class GetEntityResponse(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["customer_id", "feature_id", "billing_controls", "invoices"]
+            ["id", "name", "customer_id", "feature_id", "billing_controls", "invoices"]
         )
         nullable_fields = set(["id", "name", "customer_id", "feature_id"])
+        null_default_fields = set(["id", "name"])
         serialized = handler(self)
         m = {}
 
@@ -1622,7 +1658,10 @@ class GetEntityResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

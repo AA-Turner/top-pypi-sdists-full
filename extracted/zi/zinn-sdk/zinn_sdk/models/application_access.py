@@ -24,14 +24,13 @@ class ApplicationAccess:
         is_custom (bool): The customer set their own password, so there is nothing of ours to show. The screen says so
             rather than offering a reveal that would produce a blank.
         can_sign_in (bool): One-click sign-in exists for this application (`signInSiteApplication`). False for an
-            application with no proven sign-in adapter; the sign-in link and the audited password reveal remain the way in
-            (§"One-click sign-in"). True for AbanteCart, Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Magento, Matomo,
-            Mautic, MediaWiki, MODX, Moodle, Nextcloud, OpenCart, osCommerce, osTicket, ownCloud, phpBB, Piwigo, PrestaShop,
-            Silverstripe, SuiteCRM, TYPO3, Zenphoto, Strapi and Payload; false for Laravel, CakePHP, custom PHP,.NET and
-            WHMCS.
+            application with no proven sign-in adapter; the sign-in link and the audited password reveal remain the way in.
+            True for AbanteCart, Concrete CMS, Craft, Dolibarr, Drupal, Joomla, Magento, Matomo, Mautic, MediaWiki, MODX,
+            Moodle, Nextcloud, OpenCart, osCommerce, osTicket, ownCloud, phpBB, Piwigo, PrestaShop, Silverstripe, SuiteCRM,
+            TYPO3, Zenphoto, Strapi and Payload; false for Laravel, CakePHP, custom PHP,.NET and WHMCS.
         can_reset_password (bool): The administrator password can be reset from the panel
             (`resetSiteApplicationPassword`). True for Joomla, Drupal, Magento, PrestaShop and Nextcloud; false for every
-            other application until its reset is proven live (§"Admin password reset").
+            other application until its reset is proven live.
         has_admin_screen (bool): False when the application has no administrator screen of its own: Laravel and CakePHP
             (framework skeletons),.NET and a bring-your-own root (the customer's own code). The card then says so instead of
             a login address, a username and a password that sign in to nothing. True for every other application.

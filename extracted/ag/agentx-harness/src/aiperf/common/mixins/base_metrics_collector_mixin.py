@@ -16,6 +16,7 @@ from typing import Generic, TypeVar
 
 import aiohttp
 
+from aiperf.common.environment import Environment
 from aiperf.common.exceptions import IncompatibleMetricsEndpointError
 from aiperf.common.hooks import background_task, on_init, on_stop
 from aiperf.common.mixins import AIPerfLifecycleMixin
@@ -27,6 +28,14 @@ from aiperf.transports.http_defaults import AioHttpDefaults
 # against the lowercased header value, which may carry `; version=...; charset=...`.
 JSON_CONTENT_TYPE_PREFIX = "application/json"
 OPENMETRICS_CONTENT_TYPE_PREFIX = "application/openmetrics-text"
+
+# A stalling endpoint (headers sent, then no chunk delivery) is bounded by
+# `sock_read` rather than the collection cadence, so a periodic scrape can
+# block later ticks when the read timeout dwarfs the interval between them. This
+# multiplier only flags configurations far outside that relationship -
+# it stays above the built-in defaults' own ratio (~90x) so it doesn't
+# fire on an unmodified install.
+READ_TIMEOUT_TO_INTERVAL_WARN_RATIO = 100
 
 # `create_tcp_connector` is exposed as a module attribute via __getattr__ to
 # break a circular import at module-load time:
@@ -231,6 +240,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         self,
         *,
         endpoint_url: str,
+        headers: dict[str, str] | None = None,
         collection_interval: float,
         reachability_timeout: float,
         record_callback: TRecordCallback | None = None,
@@ -241,6 +251,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
 
         Args:
             endpoint_url: URL of the metrics endpoint
+            headers: Optional HTTP headers sent with reachability and scrape requests
             collection_interval: Interval in seconds between collections
             reachability_timeout: Timeout in seconds for reachability checks
             record_callback: Optional callback to receive collected records
@@ -248,6 +259,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             **kwargs: Additional arguments passed to super().__init__()
         """
         self._endpoint_url = endpoint_url
+        self._headers = dict(headers or {})
         # Credential-free form of the endpoint URL for logging, record keys,
         # and exports. The raw _endpoint_url is used only for the actual HTTP
         # fetch so userinfo never leaks into logs or exported artifacts.
@@ -266,6 +278,7 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         # (see IncompatibleMetricsEndpointError). Subsequent collection cycles
         # short-circuit so we don't spam parse failures at the scrape interval.
         self._endpoint_disabled: bool = False
+        self._collection_task: asyncio.Task | None = None
         super().__init__(**kwargs)
 
     @property
@@ -286,19 +299,50 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         """
         return self._collection_interval
 
+    def _warn_if_read_timeout_far_exceeds_collection_interval(self) -> None:
+        """Warn when the scrape read timeout dwarfs the collection cadence.
+
+        `sock_read` bounds each inter-chunk gap, not the total scrape, so a
+        stalling endpoint can only ever delay a given scrape by up to
+        ``METRICS_SCRAPE_READ_TIMEOUT``. When that timeout is far above the
+        interval at which new scrapes are issued, a single stall can leave
+        many scrapes in flight simultaneously. This is a sanity check, not a
+        hard failure - it never blocks initialization.
+        """
+        read_timeout = Environment.HTTP.METRICS_SCRAPE_READ_TIMEOUT
+        if (
+            read_timeout
+            > self._collection_interval * READ_TIMEOUT_TO_INTERVAL_WARN_RATIO
+        ):
+            self.warning(
+                lambda: (
+                    f"METRICS_SCRAPE_READ_TIMEOUT ({read_timeout}s) for {self._display_url} "
+                    f"is more than {READ_TIMEOUT_TO_INTERVAL_WARN_RATIO}x the collection "
+                    f"interval ({self._collection_interval}s). A stalling metrics endpoint "
+                    f"could leave many scrapes in flight at once. Consider lowering "
+                    f"AIPERF_HTTP_METRICS_SCRAPE_READ_TIMEOUT or raising the collection "
+                    f"interval."
+                )
+            )
+
     @on_init
     async def _initialize_http_client(self) -> None:
         """Initialize the aiohttp client session with trace config.
 
         Called automatically during initialization phase.
         Creates an aiohttp ClientSession with appropriate timeout settings.
-        Uses connect timeout only (no total timeout) to allow long-running scrapes.
+        No total timeout, so a large exposition payload is never truncated, but
+        `sock_read` bounds the gap between response chunks: a connect-only
+        timeout cannot detect a server that sends headers and then stalls, and
+        the completion path awaits scrapes inline.
         Configures TraceConfig to capture HTTP timing events for precise correlation.
         Uses create_tcp_connector to apply standard socket settings including IP version.
         """
+        self._warn_if_read_timeout_far_exceeds_collection_interval()
         timeout = aiohttp.ClientTimeout(
             total=None,  # No total timeout for ongoing scrapes
             connect=self._reachability_timeout,  # Fast connection timeout only
+            sock_read=Environment.HTTP.METRICS_SCRAPE_READ_TIMEOUT,
         )
         trace_config = self._create_trace_config()
         self._connector = _resolve_create_tcp_connector()()
@@ -450,7 +494,11 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
             True if endpoint is reachable with HTTP 200
         """
         try:
-            async with session.get(self._endpoint_url) as response:
+            async with session.get(
+                self._endpoint_url,
+                headers=self._headers,
+                allow_redirects=not self._headers,
+            ) as response:
                 return response.status == 200
         except (TimeoutError, aiohttp.ClientError) as exc:
             # Both halves are redacted: the endpoint may embed userinfo, and
@@ -470,18 +518,19 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         collection every collection_interval seconds. The @background_task decorator
         handles automatic lifecycle management and cancellation on stop.
 
-        Uses execute_async (fire-and-forget) rather than await so the next
-        scrape starts on schedule rather than after the previous one
-        completes; a slow scrape doesn't delay subsequent ones. When
-        ``collection_interval`` is shorter than scrape latency, multiple
-        scrapes can be in flight simultaneously — see the
-        ``IncompatibleMetricsEndpointError`` handler for the dedup +
-        last-response-hash invariant that keeps that case correct.
-
-        This pattern is critical for accurate rate measurements on fast-changing
-        metrics where scrape timing jitter would introduce measurement error.
+        Cadence remains fixed, but a tick is skipped while the preceding
+        scrape is still fetching or processing. Slow endpoints and disk writes
+        therefore cannot accumulate an unbounded queue of response payloads.
         """
-        self.execute_async(self.collect_and_process_metrics())
+        if self._endpoint_disabled or (
+            self._collection_task is not None and not self._collection_task.done()
+        ):
+            return
+        self._collection_task = self.execute_async(self.collect_and_process_metrics())
+
+    def disable(self) -> None:
+        """Stop scheduling scrapes after a terminal collection-resource failure."""
+        self._endpoint_disabled = True
 
     async def collect_and_process_metrics(self) -> None:
         """Collect metrics from endpoint with error handling.
@@ -509,12 +558,9 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
         try:
             await self._collect_and_process_metrics()
         except IncompatibleMetricsEndpointError as e:
-            # `_collect_metrics_loop` fires `execute_async` every interval
-            # without awaiting prior cycles; under TRT-LLM /metrics latency
-            # several scrape coroutines can be in flight when the first one
-            # raises, all reaching this except block. Synchronously
-            # check-and-set the flag (no awaits before the set) so only the
-            # first arrival logs and notifies — the rest short-circuit.
+            # Baseline and phase-boundary calls bypass the periodic single-flight
+            # guard and can overlap a scrape. Set the flag before awaiting so
+            # only the first failure logs and notifies.
             if self._endpoint_disabled:
                 return
             self._endpoint_disabled = True
@@ -588,8 +634,19 @@ class BaseMetricsCollectorMixin(AIPerfLifecycleMixin, ABC, Generic[TRecord]):
                 raise asyncio.CancelledError
 
             async with session.get(
-                self._endpoint_url, trace_request_ctx=trace_ctx
+                self._endpoint_url,
+                headers=self._headers,
+                allow_redirects=not self._headers,
+                trace_request_ctx=trace_ctx,
             ) as response:
+                if 300 <= response.status < 400:
+                    raise aiohttp.ClientResponseError(
+                        response.request_info,
+                        response.history,
+                        status=response.status,
+                        message="Unexpected redirect response",
+                        headers=response.headers,
+                    )
                 response.raise_for_status()
                 content_type = response.headers.get("content-type", "").lower()
                 # Prometheus exposition is text/plain; servers like TRT-LLM

@@ -139,6 +139,42 @@ def runs(*cards: str) -> str:
 BIG = "1" + "0" * 400  # an integer literal that parses to inf
 
 CASES = {
+    # -- the geometry-section TL, NEC-5's connection tolerance (momwire#2426) --
+    "geometry TL before the wires": (
+        deck(wires="TL 0 0 0.1\n" + GW1 + GW2),
+        "parsed",
+    ),
+    "geometry TL between the wires": (
+        deck(wires=GW1 + "TL 0,0,0.001\n" + GW2),
+        "parsed",
+    ),
+    "geometry TL, a later card wins": (
+        deck(wires="TL 0 0 0.1\n" + GW1 + "TL 0 0 1e-9\n" + GW2),
+        "parsed",
+    ),
+    "geometry TL with nonzero integers": (
+        deck(wires="TL 1 3 0.1\n" + GW1 + GW2),
+        "parsed",
+    ),
+    "geometry TL without TNODE": (deck(wires="TL 0 0\n" + GW1 + GW2), "parsed"),
+    "geometry TL with zero TNODE": (deck(wires=GW1 + "TL 0 0 0\n" + GW2), "parsed"),
+    "geometry TL with negative TNODE": (
+        deck(wires=GW1 + "TL 0 0 -0.5\n" + GW2),
+        "parsed",
+    ),
+    "geometry TL with TNODE one segment": (
+        deck(wires=GW1 + "TL 0 0 1\n" + GW2),
+        "parsed",
+    ),
+    "geometry TL with TNODE past a segment": (
+        deck(wires=GW1 + "TL 0 0 5\n" + GW2),
+        "leaves an element with no edge length",
+    ),
+    "geometry TL with infinite TNODE": (
+        deck(wires=GW1 + "TL 0 0 1e999\n" + GW2),
+        "geometry tolerance card TL needs a finite TNODE",
+    ),
+    "TL after GE is a line": (deck("TL 1,3,2,3,50,5"), "parsed"),
     # -- framing and the tokenizer --
     "dipole": (DIPOLE, "parsed"),
     "crlf": (DIPOLE.replace("\n", "\r\n"), "parsed"),
@@ -440,8 +476,18 @@ CASES = {
     "ld 4 short": (deck("LD 4,2,3,0,50."), "parsed"),
     "ld 0 short": (deck("LD 0,2,3,0,50.,1e-6"), "parsed"),
     "ld 6": (deck("LD 6,2,3,0,50.,1."), "LD type 6 is not part"),
-    "ld ldtagt 7": (deck("LD 4,2,3,7,50.,1."), "in its LDTAGT field"),
-    "ld ldtagt 1 segment 0": (deck("LD 4,2,0,1,50.,1."), "once LDTAGT selects the end"),
+    # momwire#1891: any nonzero LDTAGT other than 1 reads as end 2, and the
+    # segment's sign is ignored once it is nonzero, as licensed NEC-5 reads it
+    "ld ldtagt 7": (deck("LD 4,2,3,7,50.,1."), "parsed"),
+    "ld ldtagt -1": (deck("LD 0,2,3,-1,50.,1e-6,0."), "parsed"),
+    "ld ldtagt 1 negative segment": (deck("LD 4,2,-3,1,50.,1."), "parsed"),
+    "ld ldtagt 9 negative segment": (deck("LD 1,2,-5,9,50.,1e-6,0."), "parsed"),
+    "ld ldtagt 1 segment 0": (deck("LD 4,2,0,1,50.,1."), "names segment 0 with 1"),
+    "ld ldtagt 3 segment past": (
+        deck("LD 4,2,-6,3,50.,1."),
+        "addresses segment 6 of tag 2",
+    ),
+    "ld ldtagt 3 unknown tag": (deck("LD 4,7,1,3,50.,1."), "LD names tag 7"),
     "ld bare": (deck("LD"), "as a literal 0"),
     # -- LD 5 --
     "ld 5 whole structure wildcard": (deck("LD 5,0,0,0,5.8e7"), "parsed"),

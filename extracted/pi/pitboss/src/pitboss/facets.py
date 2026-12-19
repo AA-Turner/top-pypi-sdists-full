@@ -5,7 +5,6 @@ The parser reads a PR into a ``Facets``; the parser's tables are a total functio
 exactly one state by construction.
 """
 
-import dataclasses
 from collections.abc import Sequence
 
 from . import facet_types as ft
@@ -13,24 +12,11 @@ from . import kinds, markup
 from .bodies import Opener, sections_kind
 from .handles import explained
 from .lights import GATES, Light, checks_of, named
-from .seen import Seen
+from .seen import Dossier as Dossier, Seen
 from .states import CheckRed, ChecksPending, RecheckReady
 from .marks import checked_plan, gate_head
 from .plan_waits import plan_wait_of
 from .thread import Event, ReviewNote, rejecting, ruling_marks
-
-
-@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
-class Dossier:
-    """A PR as read, with its facets.
-
-    Attributes:
-        seen: what was read of it.
-        facets: its facets.
-    """
-
-    seen: Seen
-    facets: ft.Facets
 
 
 def waiting_of(r: Seen) -> ft.Waiting:
@@ -100,9 +86,10 @@ def failure_of(r: Seen) -> ft.Failure:
         run is not given, a failure for good, a stale one, or a refusal of the lint.
     """
     lights = checked(r)
-    failed = [
-        n for n, x in lights if x is Light.RED and n not in explained(r.flags.reds)
-    ]
+    # dispatch-again: a draft wanting its e2e run is dispatched again (pitboss#728).
+    again = r.flags.reds.again if r.flags.draft and r.flags.e2e else ()
+    excused = {*explained(r.flags.reds), *again}
+    failed = [n for n, x in lights if x is Light.RED and n not in excused]
     stale = named(lights, Light.OUTDATED)
     refused = [n for n, x in lights if x is Light.REFUSED]
     body = [n for n, x in lights if x is Light.BODY_REFUSED]
@@ -372,12 +359,11 @@ def ready_red(case: Dossier) -> CheckRed:
     return CheckRed(pr=case.seen.pr, failed=names)
 
 
-def dossier_of(r: Seen, sight: ft.Sight) -> Dossier:
+def dossier_of(r: Seen) -> Dossier:
     """Read a PR into its dossier.
 
     Args:
         r: what was read.
-        sight: what of it is looked at.
 
     Returns:
         What was read and every facet.
@@ -386,7 +372,7 @@ def dossier_of(r: Seen, sight: ft.Sight) -> Dossier:
         plan=plan_of(r),
         review=review_of(r),
         draft=ft.Draft.DRAFT if r.flags.draft else ft.Draft.READY,
-        wait=plan_wait_of(r.lights, r.flags.draft, sight),
+        wait=plan_wait_of(r.lights, r.flags.draft),
     )
     facets = ft.Facets(
         standing=standing_of(r), grading=grading, readiness=readiness_of(r)

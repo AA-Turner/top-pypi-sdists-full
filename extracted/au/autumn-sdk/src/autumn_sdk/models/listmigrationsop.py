@@ -13,7 +13,13 @@ from .migrationplanfilteroutput import (
     MigrationPlanFilterOutput,
     MigrationPlanFilterOutputTypedDict,
 )
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL, UnrecognizedStr
+from autumn_sdk.types import (
+    BaseModel,
+    Nullable,
+    OptionalNullable,
+    UNSET_SENTINEL,
+    UnrecognizedStr,
+)
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import ConfigDict, model_serializer
@@ -118,7 +124,7 @@ r"""`draft` has no live run yet, `waiting` is queued behind another run, `runnin
 
 
 class ListMigrationsSummaryTypedDict(TypedDict):
-    customer_count: Nullable[float]
+    customer_count: NotRequired[Nullable[float]]
     r"""Customers the filter matches now; `null` when `customer_counts` was `false`."""
 
 
@@ -128,7 +134,7 @@ class ListMigrationsSummary(BaseModel):
     )
     __pydantic_extra__: Dict[str, Any] = pydantic.Field(init=False)
 
-    customer_count: Nullable[float]
+    customer_count: OptionalNullable[float] = None
     r"""Customers the filter matches now; `null` when `customer_counts` was `false`."""
 
     @property
@@ -141,6 +147,9 @@ class ListMigrationsSummary(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["customer_count"])
+        nullable_fields = set(["customer_count"])
+        null_default_fields = set(["customer_count"])
         serialized = handler(self)
         m = {}
 
@@ -148,9 +157,21 @@ class ListMigrationsSummary(BaseModel):
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
             serialized.pop(k, serialized.pop(n, None))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
         for k, v in serialized.items():
             m[k] = v
 
@@ -164,20 +185,20 @@ class ListMigrationsListTypedDict(TypedDict):
     r"""Which customers the migration applies to."""
     operations: Nullable[MigrationOperationsOutputTypedDict]
     r"""What the migration changes on each matched customer."""
-    no_billing_changes: Nullable[bool]
-    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
     archived: bool
     created_at: float
     r"""Milliseconds since epoch."""
-    updated_at: Nullable[float]
-    r"""Milliseconds since epoch."""
     status: ListMigrationsStatus
     r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
-    blocked_by: Nullable[str]
-    r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
     summary: ListMigrationsSummaryTypedDict
+    no_billing_changes: NotRequired[Nullable[bool]]
+    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
+    updated_at: NotRequired[Nullable[float]]
+    r"""Milliseconds since epoch."""
     url: NotRequired[str]
     r"""The migration's page in the Autumn dashboard."""
+    blocked_by: NotRequired[Nullable[str]]
+    r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
 
 
 class ListMigrationsList(BaseModel):
@@ -190,34 +211,35 @@ class ListMigrationsList(BaseModel):
     operations: Nullable[MigrationOperationsOutput]
     r"""What the migration changes on each matched customer."""
 
-    no_billing_changes: Nullable[bool]
-    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
-
     archived: bool
 
     created_at: float
     r"""Milliseconds since epoch."""
 
-    updated_at: Nullable[float]
-    r"""Milliseconds since epoch."""
-
     status: ListMigrationsStatus
     r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
 
-    blocked_by: Nullable[str]
-    r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
-
     summary: ListMigrationsSummary
+
+    no_billing_changes: OptionalNullable[bool] = None
+    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
+
+    updated_at: OptionalNullable[float] = None
+    r"""Milliseconds since epoch."""
 
     url: Optional[str] = None
     r"""The migration's page in the Autumn dashboard."""
 
+    blocked_by: OptionalNullable[str] = None
+    r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["url"])
+        optional_fields = set(["no_billing_changes", "updated_at", "url", "blocked_by"])
         nullable_fields = set(
             ["filter", "operations", "no_billing_changes", "updated_at", "blocked_by"]
         )
+        null_default_fields = set(["no_billing_changes", "updated_at", "blocked_by"])
         serialized = handler(self)
         m = {}
 
@@ -226,7 +248,10 @@ class ListMigrationsList(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

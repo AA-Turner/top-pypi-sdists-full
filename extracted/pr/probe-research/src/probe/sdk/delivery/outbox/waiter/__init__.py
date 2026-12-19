@@ -9,6 +9,7 @@ from probe.sdk.delivery.outbox.waiter.marks import (
     touch_mark,
     waited_runs,
 )
+from probe.sdk.delivery.outbox.waiter.scan import UnsentRun, find_unsent
 from probe.sdk.delivery.outbox.waiter.outcome import SET_ASIDE_WHY, STILL_SENDING, WaitOutcome, WaitResult
 from probe.sdk.delivery.outbox.waiter.waiter import (
     CRASH_RESTARTS,
@@ -22,6 +23,7 @@ __all__ = [
     "OUTAGE_LIMIT_SECONDS",
     "SET_ASIDE_WHY",
     "STILL_SENDING",
+    "UnsentRun",
     "WAITING_DIR",
     "DeliveryIncomplete",
     "DeliveryWaiter",
@@ -29,6 +31,7 @@ __all__ = [
     "WaitResult",
     "clear_mark",
     "describe",
+    "find_unsent",
     "get_recovery_server",
     "mark_waiting",
     "touch_mark",

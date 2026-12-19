@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, final, override
 
 from sarj_python_lint.rule_base import (
@@ -48,9 +48,27 @@ class _Helper:
 
 
 @dataclass(frozen=True, slots=True)
+class _Candidate:
+    path: Path
+    function: _Function
+
+
+@dataclass(frozen=True, slots=True)
+class _ShapedFunction:
+    function: _Function
+    shape: tuple[str, ...]
+
+
+@dataclass(slots=True)
 class _Index:
     project: ProjectIndexSet
-    helpers: Mapping[str, tuple[_Helper, ...]]
+    candidates: Mapping[tuple[str, ...], tuple[_Candidate, ...]]
+    helpers: dict[tuple[str, ...], Mapping[str, tuple[_Helper, ...]]] = field(default_factory=dict)
+
+    def copies(self, function: _Function, shape: tuple[str, ...]) -> tuple[_Helper, ...]:
+        if shape not in self.helpers:
+            self.helpers[shape] = _grouped(self.candidates.get(shape, ()))
+        return self.helpers[shape].get(_fingerprint(function), ())
 
 
 @final
@@ -115,45 +133,55 @@ class DuplicateModuleHelper(ProjectRule):
         project = context.session.project
         if project is None or context.tree is None or not _production(context.path, context.source):
             return []
+        local = list(_candidates(context.tree))
+        if not local:
+            return []
         index = self._helpers(project)
         here = _resolved(context.path)
         findings: list[Diagnostic] = []
-        for function in _candidates(context.tree):
-            other = next((helper for helper in index.get(_fingerprint(function), ()) if helper.path != here), None)
-            if other is None or context.suppressions.is_suppressed(function.lineno, self.code):
+        for item in local:
+            other = next((helper for helper in index.copies(item.function, item.shape) if helper.path != here), None)
+            if other is None or context.suppressions.is_suppressed(item.function.lineno, self.code):
                 continue
             findings.append(
                 Diagnostic(
                     path=context.path,
-                    line=function.lineno,
-                    col=function.col_offset + 1,
+                    line=item.function.lineno,
+                    col=item.function.col_offset + 1,
                     code=self.code,
                     severity=Severity.ERROR,
                     message=(
-                        f"`{function.name}` repeats `{other.name}` at {other.path.name}:{other.line}; "
+                        f"`{item.function.name}` repeats `{other.name}` at {other.path.name}:{other.line}; "
                         "keep one implementation and import it."
                     ),
                 )
             )
         return findings
 
-    def _helpers(self, project: ProjectIndexSet) -> Mapping[str, tuple[_Helper, ...]]:
+    def _helpers(self, project: ProjectIndexSet) -> _Index:
         if self._index is not None and self._index.project is project:
-            return self._index.helpers
-        grouped: dict[str, list[_Helper]] = {}
+            return self._index
+        shaped: dict[tuple[str, ...], list[_Candidate]] = {}
         for unit in project.source_units:
             if unit.tree is None or not _production(unit.path, unit.source):
                 continue
             path = _resolved(unit.path)
-            for function in _candidates(unit.tree):
-                grouped.setdefault(_fingerprint(function), []).append(_Helper(path, function.name, function.lineno))
-        index = {
-            key: tuple(sorted(copies, key=lambda helper: (str(helper.path), helper.line)))
-            for key, copies in grouped.items()
-            if len({helper.path for helper in copies}) > 1
-        }
-        self._index = _Index(project, index)
-        return index
+            for item in _candidates(unit.tree):
+                shaped.setdefault(item.shape, []).append(_Candidate(path, item.function))
+        self._index = _Index(project, {shape: tuple(candidates) for shape, candidates in shaped.items()})
+        return self._index
+
+
+def _grouped(candidates: tuple[_Candidate, ...]) -> Mapping[str, tuple[_Helper, ...]]:
+    grouped: dict[str, list[_Helper]] = {}
+    for candidate in candidates:
+        function = candidate.function
+        grouped.setdefault(_fingerprint(function), []).append(_Helper(candidate.path, function.name, function.lineno))
+    return {
+        key: tuple(sorted(copies, key=lambda helper: (str(helper.path), helper.line)))
+        for key, copies in grouped.items()
+        if len({helper.path for helper in copies}) > 1
+    }
 
 
 def _production(path: Path, source: str) -> bool:
@@ -167,20 +195,19 @@ def _resolved(path: Path) -> Path:
         return path
 
 
-def _candidates(tree: ast.Module) -> Iterator[_Function]:
+def _candidates(tree: ast.Module) -> Iterator[_ShapedFunction]:
     for node in tree.body:
         match node:
             case ast.FunctionDef(decorator_list=[]) | ast.AsyncFunctionDef(decorator_list=[]):
-                if _statements(node) >= _MINIMUM_STATEMENTS:
-                    yield node
+                shape = _shape(node)
+                if len(shape) >= _MINIMUM_STATEMENTS:
+                    yield _ShapedFunction(node, shape)
             case ast.ClassDef(body=body):
-                yield from (
-                    member
-                    for member in body
-                    if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef)
-                    and _static(member)
-                    and _statements(member) >= _MINIMUM_STATEMENTS
-                )
+                for member in body:
+                    if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef) and _static(member):
+                        shape = _shape(member)
+                        if len(shape) >= _MINIMUM_STATEMENTS:
+                            yield _ShapedFunction(member, shape)
             case _:
                 pass
 
@@ -201,8 +228,40 @@ def _body(function: _Function) -> list[ast.stmt]:
             return body
 
 
-def _statements(function: _Function) -> int:
-    return sum(isinstance(node, ast.stmt) for statement in _body(function) for node in ast.walk(statement))
+def _shape(function: _Function) -> tuple[str, ...]:
+    kinds: list[str] = []
+    for root in _body(function):
+        queue: list[ast.AST] = [root]
+        index = 0
+        while index < len(queue):
+            node = queue[index]
+            index += 1
+            match node:
+                case ast.If() | ast.For() | ast.AsyncFor() | ast.While():
+                    kinds.append(type(node).__name__)
+                    queue.extend(node.body)
+                    queue.extend(node.orelse)
+                case ast.Try() | ast.TryStar():
+                    kinds.append(type(node).__name__)
+                    queue.extend(node.body)
+                    queue.extend(node.handlers)
+                    queue.extend(node.orelse)
+                    queue.extend(node.finalbody)
+                case ast.Match():
+                    kinds.append("Match")
+                    queue.extend(node.cases)
+                case ast.With() | ast.AsyncWith() | ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
+                    kinds.append(type(node).__name__)
+                    queue.extend(node.body)
+                case ast.ExceptHandler() | ast.match_case():
+                    queue.extend(node.body)
+                case ast.AnnAssign():
+                    kinds.append("Pass" if node.value is None else "Assign")
+                case ast.stmt():
+                    kinds.append(type(node).__name__)
+                case _:
+                    pass
+    return tuple(kinds)
 
 
 class _Normalizer(ast.NodeTransformer):

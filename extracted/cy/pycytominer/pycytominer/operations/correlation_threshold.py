@@ -5,8 +5,10 @@ specified threshold
 
 from typing import Union
 
+import numpy as np
 import pandas as pd
 
+from pycytominer.cyto_utils.deprecation import deprecate_renamed_parameter
 from pycytominer.cyto_utils.features import infer_cp_features
 from pycytominer.cyto_utils.util import (
     check_correlation_method,
@@ -14,8 +16,9 @@ from pycytominer.cyto_utils.util import (
 )
 
 
+@deprecate_renamed_parameter(old_name="population_df", new_name="profiles")
 def correlation_threshold(
-    population_df: pd.DataFrame,
+    profiles: pd.DataFrame,
     features: Union[str, list[str]] = "infer",
     samples: str = "all",
     threshold: float = 0.9,
@@ -25,11 +28,11 @@ def correlation_threshold(
 
     Parameters
     ----------
-    population_df : pd.DataFrame
+    profiles : pd.DataFrame
         DataFrame that includes metadata and observation features.
     features : list, default "infer"
         A list of strings corresponding to feature measurement column names in the
-        `population_df` DataFrame. All features listed must be found in `population_df`.
+        `profiles` DataFrame. All features listed must be found in `profiles`.
         Defaults to "infer". If "infer", then assume CellProfiler features are those
         prefixed with "Cells", "Nuclei", or "Cytoplasm".
     samples : str, default "all"
@@ -37,15 +40,15 @@ def correlation_threshold(
         function, so you should  structure samples in this fashion. An example is
         "Metadata_treatment == 'control'" (include all quotes).
         If "all", use all samples to calculate.
-    threshold - float, default 0.9
+    threshold : float, default 0.9
         Must be between (0, 1) to exclude features
-    method - str, default "pearson"
+    method : str, default "pearson"
         indicating which correlation metric to use to test cutoff
 
     Returns
     -------
     excluded_features : list of str
-         List of features to exclude from the population_df.
+         List of features to exclude from the profiles.
     """
 
     # Checking if the provided correlation method is supported
@@ -60,21 +63,21 @@ def correlation_threshold(
     if samples != "all":
         # Using pandas query to filter rows based on the conditions provided in the
         # samples parameter
-        population_df = population_df.query(expr=samples)
+        profiles = profiles.query(expr=samples)
 
     # Infer CellProfiler features if 'features' is set to 'infer'
     if features == "infer":
         # Infer CellProfiler features
-        inferred_features = infer_cp_features(population_df)
+        inferred_features = infer_cp_features(profiles)
     elif isinstance(features, list):
         inferred_features = features
 
     # Subset the DataFrame to only include the features of interest
-    population_df = population_df.loc[:, inferred_features]
+    profiles = profiles.loc[:, inferred_features]
 
     # Get correlation matrix and lower triangle of pairwise correlations in long format
     data_cor_df, pairwise_df = get_pairwise_correlation(
-        population_df=population_df, method=method
+        profiles=profiles, method=method
     )
 
     # Get absolute sum of correlation across features
@@ -89,9 +92,16 @@ def correlation_threshold(
     if pairwise_df.shape[0] == 0:
         return []
 
-    # Output the excluded features
-    excluded = pairwise_df.apply(
-        lambda x: determine_high_cor_pair(x, variable_cor_sum), axis="columns"
+    # position of each feature in the sorted order; reversed so the first one wins
+    position = {name: i for i, name in reversed(list(enumerate(variable_cor_sum)))}
+    pair_a, pair_b = pairwise_df["pair_a"], pairwise_df["pair_b"]
+
+    # of each pair, exclude the feature which comes later in the sorted order
+    # (arrays rather than a per-row apply, which is slow with many pairs)
+    excluded = np.where(
+        pair_a.map(position).to_numpy() > pair_b.map(position).to_numpy(),
+        pair_a,
+        pair_b,
     )
 
     return list(set(excluded.tolist()))

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <limits>
 #include <mutex>
 #include <sstream>
@@ -15,6 +16,10 @@
 #include <core/common.hpp>
 #include <core/FasterVector.hpp>
 #include <core/JoiningThread.hpp>
+
+#ifdef WITH_PYTHON_SUPPORT
+    #include <core/ScopedGIL.hpp>
+#endif
 
 #include "FileReader.hpp"
 
@@ -36,7 +41,7 @@ class SinglePassFileReader final :
     public FileReader
 {
 public:
-    static constexpr size_t CHUNK_SIZE = 4_Mi;
+    static constexpr uintmax_t CHUNK_SIZE = 4_Mi;
 
 private:
     /**
@@ -110,7 +115,7 @@ public:
     explicit
     SinglePassFileReader( UniqueFileReader fileReader ) :
         m_file( std::move( fileReader ) ),
-        m_fileno( m_file ? m_file->fileno() : -1 )
+        m_fileno( getFileno( m_file.get() ) )
     {}
 
     ~SinglePassFileReader() override
@@ -130,8 +135,18 @@ public:
     void
     close() override
     {
-        m_cancelReaderThread = true;
+        {
+            const std::scoped_lock lock( m_bufferUntilOffsetMutex );
+            m_cancelReaderThread = true;
+        }
         m_notifyReaderThread.notify_one();
+        /* A thread already waiting in bufferUpTo() waits on m_bufferChanged, not on m_notifyReaderThread. */
+        m_bufferChanged.notify_all();
+    #ifdef WITH_PYTHON_SUPPORT
+        /* close() runs on the Python thread that holds the GIL. The reader thread calls back into a
+         * Python file object, so it may be blocked waiting for that GIL while we join it here. */
+        const ScopedGILUnlock gilUnlock;
+    #endif
         m_readerThread.reset();
 
         if ( m_file ) {
@@ -148,7 +163,10 @@ public:
     [[nodiscard]] bool
     eof() const override
     {
-        return m_underlyingFileEOF && ( m_currentPosition >= m_numberOfBytesRead );
+        /* A reader-thread failure is not a clean EOF. Keep the loop trying to read so that the stored
+         * exception is rethrown instead of silently truncating the output. */
+        return !m_readerThreadFailed && m_underlyingFileEOF
+               && ( m_currentPosition >= m_numberOfBytesRead );
     }
 
     [[nodiscard]] bool
@@ -161,10 +179,10 @@ public:
     [[nodiscard]] int
     fileno() const override
     {
-        if ( m_file ) {
+        if ( m_file && ( m_fileno >= 0 ) ) {
             return m_fileno;
         }
-        throw std::invalid_argument( "Trying to get fileno of an invalid file!" );
+        throw std::invalid_argument( "Trying to get fileno of a file without a valid file descriptor!" );
     }
 
     [[nodiscard]] bool
@@ -177,12 +195,23 @@ public:
     read( char*  buffer,
           size_t nMaxBytesToRead ) override
     {
+        if ( closed() ) {
+            throw ReaderClosed();
+        }
+
         if ( nMaxBytesToRead == 0 ) {
             return 0;
         }
 
-        bufferUpTo( saturatingAddition( m_currentPosition, nMaxBytesToRead ) );
+        bufferUpTo( saturatingAddition( m_currentPosition, static_cast<uintmax_t>( nMaxBytesToRead ) ) );
         const std::lock_guard lock( m_bufferMutex );
+
+        /* A read at or past the end of the buffered data is a clean EOF, like StandardFileReader, not an
+         * internal invariant violation. This can happen when seeking past the end of an unknown-size stream. */
+        if ( m_currentPosition >= m_numberOfBytesRead ) {
+            return 0;
+        }
+
         const auto startChunk = getChunkIndexUnsafe( m_currentPosition );
 
         size_t nBytesRead{ 0 };
@@ -214,18 +243,24 @@ public:
         return nBytesRead;
     }
 
-    size_t
+    uintmax_t
     seek( long long int offset,
           int           origin = SEEK_SET ) override
     {
+        if ( closed() ) {
+            throw ReaderClosed();
+        }
+
         if ( origin == SEEK_END ) {
-            bufferUpTo( std::numeric_limits<size_t>::max() );
+            /* When seeking from the end we need to know the file size, therefore, buffer until the end. Use the
+             * maximum offset type so that on 32-bit targets streams larger than 4 GiB keep buffering until EOF. */
+            bufferUpTo( std::numeric_limits<uintmax_t>::max() );
         }
         m_currentPosition = effectiveOffset( offset, origin );
         return m_currentPosition;
     }
 
-    [[nodiscard]] std::optional<size_t>
+    [[nodiscard]] std::optional<uintmax_t>
     size() const override
     {
         if ( m_underlyingFileEOF ) {
@@ -242,7 +277,7 @@ public:
         return std::nullopt;
     }
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tell() const override
     {
         return m_currentPosition;
@@ -256,7 +291,7 @@ public:
     }
 
     void
-    releaseUpTo( const size_t untilOffset )
+    releaseUpTo( const uintmax_t untilOffset )
     {
         const std::scoped_lock lock( m_bufferMutex );
 
@@ -268,7 +303,8 @@ public:
         }
 
         /* The untilOffset is exclusive, i.e., 0 should release nothing! */
-        const auto lastChunkToRelease = std::min( untilOffset / CHUNK_SIZE, m_buffer.size() - 2 );
+        const auto lastChunkToRelease = static_cast<size_t>(
+            std::min<uintmax_t>( untilOffset / CHUNK_SIZE, m_buffer.size() - 2 ) );
         for ( auto i = m_releasedChunkCount; i < lastChunkToRelease; ++i ) {
             if ( m_reusableChunks.size() < m_maxReusableChunkCount ) {
                 std::swap( m_buffer[i], m_reusableChunks.emplace_back() );
@@ -296,25 +332,52 @@ public:
 
 private:
     void
-    bufferUpTo( const size_t untilOffset )
+    rethrowReaderThreadException() const
+    {
+        std::exception_ptr exception;
+        {
+            const std::lock_guard lock( m_bufferMutex );
+            exception = m_readerThreadException;
+        }
+        if ( exception ) {
+            std::rethrow_exception( exception );
+        }
+    }
+
+    void
+    bufferUpTo( const uintmax_t untilOffset )
     {
         if ( m_underlyingFileEOF || ( untilOffset <= m_bufferUntilOffset ) ) {
+            rethrowReaderThreadException();
             return;
         }
 
-        m_bufferUntilOffset = untilOffset;
+        {
+            /* Update under the same mutex used by the reader thread's wait so that the wakeup cannot be lost
+             * between its predicate check and the wait. */
+            const std::scoped_lock lock( m_bufferUntilOffsetMutex );
+            m_bufferUntilOffset = untilOffset;
+        }
         m_notifyReaderThread.notify_one();
 
         std::unique_lock lock( m_bufferMutex );
+    #ifdef WITH_PYTHON_SUPPORT
+        /* The reader thread calls back into a Python file object and needs the GIL. Do not keep it while waiting. */
+        const ScopedGILUnlock gilUnlock;
+    #endif
         m_bufferChanged.wait(
             lock,
             [this, untilOffset] () {
-                return m_underlyingFileEOF || ( m_buffer.size() * CHUNK_SIZE >= untilOffset );
+                return m_cancelReaderThread || m_underlyingFileEOF || m_readerThreadFailed
+                       || ( m_buffer.size() * CHUNK_SIZE >= untilOffset );
             } );
+        lock.unlock();
+        rethrowReaderThreadException();
     }
 
     void
     readerThreadMain()
+    try
     {
         /* The smart pointer m_file must never change while this thread runs!
          * The FileReader object it points to might change, e.g., via clearerr. */
@@ -329,8 +392,8 @@ private:
                     lock,
                     [this] () {
                         return m_cancelReaderThread
-                           || ( m_numberOfBytesRead < saturatingAddition( m_bufferUntilOffset.load(),
-                                                                          64 * CHUNK_SIZE ) );
+                               || ( m_numberOfBytesRead < saturatingAddition( m_bufferUntilOffset.load(),
+                                                                              64 * CHUNK_SIZE ) );
                     } );
                 continue;
             }
@@ -371,16 +434,19 @@ private:
              */
             chunk.resize( CHUNK_SIZE );
 
-            size_t nBytesBuffered{ 0 };
+            uintmax_t nBytesBuffered{ 0 };
             while ( nBytesBuffered < chunk.size() ) {
                 const auto nBytesRead = m_file->read( reinterpret_cast<char*>( chunk.data() ) + nBytesBuffered,
                                                       chunk.size() - nBytesBuffered );
                 if ( nBytesRead == 0 ) {
+                    if ( m_file->fail() ) {
+                        throw std::runtime_error( "Failed to read from underlying file!" );
+                    }
                     break;
                 }
                 nBytesBuffered += nBytesRead;
             }
-            chunk.resize( nBytesBuffered );
+            chunk.resize( static_cast<size_t>( nBytesBuffered ) );
 
             {
                 const std::lock_guard lock( m_bufferMutex );
@@ -390,10 +456,21 @@ private:
             }
             m_bufferChanged.notify_all();
         }
+        /* Wake a reader that is waiting in bufferUpTo() when cancellation ends the loop without another chunk. */
+        m_bufferChanged.notify_all();
+    } catch ( ... ) {
+        /* An exception escaping a std::thread entry function terminates the process. Store it, mark EOF
+         * so that waiting readers wake up, and rethrow on the caller thread. */
+        {
+            const std::lock_guard lock( m_bufferMutex );
+            m_readerThreadException = std::current_exception();
+            m_readerThreadFailed = true;
+        }
+        m_bufferChanged.notify_all();
     }
 
     [[nodiscard]] size_t
-    getChunkIndexUnsafe( const size_t offset ) const
+    getChunkIndexUnsafe( const uintmax_t offset ) const
     {
         /* Find start chunk to start reading from. */
         const auto startChunk = offset / CHUNK_SIZE;
@@ -411,7 +488,10 @@ private:
             }
         }
 
-        return startChunk;
+        if ( startChunk > std::numeric_limits<size_t>::max() ) {
+            throw std::logic_error( "Byte offset overflows the maximum addressable chunk index." );
+        }
+        return static_cast<size_t>( startChunk );
     }
 
     [[nodiscard]] const Chunk&
@@ -430,19 +510,33 @@ private:
         return chunk;
     }
 
+    /** Some inputs, such as Python file-like objects or BufferViewFileReader, have no file descriptor. */
+    [[nodiscard]] static int
+    getFileno( FileReader* const file ) noexcept
+    {
+        if ( file == nullptr ) {
+            return -1;
+        }
+        try {
+            return file->fileno();
+        } catch ( const std::exception& ) {
+            return -1;
+        }
+    }
+
 protected:
     const UniqueFileReader m_file;
     const int m_fileno;
 
-    size_t m_currentPosition{ 0 };
+    uintmax_t m_currentPosition{ 0 };
 
     /** Ensures that up to offset is buffered. Might also buffer more. May only increase. */
-    std::atomic<size_t> m_bufferUntilOffset{ 0 };
+    std::atomic<uintmax_t> m_bufferUntilOffset{ 0 };
     mutable std::mutex m_bufferUntilOffsetMutex;
 
     /** These are only modified by @ref m_readerThread. */
     std::atomic<bool> m_underlyingFileEOF{ false };
-    std::atomic<size_t> m_numberOfBytesRead{ 0 };
+    std::atomic<uintmax_t> m_numberOfBytesRead{ 0 };
 
     /**
      * This only exists to speed up subsequent @ref releaseUpTo calls to avoid having to check all chunks up
@@ -458,6 +552,10 @@ protected:
     std::deque<Chunk> m_reusableChunks;
 
     std::atomic<bool> m_cancelReaderThread{ false };
+
+    /** Set by the reader thread when the underlying file read throws. Guarded by m_bufferMutex. */
+    std::exception_ptr m_readerThreadException;
+    std::atomic<bool> m_readerThreadFailed{ false };
 
     /** Signaled on m_bufferUntilOffset and also m_cancelReaderThread changes. */
     std::condition_variable m_notifyReaderThread;

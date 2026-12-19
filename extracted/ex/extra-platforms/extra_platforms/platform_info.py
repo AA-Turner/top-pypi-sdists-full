@@ -65,7 +65,7 @@ def _codename_from_version(version: str) -> str:
     match = CODENAME_RE.search(version)
     if not match:
         return ""
-    return (match.group(1) or match.group(2)).strip()
+    return str(match.group(1) or match.group(2)).strip()
 
 
 def _parse_os_release_content(lines: Iterable[str]) -> dict[str, str]:
@@ -409,7 +409,7 @@ version is `None`. A major version is listed either way, never both.
 
 ```{seealso}
 - https://en.wikipedia.org/wiki/Template:MacOS_versions
-- https://docs.python.org/3/library/platform.html#platform.mac_ver
+- {func}`platform.mac_ver`
 ```
 
 ```{note}

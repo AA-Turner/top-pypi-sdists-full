@@ -38,6 +38,7 @@ use crate::files_source::main::merge_order::merge_order;
 use crate::files_source::models::{
     AfterLoad, BatchFooters, DataFile, FilesOrder, LoadedFile, SourceFormat,
 };
+use crate::kept_tables::main::adopts::adopts;
 use crate::load_naming::models::NumberedName;
 use crate::loader::_helpers::destination::crash_point;
 use crate::loader::_helpers::publish::records_files;
@@ -1003,7 +1004,7 @@ pub(crate) fn file_column_problem(
             return Some(format!(
                 "the table has no {column} column, so {} cannot {missing}; {}",
                 spec.strategy,
-                column_fix(spec.warehouse)
+                column_fix(spec, request.live)
             ));
         }
     }
@@ -1514,6 +1515,27 @@ impl Publisher {
 
 /// A DuckDB merge whose updates DuckDB can't read back in place under its memory share, which rebuilds the table beside itself instead.
 impl Publisher {
+    /// The logged table's record for a commit of `rows`: this load's id, the commit's number, the position so far and `ctx.state` when its last row crossed.
+    pub(crate) fn record(&mut self, rows: u64) -> Result<RunRecord, LoaderError> {
+        let Some(run) = &mut self.run else {
+            return Err(LoaderError::Invalid(
+                "only a logged table has run records".to_owned(),
+            ));
+        };
+        run.record.state = self.state.clone();
+        run.record.numbered = recorded_names(&self.table.spec);
+        let mut record = run.finished(RunOutcome {
+            run_id: self.load_id.clone(),
+            recorded_at: now_utc_text(),
+            rows,
+            loaded_maximum: self.maximum.clone(),
+            files: Vec::new(),
+        });
+        record.batch = Some(self.commits + 1);
+        run.newest = Some(record.recorded_at.clone());
+        Ok(record)
+    }
+
     /// Before a merge's commit: how it updates the rows its staged keys match (see [`TableWriter::merge_route`]). Where DuckDB can't read back their vectors' strings in place within its memory share, the table is rebuilt beside itself from this commit on, where [`Self::rebuilds`] allows it; otherwise the table stops. A table not created yet holds no rows to read back; a table already rebuilding is checked as the table its commits go into.
     pub(in crate::loader) async fn choose_merge_route(
         &mut self,
@@ -1640,8 +1662,8 @@ impl Publisher {
         execute_ddl(&self.destination, changes).await
     }
 
-    /// Whether a merge may rebuild its table beside itself: a plain merge (not a change apply) not already building a table, without child tables, whose staged rows' files carried every column (`carries_all`), into a table whose every column it writes, as a rebuilt row holds only what the merge writes and its columns' defaults.
-    fn rebuilds(&self, carries_all: bool) -> bool {
+    /// Whether a merge may rebuild its table beside itself: a plain merge (not a change apply) not already building a table, without child tables, whose staged rows' files carried every column (`carries_all`), into a table whose every column it writes, as a rebuilt row holds only what the merge writes and its columns' defaults, and which the load doesn't adopt (see [`adopts`]), as a table SQLLoad didn't create is never swapped.
+    pub(crate) fn rebuilds(&self, carries_all: bool) -> bool {
         let writes = |name: &str| {
             (self.table.schema.write_columns.iter())
                 .any(|column| column.name.eq_ignore_ascii_case(name))
@@ -1652,6 +1674,7 @@ impl Publisher {
             && matches!(self.table.mode, WriteMode::Merge { .. })
             && (self.table.live.as_deref().unwrap_or_default().iter())
                 .all(|column| writes(&column.name))
+            && !adopts(&self.table.spec, self.table.live.as_deref())
     }
 
     /// Create the table the merge's commits go into from now on, beside the table, from its own definition (its columns, defaults and constraints), to be swapped in with its indexes and comments at the end of the load ([`Self::copy_kept_rows`] first). Its row group checks start afresh.

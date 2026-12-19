@@ -192,7 +192,8 @@ class ExperimentAdminMixin:
                 f"list_experiments takes project_id, name, limit and cursor; "
                 f"{', '.join(sorted(params))} is not a filter of the experiment list"
             )
-        offset = _offset_cursor(cursor)
+        filters = _get_list_filters(project_id=project_id, name=name)
+        offset = _offset_cursor(cursor, filters)
         if project_id is not None:
             query: dict[str, Any] = {"offset": offset}
             if limit is not None:
@@ -202,7 +203,7 @@ class ExperimentAdminMixin:
             if name is not None:
                 items = [row for row in items if _same_name(row, name)]
             next_offset = page.get("next_offset")
-            return Page(items=items, next_cursor=None if next_offset is None else str(next_offset))
+            return Page(items=items, next_cursor=None if next_offset is None else f"{next_offset}.{filters}")
         rows = self._tenant_experiments()
         if name is not None:
             rows = [row for row in rows if _same_name(row, name)]
@@ -210,7 +211,7 @@ class ExperimentAdminMixin:
         size = limit if limit is not None else _EXPERIMENT_PAGE_DEFAULT
         window = rows[offset : offset + size]
         more = offset + size < len(rows)
-        return Page(items=window, next_cursor=str(offset + size) if more else None)
+        return Page(items=window, next_cursor=f"{offset + size}.{filters}" if more else None)
 
     def iter_experiments(self, *, project_id: str | None = None, name: str | None = None) -> Iterator[dict]:
         """Every experiment `list_experiments` would list (one project's, or every project's), page after page."""
@@ -390,7 +391,7 @@ class ExperimentAdminMixin:
             return self.write("PATCH", f"/v1/groups/{group_id}", body)
         return self.transport.patch(f"/v1/groups/{group_id}", body)
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.client.resources.projects.experiment_locator import UNPLACED_PROJECT, _get_unplaced_home, _offset_cursor  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.projects.experiment_locator import UNPLACED_PROJECT, _get_list_filters, _get_unplaced_home, _offset_cursor  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.projects.experiments import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _EXPERIMENT_DESCRIPTION_RETIRED,
     _from_experiment_api,

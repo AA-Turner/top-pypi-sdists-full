@@ -4,6 +4,7 @@ with a Pixel-6-sized AVD and a stand-in service beside it, which writes its envi
 
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -11,18 +12,24 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 from agent_env.config.paths import cache_root
 from agent_env.providers.sandbox_providers.host_images import SOURCES_LABEL
+from tst.util.docker_cli import docker_cli
 
 SDK = "https://dl.google.com/android/repository/"
 DEBS = "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/"
 UBUNTU = "public.ecr.aws/docker/library/ubuntu:24.04@sha256:24737cef17f4e22b1977df7d9a05e77c4e28b7da5b8911f8d8ccda136bf3573c"
 UV = "ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336"
 PROTOCOL = Path(__file__).resolve().parents[3] / "packages" / "agentenv-protocol"
+#: Tries of each download; a 5xx or a dropped connection is tried again after the wait, doubling each time.
+DOWNLOAD_TRIES = 4
+DOWNLOAD_FIRST_WAIT_SECONDS = 5
 
 #: (url, sha256, where it unpacks under base/sdk).
 ZIPS = [
@@ -174,9 +181,8 @@ def _as_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def _image(tag: str, dockerfile: str, context: Path, *args: str) -> str:
     if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode:
-        built = subprocess.run(["docker", "build", "--platform", "linux/amd64", "-q", "-t", tag, "--label",
-                                f"{SOURCES_LABEL}={tag}", *args, "-f", "-", str(context)],
-                               input=dockerfile, text=True, capture_output=True)
+        built = docker_cli("build", "--platform", "linux/amd64", "-q", "-t", tag, "--label",
+                           f"{SOURCES_LABEL}={tag}", *args, "-f", "-", str(context), input=dockerfile)
         if built.returncode:
             raise RuntimeError(f"building {tag} failed:\n{built.stderr}")
     return tag
@@ -202,16 +208,33 @@ def _download(url: str, sha256: str, folder: Path) -> Path:
     if path.exists():
         return path
     folder.mkdir(parents=True, exist_ok=True)
-    part, digest = path.with_name(f"{path.name}.part"), hashlib.sha256()
+    part = path.with_name(f"{path.name}.part")
+    for attempt in range(DOWNLOAD_TRIES):
+        try:
+            got = _fetch(url, part)
+            break
+        except (OSError, http.client.HTTPException) as e:
+            if attempt == DOWNLOAD_TRIES - 1 or isinstance(e, urllib.error.HTTPError) and e.code < 500:
+                raise
+            time.sleep(DOWNLOAD_FIRST_WAIT_SECONDS * 2 ** attempt)
+    if got != sha256:
+        part.unlink()
+        raise RuntimeError(f"{url} has sha256 {got}, not the pinned {sha256}")
+    os.replace(part, path)
+    return path
+
+
+def _fetch(url: str, part: Path) -> str:
+    """``url`` written to ``part``, over anything an earlier try left there; its sha256. A body cut short raises, as
+    ``read`` alone returns what came."""
+    digest = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=60) as response, part.open("wb") as out:
         while chunk := response.read(1 << 20):
             digest.update(chunk)
             out.write(chunk)
-    if digest.hexdigest() != sha256:
-        part.unlink()
-        raise RuntimeError(f"{url} has sha256 {digest.hexdigest()}, not the pinned {sha256}")
-    os.replace(part, path)
-    return path
+        if response.length:
+            raise ConnectionError(f"{url} ended {response.length} bytes short of its Content-Length")
+    return digest.hexdigest()
 
 
 def _unzip(archive: Path, into: Path) -> None:
@@ -234,7 +257,7 @@ def _unzip(archive: Path, into: Path) -> None:
 def _unpack_deb(deb: Path, lib: Path, launcher: str) -> None:
     """``deb``'s shared libraries, in its usr/lib/x86_64-linux-gnu, copied into ``lib``."""
     lib.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-                    "-v", f"{deb.parent}:/debs:ro", "-v", f"{lib}:/lib-out", "--entrypoint", "sh", launcher, "-c",
-                    f'd=$(mktemp -d) && dpkg-deb -x "/debs/{deb.name}" "$d" && cp -a "$d"/usr/lib/x86_64-linux-gnu/. /lib-out/'],
-                   check=True, capture_output=True, text=True)
+    docker_cli("run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+               "-v", f"{deb.parent}:/debs:ro", "-v", f"{lib}:/lib-out", "--entrypoint", "sh", launcher, "-c",
+               f'd=$(mktemp -d) && dpkg-deb -x "/debs/{deb.name}" "$d" && cp -a "$d"/usr/lib/x86_64-linux-gnu/. /lib-out/',
+               check=True)

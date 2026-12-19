@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymgclient
-Version: 1.6.0
+Version: 1.6.1
 Summary: Memgraph database adapter for Python language
 Author-email: Colin Barry <colin.barry@memgraph.io>
 Maintainer-email: Matt James <matthew.james@memgraph.io>
@@ -9,12 +9,12 @@ Project-URL: Source, https://github.com/memgraph/pymgclient
 Project-URL: Documentation, https://memgraph.github.io/pymgclient
 Classifier: Development Status :: 3 - Alpha
 Classifier: Intended Audience :: Developers
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Database
 Classifier: Topic :: Database :: Front-Ends
@@ -23,7 +23,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: Microsoft :: Windows
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pyopenssl

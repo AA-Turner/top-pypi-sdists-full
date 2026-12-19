@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -29,6 +32,15 @@ enum class FileType
 };
 
 
+/** The integrity checksum carried by a container format's stream footer. */
+enum class ChecksumType
+{
+    NONE,
+    CRC32,
+    ADLER32,
+};
+
+
 [[nodiscard]] inline const char*
 toString( FileType fileType )
 {
@@ -51,8 +63,8 @@ toString( FileType fileType )
 }
 
 
-[[nodiscard]] inline bool
-hasCRC32( FileType fileType )
+[[nodiscard]] constexpr ChecksumType
+checksumType( FileType fileType )
 {
     switch ( fileType )
     {
@@ -61,16 +73,41 @@ hasCRC32( FileType fileType )
         /* > For example, the CRC32 used in Gzip and Bzip2 use the same polynomial,
          * > but Gzip employs reversed bit ordering, while Bzip2 does not. */
     case FileType::DEFLATE:
+        return ChecksumType::NONE;
     case FileType::ZLIB:
-        return false;
+        return ChecksumType::ADLER32;
     case FileType::BGZF:
     case FileType::GZIP:
-        return true;
+        return ChecksumType::CRC32;
     }
 
-    std::stringstream message;
-    message << "Invalid file type: " << static_cast<int>( fileType );
-    throw std::invalid_argument( std::move( message ).str() );
+    throw std::invalid_argument( "Invalid file type!" );
+}
+
+
+[[nodiscard]] constexpr bool
+hasCRC32( FileType fileType )
+{
+    return checksumType( fileType ) == ChecksumType::CRC32;
+}
+
+
+[[nodiscard]] constexpr bool
+hasUncompressedSizeField( FileType fileType )
+{
+    switch ( fileType )
+    {
+    case FileType::GZIP:
+    case FileType::BGZF:
+        return true;
+    case FileType::NONE:
+    case FileType::ZLIB:
+    case FileType::BZIP2:
+    case FileType::DEFLATE:
+        return false;
+    }
+
+    throw std::invalid_argument( "Invalid file type!" );
 }
 
 
@@ -85,9 +122,7 @@ constexpr auto MAGIC_COMPRESSION = 0x08U;
 /* Note that the byte order is reversed because of the LSB BitReader. */
 constexpr auto MAGIC_BYTES_GZIP = 0x08'8B'1FU;
 
-/* This is not a gzip-specific constant. It's such so that the decoder will not try to
- * read the whole file to memory for invalid data. */
-constexpr auto MAX_ALLOWED_FIELD_SIZE = 1024 * 1024;
+constexpr auto DEFAULT_MAX_CAPTURED_FIELD_SIZE = 4 * 1024 * 1024;
 
 
 [[nodiscard]] inline std::string
@@ -130,6 +165,24 @@ getExtraFlagsDescription( uint8_t code ) noexcept
 }
 
 
+template<typename Container>
+struct HeaderField
+{
+    Container data;
+    uint64_t size{ 0 };
+
+    [[nodiscard]] uint64_t
+    skippedBytes() const noexcept
+    {
+        return size - data.size();
+    }
+};
+
+
+using HeaderExtra = HeaderField<std::vector<uint8_t>>;
+using HeaderString = HeaderField<std::string>;
+
+
 struct Header
 {
     uint32_t modificationTime{ 0 };
@@ -141,9 +194,9 @@ struct Header
     uint8_t extraFlags{ 0 };
 
     bool isLikelyASCII{ false };
-    std::optional<std::vector<uint8_t> > extra;
-    std::optional<std::string> fileName;
-    std::optional<std::string> comment;
+    std::optional<HeaderExtra> extra;
+    std::optional<HeaderString> fileName;
+    std::optional<HeaderString> comment;
     std::optional<uint16_t> crc16;
 };
 
@@ -156,7 +209,8 @@ struct Footer
 
 
 inline std::pair<Header, Error>
-readHeader( gzip::BitReader& bitReader )
+readHeader( gzip::BitReader& bitReader,
+            const size_t     maxCapturedFieldSize = DEFAULT_MAX_CAPTURED_FIELD_SIZE )
 {
     Header header;
 
@@ -180,44 +234,52 @@ readHeader( gzip::BitReader& bitReader )
         header.isLikelyASCII = ( flags & 1U ) != 0U;
 
         const auto readZeroTerminatedString =
-            [&bitReader] () -> std::pair<std::string, Error>
+            [&bitReader, maxCapturedFieldSize] () -> std::pair<HeaderString, Error>
             {
-                std::string result;
-                for ( size_t i = 0; i < MAX_ALLOWED_FIELD_SIZE; ++i ) {
+                HeaderString result;
+                while ( true ) {
                     if ( bitReader.eof() ) {
-                        return { result, Error::EOF_ZERO_STRING };
+                        return { std::move( result ), Error::EOF_ZERO_STRING };
                     }
 
-                    const auto toAppend = static_cast<char>( bitReader.read<BYTE_SIZE>() );
-                    if ( toAppend == 0 ) {
-                        break;
+                    const auto character = static_cast<char>( bitReader.read<BYTE_SIZE>() );
+                    if ( character == 0 ) {
+                        return { std::move( result ), Error::NONE };
                     }
 
-                    result.push_back( toAppend );
+                    ++result.size;
+                    if ( result.data.size() < maxCapturedFieldSize ) {
+                        result.data.push_back( character );
+                    }
                 }
-                return { result, Error::NONE };
             };
 
         if ( ( flags & ( 1U << 2U ) ) != 0 ) {
-            const auto length = bitReader.read<16>();
-            std::vector<uint8_t> extraData( static_cast<size_t>( length ) );
-            for ( auto& extraByte : extraData ) {
-                extraByte = static_cast<uint8_t>( bitReader.read<BYTE_SIZE>() );
+            const auto length = static_cast<size_t>( bitReader.read<16>() );
+            HeaderExtra extra;
+            extra.size = length;
+            const auto capturedSize = std::min( length, maxCapturedFieldSize );
+            extra.data.resize( capturedSize );
+            for ( size_t i = 0; i < length; ++i ) {
+                const auto extraByte = static_cast<uint8_t>( bitReader.read<BYTE_SIZE>() );
+                if ( i < capturedSize ) {
+                    extra.data[i] = extraByte;
+                }
             }
-            header.extra = std::move( extraData );
+            header.extra = std::move( extra );
         }
 
-        Error error = Error::NONE;
-
         if ( ( flags & ( 1U << 3U ) ) != 0 ) {
-            std::tie( header.fileName, error ) = readZeroTerminatedString();
+            auto [fileName, error] = readZeroTerminatedString();
+            header.fileName = std::move( fileName );
             if ( error != Error::NONE ) {
                 return { header, error };
             }
         }
 
         if ( ( flags & ( 1U << 4U ) ) != 0 ) {
-            std::tie( header.comment, error ) = readZeroTerminatedString();
+            auto [comment, error] = readZeroTerminatedString();
+            header.comment = std::move( comment );
             if ( error != Error::NONE ) {
                 return { header, error };
             }
@@ -237,58 +299,68 @@ readHeader( gzip::BitReader& bitReader )
 inline Error
 checkHeader( gzip::BitReader& bitReader )
 {
-    const auto readBytes = bitReader.read<3 * BYTE_SIZE>();
-    if ( readBytes != MAGIC_BYTES_GZIP ) {
-        return Error::INVALID_GZIP_HEADER;
+    try {
+        bitReader.peek<1>();
+    } catch ( const EndOfFileReached& ) {
+        return Error::END_OF_FILE;
     }
 
-    const auto flags = bitReader.read<BYTE_SIZE>();
-    bitReader.read<4 * BYTE_SIZE>();  // modification time
-    bitReader.read<BYTE_SIZE>();  // extra flags
-    bitReader.read<BYTE_SIZE>();  // OS identifier
+    try {
+        const auto readBytes = bitReader.read<3 * BYTE_SIZE>();
+        if ( readBytes != MAGIC_BYTES_GZIP ) {
+            return Error::INVALID_GZIP_HEADER;
+        }
 
-    const auto skipZeroTerminatedString =
-        [&bitReader] () -> Error
-        {
-            for ( size_t i = 0; i < MAX_ALLOWED_FIELD_SIZE; ++i ) {
-                if ( bitReader.eof() ) {
-                    return Error::EOF_ZERO_STRING;
-                }
+        const auto flags = bitReader.read<BYTE_SIZE>();
+        bitReader.read<4 * BYTE_SIZE>();  // modification time
+        bitReader.read<BYTE_SIZE>();  // extra flags
+        bitReader.read<BYTE_SIZE>();  // OS identifier
 
-                const auto toAppend = bitReader.read<BYTE_SIZE>();
-                if ( toAppend == 0 ) {
-                    break;
+        const auto skipZeroTerminatedString =
+            [&bitReader] () -> Error
+            {
+                while ( true ) {
+                    if ( bitReader.eof() ) {
+                        return Error::EOF_ZERO_STRING;
+                    }
+                    if ( bitReader.read<BYTE_SIZE>() == 0 ) {
+                        return Error::NONE;
+                    }
                 }
+            };
+
+        if ( ( flags & ( 1U << 2U ) ) != 0 ) {
+            const auto length = static_cast<size_t>( bitReader.read<16>() );
+            const auto expectedOffset = bitReader.tell() + static_cast<uintmax_t>( length ) * BYTE_SIZE;
+            if ( bitReader.seek( static_cast<long long int>( length ) * BYTE_SIZE, SEEK_CUR ) != expectedOffset ) {
+                return Error::INCOMPLETE_GZIP_HEADER;
             }
-            return Error::NONE;
-        };
-
-    if ( ( flags & ( 1U << 2U ) ) != 0 ) {
-        const auto length = bitReader.read<16>();
-        bitReader.seek( static_cast<long long int>( length ) * BYTE_SIZE, SEEK_CUR );
-    }
-
-    Error error = Error::NONE;
-
-    if ( ( flags & ( 1U << 3U ) ) != 0 ) {
-        error = skipZeroTerminatedString();
-        if ( error != Error::NONE ) {
-            return error;
         }
-    }
 
-    if ( ( flags & ( 1U << 4U ) ) != 0 ) {
-        error = skipZeroTerminatedString();
-        if ( error != Error::NONE ) {
-            return error;
+        Error error = Error::NONE;
+
+        if ( ( flags & ( 1U << 3U ) ) != 0 ) {
+            error = skipZeroTerminatedString();
+            if ( error != Error::NONE ) {
+                return error;
+            }
         }
-    }
 
-    if ( ( flags & ( 1U << 1U ) ) != 0 ) {
-        bitReader.read<16>();  // CRC16
-    }
+        if ( ( flags & ( 1U << 4U ) ) != 0 ) {
+            error = skipZeroTerminatedString();
+            if ( error != Error::NONE ) {
+                return error;
+            }
+        }
 
-    return Error::NONE;
+        if ( ( flags & ( 1U << 1U ) ) != 0 ) {
+            bitReader.read<16>();  // CRC16
+        }
+
+        return Error::NONE;
+    } catch ( const EndOfFileReached& ) {
+        return Error::INCOMPLETE_GZIP_HEADER;
+    }
 }
 
 
@@ -303,6 +375,51 @@ readFooter( gzip::BitReader& bitReader )
     footer.crc32 = static_cast<uint32_t>( bitReader.read<32>() );
     footer.uncompressedSize = static_cast<uint32_t>( bitReader.read<32>() );
     return footer;
+}
+
+
+enum class ZeroPaddingResult
+{
+    NO_PADDING,
+    TRAILING_ZERO_PADDING,
+    NONZERO_AFTER_ZERO_PADDING,
+};
+
+
+/**
+ * Checks for GNU-gzip-style trailing zero padding after a complete stream at the current reader position.
+ * Only an all-zero tail that reaches EOF is accepted as padding. If zero bytes are followed by a nonzero byte,
+ * the consumed zeros are reported as NONZERO_AFTER_ZERO_PADDING so that callers do not parse a new member after
+ * a zero gap. When no zero byte is consumed and the next byte is nonzero, NO_PADDING is returned.
+ * @param paddingEnd If not null, receives the end offset of the all-zero tail when padding is accepted.
+ */
+[[nodiscard]] inline ZeroPaddingResult
+skipZeroPadding( gzip::BitReader& bitReader,
+                 uintmax_t* const paddingEnd = nullptr )
+{
+    if ( bitReader.tell() % BYTE_SIZE != 0 ) {
+        return ZeroPaddingResult::NO_PADDING;
+    }
+
+    bool consumedZero{ false };
+    while ( true ) {
+        uint64_t byte{ 0 };
+        try {
+            byte = bitReader.peek<BYTE_SIZE>();
+        } catch ( const EndOfFileReached& ) {
+            if ( paddingEnd != nullptr ) {
+                *paddingEnd = bitReader.tell();
+            }
+            return ZeroPaddingResult::TRAILING_ZERO_PADDING;
+        }
+
+        if ( byte != 0 ) {
+            return consumedZero ? ZeroPaddingResult::NONZERO_AFTER_ZERO_PADDING : ZeroPaddingResult::NO_PADDING;
+        }
+
+        bitReader.read<BYTE_SIZE>();
+        consumedZero = true;
+    }
 }
 }  // namespace gzip
 }  // namespace rapidgzip
@@ -367,7 +484,7 @@ readHeader( const std::function<uint64_t()>& readByte )
         if ( compressionInfo > 7 ) {
             return { header, Error::INVALID_GZIP_HEADER };
         }
-        header.windowSize = static_cast<uint16_t>( 2U << ( 8U + compressionInfo ) );
+        header.windowSize = static_cast<uint16_t>( 1U << ( 8U + compressionInfo ) );
 
         const auto flags = readByte();
         if ( ( ( cmf << 8U ) + flags ) % 31 != 0 ) {

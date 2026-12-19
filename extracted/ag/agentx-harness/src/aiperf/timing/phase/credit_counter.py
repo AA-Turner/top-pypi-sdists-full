@@ -27,6 +27,15 @@ class CreditCounter:
         self._config = config
 
         # Progress counters
+        # Monotonic dispatch sequence: bumped for EVERY issued credit
+        # (roots, DAG children, and ``no_request`` orchestrator credits).
+        # Sources ``Credit.id``, which must be unique per dispatched credit
+        # because it keys live in-flight tracking (worker ``credit_tasks``,
+        # ``StickyCreditRouter.active_credit_ids``, adaptive-scale windows).
+        # Decoupled from ``_requests_sent`` so that ``no_request`` credits —
+        # which do NOT bump the billable request counter — still receive a
+        # distinct id from the next real credit.
+        self._dispatch_seq: int = 0
         self._requests_sent: int = 0
         self._root_requests_sent: int = 0
         self._requests_completed: int = 0
@@ -36,6 +45,12 @@ class CreditCounter:
         self._completed_sessions: int = 0
         self._cancelled_sessions: int = 0
         self._total_session_turns: int = 0
+        self._sessions_ended_on_truncation: int = 0
+        self._turns_skipped_on_truncation: int = 0
+        # Request-cap budget claimed by truncation attribution and not yet
+        # consumed by a later send, so truncations returning back-to-back cannot
+        # both claim the same remaining request.
+        self._truncation_reserved_requests: int = 0
         self._prefills_released: int = 0  # TTFTs received + returns without TTFT
 
         # Final count fields (frozen when phase transitions)
@@ -103,6 +118,16 @@ class CreditCounter:
     def total_session_turns(self) -> int:
         """Total turns across all started sessions."""
         return self._total_session_turns
+
+    @property
+    def sessions_ended_on_truncation(self) -> int:
+        """Root sessions ended early after a turn truncated by the output-token cap."""
+        return self._sessions_ended_on_truncation
+
+    @property
+    def turns_skipped_on_truncation(self) -> int:
+        """Turns never sent because their session ended early on truncation."""
+        return self._turns_skipped_on_truncation
 
     @property
     def in_flight_sessions(self) -> int:
@@ -207,6 +232,52 @@ class CreditCounter:
         self._sent_sessions += 1
         self._total_session_turns += session_turns
 
+    def end_session_early(self, skipped_turns: int) -> bool:
+        """Account for a root session that ends before its authored final turn.
+
+        The session's unsent turns are removed from ``_total_session_turns`` so
+        the session-target predicate (``root_requests_sent >=
+        total_session_turns``) stays satisfiable. Call BEFORE the return's
+        ``increment_returned`` so the frozen sent count is in place for the
+        all-returned check.
+
+        The early end is attributed to truncation (``sessions_ended_on_truncation``
+        / ``turns_skipped_on_truncation``) only while sending is still open, and
+        under a request cap the skipped turns are capped at the remaining request
+        budget, net of budget already claimed by earlier truncations that no send
+        has consumed yet. Turns the stop condition would never have sent are not
+        a cost of truncation, so counting them would overstate it.
+
+        Lock-free: no async calls.
+
+        Returns:
+            True when this early end leaves nothing left to send for the planned
+            sessions. ``increment_sent`` only detects the final credit at send
+            time, and there may be no further send, so the caller must then mark
+            sending complete itself.
+        """
+        request_cap = self._config.total_expected_requests
+        attributable_turns = (
+            skipped_turns
+            if request_cap is None
+            else min(
+                skipped_turns,
+                request_cap - self._requests_sent - self._truncation_reserved_requests,
+            )
+        )
+        if self._final_requests_sent is None and attributable_turns > 0:
+            self._sessions_ended_on_truncation += 1
+            self._turns_skipped_on_truncation += attributable_turns
+            if request_cap is not None:
+                self._truncation_reserved_requests += attributable_turns
+        self._total_session_turns -= skipped_turns
+        return (
+            self._final_requests_sent is None
+            and self._config.expected_num_sessions is not None
+            and self._sent_sessions >= self._config.expected_num_sessions
+            and self._root_requests_sent >= self._total_session_turns
+        )
+
     def increment_sent(self, turn_to_send: TurnToSend) -> tuple[int, bool]:
         """Atomically increment sent count and return (credit_index, is_final_credit).
 
@@ -234,14 +305,29 @@ class CreditCounter:
 
         Lock-free: no async calls.
         """
-        credit_index = self._requests_sent
+        credit_index = self._dispatch_seq
+        self._dispatch_seq += 1
         new_sent_count = self._requests_sent + 1
 
         # The request-count cap is a global wire cap honored by every credit
         # (root or child), so it can flip is_final_credit even for a credit
-        # that does not count toward the sampled phase target.
+        # that does not count toward the sampled phase target. A ``no_request``
+        # virtual orchestrator credit issues no wire request, so it must NOT
+        # count toward the cap (mirrors the ``counts_as_request`` gate below
+        # that keeps ``_requests_sent`` unbumped for it); without this gate a
+        # spine's virtual credit could spuriously flip is_final_credit at-cap.
+        # A ``no_request`` virtual orchestrator credit issues no wire request, so
+        # it must not advance ``_requests_sent`` or the ``--request-count`` cap --
+        # its virtual return likewise skips ``_requests_completed`` (see
+        # ``increment_returned``), so bumping sent here would leave sent != completed
+        # forever and hang the phase. This gate MUST precede the child branch: a
+        # nested orchestrator's turns are BOTH ``no_request`` and ``agent_depth > 0``.
+        counts_as_request = not turn_to_send.no_request
+        if counts_as_request and self._truncation_reserved_requests > 0:
+            self._truncation_reserved_requests -= 1
         hit_request_cap = (
-            self._config.total_expected_requests is not None
+            counts_as_request
+            and self._config.total_expected_requests is not None
             and new_sent_count >= self._config.total_expected_requests
         )
 
@@ -250,8 +336,10 @@ class CreditCounter:
             # inherited, sampler-plan counters stay root-only). Flip
             # is_final_credit when the request-count cap is crossed
             # on this child increment so the strategy loop and phase
-            # runner unblock the same way they would for a root.
-            self._requests_sent = new_sent_count
+            # runner unblock the same way they would for a root. A nested
+            # orchestrator's request-free turns must NOT bump the counter.
+            if counts_as_request:
+                self._requests_sent = new_sent_count
             return credit_index, hit_request_cap
 
         new_sent_sessions_count = self._sent_sessions
@@ -270,6 +358,18 @@ class CreditCounter:
             new_sent_sessions_count += 1
             new_total_session_turns += turn_to_send.num_turns - turn_to_send.turn_index
 
+        # A ``no_request`` orchestrator credit is a virtual root session: it
+        # occupies a session slot and counts toward ``--num-conversations``
+        # (session + root-plan counters below), but fires no HTTP request, so
+        # it must NOT advance the wire-request counter or the
+        # ``--request-count`` cap. ``_root_requests_sent`` stays balanced with
+        # ``_total_session_turns`` (both bumped) so the session-completion
+        # predicate remains satisfiable. (``counts_as_request`` computed above.)
+        if counts_as_request:
+            self._requests_sent = new_sent_count
+        else:
+            new_sent_count = self._requests_sent
+
         # Use root-only wire count (not global ``new_sent_count``) for the
         # session-completion predicate: BG-fork parents continue running
         # turns AFTER children begin firing, so the global counter would
@@ -277,7 +377,8 @@ class CreditCounter:
         # lands and the strategy loop would exit before the parent's
         # remaining turns could dispatch. The session-target arm is gated on
         # ``counts_toward_phase_target`` so reactive (post-sampling) work does
-        # not satisfy the sampled plan; the global request-cap arm is not.
+        # not satisfy the sampled plan; the global request-cap arm (above) is
+        # not, and already excludes ``no_request`` virtual credits.
         hit_session_target = turn_to_send.counts_toward_phase_target and (
             self._config.expected_num_sessions is not None
             and new_sent_sessions_count >= self._config.expected_num_sessions
@@ -285,7 +386,6 @@ class CreditCounter:
         )
         is_final_credit = hit_request_cap or hit_session_target
 
-        self._requests_sent = new_sent_count
         self._root_requests_sent = new_root_sent
         self._sent_sessions = new_sent_sessions_count
         self._total_session_turns = new_total_session_turns
@@ -296,9 +396,10 @@ class CreditCounter:
         self,
         is_final_turn: bool,
         cancelled: bool,
-        errored: bool = False,
         *,
+        errored: bool = False,
         is_child: bool = False,
+        no_request: bool = False,
     ) -> bool:
         """Atomically increment returned count and check phase completion.
 
@@ -321,6 +422,17 @@ class CreditCounter:
             is_child: True when ``credit.agent_depth > 0``. Session-level
                 counters are skipped for children; request-level counters
                 still tick.
+            no_request: Whether the returned credit is a virtual ``no_request``
+                orchestrator credit. Such credits do NOT bump the billable
+                request counter (``_requests_completed``) — symmetric with
+                ``increment_sent``, which does not bump ``_requests_sent`` for
+                them. Without this symmetry ``final_requests_completed`` would
+                over-count and the records pipeline (which expects exactly one
+                record per completed wire request) would wait forever for
+                records that a virtual credit never produces. The virtual
+                credit still completes its session slot, so it bumps
+                ``_completed_sessions`` on its final turn. Orthogonal to
+                ``is_child`` (a no_request credit is a root, not a child).
 
         Returns:
             True if ALL sent credits have now been returned or cancelled
@@ -328,14 +440,21 @@ class CreditCounter:
         """
         if cancelled:
             self._requests_cancelled += 1
-            if is_final_turn and not is_child:
-                self._cancelled_sessions += 1
         else:
-            self._requests_completed += 1
-            if is_final_turn and not is_child:
+            # Request-level (completed/errors): every real wire request ticks,
+            # children included; a ``no_request`` virtual credit does not.
+            # Session-level (completed_sessions): gated on ``not is_child``
+            # (children inherit the parent's slot); a ``no_request`` root is
+            # NOT a child, so its final virtual turn still completes its slot.
+            if not no_request:
+                self._requests_completed += 1
+                if errored:
+                    self._request_errors += 1
+        if is_final_turn and not is_child:
+            if cancelled:
+                self._cancelled_sessions += 1
+            else:
                 self._completed_sessions += 1
-            if errored:
-                self._request_errors += 1
 
         return self.check_all_returned_or_cancelled()
 

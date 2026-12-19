@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -24,6 +26,7 @@ from adcp.reporting.ledger import (
     ConsumerStatusIngest,
     InMemoryReportingLedgerStore,
     ReportingStatusHandler,
+    delivery_models,
 )
 from adcp.reporting.ledger import status as status_module
 from adcp.reporting.ledger import status_projection as projection_module
@@ -33,15 +36,22 @@ from adcp.reporting.ledger.models import (
     ConsumerStatusRecord,
     ReportingAdjustmentRecord,
     ReportingConfiguration,
+    ReportingIssue,
     ReportingIssueLifecycle,
 )
-from adcp.reporting.ledger.notification_models import ReportingStatusScope
+from adcp.reporting.ledger.notification_models import (
+    ReportingNotificationError,
+    ReportingStatusScope,
+)
 from adcp.reporting.ledger.status_projection import (
     ReportingStatusSnapshot,
     StatusProjectionInput,
     project_obligation_status_scopes,
     project_status_scope,
 )
+from adcp.reporting.ledger.store import decode_cursor, encode_cursor
+from adcp.reporting.outbox.status import settled_replay
+from adcp.validation import count_payload_nodes
 from tests.test_reporting_ledger import (
     ACCOUNT,
     CALLER,
@@ -290,9 +300,24 @@ _EXPECTED_PAGE_DIGESTS: dict[str, str] = {
 }
 
 
-async def test_pages_are_identical_to_the_unindexed_projection() -> None:
+async def test_pages_are_identical_to_the_unindexed_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compact = await _rendered()
+    monkeypatch.setattr(InMemoryReportingLedgerStore, "_compact_status_walks", False)
     rendered = await _rendered()
     assert {name: _digest(pages) for name, pages in rendered.items()} == _EXPECTED_PAGE_DIGESTS
+    for name, pages in compact.items():
+        for page, original in zip(pages, rendered[name], strict=True):
+            for key in ("periods", "revisions", "adjustments", "consumer_statuses"):
+                for record in page.get(key, ()):
+                    assert status_module._record_nodes(record) == count_payload_nodes(record)
+            if cursor := page.get("pagination", {}).get("cursor"):
+                decoded = decode_cursor(cursor)
+                assert decoded["walk"].startswith("rplw2_")
+                decoded["walk"] = decode_cursor(original["pagination"]["cursor"])["walk"]
+                page["pagination"]["cursor"] = encode_cursor(decoded)
+    assert compact == rendered
 
 
 async def _ledger_with_statuses(obligations: int) -> InMemoryReportingLedgerStore:
@@ -381,6 +406,119 @@ def _large_account_snapshot() -> ReportingStatusSnapshot:
         tuple(statuses),
         changes=tuple(changes),
     )
+
+
+def _staging_sized_account_snapshot() -> ReportingStatusSnapshot:
+    configurations = tuple(
+        _configuration(
+            delivery_config_id=f"staging_config_{number:03d}",
+            media_buy_ids=(f"staging_buy_{number:03d}",),
+        )
+        for number in range(353)
+    )
+    obligations = tuple(
+        _obligation(
+            configurations[number % len(configurations)],
+            ordinal=number // len(configurations) + 1,
+            reporting_obligation_id=f"staging_obligation_{number:04d}",
+        )
+        for number in range(3_725)
+    )
+    revisions = tuple(
+        _revision(
+            obligation,
+            reporting_revision_id=f"staging_revision_{number:04d}",
+        )[0]
+        for number, obligation in enumerate(obligations[:1_514])
+    )
+    statuses = []
+    for number, obligation in enumerate(obligations[:3_717]):
+        revision = revisions[number] if number < len(revisions) else None
+        statuses.append(
+            ConsumerStatusRecord(
+                reporting_status_id=f"staging_status_{number:04d}",
+                account_id=ACCOUNT,
+                consumer_id="buyer_1",
+                delivery_config_id=obligation.delivery_config_id,
+                delivery_config_version=obligation.delivery_config_version,
+                report_definition_id=obligation.report_definition_id,
+                period_start=obligation.period.start,
+                period_end=obligation.period.end,
+                period_source_timezone=obligation.period.source_timezone,
+                consumer_status="received" if revision is not None else "revision_missing",
+                status_as_of=obligation.period.expected_at,
+                recorded_at=obligation.period.expected_at,
+                reporting_obligation_id=obligation.reporting_obligation_id,
+                reporting_revision_id=(
+                    revision.reporting_revision_id if revision is not None else None
+                ),
+                observed_revision_content_sha256=(
+                    revision.revision_content_sha256 if revision is not None else None
+                ),
+            )
+        )
+    statuses.extend(
+        replace(
+            status,
+            reporting_status_id=f"staging_superseded_{number:04d}",
+            superseded=True,
+        )
+        for number, status in enumerate(statuses[:624])
+    )
+    changes = tuple(
+        (number, kind, record_id, "buyer_1")
+        for number, (kind, record_id) in enumerate(
+            (
+                *(("obligation", item.reporting_obligation_id) for item in obligations),
+                *(("revision", item.reporting_revision_id) for item in revisions),
+                *(("consumer_status", item.reporting_status_id) for item in statuses),
+            ),
+            start=1,
+        )
+    )
+    return ReportingStatusSnapshot(
+        ACCOUNT,
+        datetime(2026, 9, 2, 12, tzinfo=timezone.utc),
+        configurations,
+        obligations,
+        revisions,
+        tuple(statuses),
+        consumer_ids=("buyer_1",),
+        changes=changes,
+    )
+
+
+def test_staging_sized_periods_walk_reuses_immutable_type_hints(
+    monkeypatch: pytest.MonkeyPatch, record_property
+) -> None:
+    lookups = 0
+    get_type_hints = delivery_models.get_type_hints
+
+    def counted_get_type_hints(value: object) -> dict[str, Any]:
+        nonlocal lookups
+        lookups += 1
+        return get_type_hints(value)
+
+    monkeypatch.setattr(delivery_models, "get_type_hints", counted_get_type_hints)
+    delivery_models._TYPE_HINTS.clear()
+    snapshot = _staging_sized_account_snapshot()
+    handler = ReportingStatusHandler(None, consumer_status_enabled=True)
+
+    started = time.perf_counter()
+    snapshot = settled_replay(snapshot)
+    response, walk = handler._render_snapshot_result(
+        {"view": "periods"},
+        caller=CALLER,
+        snapshot=snapshot,
+        materialize_walk=True,
+    )
+    elapsed = time.perf_counter() - started
+
+    record_property("staging_status_walk_seconds", elapsed)
+    assert response["pagination"]["total_count"] == 9_580
+    assert walk is not None
+    assert len(walk.records) == 9_580
+    assert lookups < 20
 
 
 def test_large_account_periods_render_scales_with_ledger(
@@ -651,3 +789,182 @@ async def test_a_page_costs_a_linear_pass_over_its_snapshot(
     # Twice the ledger is about twice the work for the same ten-record page.
     # Rescanning per record made it four times (statuses x obligations).
     assert large_keys <= 2.25 * small_keys
+
+
+def _buy_read_snapshot(snapshot: ReportingStatusSnapshot, count: int) -> ReportingStatusSnapshot:
+    configurations = snapshot.configurations[:count]
+    ids = {c.delivery_config_id for c in configurations}
+    obligations = tuple(o for o in snapshot.obligations if o.delivery_config_id in ids)
+    owned = {o.reporting_obligation_id for o in obligations}
+    revisions = tuple(r for r in snapshot.revisions if r.reporting_obligation_id in owned)
+    statuses = tuple(s for s in snapshot.statuses if s.delivery_config_id in ids)
+    visible = (
+        owned
+        | {r.reporting_revision_id for r in revisions}
+        | {s.reporting_status_id for s in statuses}
+    )
+    return replace(
+        snapshot,
+        configurations=configurations,
+        obligations=obligations,
+        revisions=revisions,
+        statuses=statuses,
+        changes=tuple(change for change in snapshot.changes if change[2] in visible),
+    )
+
+
+@pytest.fixture(scope="module")
+def buy_read_snapshot() -> ReportingStatusSnapshot:
+    return _buy_read_snapshot(_staging_sized_account_snapshot(), 98)
+
+
+def test_single_buy_summary_and_cursor_bytes(buy_read_snapshot: ReportingStatusSnapshot) -> None:
+    snapshot = buy_read_snapshot
+    assert len(projection_module.projection_scopes(snapshot)) == 1_176
+    handler = ReportingStatusHandler(InMemoryReportingLedgerStore(), consumer_status_enabled=True)
+    for view, expected in (
+        ("summary", "30ee518f86fa04a524764c526e010a7199e22d8997294542345288d49488f37c"),
+        ("periods", "d8bd301c310fe264ab80a5d6b1ede86cbaae63a17c299d84e17f145662df3acc"),
+    ):
+        request: dict[str, Any] = {
+            "view": view,
+            "media_buy_ids": ["staging_buy_000"],
+            "pagination": {"max_results": 3},
+        }
+        pages = []
+        while True:
+            page = handler.render_snapshot(request, caller=CALLER, snapshot=snapshot)
+            pages.append(page)
+            if not page.get("pagination", {}).get("has_more"):
+                break
+            request["pagination"]["cursor"] = page["pagination"]["cursor"]
+        assert (
+            hashlib.sha256(json.dumps(pages, separators=(",", ":")).encode()).hexdigest()
+            == expected
+        )
+
+
+def test_single_buy_projection_work_excludes_unrelated_scopes(
+    monkeypatch: pytest.MonkeyPatch, buy_read_snapshot: ReportingStatusSnapshot
+) -> None:
+    handler = ReportingStatusHandler(InMemoryReportingLedgerStore(), consumer_status_enabled=True)
+    conflicts = projection_module.consumer_statement_conflicts
+    wire = status_module._obligation_to_wire
+    evaluated: list[str] = []
+    rendered: list[str] = []
+
+    def track_conflict(*, current: ConsumerStatusRecord, **kwargs: Any) -> bool:
+        evaluated.append(current.reporting_status_id)
+        return conflicts(current=current, **kwargs)
+
+    def track_wire(obligation: Any, **kwargs: Any) -> dict[str, Any]:
+        rendered.append(obligation.reporting_obligation_id)
+        return wire(obligation, **kwargs)
+
+    monkeypatch.setattr(projection_module, "consumer_statement_conflicts", track_conflict)
+    monkeypatch.setattr(status_module, "_obligation_to_wire", track_wire)
+    request = {
+        "view": "periods",
+        "media_buy_ids": ["staging_buy_000"],
+        "pagination": {"max_results": 3},
+    }
+    for count in (1, 98):
+        evaluated.clear()
+        rendered.clear()
+        selected = _buy_read_snapshot(buy_read_snapshot, count)
+        page = handler.render_snapshot(request, caller=CALLER, snapshot=selected)
+        assert page["pagination"]["total_count"] == 29
+        assert rendered == [o["reporting_obligation_id"] for o in page["periods"]]
+        assert evaluated == [
+            s.reporting_status_id
+            for s in selected.statuses
+            if s.delivery_config_id == "staging_config_000" and not s.superseded
+        ]
+
+
+def test_status_index_validates_once_per_distinct_generation(
+    monkeypatch: pytest.MonkeyPatch, buy_read_snapshot: ReportingStatusSnapshot
+) -> None:
+    snapshot = _buy_read_snapshot(buy_read_snapshot, 1)
+    other = replace(snapshot.statuses[0], offering_id="other", reporting_obligation_id=None)
+    snapshot = replace(snapshot, statuses=(*snapshot.statuses, other))
+    validated = []
+    key = projection_module.ReportingConfigurationGenerationKey
+    validate = key.__post_init__
+
+    def track_validation(generation: Any) -> None:
+        validate(generation)
+        validated.append(generation)
+
+    monkeypatch.setattr(key, "__post_init__", track_validation)
+    index = snapshot._index
+    assert len(index.closed_periods) == 1
+    assert index.owner_at(len(snapshot.statuses) - 1) is None
+    assert len(validated) == len(set(validated)) == 2
+
+
+def test_clean_replay_does_not_build_mismatch_keys(
+    monkeypatch: pytest.MonkeyPatch, buy_read_snapshot: ReportingStatusSnapshot
+) -> None:
+    snapshot = replace(buy_read_snapshot)
+    mismatch = projection_module.mismatch_key
+    evaluated = []
+
+    def track_mismatch(status: ConsumerStatusRecord) -> str:
+        evaluated.append(status.reporting_status_id)
+        return mismatch(status)
+
+    monkeypatch.setattr(projection_module, "mismatch_key", track_mismatch)
+    assert settled_replay(snapshot) is snapshot
+    assert evaluated == []
+
+
+def test_issue_sort_only_compares_payloads_for_repeated_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = ReportingIssue("a", "REPORT_OVERDUE", "delayed", "seller", "contact_seller")
+    second = replace(first, issue_id="b")
+    encoded: list[str] = []
+    to_wire = ReportingIssue.to_wire
+
+    def track_payload(issue: ReportingIssue) -> dict[str, Any]:
+        encoded.append(issue.issue_id)
+        return to_wire(issue)
+
+    monkeypatch.setattr(ReportingIssue, "to_wire", track_payload)
+    assert projection_module._sorted_issues([second, first, replace(second)]) == (first, second)
+    assert encoded == ["b", "b"]
+    with pytest.raises(ReportingNotificationError, match="conflicting_projected_issue"):
+        projection_module._sorted_issues([first, replace(first, severity="action_required")])
+
+
+def test_first_page_of_a_large_walk_renders_only_the_requested_slice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot = settled_replay(_staging_sized_account_snapshot())
+    handler = ReportingStatusHandler(
+        InMemoryReportingLedgerStore(), consumer_status_enabled=True, page_node_budget=None
+    )
+    rendered = []
+
+    def track(name: str) -> None:
+        render = getattr(status_module, name)
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            rendered.append(name)
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(status_module, name, counted)
+
+    for kind in ("obligation", "revision", "adjustment", "consumer_status"):
+        track(f"_{kind}_to_wire")
+    response, walk = handler._render_snapshot_result(
+        {"view": "periods", "pagination": {"max_results": 25}},
+        caller=CALLER,
+        snapshot=snapshot,
+        materialize_walk=True,
+    )
+    assert response["pagination"]["total_count"] == 9_580
+    assert walk is not None
+    assert len(response["periods"]) == 25
+    assert rendered == ["_obligation_to_wire"] * 25

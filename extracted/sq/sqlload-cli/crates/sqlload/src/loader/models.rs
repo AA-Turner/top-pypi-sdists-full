@@ -179,6 +179,8 @@ pub struct TableSpec {
     pub infer_types: bool,
     /// The target's `json_type = "variant"`: `json` columns are created as DuckDB `VARIANT` and load their values parsed.
     pub variant_json: bool,
+    /// The target's `keep_existing_tables = true`: an existing table SQLLoad didn't create is loaded as it is, as on Postgres, whatever the warehouse.
+    pub keep_existing_tables: bool,
     /// Columns pinned `native("VARIANT")` on a DuckDB or MotherDuck target: read as `json` (kept in `pinned` as `json`), loaded as `VARIANT`.
     pub variants: Vec<String>,
     pub type_change_rebuild: Policy,
@@ -1396,6 +1398,8 @@ pub enum SourceReader {
     DuckDb(Box<crate::duckdb_source::models::DuckDbReader>),
     /// A Google Sheets client and the spreadsheet it reads.
     Sheets(crate::sheets_source::models::SheetsClient, String),
+    /// A session of the caller's own on a DuckDB, MotherDuck, Snowflake, BigQuery or Databricks connection it attaches, which writes each read to Parquet or Arrow files SQLLoad reads on this machine.
+    Session(Box<crate::adapters::session::models::SessionDestination>),
 }
 
 /// Where a files table's window can start and end: `--start-cursor`, `--end-cursor` and `cursor_start` as cursor text, and the value of the target's newest partition (none under `--reload`).

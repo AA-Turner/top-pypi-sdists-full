@@ -7318,6 +7318,174 @@ mod custom_kind_e2e_tests {
     }
 }
 
+#[cfg(test)]
+mod bi_kind_e2e_tests {
+    //! End-to-end coverage for `kind=bi` (Power BI templates): the document
+    //! of the BI contract passes the JSON Schema and the per-kind rules, a
+    //! typed unit round-trips with its canonical names, and a Power BI report
+    //! stored the old way (`kind=custom`, `customKind=powerBI`) stays valid.
+
+    use super::*;
+    use crate::generated::types::{FileEntry, Files, SourceFormat, SourcePlatform, TargetFormat};
+    use serde_json::json;
+
+    const TABLE_IDS: [&str; 5] = [
+        "1371aaed-52c1-4e99-a50f-5ad4308df3a4",
+        "3af34793-5f29-48f9-9721-123149b9d515",
+        "87de1efa-e255-4abe-8379-4425334560a2",
+        "b1ee775d-b6d3-4084-836f-91abe4283c14",
+        "f4cadc62-9662-4fcb-ba01-fadc39f172e3",
+    ];
+    const REPORT_ID: &str = "4dfab062-a5dc-454d-b18a-5f79c5a10e48";
+    const SOURCE_PATH: &str = "source/BI/PowerBI/power-bi-dashboards/WWIDW-Sales.pbit";
+
+    /// A registry holding the five tables that the report reads.
+    fn registry_with_tables() -> (tempfile::TempDir, CodeUnitRegistry) {
+        let dir = temp_dir();
+        let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+        for (i, id) in TABLE_IDS.iter().enumerate() {
+            let mut table = make_code_unit(id, &format!("Table{i}"), CodeUnitObjectType::Table);
+            registry.create(&mut table, None).unwrap();
+        }
+        (dir, registry)
+    }
+
+    fn depends_on() -> serde_json::Value {
+        json!(TABLE_IDS
+            .iter()
+            .map(|id| json!({ "id": id, "isMissing": false, "relationTypes": ["reads"] }))
+            .collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn bi_contract_document_validates_clean() {
+        let (_dir, registry) = registry_with_tables();
+        let doc = json!({
+            "id": REPORT_ID,
+            "kind": "bi",
+            "schemaVersion": 1,
+            "inScope": true,
+            "isMissing": false,
+            "source": { "platform": "powerBI", "objectType": "report", "format": "pbit", "name": "WWIDW-Sales" },
+            "target": { "objectType": "report", "format": "pbit", "name": "WWIDW-Sales" },
+            "files": {
+                "source": { "path": SOURCE_PATH },
+                "converted": { "path": "converted/BI/PowerBI/WWIDW-Sales.pbit" },
+            },
+            "codeStatus": {
+                "registration": { "status": "completed" },
+                "conversion": { "status": "inProgress" },
+            },
+            "dependencies": { "dependsOn": depends_on(), "hasTransitiveMissingDependencies": false, "requiredBy": [] },
+            "planning": { "wave": 1, "waveRank": 2, "topologicalRank": 3 },
+            "issues": [{ "code": "BI0001", "severity": "medium" }],
+            "extensions": { "bi": { "queryCount": 5, "nativeQueryCount": 1, "complexityBand": "medium" } },
+            "updatedAt": "2026-12-15T00:45:16Z",
+        });
+        write_raw_value(&registry, REPORT_ID, &doc);
+
+        let report = registry.validate(ChecksumMode::NONE).unwrap();
+        assert!(
+            report.is_valid,
+            "BI contract document should validate clean, issues: {:?}",
+            report.issues
+        );
+    }
+
+    #[test]
+    fn bi_unit_round_trips_with_canonical_names() {
+        let (_dir, registry) = registry_with_tables();
+        let mut unit = CodeUnit {
+            id: Some(REPORT_ID.into()),
+            kind: Some(CodeUnitKind::Bi),
+            source: Some(SourceMetadata {
+                platform: Some(SourcePlatform::PowerBi),
+                object_type: Some(CodeUnitObjectType::Report),
+                format: Some(SourceFormat::Pbit),
+                name: Some("WWIDW-Sales".into()),
+                ..Default::default()
+            }),
+            target: Some(TargetMetadata {
+                object_type: Some(CodeUnitObjectType::Report),
+                format: Some(TargetFormat::Pbit),
+                name: Some("WWIDW-Sales".into()),
+                ..Default::default()
+            }),
+            files: Some(Files {
+                source: Some(FileEntry {
+                    path: Some(SOURCE_PATH.into()),
+                    checksum: None,
+                }),
+                converted: Some(FileEntry {
+                    path: Some("converted/BI/PowerBI/WWIDW-Sales.pbit".into()),
+                    checksum: None,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        registry.create(&mut unit, None).unwrap();
+
+        let loaded = registry.get_by_id(REPORT_ID, None).unwrap();
+        assert_eq!(loaded.kind, Some(CodeUnitKind::Bi));
+        assert_eq!(
+            loaded
+                .source
+                .as_ref()
+                .and_then(|s| s.canonical_name.as_deref()),
+            Some(format!("powerBI:pbit:{SOURCE_PATH}").as_str()),
+        );
+        assert_eq!(
+            loaded
+                .target
+                .as_ref()
+                .and_then(|t| t.canonical_name.as_deref()),
+            Some("powerBI:pbit:converted/BI/PowerBI/WWIDW-Sales.pbit"),
+            "a repointed report keeps its own platform, not snowflake",
+        );
+
+        // The wire spelling is the contract: `bi`, not `BI` (C# camel-cases enum names).
+        let wire = read_raw_value(&registry, REPORT_ID);
+        assert_eq!(wire["kind"], "bi");
+        assert_eq!(wire["source"]["platform"], "powerBI");
+        assert_eq!(wire["source"]["objectType"], "report");
+        assert_eq!(wire["source"]["format"], "pbit");
+        assert_eq!(wire["target"]["format"], "pbit");
+
+        let report = registry.validate(ChecksumMode::NONE).unwrap();
+        assert!(report.is_valid, "issues: {:?}", report.issues);
+    }
+
+    /// Reports written before `kind=bi` existed (`custom` + `customKind=powerBI`)
+    /// must keep validating, exactly as stored.
+    #[test]
+    fn power_bi_report_stored_as_custom_stays_valid() {
+        let (_dir, registry) = registry_with_tables();
+        let doc = json!({
+            "dependencies": { "dependsOn": depends_on(), "hasTransitiveMissingDependencies": false, "requiredBy": [] },
+            "extensions": {},
+            "files": { "source": { "path": SOURCE_PATH } },
+            "id": REPORT_ID,
+            "inScope": true,
+            "isMissing": false,
+            "kind": "custom",
+            "planning": { "topologicalRank": 3 },
+            "schemaVersion": 1,
+            "source": { "canonicalName": "powerBI:WWIDW-Sales", "customKind": "powerBI", "name": "WWIDW-Sales" },
+            "target": { "canonicalName": "powerBI:WWIDW-Sales", "customKind": "powerBI", "name": "WWIDW-Sales" },
+            "updatedAt": "2026-12-15T00:45:16Z",
+        });
+        write_raw_value(&registry, REPORT_ID, &doc);
+
+        let report = registry.validate(ChecksumMode::NONE).unwrap();
+        assert!(
+            report.is_valid,
+            "custom Power BI report should stay valid, issues: {:?}",
+            report.issues
+        );
+    }
+}
+
 // ── Filter pushdown differential tests ───────────────────────────────────
 //
 // Pushdown may only change *how many* documents are loaded, never the

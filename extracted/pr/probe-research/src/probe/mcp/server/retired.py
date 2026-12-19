@@ -50,7 +50,8 @@ _RETIRED_TOOLS: dict[str, str] = {
     # 2026-10-08: renamed outright, no alias (Richard's call). A refusal is not
     # an alias: the old name stays unlisted and never runs; its caller is told.
     "search_knowledge": "search",
-    # `samples` (2026-11-30): from the backend's one rename table, which the assistant's history replays too.
+    # `episodes` (2026-12-18, `samples` again): from the backend's one rename table, which the assistant's history
+    # replays too.
     **RENAMED_TOOL_CALLS,
 }
 

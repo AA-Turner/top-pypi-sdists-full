@@ -20,8 +20,9 @@ class Registrant:
             first (str):
             last (str):
             email (str):
-            phone (str): International form with the country code (`+44 20 7946 0000`, `0044…` also accepted). Stored and
-                returned as EPP `+CC.NUMBER` (`+44.2079460000`). Example: +44.2079460000.
+            phone (str): International form with the country code (`+44 20 7946 0000`, `0044…` also accepted), or the
+                national form (`020 7946 0000`) when it is a valid number in the registrant's own `country`. Stored and returned
+                as EPP `+CC.NUMBER` (`+44.2079460000`). Example: +44.2079460000.
             street (list[str]):
             city (str):
             postcode (str):

@@ -31,7 +31,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rapidgzip"
-version = "0.16.2"
+version = "0.17.0"
 description = "Parallel random access to gzip files"
 authors = [{name = "Maximilian Knespel", email = "mxmlnknp@gmail.com"}]
 license = {text = "MIT"}
@@ -67,6 +67,18 @@ content-type = "text/markdown"
 
 [project.scripts]
 rapidgzip = "rapidgzip:cli"
+
+[dependency-groups]
+# Python-level dependencies for building and running the test suite. The package build requirements
+# (setuptools, wheel, cython) still come from [build-system] inside the isolated build environment.
+test = [
+    "build",
+    "cython ~= 3.0",
+    "numpy",
+    "pytest",
+    "setuptools",
+    "twine",
+]
 
 [tool.setuptools]
 py-modules = ["rapidgzip"]

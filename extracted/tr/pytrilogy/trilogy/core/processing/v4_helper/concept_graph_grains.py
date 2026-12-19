@@ -10,6 +10,7 @@ from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import (
     Derivation,
     FunctionType,
+    Granularity,
     Purpose,
 )
 from trilogy.core.models.author.lineage import SelectLineage
@@ -20,6 +21,10 @@ from trilogy.core.models.build.concept import (
     is_grouping_identity,
 )
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    joined_fd_closure,
+    minimize_build_grain,
+)
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFilterItem,
@@ -29,10 +34,6 @@ from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
-)
-from trilogy.core.processing.functional_dependency import (
-    joined_fd_closure,
-    minimize_build_grain,
 )
 from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
@@ -136,9 +137,11 @@ def _walk_aggregate_grain_inputs(
         isinstance(concept.lineage, BuildFilterItem)
         and isinstance(concept.lineage.content, BuildConcept)
         and not concept.lineage.content.grain.components
+        and concept.lineage.content.granularity != Granularity.SINGLE_ROW
     ):
         # A filter's keys name its KEY content as an entity; a grainless one
-        # (a union output) is a row value, so its rows are the identity.
+        # (a union output) is a row value, so its rows are the identity. A
+        # scalar of a total is no row: the filter's keys are its condition's.
         return _walk_aggregate_grain_inputs(concept.lineage.content, environment, seen)
     if derived_key(concept):
         return [concept]

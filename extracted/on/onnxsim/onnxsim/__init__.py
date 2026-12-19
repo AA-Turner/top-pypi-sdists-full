@@ -26,6 +26,7 @@ from onnxsim.attention_quantization import apply_attention_quantization
 from onnxsim.autoquant import AutoQuantResult, auto_quantize_int4
 from onnxsim.autoround import apply_autoround
 from onnxsim.awq import apply_awq
+from onnxsim.batch_loop import wrap_in_batch_loop
 from onnxsim.bias_correction import correct_bias, correct_spatial_bias
 from onnxsim.billm import quantize_weight_only_billm
 from onnxsim.bn_recovery import (
@@ -61,10 +62,10 @@ from onnxsim.calibration_pick import (
     worst_output_sqnr,
 )
 from onnxsim.compile_training import TrainingLoop, compile_training_loop
-from onnxsim.coreml_export import export_coreml
 from onnxsim.d2quant import apply_dac, apply_dsq
 from onnxsim.daq import apply_daq
 from onnxsim.deepseek_fp8 import apply_deepseek_fp8, quantize_dequantize_block_fp8
+from onnxsim.dequantize_matmul_nbits import fuse_dequantize_matmul_nbits
 from onnxsim.detectron_export import export_detectron_model
 from onnxsim.diffusion_export import export_diffusion_model
 from onnxsim.double_quantization import apply_double_quantization
@@ -75,30 +76,14 @@ from onnxsim.drop_by_drop import (
 )
 from onnxsim.duquant import apply_duquant
 from onnxsim.easyquant import apply_easyquant
-from onnxsim.edgetpu_export import (
-    EDGETPU_SUPPORTED_TFLITE_OPS,
-    EdgeTPUCompatibilityReport,
-    EdgeTPUCompileResult,
-    EdgeTPUExportResult,
-    EdgeTPUNodeFinding,
-    EdgeTPUTfliteOpFinding,
-    TfliteCompatibilityReport,
-    check_onnx_for_edgetpu,
-    check_tflite_for_edgetpu,
-    compile_for_edgetpu,
-    edgetpu_compiler_version,
-    edgetpu_setup_hint,
-    export_edgetpu,
-    find_edgetpu_compiler,
-    find_edgetpu_library,
-    has_litert,
-    make_litert_interpreter,
-    quantize_for_edgetpu,
-    run_litert,
-)
 from onnxsim.embedding_quantization import (
     quantize_embedding_binary,
     quantize_embedding_int8,
+)
+from onnxsim.export_torch import (
+    attach_istft_function,
+    chunk_module_batches,
+    export_torch_model,
 )
 from onnxsim.finetune import apply_pruning_finetune
 from onnxsim.flexround import apply_flexround
@@ -165,6 +150,7 @@ from onnxsim.llm_fp4 import (
 )
 from onnxsim.llm_int8 import apply_llm_int8
 from onnxsim.lo_bcq import quantize_weight_only_lo_bcq
+from onnxsim.local_function_fusion import OutlineResult, outline_residual_add_norm
 from onnxsim.lora import (
     LoraAdapter,
     LoraBlock,
@@ -344,6 +330,7 @@ from onnxsim.outlier_suppression import apply_outlier_suppression
 from onnxsim.outlier_suppression_plus import apply_outlier_suppression_plus
 from onnxsim.owq import apply_owq
 from onnxsim.paroquant import apply_paroquant
+from onnxsim.passes import PassResult, list_passes, run_pass
 from onnxsim.pb_llm import quantize_weight_only_pb_llm
 from onnxsim.ppq_integration import quantize_with_ppq
 from onnxsim.precision_estimator import (
@@ -443,11 +430,6 @@ from onnxsim.qwen_drive_planning_expert_reconstruct import (
 )
 from onnxsim.rotatekv import apply_rotatekv
 from onnxsim.rptq import apply_rptq_reorder
-from onnxsim.rustnn_runtime import (
-    RustnnSession,
-    find_unsupported_webnn_ops,
-    probe_rustnn,
-)
 from onnxsim.sam2_export import export_sam2_model
 from onnxsim.slim_llm import apply_slim_llm
 from onnxsim.smoothquant import apply_smoothquant
@@ -455,9 +437,7 @@ from onnxsim.spinquant import apply_spinquant
 from onnxsim.spqr import quantize_weight_only_spqr
 from onnxsim.squeezellm import quantize_weight_only_squeezellm
 from onnxsim.svdquant import apply_svdquant
-from onnxsim.tensorrt_sparsity import convert_matmul_to_gemm
 from onnxsim.tesseraq import apply_tesseraq
-from onnxsim.tflite_export import export_tflite
 from onnxsim.torch_training import (
     compile_torch_training_loop,
     export_torch_module_to_onnx,
@@ -466,36 +446,15 @@ from onnxsim.transformers_export import (
     export_causal_lm_static_cache,
     export_transformers_model,
 )
-from onnxsim.vitisai_target import (
-    check_vitisai_support,
-    legalize_for_vitisai,
-    split_model,
-)
-from onnxsim.webgpu_custom_kernel_runtime import SplitAroundNode, split_around_node
-from onnxsim.webgpu_kernel_metadata import (
-    WebgpuKernelBinding,
-    WebgpuKernelSpec,
-    WebgpuKernelStep,
-    attach_webgpu_kernel,
-    list_webgpu_kernels,
-    read_webgpu_kernel,
-)
-from onnxsim.webgpu_target import (
-    check_webgpu_attention_support,
-    check_webgpu_conv3d_support,
-    check_webgpu_resize_support,
-    check_webgpu_support,
-    estimate_webgpu_islands,
-)
-from onnxsim.webgpu_tinygrad_codegen import generate_conv_kernel, generate_resize_kernel
-from onnxsim.webnn_target import check_webnn_support, estimate_webnn_islands
-from onnxsim.xnnpack_codegen import export_xnnpack_c, generate_xnnpack_c
 from onnxsim.zeroquant import apply_zeroquant
 
 from .version import version as __version__
 
 __all__ = [
     "simplify",
+    "run_pass",
+    "list_passes",
+    "PassResult",
     "quantize",
     "QuantizationConfig",
     "recommend_quantization",
@@ -720,33 +679,10 @@ __all__ = [
     "analyze_pruning_sensitivity",
     "PruningSensitivityReport",
     "PruningLayerSensitivity",
-    "convert_matmul_to_gemm",
-    "check_webgpu_attention_support",
-    "check_webgpu_conv3d_support",
-    "check_webgpu_resize_support",
-    "check_webgpu_support",
-    "estimate_webgpu_islands",
-    "WebgpuKernelBinding",
-    "WebgpuKernelSpec",
-    "WebgpuKernelStep",
-    "attach_webgpu_kernel",
-    "list_webgpu_kernels",
-    "read_webgpu_kernel",
-    "generate_conv_kernel",
-    "generate_resize_kernel",
-    "SplitAroundNode",
-    "split_around_node",
-    "check_webnn_support",
-    "estimate_webnn_islands",
-    "RustnnSession",
-    "find_unsupported_webnn_ops",
-    "probe_rustnn",
     "chain_slim",
     "chain_slim_base",
-    "check_vitisai_support",
-    "legalize_for_vitisai",
-    "split_model",
     "workaround_ort_matmul_nbits_axis0_bug",
+    "fuse_dequantize_matmul_nbits",
     "quantize_attention_dynamic",
     "quantize_dynamic",
     "quantize_dynamic_matmul_integer_to_float",
@@ -897,6 +833,8 @@ __all__ = [
     "import_gguf_weights",
     "inject_lora_cpp",
     "inline_local_functions",
+    "OutlineResult",
+    "outline_residual_add_norm",
     "load_model",
     "read_gguf_metadata",
     "reconstruct_gguf_graph",
@@ -910,34 +848,15 @@ __all__ = [
     "UnsupportedArchitectureError",
     "export_transformers_model",
     "export_causal_lm_static_cache",
+    "attach_istft_function",
+    "chunk_module_batches",
+    "export_torch_model",
+    "wrap_in_batch_loop",
     "export_diffusion_model",
     "export_detectron_model",
     "export_sam2_model",
     "export_drivetransformer_model",
     "export_mlir",
-    "export_coreml",
-    "export_tflite",
-    "EDGETPU_SUPPORTED_TFLITE_OPS",
-    "EdgeTPUCompatibilityReport",
-    "EdgeTPUCompileResult",
-    "EdgeTPUExportResult",
-    "EdgeTPUNodeFinding",
-    "EdgeTPUTfliteOpFinding",
-    "TfliteCompatibilityReport",
-    "check_onnx_for_edgetpu",
-    "check_tflite_for_edgetpu",
-    "compile_for_edgetpu",
-    "edgetpu_compiler_version",
-    "edgetpu_setup_hint",
-    "export_edgetpu",
-    "find_edgetpu_compiler",
-    "find_edgetpu_library",
-    "has_litert",
-    "make_litert_interpreter",
-    "quantize_for_edgetpu",
-    "run_litert",
-    "generate_xnnpack_c",
-    "export_xnnpack_c",
     "apply_attention_quantization_cpp",
     "apply_zeroquant_cpp",
     "apply_intactkv_cpp",

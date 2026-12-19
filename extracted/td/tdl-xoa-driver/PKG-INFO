@@ -1,22 +1,23 @@
 Metadata-Version: 2.4
 Name: tdl-xoa-driver
-Version: 1.11.0
+Version: 1.13.0
 Summary: TDL XOA Python API is a Python library providing user-friendly communication interfaces to Teledyne LeCroy Xena Ethernet traffic generation test equipment. It provides a rich collection of APIs that can be used to either write test scripts or develop applications.
 Home-page: https://github.com/xenanetworks/tdl-xoa-driver
 Author: Leonard Yu, Zoltan Hanisch, Martin Eskildsen, Kim Pedersen
 Author-email: Leonard.Yu@teledyne.com, Zoltan.Hanisch@teledyne.com, Martin.Eskildsen@teledyne.com, Kim.Pedersen@teledyne.com
 Maintainer: Teledyne LeCroy
 Maintainer-email: xena-sales@teledyne.com
-License: Apache 2.0
+License: Apache-2.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Classifier: License :: OSI Approved :: Apache Software License
+Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.11
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Dynamic: author

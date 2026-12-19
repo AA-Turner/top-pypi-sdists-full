@@ -4,6 +4,7 @@ before taking over (twin: app/runs)."""
 from __future__ import annotations
 import time
 import uuid
+from collections.abc import Callable
 from ......foundation.safe_warn import safe_warn as _diagnostics
 
 from probe.generated.enums import RunStatus
@@ -91,12 +92,14 @@ class ReopenMixin:
         should_heartbeat: bool | None,
         is_launcher: bool,
         writer: dict | None,
+        expected_write_epoch: int | None = None,
+        resolve_rewind: Callable[[], int] | None = None,
     ) -> dict:
         """`reopen_run(wait=True)`: reopen run ``run_id`` by id the way a relaunch with its
         ``external_id`` does (T14): its queued backlog first, then a `running` one taken over
         once silent, within ``PROBE_TAKEOVER_WAIT_SEC``. A completed run is refused with the
         choices, and so is one that ended past the attach window (`_get_reopen_window_seconds`)."""
-        if rewind_to_step is not None:
+        if rewind_to_step is not None or resolve_rewind is not None:
             # Before any state changes, as `on_conflict=Rewind` does: an older server would reopen and delete nothing.
             self._require_feature(
                 "run_rewind",
@@ -115,6 +118,8 @@ class ReopenMixin:
                 should_heartbeat=should_heartbeat,
                 is_launcher=is_launcher,
                 writer=writer,
+                expected_write_epoch=expected_write_epoch,
+                resolve_rewind=resolve_rewind,
             )
         except IncumbentCompleted as exc:
             raise IncumbentCompleted(
@@ -148,6 +153,8 @@ class ReopenMixin:
         should_heartbeat: bool | None,
         is_launcher: bool,
         writer: dict | None,
+        expected_write_epoch: int | None = None,
+        resolve_rewind: Callable[[], int] | None = None,
     ) -> dict:
         """Deliver what the incumbent left queued in this outbox, then reopen it: the receipt.
 
@@ -179,6 +186,20 @@ class ReopenMixin:
         # PROBE_INIT_TIMEOUT_SEC) must not cut them off: a requeue that waits
         # for its dead incumbent to go quiet would otherwise die at 90 s with
         # a DeadlineExceeded after doing most of the wait.
+        steps: list[int] = []  # what `resolve_rewind` answered, for the echo check
+
+        def resolve() -> int:
+            step = resolve_rewind()
+            if isinstance(step, bool) or not isinstance(step, int) or step < 0:
+                # None (a callback with no return) would send no rewind: a plain reopen, nothing hidden.
+                raise errors.ValidationError(
+                    f"resolve_rewind returned {step!r}: the rewind step must be a non-negative integer, the first "
+                    "step the relaunch rewrites. Nothing was reopened."
+                )
+            steps.append(step)
+            return step
+
+        is_rewind = rewind_to_step is not None or resolve_rewind is not None
         closes = self._queued_completed_close(old) if is_takeover else False
         with without_patience():
             held = self._drain_before_takeover(old)
@@ -189,7 +210,7 @@ class ReopenMixin:
             # onto a completed run; a rewind still may (review of #2019).
             fresh = self.get_run(old["id"])
             if fresh.get("status") == "completed":
-                if rewind_to_step is None:
+                if not is_rewind:
                     self._release_status_writes(held, retire=False)
                     # `_create_run_with_policy` opens the attempt as its retry, as for any completed run (#18).
                     raise IncumbentCompleted(
@@ -208,28 +229,31 @@ class ReopenMixin:
                         heartbeat=should_heartbeat,
                         launcher=is_launcher,
                         writer=writer,
+                        expected_write_epoch=expected_write_epoch,
+                        resolve_rewind=resolve if resolve_rewind is not None else None,
                     )
             else:
                 with without_patience():
                     self._wait_for_incumbent_data(
-                        old, time.monotonic() + _takeover_wait_budget(), rewind_to_step=rewind_to_step
+                        old, time.monotonic() + _takeover_wait_budget(), is_rewind=is_rewind
                     )
                 if self._get_reopen_window_seconds(old) > self._REOPEN_MAX_AGE_SECONDS:
                     # C4: the 7 days were for a run with no data; what the drain just delivered may be its first. A run
                     # this read sees completed is `IncumbentCompleted`, so `auto` opens its linked retry.
                     fresh = self.get_run(old["id"])
-                    if fresh.get("status") == "completed" and rewind_to_step is None and self._older_than_reopen_window(
+                    if fresh.get("status") == "completed" and not is_rewind and self._older_than_reopen_window(
                         fresh.get("ended_at") or old["ended_at"], fresh
                     ):
                         raise IncumbentCompleted(f"run {name!r} is completed. Resuming would append onto a good record.")
                     self._refuse_past_reopen_window(fresh)
                 receipt = self.reopen_run(
-                    old["id"], session_id=session_id, rewind_to_step=rewind_to_step, writer=writer
+                    old["id"], session_id=session_id, writer=writer, expected_write_epoch=expected_write_epoch,
+                    rewind_to_step=resolve() if resolve_rewind is not None else rewind_to_step,
                 )
         except errors.ConflictError as exc:
             self._release_status_writes(held, retire=False)
             if (
-                rewind_to_step is None
+                not is_rewind
                 and not isinstance(exc, IncumbentCompleted)
                 and (_is_closing_completed(exc) or self._is_completed_now(old))
             ):
@@ -245,6 +269,7 @@ class ReopenMixin:
             raise
         self._release_status_writes(held, retire=True)
         self._clear_draining_tag(old, receipt)
+        rewind_to_step = steps[-1] if steps else rewind_to_step
         if rewind_to_step is not None and receipt.get("rewound_to") != rewind_to_step:
             raise errors.ConflictError(
                 f"reopen returned no rewind echo for step {rewind_to_step} — "
@@ -255,7 +280,7 @@ class ReopenMixin:
             )
         return receipt
 
-    def _wait_for_incumbent_data(self, old: dict, deadline: float, *, rewind_to_step: int | None = None) -> None:
+    def _wait_for_incumbent_data(self, old: dict, deadline: float, *, is_rewind: bool = False) -> None:
         """Before a reopen moves the epoch: wait, until ``deadline`` (monotonic), for the server to STORE what the
         incumbent sent. Accepted data stored after the reopen is refused as a stale writer's, past the stored steps
         D17 fills (T14 smoke: a SIGTERM'd writer's last 13 points, applied 48 s after they were accepted). Still
@@ -279,7 +304,7 @@ class ReopenMixin:
                 return None
             if isinstance(row, dict):
                 seen["row"] = row
-                if rewind_to_step is None and row.get("closing_status") == RunStatus.completed.value:
+                if not is_rewind and row.get("closing_status") == RunStatus.completed.value:
                     raise IncumbentCompleted(
                         f"run {name!r} is closing completed: its writer finished it and the server is storing its "
                         "last data. Resuming would append onto a good record."
@@ -514,6 +539,7 @@ class ReopenMixin:
             time.sleep(min(next(delays), max(deadline - now, 0.0)))
         if outage:
             remaining = set(queued()) & set(before)
+        left = queued()
         stranded = self._incumbent_writes_elsewhere(refs)
         if remaining or stranded:
             why = (
@@ -531,7 +557,8 @@ class ReopenMixin:
             _diagnostics.warn(
                 f"probe: {len(remaining) + stranded} op(s) the previous attempt of run "
                 f"{old.get('slug') or old.get('id')} queued in this outbox were not "
-                f"delivered: {why if remaining else 'nothing here may send them'}.{also} If "
+                f"delivered{_describe_undelivered([left[key] for key in remaining if key in left])}: "
+                f"{why if remaining else 'nothing here may send them'}.{also} If "
                 "this relaunch reopens the run under a new write epoch the server will "
                 "refuse them; they stay visible in `probe outbox status`."
             )
@@ -554,6 +581,18 @@ class ReopenMixin:
         return count
 from probe.sdk.client.resources.runs.reopen.conflict import IncumbentCompleted, _repin_bracket_lease, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds, _takeover_wait_budget  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+def _describe_undelivered(ops: list[dict]) -> str:
+    """` (2 x POST /v1/runs/R/metrics, upload 'ckpt-200')`: what a drain left behind, so the warning names it."""
+    from collections import Counter
+
+    from .....delivery.journal.failures.auto_retries import describe_write
+
+    counts = Counter(describe_write(op) or "a write" for op in ops)
+    named = ", ".join(f"{n} x {what}" if n > 1 else what for what, n in counts.most_common(5))
+    more = f", and {len(counts) - 5} more kinds" if len(counts) > 5 else ""
+    return f" ({named}{more})" if named else ""
 
 
 def _is_closing_completed(exc: errors.ConflictError) -> bool:

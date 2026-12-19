@@ -76,7 +76,9 @@ def jobs(*statuses: str) -> str:
 
 
 def runs_asked(call: Recording) -> Sequence[Sequence[str]]:
-    """Take the calls that asked for workflow runs.
+    """Take the calls that asked for workflow runs, of the runners.
+
+    A PR's own read of its head's dispatched runs (keyword: dispatch-again) is not one.
 
     Args:
         call: what the commands ran.
@@ -84,7 +86,11 @@ def runs_asked(call: Recording) -> Sequence[Sequence[str]]:
     Returns:
         Those calls.
     """
-    return [c for c in call.calls if "actions/runs" in c[-1]]
+    return [
+        c
+        for c in call.calls
+        if "actions/runs" in c[-1] and "event=workflow_dispatch" not in c[-1]
+    ]
 
 
 def saved_run(number: int) -> pathlib.Path:
@@ -147,4 +153,11 @@ REAL_TAKEN = {
     "status=in_progress": taken_answer("running"),
     f"head_sha={TAKEN_HEAD}&status=completed": taken_answer("finished"),
     "runs/50014593427/jobs": taken_answer("jobs"),
+}
+
+
+# 97 queued runs of other events, none in progress: a backlog that holds a push.
+BACKLOG = {
+    "status=queued": rows(*[(n, "issues", OLDEST) for n in range(97)]),
+    "status=in_progress": rows(),
 }

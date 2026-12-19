@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chalkpy
-Version: 2.171.0
+Version: 2.171.1
 Summary: Python SDK for Chalk
 Author: Chalk AI, Inc.
 Project-URL: Homepage, https://chalk.ai
@@ -104,7 +104,7 @@ Requires-Dist: python-json-logger<4.0.0,>=3.0.0; extra == "sql"
 Requires-Dist: s3fs>=2024.2.0; extra == "sql"
 Requires-Dist: sqlglot<21.2.0,>=19.0.0; extra == "sql"
 Provides-Extra: athena
-Requires-Dist: PyAthena>=3.0.0; extra == "athena"
+Requires-Dist: PyAthena<4,>=3.0.0; extra == "athena"
 Requires-Dist: adlfs>=2023.12.0; extra == "athena"
 Requires-Dist: duckdb<1.6,>=1.4.4; extra == "athena"
 Requires-Dist: fsspec; extra == "athena"
@@ -300,7 +300,7 @@ Requires-Dist: torch<3,>=1.7; extra == "torch"
 Provides-Extra: workflows
 Requires-Dist: temporalio<2,>=1.7; extra == "workflows"
 Provides-Extra: all
-Requires-Dist: PyAthena>=3.0.0; extra == "all"
+Requires-Dist: PyAthena<4,>=3.0.0; extra == "all"
 Requires-Dist: adlfs>=2023.12.0; extra == "all"
 Requires-Dist: aiomysql<0.4,>=0.3.0; extra == "all"
 Requires-Dist: aiosqlite<0.21,>=0.19.0; extra == "all"

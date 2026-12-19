@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: linkml
-Version: 1.12.1
+Version: 1.12.2
 Summary: Linked Open Data Modeling Language
 Author: Deepak Unni
 Author-email: Chris Mungall <cjmungall@lbl.gov>, Sierra Moxon <smoxon@lbl.gov>, Harold Solbrig <solbrig@jhu.edu>, Sujay Patil <spatil@lbl.gov>, Harshad Hegde <hegdehb@gmail.com>, Mark Andrew Miller <MAM@lbl.gov>, Gaurav Vaidya <gaurav@renci.org>, Kevin Schaper <kevin@tislab.org>
@@ -26,7 +26,7 @@ Requires-Dist: isodate>=0.6.0
 Requires-Dist: jinja2>=3.1.0
 Requires-Dist: jsonasobj2<2.0.0,>=1.0.3
 Requires-Dist: jsonschema[format]>=4.26.0
-Requires-Dist: linkml-runtime<2.0.0,>=1.12.0
+Requires-Dist: linkml-runtime<2.0.0,>=1.12.2
 Requires-Dist: openapi-spec-validator>=0.8.4
 Requires-Dist: openpyxl
 Requires-Dist: parse

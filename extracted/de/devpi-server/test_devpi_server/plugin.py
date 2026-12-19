@@ -376,6 +376,9 @@ def makexom(
             )
         ]
         config = parseoptions(pm, fullopts)
+        if config.args.acl_user_create is None:
+            # BBB for tests
+            config.args.acl_user_create = ":ANONYMOUS:"
         config.init_nodeinfo()
         for marker in ("storage_with_filesystem",):
             if request.node.get_closest_marker(marker):
@@ -1276,6 +1279,22 @@ class MyTestApp(TApp):
             assert r.status_code == code
         return r
 
+    def post_json(self, url, params=notset, **kwargs):
+        kwargs.setdefault("content_type", "application/json")
+        if params is not notset:
+            params = json.dumps(params, cls=self.JSONEncoder)
+        kwargs.update(
+            params=params,
+            upload_files=None,
+        )
+        code = kwargs.pop("code", None)
+        if code is not None and code >= 300:
+            kwargs.setdefault("expect_errors", True)
+        r = self._gen_request("POST", url, **kwargs)
+        if code is not None:
+            assert r.status_code == code
+        return r
+
     def push(self, url, params=None, **kw):
         kw.setdefault("expect_errors", True)
         return self._gen_request("POST", url, params=params, **kw)
@@ -1512,6 +1531,8 @@ def primary_host_port(primary_server_path, secretfile, storage_args):
         "--debug",
         "--role",
         "primary",
+        "--acl-user-create",
+        ":ANONYMOUS:",
         "--secretfile",
         secretfile,
         "--argon2-memory-cost",

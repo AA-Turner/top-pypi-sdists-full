@@ -20,6 +20,9 @@ from importlib.resources import files
 
 import argcomplete
 from isovar.cli import make_isovar_arg_parser
+from isovar.cli.rna_args import (
+    add_normal_rna_args, enable_multi_bam_args, normal_rna_kwargs_from_args, sample_manifest_from_args,
+)
 from mhctools.cli import add_mhc_args
 
 
@@ -131,18 +134,24 @@ def make_vaxrank_arg_parser():
         parents=[parent_parser],
     )
     arg_parser.add_argument('--version', action='version', version='Vaxrank %s' % (__version__,))
+    rna_group = enable_multi_bam_args(arg_parser)
+    add_normal_rna_args(arg_parser)
+    rna_group.description = (
+        "Separate samples get independent rankings under --output-dir/SAMPLE_ID. "
+        "Use {sample_id} in explicit output paths and sample-specific --mhc-allele-status files."
+    )
     # Allow DNA-only runs (--reference-fallback always / --cancer-type / --gene-expression)
     # without requiring a dummy --bam file (openvax/vaxrank#907). Missing --bam
     # without DNA-only opt-in is validated cleanly in check_args().
     for action in arg_parser._actions:
+        if '--genome' in action.option_strings:
+            action.help += " A bare number (e.g. 115) pins a human Ensembl release."
         if '--bam' in action.option_strings:
-            action.required = False
-            action.default = None
             action.help = (
-                "BAM file containing tumor RNAseq reads. Optional when "
+                "Indexed tumor RNA BAM/CRAM. Repeating requires --rna-combine-alignment-files "
+                "or --rna-multiple-samples. Optional when "
                 "--reference-fallback always, --cancer-type, or --gene-expression is set."
             )
-            break
     # None distinguishes omission from explicitly passing even the upstream
     # default (e.g. --min-variant-sequence-coverage 2) over a YAML override.
     # Resolve these only in the RNA entry point, after merging configuration,
@@ -298,7 +307,7 @@ def add_advanced_args(arg_parser):
         default=None,
         choices=("never", "rna_alt", "always"),
         help="Policy when Isovar RNA assembly fails (or when --bam is omitted): "
-             "'never' (default with --bam), 'rna_alt' (fall back to DNA annotation "
+             "'never' (default with --bam alone), 'rna_alt' (fall back to DNA annotation "
              "only when measured alt RNA reads >= --min-rna-alt-reads, preserving "
              "measured read counts), or 'always' (always fall back to DNA annotation "
              "using varcode's MutantTranscript, preserving measured alt counts when "
@@ -316,16 +325,6 @@ def add_advanced_args(arg_parser):
         help="Extend verified matching flanks of truncated Isovar RNA fragments "
              "from predicted_effect up to this many amino acids per side "
              "(requires --bam, e.g. 14).")
-    advanced_group.add_argument(
-        "--cancer-type",
-        default=None,
-        metavar="CANCER_TYPE",
-        help="Human OncoRef cancer type code or name (e.g. SKCM, melanoma, BRCA, "
-             "LUAD, SARC_OS) whose whole-gene cohort median expression (clean TPM) "
-             "is used as a cohort expression proxy for DNA-only runs without --bam. "
-             "Implies --reference-fallback always, defaults combined_score_expr to "
-             "'sqrt(proxy_expression_tpm) * target_epitope_score' unless overridden, "
-             "and stays explicitly labeled as cohort proxy expression (never patient RNA).")
     add_prediction_cache_arg(advanced_group)
     advanced_group.add_argument(
         "--tumor-sample-name",
@@ -530,7 +529,7 @@ def add_output_args(arg_parser):
     output_args_group.add_argument(
         "--output-neoepitope-report",
         default="",
-        help="Per-(peptide, allele) prediction table: CSV for a .csv path, otherwise XLSX. "
+        help="Per-(peptide, allele) prediction table as CSV or TSV (optionally .gz), or XLSX. "
              "Focused on the predicted minimal MHC ligands; available "
              "from any --vaccine-type and from the LENS / pVACseq "
              "external paths.")
@@ -561,11 +560,17 @@ def add_output_args(arg_parser):
         "--output-epitopes",
         default="",
         help="Path to save native prediction evidence and design state as TSV/CSV "
-             "(format inferred from extension). Replay with --external-input.")
+             "(.tsv, .csv, .tsv.gz, .csv.gz). Replay with --external-input.")
     native_output_group.add_argument(
         '--no-output-epitopes', action='store_true',
         help='Do not write the default candidate_predictions.tsv under --output-dir. '
              'Reports and product files still use the loaded native evidence and saved design.')
+
+    output_args_group.add_argument(
+        "--output-epitopes-max-rank", type=int, metavar="N",
+        help="Export only the first N rows by global Vaxrank prediction rank. "
+             "Native output keeps all measurements for those epitope occurrences "
+             "as a prediction subset without the full design. Does not change ranking or products.")
 
     output_args_group.add_argument(
         "--output-isovar-csv",
@@ -1135,6 +1140,15 @@ def check_args(args):
             "following flags so vaxrank knows where to write "
             "results:\n%s" % flag_lines)
 
+    limit = getattr(args, 'output_epitopes_max_rank', None)
+    if limit is not None:
+        if limit < 1:
+            raise ValueError('--output-epitopes-max-rank must be a positive integer')
+        if getattr(args, 'input_json_file', None):
+            raise ValueError('--output-epitopes-max-rank requires prediction evidence, unavailable in legacy JSON')
+        if not (getattr(args, 'output_epitopes', None) or getattr(args, 'output_neoepitope_report', None)
+                or (getattr(args, 'output_dir', None) and not getattr(args, 'no_output_epitopes', False))):
+            raise ValueError('--output-epitopes-max-rank requires --output-epitopes or --output-neoepitope-report')
     output_files = {}
     for flag, attr, _ in _PRIMARY_OUTPUT_FLAGS:
         value = getattr(args, attr, None)
@@ -1165,7 +1179,11 @@ def check_args(args):
     has_direct_variants = any(
         getattr(args, name, None) for name in ('vcf', 'maf', 'variant', 'json_variants')
     )
-    proxy_cancer = getattr(args, 'cancer_type', None)
+    cancer_type = getattr(args, 'cancer_type', None)
+    if cancer_type is not None:
+        from oncoref.cancer_types import cancer_lineage_group, resolve_cancer_type
+        args.cancer_type = resolve_cancer_type(cancer_type)
+        args.cancer_lineage = cancer_lineage_group(args.cancer_type)
     is_cta_expr = bool(cta_gene_expression_path(args))
     gene_expr_table = None if is_cta_expr else getattr(args, 'gene_expression', None)
     ref_fallback = getattr(args, 'reference_fallback', None)
@@ -1188,17 +1206,12 @@ def check_args(args):
             "--gene-expression-id-column and --gene-expression-value-column require "
             "--gene-expression."
         )
-    if proxy_cancer and gene_expr_table:
-        raise ValueError(
-            "Pass --gene-expression or --cancer-type, not both."
-        )
-    if proxy_cancer:
+    if cancer_type and not getattr(args, 'gene_expression', None):
         if getattr(args, 'bam', None):
             raise ValueError(
-                "--cancer-type cannot be combined with --bam. "
+                "Cohort expression from --cancer-type cannot be combined with --bam. "
                 "Omit --bam when using whole-gene cohort proxy expression for DNA-only runs, "
-                "or pass --gene-expression with --reference-fallback always for patient "
-                "bulk-RNA fallback on 0-read loci."
+                "or supply --gene-expression for patient bulk-RNA fallback on zero-read loci."
             )
         if not has_direct_variants:
             raise ValueError(
@@ -1209,13 +1222,9 @@ def check_args(args):
             args.reference_fallback = 'always'
             ref_fallback = 'always'
     if gene_expr_table and has_direct_variants:
-        if getattr(args, 'bam', None):
-            if ref_fallback not in ('rna_alt', 'always'):
-                raise ValueError(
-                    "--gene-expression with --bam requires --reference-fallback always "
-                    "(or rna_alt) so 0-read DNA-only loci are explicitly opted into bulk-RNA fallback."
-                )
-        elif ref_fallback in (None, 'never'):
+        if ref_fallback == 'never':
+            raise ValueError("--gene-expression for direct variants conflicts with --reference-fallback never.")
+        if ref_fallback is None:
             args.reference_fallback = 'always'
             ref_fallback = 'always'
     if (
@@ -1415,12 +1424,20 @@ def add_external_rescoring_args(arg_parser):
     arg_parser.add_argument('--output-antigens', metavar='JSON',
                             help='Experimental: export resolved source antigens and admission evidence, without predictions.')
     arg_parser.add_argument(
+        '--cancer-type',
+        metavar='CANCER_TYPE',
+        help="OncoRef code or name (e.g. SKCM or melanoma). With --gene-expression, "
+             "record cancer type and lineage as context only. For DNA-only variants "
+             "without a patient table, use OncoRef whole-gene cohort median TPM "
+             "as a proxy and enable --reference-fallback always.")
+    arg_parser.add_argument(
         '--gene-expression',
         default=None,
         metavar='PATH',
         help='Patient bulk-RNA gene-level expression table (TSV/CSV, e.g. Salmon, Kallisto, '
              'STAR, or Cufflinks TPM). With direct variants (--vcf/--maf/--variant), supplies '
-             'expression for 0-read DNA-only fallback loci; with --fusions, attaches whole-gene '
+             'expression for zero-read loci (defaults --reference-fallback to always, even with --bam). '
+             'With --fusions, attaches whole-gene '
              'expression; standalone with --cta-* options, runs patient CTA expression targeting.',
     )
     arg_parser.add_argument(
@@ -1528,7 +1545,7 @@ def external_input_arg_parser():
     arg_parser.add_argument(
         "--genome",
         default=None,
-        help="Reference assembly for annotation (e.g. GRCh38 or GRCm38). "
+        help="Reference assembly (e.g. GRCh38 or GRCm38) or human Ensembl release (e.g. 115). "
              "With --ensembl-release, requires a matching assembly and any explicit "
              "release pin (e.g. GRCh38:93).")
     # Mutation reports need annotation; native inputs may retain it already.
@@ -1589,7 +1606,7 @@ def add_config_override_args(arg_parser):
     )
 
 
-_RUN_FLAGS = ("--vcf", "--maf", "--variant", "--json-variants", "--bam")
+_RUN_FLAGS = ("--vcf", "--maf", "--variant", "--json-variants", "--bam", "--sample-manifest")
 
 _IMPORT_FLAGS = (
     "--external-input", "--fusions", "--input-manifest", "--gene-expression",
@@ -1707,7 +1724,45 @@ def parse_vaxrank_args(args_list):
                 pass
         defaults[a.dest] = val
     parsed._parser_defaults = defaults
+    if hasattr(parsed, 'bams'):
+        if parsed.rna_combine_alignment_files and not parsed.pooled_sample_id:
+            parsed.pooled_sample_id = parsed.rna_sample_id
+        if (parsed.bams or parsed.sample_manifest is not None or parsed.pooled_sample_id is not None
+                or parsed.rna_multiple_samples or parsed.rna_combine_alignment_files):
+            manifest = sample_manifest_from_args(parsed)
+            if manifest is not None:
+                if len(manifest.samples) == 1 and not parsed.rna_multiple_samples:
+                    select_rna_sample(parsed, manifest.samples[0])
+                else:
+                    parsed.rna_samples = manifest.samples
+                    parsed.bam = None  # No single alignment represents this cohort.
+        del parsed.bams
+        controls = normal_rna_kwargs_from_args(parsed)
+        if controls and not getattr(parsed, 'rna_samples', None):
+            if not parsed.bam:
+                raise ValueError("--normal-bam requires tumor --bam or --sample-manifest")
+            from isovar import normal_rna_paths
+
+            sid = parsed.rna_sample_id or "sample"
+            paths = normal_rna_paths(
+                parsed.normal_bam, parsed.normal_cram_reference, sample_ids=[sid],
+                tumor_paths=[parsed.bam] if isinstance(parsed.bam, str) else parsed.bam,
+            )
+            vars(parsed).update(paths[sid])
     return parsed
+
+
+def select_rna_sample(args, sample):
+    """Bind one Isovar group to the paths and identities used for direct evidence."""
+    if args.rna_sample_id and args.rna_sample_id != sample.sample_id:
+        raise ValueError(f"--rna-sample-id conflicts with sample {sample.sample_id!r}")
+    args.rna_sample = sample
+    args.rna_sample_id = sample.sample_id
+    args.bam = [str(lib.path) for lib in sample.libraries]
+    if not args.rna_source:
+        args.rna_source = '+'.join(sample.library_ids)
+
+
 class _ConfigOverrideAction(Action):
     def __init__(self, option_strings, dest, **kwargs):
         self.override_kind = kwargs.pop("override_kind")

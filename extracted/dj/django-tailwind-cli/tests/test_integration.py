@@ -3,12 +3,12 @@
 These tests exercise command workflows and file operations with stubbed downloads and subprocesses.
 They do not run the real Tailwind compiler.
 """
-# pyright: reportPrivateUsage=false
 
 import contextlib
 import io
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -485,6 +485,8 @@ time.sleep(30)
 # Starts from tests.settings, as the suite does, and points the project at its directory like
 # `tmp_project`. `_CSS_MAP_ENV` adds an admin/web `TAILWIND_CLI_CSS_MAP`.
 _CSS_MAP_ENV = "TEST_TAILWIND_CLI_CSS_MAP"
+# Puts the source CSS into STATICFILES_DIRS, which raises django_tailwind_cli.W001.
+_WARNING_ENV = "TEST_TAILWIND_CLI_WARNING"
 _MANAGE_PY = f"""\
 import os
 import sys
@@ -501,6 +503,8 @@ settings.TAILWIND_CLI_PATH = base / "tailwindcss"
 settings.TAILWIND_CLI_VERSION = "4.0.0"
 if os.environ.get("{_CSS_MAP_ENV}"):
     settings.TAILWIND_CLI_CSS_MAP = [("admin.css", "admin.output.css"), ("web.css", "web.output.css")]
+if os.environ.get("{_WARNING_ENV}"):
+    settings.TAILWIND_CLI_SRC_CSS = base / "assets" / "source.css"
 django.setup()
 
 from django_tailwind_cli.management.commands import _process
@@ -515,7 +519,13 @@ _SHELL_PARENT = [sys.executable, "-c", "import subprocess, sys; subprocess.run(s
 
 
 def _start_manage_py(
-    tmp_path: Path, args: list[str], *, multi: bool = False, parent: list[str] | None = None, **popen_kwargs: Any
+    tmp_path: Path,
+    args: list[str],
+    *,
+    multi: bool = False,
+    warning: bool = False,
+    parent: list[str] | None = None,
+    **popen_kwargs: Any,
 ) -> subprocess.Popen[Any]:
     """Run `_MANAGE_PY` with ``args`` in ``tmp_path``, below ``parent`` if given."""
     manage_py = tmp_path / "manage.py"
@@ -529,6 +539,8 @@ def _start_manage_py(
     }
     if multi:
         env[_CSS_MAP_ENV] = "1"
+    if warning:
+        env[_WARNING_ENV] = "1"
     return subprocess.Popen(
         [*(parent or []), sys.executable, str(manage_py), *args], cwd=tmp_path, env=env, **popen_kwargs
     )
@@ -578,29 +590,36 @@ def _is_running(pid: int, kill: Callable[[int, int], None] = os.kill) -> bool:
 
 
 _RUNSERVER = ["tailwind", "runserver", "--force-default-runserver", "127.0.0.1:0"]
+_CUSTOM_SERVER = ["tailwind", "runserver", "--server-command", "fake_devserver", "127.0.0.1:0"]
+# A server that replaces its process with exec, as dj-spry does.
+_EXEC_SERVER = [*_CUSTOM_SERVER, "--exec"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals and pipes")
 @pytest.mark.timeout(30)
 @pytest.mark.parametrize(
-    "args,multi,parent,survives",
+    "args,multi,parent,survives,ready_line",
     [
-        (["tailwind", "watch", "--noreload"], False, None, False),
-        (["tailwind", "watch", "--noreload"], True, None, False),
-        (["tailwind", "watch"], True, None, False),
-        (_RUNSERVER, True, None, False),
-        (["tailwind", "watch"], False, _SHELL_PARENT, True),
+        (["tailwind", "watch", "--noreload"], False, None, False, None),
+        (["tailwind", "watch", "--noreload"], True, None, False, None),
+        (["tailwind", "watch"], True, None, False, None),
+        # Django prints this line from its reloader child.
+        (_RUNSERVER, True, None, False, b"Quit the server with"),
+        (_CUSTOM_SERVER, False, None, False, b"fake_devserver ready"),
+        (_EXEC_SERVER, False, None, False, b"fake_devserver ready"),
+        (["tailwind", "watch"], False, _SHELL_PARENT, True, None),
     ],
-    ids=["noreload-single", "noreload-multi", "reloader", "runserver", "background"],
+    ids=["noreload-single", "noreload-multi", "reloader", "runserver", "custom-server", "exec-server", "background"],
 )
 def test_processes_after_sigkill(
-    tmp_path: Path, args: list[str], multi: bool, parent: list[str] | None, survives: bool
+    tmp_path: Path, args: list[str], multi: bool, parent: list[str] | None, survives: bool, ready_line: bytes | None
 ):
     """Nothing `tailwind watch` or `tailwind runserver` starts may outlive it, even after SIGKILL.
 
     "reloader" kills Django's reloader parent while the watcher runs in its child. "runserver" kills
-    `tailwind runserver` while Django's runserver and its reloader child run. "background" kills a
-    parent without a lifeline, as a shell is, and the watcher has to keep running.
+    `tailwind runserver` while Django's runserver and its reloader child run. "custom-server" does the
+    same with a server command from another app, and "exec-server" with one that replaces its process.
+    "background" kills a parent without a lifeline, as a shell is, and the watcher has to keep running.
     """
     install_stdin_wait_cli(tmp_path / "tailwindcss")
     (tmp_path / "admin.css").write_text('@import "tailwindcss";')
@@ -615,8 +634,8 @@ def test_processes_after_sigkill(
         multi=multi,
         parent=parent,
         stdin=terminal_read,
-        # Only the runserver case reads stdout. An unread pipe can fill and block the children.
-        stdout=subprocess.PIPE if args == _RUNSERVER else subprocess.DEVNULL,
+        # Only the server cases read stdout. An unread pipe can fill and block the children.
+        stdout=subprocess.PIPE if ready_line else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         # Its own process group, so the finally block also reaches orphaned children.
         start_new_session=True,
@@ -625,14 +644,13 @@ def test_processes_after_sigkill(
     try:
         _wait_for(lambda: all(f.exists() and f.read_text() for f in pid_files), "the watchers to start")
         cli_pids = [int(f.read_text()) for f in pid_files]
-        if args == _RUNSERVER:
+        if ready_line:
             assert process.stdout is not None
-            # Django prints this line once its reloader child serves.
             for line in process.stdout:
-                if b"Quit the server with" in line:
+                if ready_line in line:
                     break
             else:
-                pytest.fail("Django's runserver did not start")
+                pytest.fail("The server did not start")
 
         process.kill()
         process.wait()
@@ -649,6 +667,106 @@ def test_processes_after_sigkill(
         process.wait()
         if process.stdout is not None:
             process.stdout.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.timeout(30)
+def test_a_server_that_ignores_sigterm_ends_with_tailwind_runserver(tmp_path: Path):
+    """The watchdog kills such a server before `tailwind runserver` gives up on the watchdog."""
+    install_stdin_wait_cli(tmp_path / "tailwindcss")
+    process = _start_manage_py(
+        tmp_path,
+        [*_CUSTOM_SERVER, "--ignore-sigterm"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        assert process.stdout is not None
+        server_pid = None
+        for line in process.stdout:
+            if match := re.search(rb"fake_devserver ready \(pid (\d+)\)", line):
+                server_pid = int(match.group(1))
+                break
+        assert server_pid is not None, "the server did not start"
+
+        process.terminate()
+        process.wait(timeout=15)
+
+        _wait_for(lambda: not _is_running(server_pid), "the server to exit")
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        process.stdout.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize(
+    "args,ready_line",
+    [
+        (["tailwind", "watch"], None),
+        (["tailwind", "watch", "--noreload"], None),
+        (_RUNSERVER, b"Quit the server with"),
+        (_CUSTOM_SERVER, b"fake_devserver ready"),
+    ],
+    ids=["watch", "noreload", "runserver", "custom-server"],
+)
+def test_a_system_check_warning_appears_once(tmp_path: Path, args: list[str], ready_line: bytes | None):
+    """Each warning appears once, though the watcher and the server run in several processes."""
+    install_stdin_wait_cli(tmp_path / "tailwindcss")
+    pid_file = tmp_path / "assets" / "css" / "tailwind.css"
+    terminal_read, terminal_write = os.pipe()
+    process = _start_manage_py(
+        tmp_path,
+        args,
+        warning=True,
+        stdin=terminal_read,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    os.close(terminal_read)
+    assert process.stdout is not None
+    output = b""
+    try:
+        if ready_line:
+            for line in process.stdout:
+                output += line
+                if ready_line in line:
+                    break
+            else:
+                pytest.fail(f"The server did not start:\n{output.decode()}")
+        # The watcher runs the checks before it starts the CLI.
+        _wait_for(lambda: pid_file.exists() and pid_file.read_text() != "", "the watcher to start")
+    finally:
+        os.close(terminal_write)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        output += process.stdout.read()
+        process.wait()
+        process.stdout.close()
+
+    assert output.count(b"django_tailwind_cli.W001") == 1, output.decode()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.timeout(15)
+def test_the_watchdog_ends_like_a_server_killed_by_sigkill():
+    """A server that died by SIGKILL makes the watchdog die by SIGKILL, without a traceback."""
+    server = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+    watchdog = (
+        "import sys\n"
+        "from django_tailwind_cli.management.commands._process import run_server_with_watchdog\n"
+        f"run_server_with_watchdog([sys.executable, '-c', {server!r}])\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", watchdog], capture_output=True, text=True, timeout=10)
+
+    assert result.returncode == -signal.SIGKILL
+    assert "Traceback" not in result.stderr
 
 
 class TestProcessManagerIntegration:

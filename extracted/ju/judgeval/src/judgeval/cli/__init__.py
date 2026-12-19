@@ -213,6 +213,11 @@ def dataset_upload(
         "--rows-column",
         help="COLUMN=DATASET:KEY: a column of keys, one or a list per cell, naming rows of another dataset by its KEY column, such as gold=corpus:sample_id; repeat for each",
     ),
+    conversation_columns: list[str] = typer.Option(
+        [],
+        "--conversation-column",
+        help="A column of agent trajectories (ATIF), each frozen as a conversation that opens in the conversation view; at most one",
+    ),
     name_column: Optional[str] = typer.Option(
         None,
         "--name-column",
@@ -254,6 +259,7 @@ def dataset_upload(
             file_columns=file_columns,
             inline_file_columns=inline_file_columns,
             row_columns=_row_columns(row_columns),
+            conversation_columns=conversation_columns,
             name_column=name_column,
             source_columns=source_columns,
             overwrite=overwrite,
@@ -277,9 +283,10 @@ def dataset_upload(
     if result is None:
         typer.echo(f"Error: project '{project_name}' was not found.", err=True)
         raise typer.Exit(2)
-    typer.echo(
-        f"Created dataset '{name}': {result.rows} rows, {result.files} files stored."
-    )
+    stored = f"{result.files} files"
+    if conversation_columns:
+        stored += f" and {result.conversations} conversations"
+    typer.echo(f"Created dataset '{name}': {result.rows} rows, {stored} stored.")
     for failure in result.failures:
         typer.echo(
             f"Row {failure.row}, {failure.column}: {failure.source}: {failure.error}",
@@ -287,7 +294,7 @@ def dataset_upload(
         )
     if result.failures:
         typer.echo(
-            f"{len(result.failures)} file(s) could not be stored; their cells are empty.",
+            f"{len(result.failures)} cell(s) could not be stored; they are empty.",
             err=True,
         )
         raise typer.Exit(1)
@@ -419,6 +426,14 @@ def test_run(
         "--harbor",
         help="Play each case in its own container with Harbor, from the Dockerfile in this folder",
     ),
+    harbor_compose: list[Path] = typer.Option(
+        [],
+        "--harbor-compose",
+        exists=True,
+        dir_okay=False,
+        resolve_path=True,
+        help="A Docker Compose overlay for each --harbor container, whose service is main; repeat for each",
+    ),
     cases: list[str] = typer.Option(
         [],
         "--case",
@@ -444,6 +459,10 @@ def test_run(
 
     With --harbor, each case runs in a fresh container built from the
     Dockerfile here, and Harbor's job logs go to .judgment/harbor/.
+    --harbor-compose changes those containers, for example with
+    `network_mode: host` so the agent reaches services on this machine.
+    Paths inside an overlay, such as an env_file, must be absolute: Compose
+    resolves relative ones against each case's own task folder.
 
     With --baseline, each suite's report adds a table of the pass rate and
     each metric against that run, and the cases whose outcome changed.
@@ -452,17 +471,33 @@ def test_run(
     """
     from judgeval.testing import _harbor, _runner
 
+    if harbor_compose and not harbor:
+        typer.echo("--harbor-compose needs --harbor", err=True)
+        raise typer.Exit(2)
     with _exit_2_on_error():
-        failures = (_harbor if harbor else _runner).run_suites(
-            Path.cwd(),
-            suites,
-            candidate,
-            retry_failures,
-            concurrency,
-            cases,
-            limit,
-            baseline,
-        )
+        if harbor:
+            failures = _harbor.run_suites(
+                Path.cwd(),
+                suites,
+                candidate,
+                retry_failures,
+                concurrency,
+                cases,
+                limit,
+                baseline,
+                harbor_compose,
+            )
+        else:
+            failures = _runner.run_suites(
+                Path.cwd(),
+                suites,
+                candidate,
+                retry_failures,
+                concurrency,
+                cases,
+                limit,
+                baseline,
+            )
     if failures:
         typer.echo(f"{failures} test case(s) failed", err=True)
         raise typer.Exit(1)

@@ -212,6 +212,8 @@ pub struct ArrayTypeInfo {
     pub item_type: Py<PyAny>,
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub dump_any_sequence: bool,
+    pub load_as_tuple: bool,
 }
 
 impl ArrayTypeInfo {
@@ -220,6 +222,8 @@ impl ArrayTypeInfo {
             item_type: type_info.getattr("item_type")?.unbind(),
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            dump_any_sequence: type_info.getattr("dump_any_sequence")?.extract()?,
+            load_as_tuple: type_info.getattr("load_as_tuple")?.extract()?,
         })
     }
 }
@@ -260,6 +264,7 @@ pub struct DictionaryTypeInfo {
     pub omit_none: bool,
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub dump_any_mapping: bool,
 }
 
 impl DictionaryTypeInfo {
@@ -270,6 +275,7 @@ impl DictionaryTypeInfo {
             omit_none: type_info.getattr("omit_none")?.extract()?,
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            dump_any_mapping: type_info.getattr("dump_any_mapping")?.extract()?,
         })
     }
 }
@@ -362,6 +368,15 @@ fn insert_load_member(
         Ok([object.call0()?.unbind(), object.call0()?.unbind()])
     })?;
     load_map.set_item(&keys[bool_index(value)], member)
+}
+
+/// Which bools a `load_map` built by `insert_load_member` holds as members: `[False, True]`.
+pub fn load_map_bools(load_map: &Bound<'_, PyDict>) -> [bool; 2] {
+    let Some(keys) = BOOL_KEYS.get(load_map.py()) else {
+        return [false; 2];
+    };
+    keys.each_ref()
+        .map(|k| load_map.contains(k).unwrap_or(false))
 }
 
 /// Look a loaded value up in a `load_map` built by `insert_load_member`.

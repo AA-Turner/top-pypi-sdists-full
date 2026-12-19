@@ -20,12 +20,15 @@ class LinkCoverage:
         Attributes:
             sites_scanned (int):
             sites_pending (int):
+            scans_start_when_paid (bool | Unset): An org in scope is on a free trial only, so the nightly link scan does not
+                read its sites until it moves to a paid plan; the report says so.
             oldest_scan_at (datetime.datetime | None | Unset):
             newest_scan_at (datetime.datetime | None | Unset):
     """
 
     sites_scanned: int
     sites_pending: int
+    scans_start_when_paid: bool | Unset = UNSET
     oldest_scan_at: datetime.datetime | None | Unset = UNSET
     newest_scan_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -34,6 +37,8 @@ class LinkCoverage:
         sites_scanned = self.sites_scanned
 
         sites_pending = self.sites_pending
+
+        scans_start_when_paid = self.scans_start_when_paid
 
         oldest_scan_at: None | str | Unset
         if isinstance(self.oldest_scan_at, Unset):
@@ -59,6 +64,8 @@ class LinkCoverage:
                 "sites_pending": sites_pending,
             }
         )
+        if scans_start_when_paid is not UNSET:
+            field_dict["scans_start_when_paid"] = scans_start_when_paid
         if oldest_scan_at is not UNSET:
             field_dict["oldest_scan_at"] = oldest_scan_at
         if newest_scan_at is not UNSET:
@@ -72,6 +79,8 @@ class LinkCoverage:
         sites_scanned = d.pop("sites_scanned")
 
         sites_pending = d.pop("sites_pending")
+
+        scans_start_when_paid = d.pop("scans_start_when_paid", UNSET)
 
         def _parse_oldest_scan_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -110,6 +119,7 @@ class LinkCoverage:
         link_coverage = cls(
             sites_scanned=sites_scanned,
             sites_pending=sites_pending,
+            scans_start_when_paid=scans_start_when_paid,
             oldest_scan_at=oldest_scan_at,
             newest_scan_at=newest_scan_at,
         )

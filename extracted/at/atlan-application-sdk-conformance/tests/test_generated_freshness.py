@@ -7,10 +7,10 @@ paths, and asserts on the returned findings by ``rule_id``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite.checks import generated_freshness
@@ -71,7 +71,11 @@ def _deps_json(
             "checksums": {"sha256": "deadbeef"},
         }
     return (
-        json.dumps({"schemaVersion": 1, "resolvedDependencies": deps}, indent=2) + "\n"
+        msgspec.json.format(
+            msgspec.json.encode({"schemaVersion": 1, "resolvedDependencies": deps}),
+            indent=2,
+        ).decode()
+        + "\n"
     )
 
 
@@ -110,6 +114,14 @@ def _scan(tmp_path: Path, files: dict[str, str]) -> list:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
     return scan_all(discover(tmp_path), tmp_path)
+
+
+def _placeholders(tmp_path: Path, files: dict[str, str]) -> list:
+    """The formerly-K009 placeholder findings, which P074 now reports."""
+    _scan(tmp_path, files)
+    return generated_freshness.scan_placeholders(
+        tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+    )
 
 
 def _ids(findings: list) -> list[str]:
@@ -553,6 +565,160 @@ def test_k004_toolkit_system_app_example_no_finding(tmp_path: Path) -> None:
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
 
 
+_SYSTEM_APP_NO_INPUTS_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "demo"
+    type = "system"
+""")
+
+_HANDLER_APP_PKL = _SYSTEM_APP_NO_INPUTS_PKL + 'runtime = "handler"\n'
+
+
+def _handler_app_files() -> dict[str, str]:
+    """What ``pkl eval`` emits for a ``runtime = "handler"`` contract."""
+    files = _clean_files()
+    files["contract/app.pkl"] = _HANDLER_APP_PKL
+    del files["app/generated/manifest.json"]
+    del files["app/generated/_input.py"]
+    return files
+
+
+def _k004_messages(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    return [f.message for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+
+
+def test_k004_handler_app_needs_no_input_py_or_manifest(tmp_path: Path) -> None:
+    """``runtime = "handler"`` declares an app with no workflows: App.pkl emits
+    neither ``_input.py`` nor ``manifest.json`` for it."""
+    assert _k004_messages(tmp_path, _handler_app_files()) == []
+
+
+@pytest.mark.parametrize(
+    "runtime_decl",
+    [
+        'runtime = /* HTTP-only */ "handler"\n',
+        'runtime = // HTTP-only\n  "handler"\n',
+        'runtime =\n  "handler"\n',
+    ],
+    ids=["block-comment", "line-comment", "newline"],
+)
+def test_k004_handler_value_after_comment_or_newline_is_recognised(
+    tmp_path: Path, runtime_decl: str
+) -> None:
+    """Pkl allows comments and line breaks between ``=`` and the value."""
+    files = _handler_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + runtime_decl
+    assert _k004_messages(tmp_path, files) == []
+
+
+def test_k004_ungenerated_handler_app_still_fires_on_atlan_yaml(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "contract/PklProject": _PKL_PROJECT,
+        "contract/PklProject.deps.json": _DEPS_JSON,
+        "contract/app.pkl": _HANDLER_APP_PKL,
+    }
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "'atlan.yaml'" in messages[0]
+
+
+@pytest.mark.parametrize(
+    "inputs_decl",
+    ["", "inputs {\n  // none yet\n}\n"],
+    ids=["no-inputs", "empty-inputs-block"],
+)
+def test_k004_system_app_without_inputs_fires_and_says_to_declare_them(
+    tmp_path: Path, inputs_decl: str
+) -> None:
+    """Without the handler declaration, a system app that declares no inputs
+    keeps the finding: omitting ``inputs`` can't tell "has none" from "never
+    declared them". The remedy names both fixes instead of "regenerate"."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "'app/generated/_input.py'" in messages[0]
+    assert "declare their run arguments in `inputs`" in messages[0]
+    assert 'set `runtime = "handler"`' in messages[0]
+    assert "`splitDeployment = false`" in messages[0]
+
+
+def test_k004_system_app_with_inputs_keeps_the_regenerate_remedy(
+    tmp_path: Path,
+) -> None:
+    files = _system_app_files()
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "Regenerate with 'pkl eval -m . contract/app.pkl'" in messages[0]
+
+
+def test_k004_explicit_workflow_runtime_gets_no_exemption(tmp_path: Path) -> None:
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + 'runtime = "workflow"\n'
+    del files["app/generated/_input.py"]
+    assert len(_k004_messages(tmp_path, files)) == 1
+
+
+def test_k004_handler_declaration_inside_a_string_gets_no_exemption(
+    tmp_path: Path,
+) -> None:
+    """Only a real top-level ``runtime = "handler"`` counts, not example text."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + dedent('''\
+        description = """
+        runtime = "handler"
+        """
+    ''')
+    del files["app/generated/_input.py"]
+    assert len(_k004_messages(tmp_path, files)) == 1
+
+
+@pytest.mark.parametrize(
+    "inputs_decl",
+    [
+        "inputs = sharedInputs\n\ndapr {\n}\n",
+        "inputs = sharedInputs\n",
+        'description = """\ninputs {}\n"""\n\ninputs {\n  ["target"] = new StringField {}\n}\n',
+    ],
+    ids=["reference-then-empty-block", "reference-only", "example-in-a-string"],
+)
+def test_k004_declared_inputs_keep_the_regenerate_remedy(
+    tmp_path: Path, inputs_decl: str
+) -> None:
+    """Inputs bound by reference, or a real block after an example inside a
+    string, count as declared: the finding keeps the "regenerate" remedy."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "Regenerate with 'pkl eval -m . contract/app.pkl'" in messages[0]
+
+
+def test_k004_toolkit_handler_example_no_finding(tmp_path: Path) -> None:
+    """The toolkit's own generated system-handler example satisfies K004."""
+    example = (
+        Path(__file__).resolve().parents[3]
+        / "contract-toolkit"
+        / "examples"
+        / "system-handler"
+    )
+    files = {
+        str(p.relative_to(example)): p.read_text(encoding="utf-8")
+        for p in example.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+    assert "app/generated/_input.py" not in files
+    assert "app/generated/manifest.json" not in files
+    files["contract/app.pkl"] = files.pop("app.pkl")
+    assert _k004_messages(tmp_path, files) == []
+
+
 # ---------------------------------------------------------------------------
 # K005 — stripped provenance banner
 # ---------------------------------------------------------------------------
@@ -874,7 +1040,7 @@ def test_k008_suppressed(tmp_path: Path) -> None:
 def test_k009_placeholder_in_yaml(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = _BANNER + "app_id: {app_name}\n"
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "atlan.yaml"
 
@@ -882,7 +1048,7 @@ def test_k009_placeholder_in_yaml(tmp_path: Path) -> None:
 def test_k009_placeholder_in_json(tmp_path: Path) -> None:
     files = _clean_files()
     files["app/generated/manifest.json"] = '{"conn": "{connection_name}"}\n'
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "app/generated/manifest.json"
 
@@ -893,7 +1059,7 @@ def test_k009_double_brace_runtime_token_excluded(tmp_path: Path) -> None:
     files["app/generated/manifest.json"] = (
         '{"cred": "{{credential}}", "name": "{{name}}"}\n'
     )
-    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, files) == []
 
 
 def test_k009_deployment_name_token_is_legitimate(tmp_path: Path) -> None:
@@ -908,7 +1074,7 @@ def test_k009_deployment_name_token_is_legitimate(tmp_path: Path) -> None:
         '  "args": {"connection": "{{connection}}"}\n'
         "}\n"
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].line == 2  # only the {app_name} line
 
@@ -917,10 +1083,10 @@ def test_k009_suppressed_in_yaml(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = (
         _BANNER
-        + "# conformance: ignore[K009] legacy placeholder, migration tracked\n"
+        + "# conformance: ignore[P074] legacy placeholder, migration tracked\n"
         + "app_id: {app_name}\n"
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].suppressed
     assert (
@@ -929,7 +1095,7 @@ def test_k009_suppressed_in_yaml(tmp_path: Path) -> None:
 
 
 def test_k009_clean_no_finding(tmp_path: Path) -> None:
-    assert [f for f in _scan(tmp_path, _clean_files()) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, _clean_files()) == []
 
 
 def test_k009_non_utf8_artifact_does_not_crash(tmp_path: Path) -> None:
@@ -939,8 +1105,12 @@ def test_k009_non_utf8_artifact_does_not_crash(tmp_path: Path) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
     (tmp_path / "app/generated/logo.bin").write_bytes(b"\xff\xfe\x00{app_name}")
-    findings = scan_all(discover(tmp_path), tmp_path)
-    assert [f for f in findings if f.rule_id == "K009"] == []
+    assert (
+        generated_freshness.scan_placeholders(
+            tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+        )
+        == []
+    )
 
 
 def test_k009_suppressed_after_earlier_hash(tmp_path: Path) -> None:
@@ -948,9 +1118,9 @@ def test_k009_suppressed_after_earlier_hash(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = (
         _BANNER
-        + 'app_id: "{app_name}#frag"  # conformance: ignore[K009] migration tracked\n'
+        + 'app_id: "{app_name}#frag"  # conformance: ignore[P074] migration tracked\n'
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].suppressed
     assert findings[0].suppression_justification == "migration tracked"
@@ -972,7 +1142,7 @@ def test_k009_placeholder_in_yaml_comment_is_silent(tmp_path: Path) -> None:
         + "entrypoints:\n"
         + "  - crawl\n"
     )
-    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, files) == []
 
 
 def test_k009_placeholder_in_yaml_value_still_fires(tmp_path: Path) -> None:
@@ -988,7 +1158,7 @@ def test_k009_placeholder_in_yaml_value_still_fires(tmp_path: Path) -> None:
         + "name: atlan-powerbi\n"
         + 'manifest_url: "https://tenant.atlan.com/#/workflows/v1/manifest?entrypoint={name}"\n'
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "atlan.yaml"
     assert findings[0].line == 3
@@ -1065,14 +1235,22 @@ def test_k003_is_block_tier() -> None:
     assert rule.rationale, "K003 must have a non-empty rationale"
 
 
-def test_k009_is_block_tier() -> None:
-    """K009 is the one BLOCK-tier K-rule: an unresolved {app_name} ships a wrong
-    artifact and is never a false positive, so it hard-fails the gate rather than
-    landing as WARN."""
-    rule = get_rule("K009")
+def test_k009_is_a_pointer_to_p074() -> None:
+    """K009 folded into P074 (FND-6324): the ID stays as a pointer, and P074
+    reports the placeholder, still blocking."""
+    assert get_rule("K009").superseded_by == "P074"
+    rule = get_rule("P074")
     assert rule.scope == RuleScope.APP
     assert rule.tier == EnforcementTier.BLOCK
-    assert rule.rationale
+
+
+def test_scan_all_no_longer_reports_placeholders(tmp_path: Path) -> None:
+    """generated_freshness.scan_all leaves the placeholder to P074, so a run of
+    the K series and a run of the P series never report it twice."""
+    files = _clean_files()
+    files["atlan.yaml"] = _BANNER + "name: {app_name}\n"
+    assert [f for f in _scan(tmp_path, files) if f.rule_id in ("K009", "P074")] == []
+    assert len(_placeholders(tmp_path, files)) == 1
 
 
 def test_module_compiles_without_syntax_warning() -> None:
@@ -1092,3 +1270,114 @@ def test_module_compiles_without_syntax_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         compile(source, module.__file__, "exec")
+
+
+# ── K004: a hyphenated entrypoint's input package dir (FND-6454) ─────────────
+
+_HYPHENATED_BUNDLE_APP_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "demo"
+
+    entrypoints {
+      new Entrypoint {
+        name = "usage-stats"
+      }
+    }
+""")
+
+
+def _hyphenated_bundle_files(input_dir: str) -> dict[str, str]:
+    """A bundle whose one entrypoint is ``usage-stats``, with ``_input.py`` in
+    *input_dir* and everything else under the wire-name directory."""
+    files = _clean_files()
+    files["contract/app.pkl"] = _HYPHENATED_BUNDLE_APP_PKL
+    del files["app/generated/manifest.json"]
+    del files["app/generated/_input.py"]
+    del files["app/generated/_e2e_base.py"]
+    files["app/generated/usage-stats/manifest.json"] = "{}\n"
+    files["app/generated/usage-stats/_e2e_base.py"] = (
+        _BANNER + "class BaseE2E:\n    pass\n"
+    )
+    files[f"app/generated/{input_dir}/_input.py"] = _BANNER + "x = 1\n"
+    files[f"app/generated/{input_dir}/__init__.py"] = ""
+    return files
+
+
+@pytest.mark.parametrize("input_dir", ["usage_stats", "usage-stats"])
+def test_k004_hyphenated_entrypoint_input_in_either_dir_no_finding(
+    tmp_path: Path, input_dir: str
+) -> None:
+    """The toolkit writes a hyphenated entrypoint's ``_input.py`` to the
+    snake_case package dir, and wrote it to the wire-name dir before that.
+    Both satisfy K004, so a toolkit bump is not needed to stay green."""
+    files = _hyphenated_bundle_files(input_dir)
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_hyphenated_entrypoint_missing_input_names_package_dir(
+    tmp_path: Path,
+) -> None:
+    """A missing ``_input.py`` is reported where the current toolkit writes it."""
+    files = _hyphenated_bundle_files("usage_stats")
+    del files["app/generated/usage_stats/_input.py"]
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage_stats/_input.py" in findings[0].message
+
+
+def test_k004_hyphenated_entrypoint_manifest_stays_under_wire_name(
+    tmp_path: Path,
+) -> None:
+    """Only ``_input.py`` moved: a manifest in the snake_case dir does not count."""
+    files = _hyphenated_bundle_files("usage_stats")
+    files["app/generated/usage_stats/manifest.json"] = files.pop(
+        "app/generated/usage-stats/manifest.json"
+    )
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage-stats/manifest.json" in findings[0].message
+
+
+# ── K004 on real toolkit output (FND-6454) ───────────────────────────────────
+
+_HYPHENATED_EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "contract-toolkit"
+    / "examples"
+    / "hyphenated-entrypoint"
+)
+
+
+def _hyphenated_example_files() -> dict[str, str]:
+    """The toolkit's committed hyphenated-entrypoint example, laid out as an app
+    repo: its root contract as ``contract/app.pkl``, plus the real output."""
+    files = {
+        p.relative_to(_HYPHENATED_EXAMPLE).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted((_HYPHENATED_EXAMPLE / "app" / "generated").rglob("*"))
+        if p.is_file()
+    }
+    files["atlan.yaml"] = (_HYPHENATED_EXAMPLE / "atlan.yaml").read_text(
+        encoding="utf-8"
+    )
+    files["contract/app.pkl"] = (_HYPHENATED_EXAMPLE / "app.pkl").read_text(
+        encoding="utf-8"
+    )
+    return files
+
+
+def test_k004_real_hyphenated_toolkit_output_has_no_finding(tmp_path: Path) -> None:
+    files = _hyphenated_example_files()
+    assert "app/generated/usage_stats/_input.py" in files
+    assert "app/generated/usage-stats/_input.py" not in files
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_real_hyphenated_toolkit_output_missing_input_names_package_dir(
+    tmp_path: Path,
+) -> None:
+    files = _hyphenated_example_files()
+    del files["app/generated/usage_stats/_input.py"]
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage_stats/_input.py" in findings[0].message

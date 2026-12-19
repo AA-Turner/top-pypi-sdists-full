@@ -13,6 +13,7 @@ import math
 
 import pytest
 
+from momwire._wire_loading import nec2c_skin
 from momwire.deck import DeckError, parse, parse_card, tokenize
 from momwire.deck._nec2 import (
     _ARMING_CARDS,
@@ -830,10 +831,12 @@ def test_addressing_a_shattered_wire_lands_on_the_right_piece():
 # ---------------------------------------------------------------------------
 
 
-BODY = "GW 1 5 -0.5 0. 0. 0.5 0. 0. 1.E-3\nGE 0\nEX 0 1 3 0 1.\nFR 0 1 0 0 14.\n"
+# A dipole 1 m up: the ground cards below follow its GE 0, and a wire lying
+# in the plane under GE 0 over a ground is refused (momwire#1457).
+BODY = "GW 1 5 -0.5 0. 1. 0.5 0. 1. 1.E-3\nGE 0\nEX 0 1 3 0 1.\nFR 0 1 0 0 14.\n"
 # BODY without its FR / EX card, for tests that supply their own.
-BODY_NO_FR = "GW 1 5 -0.5 0. 0. 0.5 0. 0. 1.E-3\nGE 0\nEX 0 1 3 0 1.\n"
-BODY_NO_EX = "GW 1 5 -0.5 0. 0. 0.5 0. 0. 1.E-3\nGE 0\nFR 0 1 0 0 14.\n"
+BODY_NO_FR = "GW 1 5 -0.5 0. 1. 0.5 0. 1. 1.E-3\nGE 0\nEX 0 1 3 0 1.\n"
+BODY_NO_EX = "GW 1 5 -0.5 0. 1. 0.5 0. 1. 1.E-3\nGE 0\nFR 0 1 0 0 14.\n"
 
 
 def test_the_first_execute_card_always_runs():
@@ -1495,12 +1498,22 @@ def test_every_ex_segment_across_every_group_becomes_one_union_port_set():
 
 
 def test_ld_minus_one_nullifies_every_load_but_not_is_insulation():
-    """§#ld--loading: ``LD -1`` clears the whole list — and only loads."""
+    """§#ld--loading: ``LD -1`` clears the whole list — and only loads.  It
+    opens its own run of LD cards here (the GN ends the first); inside a run
+    it is refused (momwire#1814, below)."""
     model = parse(
-        BODY + "IS 0 1 0 0 5. 0. 0.002\nLD 0 1 2 2 50. 0. 0.\nLD -1\nXQ\nNX\n"
+        BODY + "IS 0 1 0 0 5. 0. 0.002\nLD 0 1 2 2 50. 0. 0.\nGN -1\nLD -1\nXQ\nNX\n"
     )
     assert model.loads == ()
     assert model.wires[0].material.insulation_radius == 0.002
+
+
+def test_ld_minus_one_inside_a_run_is_refused():
+    """momwire#1814: NEC clears nothing there and answers with a load its
+    loading table never shows, so the card is refused rather than read as
+    the clear it was before."""
+    with pytest.raises(DeckError, match="LD -1 directly after another LD card"):
+        parse(BODY + "LD 0 1 2 2 50. 0. 0.\nLD -1\nXQ\nNX\n")
 
 
 def test_ld_series_and_parallel_rlc():
@@ -1810,18 +1823,34 @@ def test_the_expansion_limit_counts_the_card_as_written_not_the_replicas():
     )
 
 
+def _ld5(wire):
+    """The conductivity a wire's LD 5 was read with, or None.  The nec2
+    dialect carries it as nec2c's surface impedance (momwire#2400), a
+    ``skin`` on the wire's distributed RLC with no conductivity left; this
+    inverts :func:`~momwire._wire_loading.nec2c_skin` checking it is exactly
+    that for some conductivity the test names."""
+    m = wire.material
+    if m is None or m.distributed_rlc is None or not m.distributed_rlc.skin:
+        return None
+    assert m.conductivity is None
+    for sigma in (5.8e7,):
+        if m.distributed_rlc.skin == nec2c_skin(wire.radius, sigma):
+            return sigma
+    raise AssertionError(m.distributed_rlc)
+
+
 def test_ld5_conductivity_inside_a_live_cell_reaches_every_copy():
     """§#the-symmetric-cell: a type-5 conductivity lands in the same matrix
     diagonal a lumped load does, so it is cell-scoped the same way."""
     model = parse(_CELL_PAIR.format(ld="LD 5 1 0 0 5.8e7\n"))
-    assert [w.material.conductivity for w in model.wires] == [5.8e7, 5.8e7]
+    assert [_ld5(w) for w in model.wires] == [5.8e7, 5.8e7]
 
 
 def test_ld5_whole_structure_conductivity_serves_under_a_live_cell():
     """§#the-symmetric-cell: the whole-structure form already names every
     copy, so it never reaches the cell rule at all."""
     model = parse(_CELL_PAIR.format(ld="LD 5 0 0 0 5.8e7\n"))
-    assert [w.material.conductivity for w in model.wires] == [5.8e7, 5.8e7]
+    assert [_ld5(w) for w in model.wires] == [5.8e7, 5.8e7]
 
 
 def test_is_under_a_live_cell_refuses_by_name():
@@ -1856,7 +1885,7 @@ def test_ld5_whole_structure_form():
         "GW 2 4 0. 1. 0. 1. 1. 0. 1.E-3\n"
         "GE 0\nEX 0 1 3 0 1.\nFR 0 1 0 0 14.\nLD 5 0 0 0 5.8e7\nXQ\nNX\n"
     )
-    assert [w.material.conductivity for w in model.wires] == [5.8e7, 5.8e7]
+    assert [_ld5(w) for w in model.wires] == [5.8e7, 5.8e7]
 
 
 def test_ld5_ranged_form_sets_it_per_wire():
@@ -1866,7 +1895,7 @@ def test_ld5_ranged_form_sets_it_per_wire():
         "GW 2 4 0. 1. 0. 1. 1. 0. 1.E-3\n"
         "GE 0\nEX 0 1 3 0 1.\nFR 0 1 0 0 14.\nLD 5 1 0 0 5.8e7\nXQ\nNX\n"
     )
-    assert model.wires[0].material.conductivity == 5.8e7
+    assert _ld5(model.wires[0]) == 5.8e7
     assert model.wires[1].material is None
 
 
@@ -1882,7 +1911,7 @@ def test_ld5_mu_omitted_or_unity_all_serve_the_same_conductivity(ld_tail):
         "GE 0\nEX 0 1 3 0 1.\nFR 0 1 0 0 14.\n"
         f"LD 5 0 0 0 5.8e7{ld_tail}\nXQ\nNX\n"
     )
-    assert [w.material.conductivity for w in model.wires] == [5.8e7, 5.8e7]
+    assert [_ld5(w) for w in model.wires] == [5.8e7, 5.8e7]
 
 
 def test_ld5_refuses_a_non_unity_permeability_by_name():
@@ -2197,8 +2226,9 @@ def test_the_contiguity_message_names_the_first_interposed_card():
 def test_a_deck_with_one_network_card_never_meets_the_contiguity_rule():
     """§#network-contiguity: the rule is about a card DESTROYED by a later
     one, so a deck with a single network card is unaffected wherever the card
-    sits and whatever follows it."""
-    model = parse(PAIR + "TL 1 3 2 3 450. 2.\nGN 1\nFR 0 1 0 0 14.\nXQ\nNX\n")
+    sits and whatever follows it.  (GN -1: PAIR lies in the plane, which a
+    ground under its GE 0 refuses, momwire#1457.)"""
+    model = parse(PAIR + "TL 1 3 2 3 450. 2.\nGN -1\nFR 0 1 0 0 14.\nXQ\nNX\n")
     assert len(model.networks) == 1
 
 

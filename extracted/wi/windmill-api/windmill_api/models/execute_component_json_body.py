@@ -27,6 +27,8 @@ class ExecuteComponentJsonBody:
         component (str):
         args (Any):
         path (Union[Unset, str]):
+        hash_ (Union[Unset, str]): The version of a `script/<path>` runnable to run. Honored in preview only: a deployed
+            app runs the version its policy pins.
         version (Union[Unset, int]):
         raw_code (Union[Unset, ExecuteComponentJsonBodyRawCode]):
         id (Union[Unset, int]):
@@ -42,6 +44,8 @@ class ExecuteComponentJsonBody:
         on_behalf_of (Union[Unset, None, str]): Preview mode (force_viewer_static_fields set) only: run as this identity
             (an email, `u/<username>` or `g/<group>`) instead of the caller. Naming anyone other than yourself requires
             being an admin or a member of wm_deployers.
+        use_drafts (Union[Unset, bool]): Preview mode only: run the caller's own draft of the workspace script a
+            `script/<path>` runnable names, instead of its deployed version. `/drafts/linked` lists which drafts that is.
         viewer_data_access (Union[Unset, None, bool]): Preview mode only: the inline runnable's viewer_data_access
             policy setting (run mode reads it from the deployed policy).
     """
@@ -49,6 +53,7 @@ class ExecuteComponentJsonBody:
     component: str
     args: Any
     path: Union[Unset, str] = UNSET
+    hash_: Union[Unset, str] = UNSET
     version: Union[Unset, int] = UNSET
     raw_code: Union[Unset, "ExecuteComponentJsonBodyRawCode"] = UNSET
     id: Union[Unset, int] = UNSET
@@ -60,6 +65,7 @@ class ExecuteComponentJsonBody:
     run_query_params: Union[Unset, "ExecuteComponentJsonBodyRunQueryParams"] = UNSET
     temp_script_refs: Union[Unset, None, "ExecuteComponentJsonBodyTempScriptRefs"] = UNSET
     on_behalf_of: Union[Unset, None, str] = UNSET
+    use_drafts: Union[Unset, bool] = UNSET
     viewer_data_access: Union[Unset, None, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -67,6 +73,7 @@ class ExecuteComponentJsonBody:
         component = self.component
         args = self.args
         path = self.path
+        hash_ = self.hash_
         version = self.version
         raw_code: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.raw_code, Unset):
@@ -99,6 +106,7 @@ class ExecuteComponentJsonBody:
             temp_script_refs = self.temp_script_refs.to_dict() if self.temp_script_refs else None
 
         on_behalf_of = self.on_behalf_of
+        use_drafts = self.use_drafts
         viewer_data_access = self.viewer_data_access
 
         field_dict: Dict[str, Any] = {}
@@ -111,6 +119,8 @@ class ExecuteComponentJsonBody:
         )
         if path is not UNSET:
             field_dict["path"] = path
+        if hash_ is not UNSET:
+            field_dict["hash"] = hash_
         if version is not UNSET:
             field_dict["version"] = version
         if raw_code is not UNSET:
@@ -133,6 +143,8 @@ class ExecuteComponentJsonBody:
             field_dict["temp_script_refs"] = temp_script_refs
         if on_behalf_of is not UNSET:
             field_dict["on_behalf_of"] = on_behalf_of
+        if use_drafts is not UNSET:
+            field_dict["use_drafts"] = use_drafts
         if viewer_data_access is not UNSET:
             field_dict["viewer_data_access"] = viewer_data_access
 
@@ -156,6 +168,8 @@ class ExecuteComponentJsonBody:
         args = d.pop("args")
 
         path = d.pop("path", UNSET)
+
+        hash_ = d.pop("hash", UNSET)
 
         version = d.pop("version", UNSET)
 
@@ -210,12 +224,15 @@ class ExecuteComponentJsonBody:
 
         on_behalf_of = d.pop("on_behalf_of", UNSET)
 
+        use_drafts = d.pop("use_drafts", UNSET)
+
         viewer_data_access = d.pop("viewer_data_access", UNSET)
 
         execute_component_json_body = cls(
             component=component,
             args=args,
             path=path,
+            hash_=hash_,
             version=version,
             raw_code=raw_code,
             id=id,
@@ -227,6 +244,7 @@ class ExecuteComponentJsonBody:
             run_query_params=run_query_params,
             temp_script_refs=temp_script_refs,
             on_behalf_of=on_behalf_of,
+            use_drafts=use_drafts,
             viewer_data_access=viewer_data_access,
         )
 

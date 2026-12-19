@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: shiny
-Version: 1.10.1
+Version: 1.11.0
 Summary: A web development framework for Python.
 Author-email: Winston Chang <winston@posit.co>
 License-Expression: MIT
@@ -37,7 +37,8 @@ Requires-Dist: prompt-toolkit>=3.0.0; platform_system != "Emscripten"
 Requires-Dist: python-multipart>=0.0.7; platform_system != "Emscripten"
 Requires-Dist: setuptools; python_version >= "3.12"
 Requires-Dist: narwhals>=2.26.0
-Requires-Dist: orjson>=3.10.2
+Requires-Dist: meteorjson>=3.13.0; platform_system != "Emscripten"
+Requires-Dist: orjson>=3.10.2; platform_system == "Emscripten"
 Requires-Dist: shinychat>=0.1.0
 Requires-Dist: opentelemetry-api>=1.24.0
 Provides-Extra: theme
@@ -49,6 +50,7 @@ Requires-Dist: opentelemetry-distro[otlp]>=0.45b0; extra == "otel"
 Provides-Extra: test
 Requires-Dist: pytest>=6.2.4; extra == "test"
 Requires-Dist: pytest-asyncio>=0.17.2; extra == "test"
+Requires-Dist: orjson>=3.10.2; extra == "test"
 Requires-Dist: pytest-playwright[base-url]>=0.5.2; extra == "test"
 Requires-Dist: playwright>=1.48.0; extra == "test"
 Requires-Dist: pytest-xdist; extra == "test"

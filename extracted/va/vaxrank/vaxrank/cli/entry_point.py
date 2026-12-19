@@ -13,7 +13,8 @@
 
 
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from copy import copy
 from importlib import import_module
 from importlib.resources import files
 import json
@@ -374,8 +375,9 @@ def emit_external_neoepitope_report(
         _lazy("save_predictions")(epitopes, args.output_epitopes, dataset=dataset)
     if report_df is None:
         return
-    _lazy("write_neoepitope_report")(
+    return _lazy("write_neoepitope_report")(
         report_df=report_df,
+        max_rank=getattr(args, 'output_epitopes_max_rank', None),
         epitopes=epitopes,
         excel_report_path=(
             getattr(args, 'output_neoepitope_report', '') or None),
@@ -510,7 +512,7 @@ _MISSING_SENTINEL = object()
 
 _ARG_GROUPS = (
     ("Inputs", (
-        'vcf', 'bam', 'fusions', 'min_fusion_reads', 'fusion_padding',
+        'vcf', 'bam', 'normal_bam', 'normal_cram_reference', 'sample_manifest', 'fusions', 'min_fusion_reads', 'fusion_padding',
         'external_input', 'input_manifest', 'input_isovar', 'input_antigens',
         'external_policy', 'external_prediction_prefix', 'external_peptide_only',
         'gene_expression', 'cancer_type', 'reference_fallback', 'min_rna_alt_reads', 'min_flank_aa',
@@ -613,6 +615,7 @@ def log_args_summary(args):
     parser_defaults = getattr(args, '_parser_defaults', None) or {}
     namespace = vars(args).copy()
     namespace.pop('_parser_defaults', None)
+    namespace.pop('rna_sample', None)
 
     verbose = bool(getattr(args, 'verbose', False))
 
@@ -1308,10 +1311,10 @@ def processing_annotation_available():
 # ``--prediction-cache`` accepts either a single file or a partitioned Parquet
 # dataset directory supported by topiary (#783).
 _INPUT_FILE_FLAGS = (
-    'vcf', 'maf', 'bam', 'json_variants', 'germline_vcf', 'genome_fasta', 'mhc_alleles_file',
+    'vcf', 'maf', 'bam', 'normal_bam', 'normal_cram_reference', 'json_variants', 'germline_vcf', 'genome_fasta', 'mhc_alleles_file',
     'mhc_allele_status', 'selection_overrides', 'clonality_input', 'cn_segments',
     'purity_evidence', 'fusions', 'gene_expression', 'input_antigens',
-    'input_isovar', 'input_manifest',
+    'input_isovar', 'input_manifest', 'sample_manifest',
     'input_json_file', 'patient_background_pairs')
 _INPUT_DIRECTORY_FLAGS = ('hitlist_evidence_bundle',)
 _INPUT_FILE_OR_DIRECTORY_FLAGS = ('prediction_cache',)
@@ -1373,6 +1376,10 @@ def write_run_summary(args, patient_info, source, products=None):
         return
     os.makedirs(output_dir, exist_ok=True)
     lines = ["Vaxrank run summary", "=" * 19, ""]
+    if getattr(args, 'cancer_type', None):
+        lines.append(f"Cancer type: {args.cancer_type}")
+        if getattr(args, 'cancer_lineage', None):
+            lines.append(f"Lineage: {args.cancer_lineage}")
     from ..reference_coverage import coverage_lines
     host = getattr(getattr(args, '_design_dataset', None), 'host_reference', None)
     lines.extend(coverage_lines(host.coverage if host is not None else None))
@@ -1425,7 +1432,7 @@ def write_run_summary(args, patient_info, source, products=None):
                     "Expression source: %s (DNA-only translation; n_alt_reads stays 0)"
                     % label
                 )
-        elif getattr(args, 'cancer_type', None):
+        elif getattr(args, 'cancer_type', None) and not is_cta_expr and has_direct_input(args):
             proxy_summary = getattr(args, '_proxy_expression_summary', None)
             if proxy_summary:
                 lines.append(
@@ -1688,9 +1695,13 @@ def configure_logging(args):
 def resolve_ensembl_release(args):
     """Select a release without changing an explicit species/build/release pin."""
     ensembl_release = getattr(args, 'ensembl_release', None)
+    requested = getattr(args, 'genome', None)
+    if isinstance(requested, str) and requested.isdecimal():
+        requested = int(requested)
+        if ensembl_release is None:
+            args.ensembl_release = ensembl_release = requested
     if ensembl_release is not None:
         import pyensembl
-        requested = getattr(args, 'genome', None)
         if requested is None:
             args.genome = pyensembl.EnsemblRelease(ensembl_release)
         else:
@@ -1784,14 +1795,64 @@ def run_cli(args_list=None):
     if handled:
         return None
     args = _lazy("parse_vaxrank_args")(args_list)
-    if getattr(_LOGGING_SCOPE_LOCAL, 'in_main', False):
-        result = _run_parsed_cli(args, args_list)
-        print_outputs_written(args)
-        return result
-    with preserve_logging_state():
-        result = _run_parsed_cli(args, args_list)
-        print_outputs_written(args)
-        return result
+    from collections import deque
+
+    runs = deque(rna_sample_runs(args))
+    scope = nullcontext() if getattr(_LOGGING_SCOPE_LOCAL, 'in_main', False) else preserve_logging_state()
+    with scope:
+        while runs:
+            run = runs.popleft()  # Release each dataset before ranking the next sample.
+            _run_parsed_cli(run, args_list)
+            print_outputs_written(run)
+
+
+def rna_sample_runs(args):
+    """Plan independent outputs and validate inputs for every sample before ranking."""
+    from argparse import Namespace
+    from copy import deepcopy
+    from pathlib import Path
+    from .arg_parser import select_rna_sample
+
+    samples = getattr(args, 'rna_samples', ())
+    if not samples:
+        return [args]
+    from isovar import normal_rna_paths
+
+    controls = normal_rna_paths(
+        getattr(args, 'normal_bam', None), getattr(args, 'normal_cram_reference', None),
+        sample_ids=[sample.sample_id for sample in samples],
+        tumor_paths=(lib.path for sample in samples for lib in sample.libraries),
+    )
+    template = Namespace(**{k: v for k, v in vars(args).items() if k != 'rna_samples'})
+    runs = []
+    seen = set()
+    for sample in samples:
+        sid = sample.sample_id
+        if sid in ('.', '..') or Path(sid).name != sid or sid.casefold() in seen:
+            raise ValueError(f"Unsafe or colliding RNA sample directory name: {sid!r}")
+        seen.add(sid.casefold())
+        run = deepcopy(template)
+        select_rna_sample(run, sample)
+        vars(run).update(controls.get(sid, {}))
+        if run.output_dir:
+            directory = Path(run.output_dir) / sid
+            if directory.is_symlink():
+                raise ValueError(f"RNA sample output directory is a symlink: {directory}")
+            run.output_dir = str(directory)
+        if 'log_path' not in run._explicit_cli_args:
+            run.log_path = 'python.{sample_id}.log'
+        for attr in (*_OUTPUT_FILE_FLAGS, 'output_policy_dir', 'log_path', 'mhc_allele_status'):
+            path = getattr(run, attr, None)
+            if not path:
+                continue
+            if '{sample_id}' not in path and attr != 'mhc_allele_status':
+                raise ValueError(f"--{attr.replace('_', '-')} must include {{sample_id}} "
+                                 "for separate RNA samples")
+            setattr(run, attr, path.replace('{sample_id}', sid))
+        validate_input_paths(run)
+        validate_output_destinations(run)
+        runs.append(run)
+    return runs
 
 
 def print_outputs_written(args):
@@ -1840,9 +1901,18 @@ def _load_ranked_input_data(args):
     if loaded is None:
         raise ValueError('No antigen input supplied; provide direct variants, an antigen input or a saved report')
     ranked, report_df, predictions, patient_info, dna_vaf = loaded
+    dataset = getattr(args, '_design_dataset', None)
+    if dataset is not None:
+        if getattr(args, 'cancer_type', None):
+            dataset.selection['cancer_context'] = {
+                'cancer_type': args.cancer_type, 'cancer_lineage': getattr(args, 'cancer_lineage', None)}
+        elif dataset.selection.get('cancer_context'):
+            context = dataset.selection['cancer_context']
+            args.cancer_type = context['cancer_type']
+            args.cancer_lineage = context.get('cancer_lineage')
     data = dict(variants=ranked, patient_info=patient_info,
                 args={key: value for key, value in vars(args).items()
-                      if key not in ('_design_dataset', '_dna_allele_depths_by_variant')},
+                      if key not in ('_design_dataset', '_dna_allele_depths_by_variant', 'rna_sample')},
                 dna_vaf_by_variant=dna_vaf)
     if getattr(args, 'output_json_file', None):
         _lazy("ensure_parent_dir")(args.output_json_file)
@@ -1923,14 +1993,23 @@ def _run_parsed_cli(args, args_list):
     # bundle (FASTAs + manifest + ranked-peptides CSV +
     # JSON dump) without listing every flag. Explicit
     # ``--output-csv`` / ``--output-json-file`` paths win.
+    explicit_pdf = bool(getattr(args, 'output_pdf_report', None))
     populate_default_output_paths(args)
+    if getattr(args, 'output_pdf_report', None) and args.pdf_backend == 'weasyprint':
+        from ..report import WeasyPrintUnavailable, require_weasyprint
+        try:
+            require_weasyprint(probe=True)
+        except WeasyPrintUnavailable as error:
+            if explicit_pdf:
+                raise ValueError(f"--output-pdf-report: {error}") from error
+            logger.warning("Skipping automatic PDF %s. %s", args.output_pdf_report, error)
+            args.output_pdf_report = ''
     from ..external_rescoring import cta_gene_expression_path
     if (cta_gene_expression_path(args)
             and getattr(args, 'output_dir', None)
             and not getattr(args, 'output_cta_admission', None)):
         args.output_cta_admission = os.path.join(args.output_dir, 'cta_admission.json')
     validate_output_destinations(args)
-    log_args_summary(args)
 
     # Fail fast when no output path is set, *before* loading inputs or
     # running predictions. Otherwise a long --input-lens run silently
@@ -1938,6 +2017,7 @@ def _run_parsed_cli(args, args_list):
     # --output-* flag, with no default destination). Applies to both
     # the VCF/BAM pipeline path and the external-input path.
     _lazy("check_args")(args)
+    log_args_summary(args)
     validate_input_paths(args)
     resolved_purity_evidence = None
     if getattr(args, 'purity_evidence', None) is not None:
@@ -1966,6 +2046,7 @@ def _run_parsed_cli(args, args_list):
     args_for_report = args
     report_df = None
     predictions = None
+    export_keys = None
     data = {}
 
     if not getattr(args, 'input_json_file', None):
@@ -2007,13 +2088,13 @@ def _run_parsed_cli(args, args_list):
                     len(alleles), ", ".join(alleles))
         # Emit the same per-(peptide, allele) report for every input producer.
         prepare_output_destinations(args)
-        emit_external_neoepitope_report(
+        export_keys = emit_external_neoepitope_report(
             args, report_df, predictions, epitope_config)
         # Template reports want a dict here, not a Namespace —
         # ``vars(args)`` matches the pipeline path's
         # ``data['args']`` shape.
         args_for_report = {key: value for key, value in vars(args).items()
-                           if key not in ('_design_dataset', '_dna_allele_depths_by_variant')}
+                           if key not in ('_design_dataset', '_dna_allele_depths_by_variant', 'rna_sample')}
         source = 'external'
     else:
         data = ranked_vaccine_peptides_with_metadata_from_parsed_args(args)
@@ -2406,6 +2487,8 @@ def _run_parsed_cli(args, args_list):
         tumor_board_dossier = build_tumor_board_dossier(
             ranked_variants_with_vaccine_peptides,
             patient_id=tb_patient_id,
+            cancer_type=args_for_report.get('cancer_type'),
+            cancer_lineage=args_for_report.get('cancer_lineage'),
             mhc_alleles=tb_alleles,
             mhc_allele_status=mhc_status_audit,
             dna_vaf_by_variant=data.get('dna_vaf_by_variant') or {},
@@ -2455,6 +2538,8 @@ def _run_parsed_cli(args, args_list):
             tumor_board_dossier = build_tumor_board_dossier(
                 ranked_variants_with_vaccine_peptides,
                 patient_id=tb_patient_id,
+                cancer_type=args_for_report.get('cancer_type'),
+                cancer_lineage=args_for_report.get('cancer_lineage'),
                 mhc_alleles=tb_alleles,
                 mhc_allele_status=mhc_status_audit,
                 dna_vaf_by_variant=data.get('dna_vaf_by_variant') or {},
@@ -2483,6 +2568,10 @@ def _run_parsed_cli(args, args_list):
         dataset = args._design_dataset
         dataset.selection['source_ranking'] = recorded_source_ranking(
             ranked_variants_with_vaccine_peptides, dataset.selection.get('source_evidence', {}))
+        if export_keys is not None:
+            logger.info("Writing a ranked prediction subset without full design replay to %s",
+                        args.output_epitopes)
+            dataset = dataset.prediction_subset(export_keys)
         dataset.save(args.output_epitopes)
     if getattr(args, 'output_antigens', None):
         from ..antigen_input import AntigenDataset
@@ -2625,6 +2714,9 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
                                  loaded_variants=None, variants_already_filtered=False):
     from .isovar_config_args import resolve_isovar_args
 
+    if getattr(args, 'rna_samples', None):
+        raise ValueError("Use rna_sample_runs(args) to rank separate RNA samples independently.")
+
     merged_config = _lazy("load_vaxrank_config")(args)
     epitope_config = epitope_config_override or epitope_config_from_args(args, merged_config=merged_config)
     from ..patient_background import direct_patient_background
@@ -2733,7 +2825,7 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
             proxy_expression_lookup.id_column,
             proxy_expression_lookup.value_column,
         )
-    elif proxy_cancer:
+    elif proxy_cancer and not getattr(args, 'gene_expression', None):
         from ..proxy_expression import (
             OncoRefProxyExpressionLookup,
             validate_human_host_for_proxy_expression,
@@ -2790,10 +2882,18 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
         from ..construct_replay import pipeline_native_dataset
         epitope_dataset = pipeline_native_dataset(args, variants, epitope_config,
                                                  patient_background=prepared_background)
-    germline_variants = _lazy("germline_variants_from_args")(args, variants)
+    # Restrict read phasing to nominated loci (including SV mates). The
+    # reference proteome screen must still see distant patient alleles.
+    nominated = [*variants, *sv_variants_from_vcf] if getattr(args, "bam", None) else variants
+    germline_variants = _lazy("germline_variants_from_args")(args, nominated)
+    patient_normal = germline_variants
+    if germline_variants is not None and getattr(args, "germline_window_bp", None) != "all":
+        full_args = copy(args)
+        full_args.germline_window_bp = "all"
+        patient_normal = _lazy("germline_variants_from_args")(full_args, nominated)
     if getattr(args, 'bam', None):
         sv_inputs = list(sv_variants_from_vcf)
-        sv_run_kwargs = {}
+        isovar_kwargs = {}
         if sv_inputs:
             sv_genome = (
                 getattr(filtered_variants, "genome", None)
@@ -2814,7 +2914,7 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
                 if getattr(args, "include_sv_exploratory_orfs", False)
                 else None
             )
-            sv_run_kwargs = dict(
+            isovar_kwargs = dict(
                 sv_variants=sv_inputs,
                 sv_genome=sv_genome,
                 sv_options=sv_options,
@@ -2828,6 +2928,7 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
             from isovar.cli.rna_args import (
                 alignment_file_from_args as isovar_alignment_file_from_args,
                 cram_reference_from_args as isovar_cram_reference_from_args,
+                normal_rna_kwargs_from_args,
             )
 
             variant_genome = (
@@ -2836,7 +2937,10 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
                 else (sv_inputs[0].genome if sv_inputs else None)
             )
             open_alignment = _lazy("alignment_file_from_args")
-            if open_alignment is isovar_alignment_file_from_args:
+            if getattr(args, 'rna_sample', None) is not None:
+                alignment_file = args.rna_sample
+                isovar_kwargs['decompression_threads'] = args.num_rna_decompression_threads
+            elif open_alignment is isovar_alignment_file_from_args:
                 alignment_file = open_alignment(args, genome=variant_genome)
             else:
                 alignment_file = open_alignment(args)
@@ -2850,8 +2954,9 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
                 filter_thresholds=_lazy("filter_threshold_dict_from_args")(args),
                 nc_orf_catalog=nc_orf_catalog_arg,
                 **({"reference_filename": cram_ref} if cram_ref is not None else {}),
+                **normal_rna_kwargs_from_args(args),
                 **_lazy("phasing_parameters_from_args")(args, variants),
-                **sv_run_kwargs,
+                **isovar_kwargs,
             )
     else:
         with timed_step(
@@ -2933,7 +3038,7 @@ def run_vaxrank_from_parsed_args(args, *, epitope_dataset=None, epitope_config_o
         **({'policy_evaluations': policy_evaluations} if epitope_config.selection_policy else {}),
         **({'patient_background': patient_background} if patient_background is not None else {}),
         **({'annotate': hitlist_lookup} if hitlist_lookup is not None else {}),
-        **({'germline_variants': germline_variants} if germline_variants is not None else {}),
+        **({'germline_variants': patient_normal} if patient_normal is not None else {}),
     )
 
     from ..selection_policy import write_run_policy

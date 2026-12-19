@@ -16,11 +16,12 @@
 
     description = "Python package for retrieving WHOIS information of domains."
     readme = "README.md"
-    requires-python = ">=3.10"
+    requires-python = ">=3.11"
 
     dependencies = [
-        "whodap>=0.1.16",
+        "whodap>=0.2.0",
         "tld>=0.13.2",
+        "idna>=3.7",
     ]
 
     license = "MIT"
@@ -31,6 +32,13 @@
         "Intended Audience :: Developers",
         "Environment :: Console",
         "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3 :: Only",
+        "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
+        "Typing :: Typed",
         "Topic :: Internet",
         "Topic :: Software Development :: Libraries :: Python Modules",
     ]
@@ -43,6 +51,9 @@
         "expiration",
         "registrar",
     ]
+
+[project.optional-dependencies]
+    redis = ["redis"]
 
 [project.scripts]
     whoisdomain = 'whoisdomain.main:main'
@@ -62,19 +73,8 @@
         "whoisdomain/",
     ]
 
-    exclude = [
-        "/Old/*",
-        "/lib/*",
-        "/etc/*",
-        "/bin/*",
-        "/testdata/*",
-        "Makefile",
-        ".gitignore",
-        "/.gitignore",
-    ]
-
 [tool.ruff]
-    target-version = "py310"
+    target-version = "py311"
     line-length = 160
     exclude = [
         ".bzr",

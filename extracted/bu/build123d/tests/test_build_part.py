@@ -390,6 +390,57 @@ class TestBuildPart(unittest.TestCase):
         self.assertEqual(len(test.pending_faces), 30)
         # self.assertEqual(sum([len(s.faces()) for s in test.pending_faces]), 30)
 
+    def test_make_solid(self):
+        box_faces = Box(1, 2, 3).faces()
+
+        algebra_result = make_solid(face for face in box_faces)
+        self.assertTrue(algebra_result.is_valid)
+        self.assertAlmostEqual(algebra_result.volume, 6)
+
+        with BuildPart() as builder_result:
+            insert(box_faces)
+            make_solid()
+
+        self.assertEqual(len(builder_result.pending_faces), 0)
+        self.assertTrue(builder_result.part.is_valid)
+        self.assertAlmostEqual(builder_result.part.volume, 6)
+
+        outer = Box(2, 2, 2)
+        cutter = Box(1, 1, 1)
+        with BuildPart() as combined_result:
+            insert(outer)
+            make_solid(cutter.faces(), mode=Mode.SUBTRACT)
+        self.assertAlmostEqual(combined_result.part.volume, 7)
+
+    def test_make_solid_errors(self):
+        with self.assertRaisesRegex(ValueError, "No faces provided"):
+            make_solid()
+
+        open_faces = Box(1, 2, 3).faces()[:-1]
+        with BuildPart() as builder_result:
+            insert(open_faces)
+            with self.assertRaisesRegex(ValueError, "closed shell"):
+                make_solid()
+            self.assertEqual(len(builder_result.pending_faces), len(open_faces))
+
+    def test_make_solid_empty_faces(self):
+        """An explicitly empty face collection cannot define a solid."""
+        with self.assertRaisesRegex(ValueError, "No faces provided"):
+            make_solid([])
+
+    def test_make_solid_non_face_input(self):
+        """Reject mixed topology even when the first input is a face."""
+        box = Box(1, 2, 3)
+        with self.assertRaisesRegex(ValueError, "All objects must be faces"):
+            make_solid([box.faces()[0], box.edges()[0]])
+
+    def test_make_solid_disconnected_faces(self):
+        """Separate closed shells do not define the required single solid."""
+        box = Box(1, 2, 3)
+        other_box = Pos(5, 0, 0) * box
+        with self.assertRaisesRegex(ValueError, "single closed shell"):
+            make_solid([*box.faces(), *other_box.faces()])
+
     def test_add_pending_edges(self):
         with BuildPart() as test:
             Box(100, 100, 100)
@@ -541,6 +592,60 @@ class TestExtrude(unittest.TestCase):
                 Rectangle(1, 1)
             extrude(until=Until.NEXT)
         self.assertAlmostEqual(test.part.volume, 10**3 - 8**3 + 1**2 * 8, 5)
+
+    def test_extrude_through_all(self):
+        # A through slot stays through when the thickness changes
+        for thickness in (5, 12):
+            with BuildPart() as plate:
+                Box(100, 60, thickness)
+                with BuildSketch(plate.faces().sort_by(Axis.Z)[-1]):
+                    Rectangle(30, 8)
+                extrude(until=Until.THROUGH_ALL, dir=(0, 0, -1), mode=Mode.SUBTRACT)
+            self.assertAlmostEqual(
+                plate.part.volume, (100 * 60 - 30 * 8) * thickness, 5
+            )
+
+        # A tilted profile: its trailing edge reaches the far side of the target
+        plate = Box(40, 40, 10)
+        tilted = Plane((0, 0, 8), z_dir=(0, 1, 1)) * Rectangle(6, 6)
+        cut = extrude(tilted, dir=(0, 0, -1), until=Until.THROUGH_ALL, target=plate)
+        self.assertAlmostEqual(
+            cut.faces().sort_by(Axis.Z)[0].bounding_box().max.Z, -5, 5
+        )
+        self.assertAlmostEqual(cut.bounding_box().max.Z, tilted.bounding_box().max.Z, 5)
+
+        # From inside the part, both ways
+        with BuildPart() as block:
+            Box(20, 20, 20)
+            with BuildSketch(Plane.XY.offset(3)):
+                Circle(2)
+            extrude(until=Until.THROUGH_ALL, both=True, mode=Mode.SUBTRACT)
+        self.assertAlmostEqual(block.part.volume, 20**3 - pi * 2**2 * 20, 3)
+
+    def test_extrude_through_all_nothing_ahead(self):
+        # A sketch on a face looks out of the part: nothing lies that way
+        with BuildPart() as plate:
+            Box(10, 10, 10)
+            with BuildSketch(plate.faces().sort_by(Axis.Z)[-1]):
+                Rectangle(2, 2)
+            with self.assertWarnsRegex(UserWarning, "Nothing extruded"):
+                nothing = extrude(until=Until.THROUGH_ALL, mode=Mode.SUBTRACT)
+        self.assertFalse(nothing)
+        self.assertAlmostEqual(plate.part.volume, 10**3, 5)
+
+        # With both, the direction into the part is enough
+        with BuildPart() as plate:
+            Box(10, 10, 10)
+            with BuildSketch(plate.faces().sort_by(Axis.Z)[-1]):
+                Rectangle(2, 2)
+            extrude(until=Until.THROUGH_ALL, both=True, mode=Mode.SUBTRACT)
+        self.assertAlmostEqual(plate.part.volume, 10**3 - 2 * 2 * 10, 5)
+
+        # Not a surface to stop at
+        with self.assertRaises(ValueError):
+            Solid.extrude_until(
+                Face.make_rect(1, 1), Box(1, 1, 1), (0, 0, 1), Until.THROUGH_ALL
+            )
 
     def test_extrude_until2(self):
         target = Box(10, 5, 5) - Pos(X=2.5) * Cylinder(0.5, 5)
@@ -1042,6 +1147,122 @@ class TestLoft(unittest.TestCase):
         mock_clean.assert_called_once()
 
 
+class PatchSurfaceTests(unittest.TestCase):
+    def test_patch_surface(self):
+        length = 100 * MM
+        width = 60 * MM
+        thickness = 20 * MM
+
+        perimeter = RectangleRounded(width, length, 10 * MM).face().outer_wire()
+        rim_profile_plane = Plane(perimeter.location_at(0, x_dir=(-1, 0, 0)))
+        rim_profile = (
+            rim_profile_plane
+            * Pos(X=-width / 2)
+            * EllipticalCenterArc(
+                (0, 0),
+                width / 2,
+                thickness / 2,
+                start_angle=320,
+                arc_size=80,
+            )
+        )
+        rim = Shell.sweep(rim_profile, perimeter)
+        top_hole = rim.edges().group_by(Axis.Z)[-1]
+
+        top = patch_surface(
+            top_hole,
+            ContinuityLevel.C1,
+            surface_points=[(0, 0, thickness / 2)],
+        )
+
+        self.assertTrue(top.is_valid)
+        self.assertAlmostEqual(top.area, 4036.643, 3)
+
+    def test_patch_surface_requires_one_support_face_per_edge(self):
+        with self.assertRaisesRegex(ValueError, "on none of the faces to match"):
+            patch_surface(Wire.make_circle(1), ContinuityLevel.C0)
+
+        # An edge selected from a solid is between two of its faces
+        top_hole = Box(2, 2, 2).edges().group_by(Axis.Z)[-1]
+        with self.assertRaisesRegex(ValueError, "on 2 of the faces to match"):
+            patch_surface(top_hole, ContinuityLevel.C1)
+
+    def test_patch_surface_support(self):
+        # One face, and a hole given as a Wire
+        cylinder = Solid.make_cylinder(10, 10)
+        cylindrical_face = cylinder.faces().filter_by(GeomType.CYLINDER)[0]
+        top_hole = cylindrical_face.edges().group_by(Axis.Z)[-1]
+
+        patch = patch_surface(
+            Wire(top_hole),
+            ContinuityLevel.C1,
+            surface_points=[(0, 0, 12)],
+            support=cylindrical_face,
+        )
+
+        self.assertTrue(patch.is_valid)
+        self.assertAlmostEqual(patch.bounding_box().max.Z, 12, 3)
+
+        # The patch leaves the hole along whichever faces it is told to match
+        box = Box(2, 2, 2)
+        top_hole = box.edges().group_by(Axis.Z)[-1]
+        rim_point = top_hole[0] @ 0.5
+        walls = box.faces().filter_by(Axis.Z, reverse=True)
+        dome = patch_surface(
+            top_hole,
+            ContinuityLevel.C1,
+            surface_points=[(0, 0, 1.6)],
+            support=walls,
+        )
+        self.assertAlmostEqual(dome.normal_at(rim_point).Z, 0, 3)
+        lid = patch_surface(
+            top_hole, ContinuityLevel.C1, support=box.faces().sort_by(Axis.Z)[-1]
+        )
+        self.assertAlmostEqual(abs(lid.normal_at(rim_point).Z), 1, 3)
+
+    def test_patch_surface_builder(self):
+        length = 100 * MM
+        width = 60 * MM
+        thickness = 20 * MM
+
+        perimeter = RectangleRounded(width, length, 10 * MM).face().outer_wire()
+        rim_profile_plane = Plane(perimeter.location_at(0, x_dir=(-1, 0, 0)))
+        rim_profile = (
+            rim_profile_plane
+            * Pos(X=-width / 2)
+            * EllipticalCenterArc(
+                (0, 0),
+                width / 2,
+                thickness / 2,
+                start_angle=320,
+                arc_size=80,
+            )
+        )
+        rim = Shell.sweep(rim_profile, perimeter)
+        holes = rim.edges().group_by(Axis.Z)
+
+        with BuildPart() as patched_part:
+            insert(rim.faces())
+            flat = patch_surface(holes[-1], ContinuityLevel.C0, mode=Mode.PRIVATE)
+            self.assertTrue(flat.is_valid)
+            self.assertEqual(len(patched_part.pending_faces), len(rim.faces()))
+            patch_surface(
+                holes[-1],
+                ContinuityLevel.C1,
+                surface_points=[(0, 0, thickness / 2)],
+            )
+            patch_surface(
+                holes[0],
+                ContinuityLevel.C1,
+                surface_points=[(0, 0, -thickness / 2)],
+            )
+            self.assertEqual(len(patched_part.pending_faces), len(rim.faces()) + 2)
+            make_solid()
+
+        self.assertTrue(patched_part.part.is_valid)
+        self.assertAlmostEqual(patched_part.part.volume, 85670.508, 2)
+
+
 class TestProjectToShape(unittest.TestCase):
     def test_pending_faces_onto_the_part(self):
         with BuildPart() as part:
@@ -1541,6 +1762,45 @@ class TestThicken(unittest.TestCase):
             sweep((wire ^ 0) * RadiusArc((0, 0), (0, -1), 1), wire), 0.4, both=True
         )
         self.assertAlmostEqual(part.volume, 4.711747154435256, 5)
+
+    def test_thicken_shell(self):
+        box = Box(10, 10, 10)
+        top = box.faces().sort_by(Axis.Z)[-1]
+        sides = box.faces().filter_by(Axis.Z, reverse=True)
+
+        # A Shell is thickened whole, which fills the corner between its faces
+        corner = thicken(Shell([top, sides.sort_by(Axis.X)[-1]]), amount=1)
+        self.assertEqual(len(corner.solids()), 1)
+        self.assertAlmostEqual(corner.volume, 210, 5)
+
+        # Loose faces that share an edge and face the same way are joined too
+        loose = [top, sides.sort_by(Axis.X)[-1]]
+        self.assertAlmostEqual(thicken(loose, amount=1).volume, 210, 5)
+        with BuildPart() as pending:
+            add(loose)
+            thicken(amount=1)
+        self.assertAlmostEqual(pending.part.volume, 210, 5)
+
+        # Joining would turn the reversed face over, so each face is thickened
+        opposed = thicken([top, -loose[1]], amount=1)
+        self.assertAlmostEqual(opposed.volume, 200, 5)
+        self.assertAlmostEqual(opposed.bounding_box().max.X, 5, 5)
+
+        # both applies to one face at a time
+        self.assertAlmostEqual(thicken(loose, amount=1, both=True).volume, 390, 5)
+
+        # Thickened whole this tube is not valid, so each face is thickened
+        tube = thicken(Shell(sides), amount=-6)
+        self.assertTrue(tube.is_valid)
+        self.assertAlmostEqual(tube.volume, 1000, 5)
+
+        # Thickened whole this comes back in pieces, so each face is thickened
+        cone = Solid.make_cone(5, 1, 10)
+        lid = [
+            cone.faces().filter_by(GeomType.CONE)[0],
+            cone.faces().sort_by(Axis.Z)[-1],
+        ]
+        self.assertEqual(len(thicken(Shell(lid), amount=-4).solids()), 2)
 
     def test_no_amount(self):
         with self.assertRaisesRegex(ValueError, "An amount must be provided"):

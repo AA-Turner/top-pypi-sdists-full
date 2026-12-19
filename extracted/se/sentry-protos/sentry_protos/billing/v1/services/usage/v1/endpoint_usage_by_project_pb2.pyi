@@ -23,6 +23,7 @@ class GetUsageByProjectRequest(google.protobuf.message.Message):
     START_FIELD_NUMBER: builtins.int
     END_FIELD_NUMBER: builtins.int
     CATEGORIES_FIELD_NUMBER: builtins.int
+    FILTERS_FIELD_NUMBER: builtins.int
     organization_id: builtins.int
     @property
     def start(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
@@ -34,6 +35,12 @@ class GetUsageByProjectRequest(google.protobuf.message.Message):
         When empty, usage for all categories is returned.
         """
 
+    @property
+    def filters(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[sentry_protos.billing.v1.services.usage.v1.endpoint_usage_pb2.CategoryTagFilter]:
+        """Each entry narrows usage for one category. Other selected categories
+        remain unfiltered. Services must reject duplicate entries for a category.
+        """
+
     def __init__(
         self,
         *,
@@ -41,9 +48,10 @@ class GetUsageByProjectRequest(google.protobuf.message.Message):
         start: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         end: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         categories: collections.abc.Iterable[sentry_protos.billing.v1.data_category_pb2.DataCategory.ValueType] | None = ...,
+        filters: collections.abc.Iterable[sentry_protos.billing.v1.services.usage.v1.endpoint_usage_pb2.CategoryTagFilter] | None = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["end", b"end", "start", b"start"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["categories", b"categories", "end", b"end", "organization_id", b"organization_id", "start", b"start"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["categories", b"categories", "end", b"end", "filters", b"filters", "organization_id", b"organization_id", "start", b"start"]) -> None: ...
 
 global___GetUsageByProjectRequest = GetUsageByProjectRequest
 

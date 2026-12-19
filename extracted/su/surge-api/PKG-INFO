@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: surge-api
-Version: 1.5.27
+Version: 1.6.0
 Summary: Surge Python SDK
-Home-page: https://github.com/surge-ai/surge-python
+Home-page: https://app.surgehq.ai/docs/api
 Author: Surge
 Author-email: team@surgehq.ai
 License: MIT
@@ -12,10 +12,6 @@ License-File: LICENSE
 Requires-Dist: certifi==2026.10.19
 Requires-Dist: charset-normalizer==3.4.7
 Requires-Dist: idna==3.20
-Requires-Dist: iniconfig==2.3.0
-Requires-Dist: packaging==26.1
-Requires-Dist: pluggy==1.6.0
-Requires-Dist: pytest==9.0.3
 Requires-Dist: python-dateutil==2.9.0.post0
 Requires-Dist: requests==2.33.1
 Requires-Dist: six==1.17.0

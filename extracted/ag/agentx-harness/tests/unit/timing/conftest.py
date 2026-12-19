@@ -5,7 +5,7 @@ import contextlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,9 +16,15 @@ from aiperf.common.models import (
     DatasetMetadata,
     TurnMetadata,
 )
+from aiperf.common.monotonic_clock import MonotonicClock
 from aiperf.common.utils import yield_to_event_loop
 from aiperf.config.flags.cli_config import CLIConfig
-from aiperf.credit.messages import CreditReturn, FirstToken
+from aiperf.credit.messages import (
+    CreditReturn,
+    FirstToken,
+    StreamingContent,
+    TransportDispatched,
+)
 from aiperf.credit.structs import Credit, CreditContext, TurnToSend
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import (
@@ -53,7 +59,9 @@ class MockCreditRouter:
     auto_return: bool = False
     _return_cb: Callable[[str, CreditReturn], Awaitable[None]] | None = None
     _first_token_cb: Callable[[FirstToken], Awaitable[None]] | None = None
+    _streaming_content_cb: Callable[[StreamingContent], Awaitable[None]] | None = None
     _pending: list[asyncio.Task] = field(default_factory=list)
+    clock: MonotonicClock = field(default_factory=MonotonicClock)
 
     async def send_credit(self, credit: Credit) -> None:
         self.sent_credits.append(credit)
@@ -75,6 +83,12 @@ class MockCreditRouter:
     async def cancel_all_credits(self) -> None:
         pass
 
+    def begin_phase(self, phase: CreditPhase, phase_index: int | None = None) -> None:
+        pass
+
+    def end_phase(self, phase: CreditPhase, phase_index: int | None = None) -> None:
+        pass
+
     def mark_credits_complete(self) -> None:
         pass
 
@@ -87,6 +101,19 @@ class MockCreditRouter:
         self, cb: Callable[[FirstToken], Awaitable[None]]
     ) -> None:
         self._first_token_cb = cb
+
+    def set_transport_dispatched_callback(
+        self, cb: Callable[[TransportDispatched], Awaitable[None]]
+    ) -> None:
+        self._on_transport_dispatched_callback = cb
+
+    def set_fatal_error_callback(self, cb: Callable[[BaseException], None]) -> None:
+        self._fatal_error_cb = cb
+
+    def set_streaming_content_callback(
+        self, cb: Callable[[StreamingContent], Awaitable[None]]
+    ) -> None:
+        self._streaming_content_cb = cb
 
     async def return_credit(
         self, credit: Credit, cancelled: bool = False, first_token_sent: bool = True
@@ -189,7 +216,11 @@ def create_orchestrator_harness(mock_zmq, time_traveler):
         router = MockCreditRouter()
         pub = MagicMock()
         pub.publish = _async_noop
-        publisher = PhasePublisher(pub_client=pub, service_id="test")
+        publisher = PhasePublisher(
+            pub_client=pub,
+            service_id="test",
+            profile_cancel_sender=_async_noop,
+        )
         orch = PhaseOrchestrator(
             config=cfg,
             phase_publisher=publisher,
@@ -240,9 +271,11 @@ def make_credit(
     num_turns: int | None = None,
     is_final: bool | None = None,
     phase: CreditPhase = CreditPhase.PROFILING,
+    phase_index: int | None = None,
     corr_id: str | None = None,
     parent_correlation_id: str | None = None,
     has_forks: bool = False,
+    agent_depth: int = 0,
 ) -> Credit:
     if num_turns is not None:
         n = num_turns
@@ -253,11 +286,13 @@ def make_credit(
     return Credit(
         id=id,
         phase=phase,
+        phase_index=phase_index,
         conversation_id=conv_id,
         x_correlation_id=corr_id or f"corr-{conv_id}",
         turn_index=turn,
         num_turns=n,
         issued_at_ns=time.time_ns(),
+        agent_depth=agent_depth,
         parent_correlation_id=parent_correlation_id,
         has_forks=has_forks,
     )
@@ -492,6 +527,7 @@ class TimingHarness:
                 CommAddress.EVENT_BUS_PROXY_FRONTEND
             ),
             service_id="test-service",
+            profile_cancel_sender=AsyncMock(),
         )
         self._worker = InstantWorker(
             cli_config=cli_config,
@@ -602,7 +638,7 @@ def mock_concurrency_manager() -> MagicMock:
     )
     m.set_session_limit = m.set_prefill_limit = MagicMock()
     m.acquire_session_slot = m.acquire_prefill_slot = _async_true
-    m.release_stuck_slots = MagicMock(return_value=(0, 0))
+    m.release_stuck_slots = MagicMock(return_value=(0, 0, 0))
     m.get_session_stats = m.get_prefill_stats = MagicMock(return_value=None)
     return m
 

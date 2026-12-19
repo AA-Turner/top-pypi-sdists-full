@@ -50,6 +50,8 @@ class AgencyInvoicePortal:
             offline (AgencyInvoicePortalOffline | Unset): How to pay when the agency has connected no gateway — their own
                 written payment instructions and contact address, frozen onto the document. ⭐ A payment page that offered
                 nothing to such an agency's client would be useless to them.
+            can_pay_online (bool | Unset): Whether the page offers a Pay button. `false` when the agency has no gateway, or
+                a Stripe gateway with no publishable key (no card could be taken); the offline payment details still show.
     """
 
     number: str
@@ -70,6 +72,7 @@ class AgencyInvoicePortal:
     direction: AgencyInvoicePortalDirection | Unset = UNSET
     notes: str | Unset = UNSET
     offline: AgencyInvoicePortalOffline | Unset = UNSET
+    can_pay_online: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,6 +140,8 @@ class AgencyInvoicePortal:
         if not isinstance(self.offline, Unset):
             offline = self.offline.to_dict()
 
+        can_pay_online = self.can_pay_online
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -174,6 +179,8 @@ class AgencyInvoicePortal:
             field_dict["notes"] = notes
         if offline is not UNSET:
             field_dict["offline"] = offline
+        if can_pay_online is not UNSET:
+            field_dict["can_pay_online"] = can_pay_online
 
         return field_dict
 
@@ -282,6 +289,8 @@ class AgencyInvoicePortal:
         else:
             offline = AgencyInvoicePortalOffline.from_dict(_offline)
 
+        can_pay_online = d.pop("can_pay_online", UNSET)
+
         agency_invoice_portal = cls(
             number=number,
             status=status,
@@ -301,6 +310,7 @@ class AgencyInvoicePortal:
             direction=direction,
             notes=notes,
             offline=offline,
+            can_pay_online=can_pay_online,
         )
 
         agency_invoice_portal.additional_properties = d

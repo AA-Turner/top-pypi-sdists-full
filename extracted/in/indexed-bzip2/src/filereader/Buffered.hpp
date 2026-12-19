@@ -196,7 +196,7 @@ public:
         }
 
         /* Position the underlying file as before, but keep the cached range intact. */
-        m_offset = m_file->seek( static_cast<long long int>( newOffset ), SEEK_SET );
+        m_offset = m_file->seekTo( newOffset );
 
         return tell();
     }
@@ -222,7 +222,7 @@ public:
     }
 
 private:
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     bufferEnd() const
     {
         return m_originalBufferOffset + static_cast<uintmax_t>( m_buffer.size() );

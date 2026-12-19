@@ -7,8 +7,9 @@ deleting the file loses nothing a read can't rebuild (N-2).
 
 A signal that a row may be stale deletes it, and a missing row is read: the list read deletes the
 rows whose `updatedAt`, head or check rollup moved, the rows of items that left the open set, and
-the rows of issues whose blocker closed since the last list read; an operation's `forget` deletes
-the rows it wrote on, leaving a tombstone. A row read longer than `max_age` ago is missing.
+the rows of issues whose blocker closed since the last list read, leaving a tombstone for each; an
+operation's `forget` deletes the rows it wrote on, leaving a tombstone too. A row read longer than
+`max_age` ago is missing.
 
 Only this module reads or writes a row: its codec turns a `model.ItemFacts` into an `items` row and
 its `links` rows and back, parsing every column with its type's own parser. No class of it is
@@ -35,8 +36,8 @@ from shipmill.errors import ReleaseError
 from shipmill.model import ItemFacts, ItemRef, Known, LinkKind, StoredVerdict, Unread, VerdictKey
 
 # S-158-4: raised by any change to model.ItemFacts', model.Remark's or model.GoalFacts' fields, or a table's columns;
-# 23 adds spec 159's verdicts table (S-159-7)
-SCHEMA = 23
+# 23 adds spec 159's verdicts table (S-159-7); 24 the item's comment count in its facts (#3041)
+SCHEMA = 24
 NAME = f"items-v{SCHEMA}.db"
 FILE = re.compile(r"items-v(?P<schema>[1-9]\d*)\.db")
 BUSY_MS = 5000  # S-158-1: a writer waits this long for another's lock
@@ -58,12 +59,13 @@ class Mode(StrEnum):
 
 
 class Reads(Protocol):
-    """What the cache reads GitHub through: a repo's list read (spec 123) and one item's full
-    read, its facts; a full read GitHub can't give raises a ReleaseError naming why"""
+    """What the cache reads GitHub through: a repo's list read (spec 123) and the full reads of
+    a call's refs together (#3095), each ref's facts, or `Unread` naming why GitHub couldn't
+    give them"""
 
     def listing(self, repo: str) -> item_list.Listing: ...
 
-    def item(self, ref: ItemRef) -> ItemFacts: ...
+    def items(self, refs: Sequence[ItemRef]) -> Mapping[ItemRef, ItemFacts | Unread]: ...
 
 
 def now() -> dt.datetime:
@@ -364,6 +366,7 @@ def encode(facts: ItemFacts, read_at: dt.datetime) -> Encoded:
         "closed_as": None if facts.closed_as is None else facts.closed_as.value,
         "close": None if facts.close is None else close_record(facts.close),
         "child_count": facts.child_count,
+        "comment_count": len(facts.comments),  # #3041: checked against its texts rows when read back
         "blocked_by": [str(r) for r in facts.blocked_by],
         "pulls": [pull_record(p) for p in facts.pulls],
         "assignees": list(facts.assignees),
@@ -443,6 +446,11 @@ def parsed(
             f"the item cache's row {row['key']} holds texts rows {sorted(read)}, its comments out of order"
         )
     comments = tuple(read[n].remark for n in places)
+    if len(comments) != rest["comment_count"]:
+        raise ReleaseError(
+            f"the item cache's row {row['key']} holds {len(comments)} comments' texts rows,"
+            f" its facts say {rest['comment_count']}"
+        )
     body = read.get(BODY_SEQ)
     facts = ItemFacts(
         ref,
@@ -734,7 +742,8 @@ class Cache:
         try:
             yield
         finally:
-            db.execute("COMMIT")
+            if db.in_transaction:  # ended on every path, so a reader never pins the WAL
+                db.execute("COMMIT")
 
     def listed_at(self, repo: str) -> dt.datetime | None:
         db = self._opened.db
@@ -744,15 +753,19 @@ class Cache:
         return None if row is None else moment(row["listed_at"], "listed_at")
 
     def _row(self, ref: ItemRef) -> Known | None:
+        """ref's row with its links, texts and marks rows, read in one transaction, so in one
+        snapshot (#3097: a write or a list read committed between them can't mix two versions'
+        facts, or drop its texts and marks)"""
         db = self._opened.db
         if db is None:
             return None
-        row = db.execute("SELECT * FROM items WHERE key = ?", (key(ref),)).fetchone()
-        if row is None:
-            return None
-        links = db.execute("SELECT * FROM links WHERE src = ? ORDER BY kind, seq", (key(ref),)).fetchall()
-        texts = db.execute("SELECT * FROM texts WHERE item = ? ORDER BY seq", (key(ref),)).fetchall()
-        marks = db.execute("SELECT * FROM marks WHERE item = ? ORDER BY seq, line", (key(ref),)).fetchall()
+        with self._read(db):
+            row = db.execute("SELECT * FROM items WHERE key = ?", (key(ref),)).fetchone()
+            if row is None:
+                return None
+            links = db.execute("SELECT * FROM links WHERE src = ? ORDER BY kind, seq", (key(ref),)).fetchall()
+            texts = db.execute("SELECT * FROM texts WHERE item = ? ORDER BY seq", (key(ref),)).fetchall()
+            marks = db.execute("SELECT * FROM marks WHERE item = ? ORDER BY seq, line", (key(ref),)).fetchall()
         return decode(row, links, texts, marks)
 
     def known(self, ref: ItemRef) -> Known | None:
@@ -953,7 +966,7 @@ class Cache:
         rows it shows stale deleted: a row whose updatedAt moved, a pull request's whose head or
         check rollup moved, an open row the list no longer names, a closed row it names again, an
         open issue's whose blocker closed at or after the last listed_at, and a closed row no open
-        row links to; then its
+        row links to, each stale row leaving a tombstone at the read's start (#3097); then its
         listed_at written and its tombstones older than the read dropped"""
         start = self._clock()
         listing = self._reads.listing(repo)
@@ -975,6 +988,13 @@ class Cache:
             for k in stale:
                 db.execute("DELETE FROM items WHERE key = ?", (k,))
                 drop(db, k)
+                # #3097: a tombstone at the read's start, as forget leaves, so another reader's write
+                # of facts read before it is refused (S-158-29); a later one kept; the next list read drops it
+                tomb = db.execute("SELECT at FROM forgotten WHERE key = ?", (k,)).fetchone()
+                if tomb is None or moment(tomb["at"], "tombstone") < start:
+                    db.execute(
+                        "INSERT OR REPLACE INTO forgotten (key, repo, at) VALUES (?, ?, ?)", (k, folded, stamp(start))
+                    )
             db.execute(
                 "DELETE FROM items WHERE open = 0 AND key NOT IN"
                 " (SELECT l.dst FROM links l JOIN items i ON i.key = l.src WHERE i.open = 1)"
@@ -997,7 +1017,8 @@ class Cache:
     ) -> dict[ItemRef, Known | Unread]:
         """S-158-5, S-158-28: each ref's facts no older than max_age: a repo whose listed_at is
         older than list_age, max_age unless given (S-161-15), is list-read first, one list read
-        per repo; a row read longer ago than max_age, or none, is read from GitHub and written;
+        per repo; a row read longer ago than max_age, or none, is read from GitHub and written, all of
+        them in one batched read (#3095);
         max_age 0 reads every ref again. S-158-17: a repo whose list read fails gives each of its
         refs as `Unread`, with why, and the other repos' refs are read as before"""
         if max_age < dt.timedelta(0):
@@ -1020,6 +1041,7 @@ class Cache:
                 except ReleaseError as error:
                     why = f"the list read of {repo} failed: {' '.join(str(error).split())}"
                     found |= {r: Unread(r, why) for r in refs if r.repo.casefold() == repo}
+        missing: list[ItemRef] = []
         for ref in dict.fromkeys(refs):
             if ref in found:
                 continue
@@ -1027,16 +1049,21 @@ class Cache:
             if row is not None and start - row.read_at <= max_age:
                 found[ref] = row
                 continue
+            missing.append(ref)
+        if missing:  # #3095: the missing and stale refs read together, a query per BATCH of a repo's
             read_at = self._clock()
-            try:
-                facts = self._reads.item(ref)
-            except ReleaseError as error:
-                found[ref] = Unread(ref, " ".join(str(error).split()) or "the read failed")
-                continue
-            if writes:
-                self.write(facts, read_at)
-            found[ref] = Known(facts, read_at)
-        return found
+            read = self._reads.items(missing)
+            for ref in missing:
+                facts = read.get(ref)
+                if facts is None:
+                    found[ref] = Unread(ref, f"{ref}: the read gave no facts for it")
+                elif isinstance(facts, Unread):
+                    found[ref] = facts
+                else:
+                    if writes:
+                        self.write(facts, read_at)
+                    found[ref] = Known(facts, read_at)
+        return {ref: found[ref] for ref in dict.fromkeys(refs)}
 
 
 def drop(db: sqlite3.Connection, item: str) -> None:
@@ -1073,8 +1100,8 @@ class NoReads:
     def listing(self, repo: str) -> item_list.Listing:
         raise ReleaseError(f"this item cache only writes: it lists no repo ({repo})")
 
-    def item(self, ref: ItemRef) -> ItemFacts:
-        raise ReleaseError(f"this item cache only writes: it reads no item ({ref})")
+    def items(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
+        return {ref: Unread(ref, f"this item cache only writes: it reads no item ({ref})") for ref in refs}
 
 
 def record(
@@ -1137,6 +1164,18 @@ def source_checkout(version: str | None = None, direct_url: str | None = None) -
     return editable or DEV_VERSION.search(version) is not None
 
 
+REPOSITORY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
+# #3095: items per batched query. An item's selection asks at most about 1,600 connection nodes (an
+# issue's labels, assignees, comments, blockers and sub-issues, and its 50 timeline events' 10
+# labels each; a pull request's), so a query asks about 40,000, well under GitHub's 500,000
+BATCH = 25
+
+
+def words(said: str) -> str:
+    """A failure's message on one line, as an `Unread` carries its why"""
+    return " ".join(said.split()) or "the read failed"
+
+
 class GitHubReads:
     """Reads: the list read through item_list, and an item's full read, an issue's by the
     triage read's own fields and a pull request's by PULL_FACTS, each turned into facts by the
@@ -1153,30 +1192,95 @@ class GitHubReads:
     def listing(self, repo: str) -> item_list.Listing:
         return item_list.read(repo, self._graphql, self._bot_login())
 
-    def item(self, ref: ItemRef) -> ItemFacts:
+    @staticmethod
+    def selection(number: int) -> str:
+        """An item's full read as a field of the repository: the triage read's issue fields, with
+        its comments' pageInfo, or PULL_FACTS; the one selection a single read and a batched one ask"""
         from shipmill.state import triage  # the triage read is this read's extraction
 
-        owner, _, name = ref.repo.partition("/")
         # #2960: with its comments' pageInfo, so the older ones are paged back (complete_thread)
         newest = f"comments(last: {triage.COMMENTS_CAP}) {{ nodes {{"
         fields = triage.issue_fields(native=True)
         if newest not in fields:
             raise ReleaseError(f"the triage read's issue fields no longer ask for {newest!r}")
         fields = fields.replace(newest, newest.replace("{ nodes", "{ " + triage.WINDOW_INFO + " nodes"), 1)
-        query = (
-            "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
-            f" issueOrPullRequest(number: {ref.number}) {{ __typename"
+        return (
+            f"issueOrPullRequest(number: {number}) {{ __typename"
             f" ... on Issue {{ state stateReason closedAt {fields} }}"
-            f" ... on PullRequest {{ {triage.PULL_FACTS} }} }} }} }}"
+            f" ... on PullRequest {{ {triage.PULL_FACTS} }} }}"
         )
+
+    def item(self, ref: ItemRef) -> ItemFacts:
+        query = f"{REPOSITORY} {self.selection(ref.number)} }} }}"
         node = self._node(ref, query)
         if node is None:
             raise ReleaseError(f"{ref} can't be read: GitHub has no such issue or pull request")
-        triage.complete_thread(node, (owner, name), self._graphql)
+        return self._facts(ref, node)
+
+    def _facts(self, ref: ItemRef, node: dict[str, Any]) -> ItemFacts:
+        """An item's node as facts: its older comments paged back where it shows more, then the
+        triage read's extraction"""
+        from shipmill.state import triage
+
+        owner, _, name = ref.repo.partition("/")
         repo = (owner, name)
+        triage.complete_thread(node, repo, self._graphql)
         if node.get("__typename") == "PullRequest":
             return triage.pull_facts(node, repo, self._marker, self._bot_login())
         return triage.issue_facts(node, repo, self._marker, self._bot_login())
+
+    def items(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
+        """#3095: each ref's full read, a repo's refs in aliased queries of BATCH items each, every
+        item asked the selection item asks; no refs, no query"""
+        by_repo: dict[str, dict[int, ItemRef]] = {}
+        for ref in refs:
+            by_repo.setdefault(ref.repo.casefold(), {}).setdefault(ref.number, ref)
+        found: dict[ItemRef, ItemFacts | Unread] = {}
+        for numbered in by_repo.values():
+            batch = list(numbered.values())
+            for at in range(0, len(batch), BATCH):
+                found |= self._batch(batch[at : at + BATCH])
+        return found
+
+    def _batch(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
+        """One query's items, all of one repo: a query that fails, or an error GitHub ties to no
+        item, leaves each `Unread` with why; an item GitHub answers null or with an error of its
+        own is `Unread`, and the others are read"""
+        repo = refs[0].repo
+        owner, _, name = repo.partition("/")
+        aliases = {f"i{ref.number}": ref for ref in refs}
+        query = REPOSITORY + "".join(f" {alias}: {self.selection(r.number)}" for alias, r in aliases.items()) + " } }"
+        try:
+            answer = self._graphql(query, {"owner": owner, "name": name})
+        except ReleaseError as error:
+            return {ref: Unread(ref, words(str(error))) for ref in refs}
+        errors = answer.get("errors") or []
+        own: dict[str, list[object]] = {}
+        loose: list[object] = []
+        for said in errors:
+            path = said.get("path") if isinstance(said, dict) else None
+            alias = path[1] if isinstance(path, list) and len(path) > 1 and path[0] == "repository" else None
+            if isinstance(alias, str) and alias in aliases:
+                own.setdefault(alias, []).append(said)
+            else:
+                loose.append(said)
+        data = (answer.get("data") or {}).get("repository")
+        if loose or not isinstance(data, dict):
+            why = json.dumps(loose)[:200] if loose else "GitHub gave no repository"
+            return {ref: Unread(ref, words(f"{ref} can't be read: {why}")) for ref in refs}
+        found: dict[ItemRef, ItemFacts | Unread] = {}
+        for alias, ref in aliases.items():
+            node = data.get(alias)
+            if alias in own:
+                found[ref] = Unread(ref, words(f"{ref} can't be read: {json.dumps(own[alias])[:200]}"))
+            elif not isinstance(node, dict):
+                found[ref] = Unread(ref, f"{ref} can't be read: GitHub has no such issue or pull request")
+            else:
+                try:
+                    found[ref] = self._facts(ref, node)
+                except ReleaseError as error:
+                    found[ref] = Unread(ref, words(str(error)))
+        return found
 
     def _node(self, ref: ItemRef, query: str) -> dict[str, Any] | None:
         """The item an answer to query holds, issueOrPullRequest; None for one GitHub doesn't have"""

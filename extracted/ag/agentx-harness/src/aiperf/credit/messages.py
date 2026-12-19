@@ -75,14 +75,33 @@ class CreditsCompleteMessage(BaseServiceMessage):
 # =============================================================================
 
 
-class WorkerReady(Struct, frozen=True, kw_only=True, tag_field="t", tag="wr"):
-    """Worker announces readiness to receive credits.
+class WorkerConnected(Struct, frozen=True, kw_only=True, tag_field="t", tag="wc"):
+    """Worker announces that its return path is connected.
 
-    Sent by worker immediately after connecting to router.
-    Router uses this to add worker to load balancing pool.
+    Sent by worker after establishing the credit/return channels.
+    Router tracks the worker as connected but does not route credits yet.
+
+    Connectivity and dispatchability are deliberately separate: in
+    Kubernetes the worker is connected long before its pod-local dataset
+    exists, and a worker without a dataset cannot serve a credit. Routing on
+    connectivity alone hands credits to a worker that fails every one of
+    them, silently, and the RecordsManager barrier then waits forever for
+    records that never arrive.
     """
 
     worker_id: str
+    """Unique worker service identifier."""
+
+
+class WorkerDispatchable(Struct, frozen=True, kw_only=True, tag_field="t", tag="wd"):
+    """Worker announces readiness to receive routed credits.
+
+    Sent by worker after startup gates complete. Router uses this to add the
+    worker to the routing pool.
+    """
+
+    worker_id: str
+    """Unique worker service identifier."""
 
 
 class WorkerShutdown(Struct, frozen=True, kw_only=True, tag_field="t", tag="ws"):
@@ -117,10 +136,26 @@ class CreditReturn(
             output sequence length.
         output_sequence_length: Output sequence length in tokens from usage
             data, when available.
+        ended_on_truncation: True when the worker ended this root conversation
+            early because the turn was truncated by the output-token cap and
+            end_conversation_on_truncation is enabled. The timing side treats
+            the return as the session's final turn and skips its remaining turns.
         worker_id: Returning worker's id. Only stamped on the PUSH/PULL return
             channel (CommAddress.CREDIT_RETURN), where there is no ZMQ envelope
             identity; None on the ROUTER/DEALER path (identity comes from the
             envelope). Lets the router attribute the return to the right worker.
+        last_streaming_content_ns: Controller-clock timestamp of the latest parsed
+            content chunk, including requests cancelled before emitting a record.
+            Only set for scenarios that require profile metric coverage.
+        transport_eof_wall_ns: Successful response-body EOF in the worker's
+            monotonic wall-clock domain. Finite replay only.
+        transport_eof_perf_ns: Same-host performance timestamp for EOF in local
+            finite replay. The controller uses this directly instead of mapping
+            between independently anchored wall clocks.
+        clock_offset_ns: Worker-to-controller wall-clock correction sampled at
+            the EOF event. Finite replay only.
+        clock_offset_spread_ns: Range of worker clock-offset samples at EOF;
+            bounds correction uncertainty in finite replay.
     """
 
     credit: Credit
@@ -130,7 +165,30 @@ class CreditReturn(
     request_latency_ns: int | None = None
     inter_token_latency_ns: float | None = None
     output_sequence_length: int | None = None
+    ended_on_truncation: bool = False
     worker_id: str | None = None
+    last_streaming_content_ns: int | None = None
+    transport_eof_wall_ns: int | None = None
+    transport_eof_perf_ns: int | None = None
+    clock_offset_ns: int | None = None
+    clock_offset_spread_ns: int | None = None
+
+
+class TransportDispatched(Struct, frozen=True, kw_only=True, tag_field="t", tag="td"):
+    """Request invocation boundary on the existing credit return channel.
+
+    ``transport_start_perf_ns`` carries the same-host clock in local finite
+    replay. Kubernetes uses the wall timestamp and clock correction instead.
+    """
+
+    credit_id: int
+    phase: CreditPhase
+    phase_index: int | None
+    worker_id: str
+    transport_start_wall_ns: int
+    clock_offset_ns: int
+    clock_offset_spread_ns: int
+    transport_start_perf_ns: int | None = None
 
 
 class FirstToken(Struct, frozen=True, kw_only=True, tag_field="t", tag="ft"):
@@ -153,9 +211,75 @@ class FirstToken(Struct, frozen=True, kw_only=True, tag_field="t", tag="ft"):
     phase_index: int | None = None
 
 
+class StreamingContent(Struct, frozen=True, kw_only=True, tag_field="t", tag="sc"):
+    """Rate-limited evidence of content from an in-flight profiling request.
+
+    Does not return a credit, release a slot, or count as a completed request;
+    it only advances the phase's profile-coverage evidence.
+
+    Attributes:
+        phase: Credit phase owning the request.
+        phase_index: Concrete phase index; prevents cross-phase liveness leakage.
+        timestamp_ns: Last parsed content timestamp in controller-clock
+            wall nanoseconds.
+    """
+
+    phase: CreditPhase
+    phase_index: int | None
+    timestamp_ns: int
+
+
+# =============================================================================
+# Time Synchronization Messages (pre-flight RTT measurement)
+# =============================================================================
+
+
+class TimePing(Struct, frozen=True, kw_only=True, tag_field="t", tag="tp"):
+    """Worker requests RTT measurement from router.
+
+    Sent during startup before the worker declares itself dispatchable. The router
+    echoes it back as a TimePong so the worker can measure round-trip time on the
+    credit channel itself, rather than on a separate socket with different queuing.
+
+    Attributes:
+        sequence: Probe sequence number.
+        sent_at_ns: Worker perf_counter timestamp when the ping was sent
+            (``time.perf_counter_ns``).
+    """
+
+    sequence: int
+    sent_at_ns: int
+
+
+class TimePong(Struct, frozen=True, kw_only=True, tag_field="t", tag="tpo"):
+    """Router echoes back a TimePing as TimePong.
+
+    The probe sequence and send timestamp are echoed so the worker can measure
+    RTT using its own clock. Finite Kubernetes replay also uses the optional
+    router wall timestamp to bootstrap the existing cross-machine offset tracker.
+
+    Attributes:
+        sequence: Probe sequence number (echoed from TimePing).
+        sent_at_ns: Original worker send timestamp (echoed from TimePing).
+        router_sent_wall_ns: Router monotonic wall timestamp at send time, present
+            for finite replay calibration probes.
+    """
+
+    sequence: int
+    sent_at_ns: int
+    router_sent_wall_ns: int | None = None
+
+
 # Union type for decoding worker -> router messages
 WorkerToRouterMessage: TypeAlias = (
-    WorkerReady | WorkerShutdown | CreditReturn | FirstToken
+    WorkerConnected
+    | WorkerDispatchable
+    | WorkerShutdown
+    | CreditReturn
+    | FirstToken
+    | StreamingContent
+    | TransportDispatched
+    | TimePing
 )
 
 # =============================================================================
@@ -177,4 +301,4 @@ class CancelCredits(Struct, frozen=True, kw_only=True, tag_field="t", tag="cc"):
 
 # Union type for decoding router -> worker messages
 # Credit is sent directly (no wrapper), CancelCredits for cancellation
-RouterToWorkerMessage: TypeAlias = Credit | CancelCredits
+RouterToWorkerMessage: TypeAlias = Credit | CancelCredits | TimePong

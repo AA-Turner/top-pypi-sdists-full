@@ -5,8 +5,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -42,10 +45,19 @@ public:
     using Subchunk = typename ChunkData::Subchunk;
     using WindowView = typename ChunkData::WindowView;
 
+    /**
+     * Periodic-window-check callback. When decoding a chunk speculatively (i.e., without a known initial window),
+     * the chunk's own start offset is looked up via this callback at deflate block boundaries. The callback is
+     * called only when the chunk still contains markers and must be thread-safe. It returns the decompressed
+     * window for the given encoded offset or nullptr if no window is available yet.
+     */
+    using PeriodicWindowGetter =
+        std::function<std::shared_ptr<const FasterVector<uint8_t> >( uint64_t encodedOffsetInBits )>;
 
+public:
     static void
     startNewSubchunk( std::vector<Subchunk>& subchunks,
-                      const size_t           encodedOffset )
+                      const uint64_t         encodedOffset )
     {
         const auto nextDecodedOffset = subchunks.empty()
                                        ? 0
@@ -81,6 +93,10 @@ public:
         try {
             bitReader.seek( subchunk.encodedOffset + subchunk.encodedSize );
             subchunk.usedWindowSymbols = deflate::getUsedWindowSymbols( bitReader );
+        } catch ( const deflate::SparseWindowVerificationError& ) {
+            /* A failed verification is a real bug, not the expected EOF/decompression error for data after
+             * the requested chunk size. Never turn it into a silently non-sparse window. */
+            throw;
         } catch ( const std::exception& ) {
             /* Ignore errors such as EOF and even decompression errors because we are only collecting extra
              * data and might already be at the end of the given chunk size, so shouldn't return errors for
@@ -136,7 +152,7 @@ public:
     finalizeChunk( ChunkData&              chunk,
                    std::vector<Subchunk>&& subchunks,
                    gzip::BitReader&        bitReader,
-                   const size_t            nextBlockOffset )
+                   const uint64_t          nextBlockOffset )
     {
         /* Finalize started subchunk. Merge with previous one if it is very small. */
         subchunks.back().encodedSize = nextBlockOffset - subchunks.back().encodedOffset;
@@ -162,7 +178,7 @@ public:
     appendDeflateBlockBoundary( ChunkData&             chunk,
                                 std::vector<Subchunk>& subchunks,
                                 gzip::BitReader&       bitReader,
-                                const size_t           encodedOffset,
+                                const uint64_t         encodedOffset,
                                 const size_t           decodedOffset )
     {
         /* Try to append the block boundary, and preemptively return if the boundary already exists. */
@@ -189,9 +205,9 @@ public:
      */
     template<typename InflateWrapper>
     [[nodiscard]] static ChunkData
-    decodeChunkWithInflateWrapper( UniqueFileReader          && sharedFileReader,
-                                   size_t                 const encodedOffsetInBits,
-                                   size_t                 const exactUntilOffset,
+    decodeChunkWithInflateWrapper( UniqueFileReader &&          sharedFileReader,
+                                   uint64_t               const encodedOffsetInBits,
+                                   uint64_t               const exactUntilOffset,
                                    WindowView             const initialWindow,
                                    std::optional<size_t>  const decodedSize,
                                    ChunkConfiguration    const& chunkDataConfiguration )
@@ -203,7 +219,10 @@ public:
 
         gzip::BitReader bitReader( std::move( sharedFileReader ) );
         bitReader.seek( result.encodedOffsetInBits );
-        InflateWrapper inflateWrapper( std::move( bitReader ), exactUntilOffset );
+        /* Keep the 218 KiB ISA-L / 132 KiB zlib inflate state off the worker stack because musl's default
+         * thread stack is only 128 KiB. */
+        const auto inflateWrapperHolder = std::make_unique<InflateWrapper>( std::move( bitReader ), exactUntilOffset );
+        auto& inflateWrapper = *inflateWrapperHolder;
         inflateWrapper.setWindow( initialWindow );
         inflateWrapper.setFileType( result.configuration.fileType );
 
@@ -279,12 +298,13 @@ public:
      */
     template<typename InflateWrapper>
     [[nodiscard]] static ChunkData
-    finishDecodeChunkWithInexactOffset( gzip::BitReader* const  bitReader,
-                                        size_t           const  untilOffset,
-                                        WindowView       const  initialWindow,
-                                        size_t           const  maxDecompressedChunkSize,
-                                        ChunkData&&             result,
-                                        std::vector<Subchunk>&& subchunks )
+    finishDecodeChunkWithInexactOffset( gzip::BitReader* const      bitReader,
+                                        const uint64_t              untilOffset,
+                                        const WindowView            initialWindow,
+                                        const size_t                maxDecompressedChunkSize,
+                                        ChunkData&&                 result,
+                                        std::vector<Subchunk>&&     subchunks,
+                                        const PeriodicWindowGetter& getWindow = {} )
     {
         if ( bitReader == nullptr ) {
             throw std::invalid_argument( "BitReader may not be nullptr!" );
@@ -294,12 +314,16 @@ public:
         auto nextBlockOffset = bitReader->tell();
         bool stoppingPointReached{ false };
         auto alreadyDecoded = result.currentDecodedSize();
+        auto lastWindowCheckOffset = alreadyDecoded;
 
         if ( ( alreadyDecoded > 0 ) && !bitReader->eof() ) {
             appendDeflateBlockBoundary( result, subchunks, *bitReader, nextBlockOffset, alreadyDecoded );
         }
 
-        InflateWrapper inflateWrapper{ BitReader( *bitReader ) };
+        /* Keep the 218 KiB ISA-L / 132 KiB zlib inflate state off the worker stack because musl's default
+         * thread stack is only 128 KiB. */
+        const auto inflateWrapperHolder = std::make_unique<InflateWrapper>( BitReader( *bitReader ) );
+        auto& inflateWrapper = *inflateWrapperHolder;
         inflateWrapper.setFileType( result.configuration.fileType );
         inflateWrapper.setWindow( initialWindow );
         inflateWrapper.setStoppingPoints( static_cast<StoppingPoint>( StoppingPoint::END_OF_BLOCK |
@@ -365,7 +389,21 @@ public:
                                                     nextBlockOffset, alreadyDecoded + nBytesRead );
                     }
 
-                    if ( alreadyDecoded >= maxDecompressedChunkSize ) {
+                    /* Already replacing markers at half the maximum size, is a memory usage optimization.
+                     * To extend the effective maximum chunk size limit, it would suffice to replace the markers
+                     * only when exactly exceeding the limit. */
+                    if ( result.containsMarkers() && getWindow
+                         && ( ( ( alreadyDecoded + nBytesRead - lastWindowCheckOffset >= windowCheckInterval() )
+                                && ( result.sizeInBytes() >= maxDecompressedChunkSize / 2 ) )
+                              || ( result.sizeInBytes() >= maxDecompressedChunkSize ) ) ) {
+                        if ( const auto previousWindow = getWindow( result.encodedOffsetInBits ) ) {
+                            result.replaceMarkers( *previousWindow );
+                            ++result.statistics.sizeLimitReductionCount;
+                        }
+                        lastWindowCheckOffset = alreadyDecoded + nBytesRead;
+                    }
+
+                    if ( result.sizeInBytes() >= maxDecompressedChunkSize ) {
                         stoppingPointReached = true;
                         result.stoppedPreemptively = true;
                         break;
@@ -409,12 +447,31 @@ public:
         return std::move( result );
     }
 
+    /**
+     * Throttle interval (in decoded bytes) between periodic window checks. Configurable via
+     * RAPIDGZIP_PERIODIC_WINDOW_CHECK_INTERVAL (bytes, default 4 KiB) for benchmarking and for guarding
+     * against pathological files with very many tiny deflate blocks, because the WindowMap lookup is an
+     * O(log n) std::map lookup rather than an O(1) hash lookup and there might be lock contention.
+     */
+    [[nodiscard]] static size_t
+    windowCheckInterval()
+    {
+        static const auto interval =
+            [] () {
+                if ( const char* const env = std::getenv( "RAPIDGZIP_PERIODIC_WINDOW_CHECK_INTERVAL" ) ) {
+                    return static_cast<size_t>( std::strtoull( env, nullptr, 10 ) );
+                }
+                return size_t{ 4_Ki };
+            }();
+        return interval;
+    }
 
     [[nodiscard]] static ChunkData
-    decodeChunkWithRapidgzip( gzip::BitReader*          const bitReader,
-                              size_t                    const untilOffset,
-                              std::optional<WindowView> const initialWindow,
-                              ChunkConfiguration       const& chunkDataConfiguration )
+    decodeChunkWithRapidgzip( gzip::BitReader* const          bitReader,
+                              const uint64_t                  untilOffset,
+                              const std::optional<WindowView> initialWindow,
+                              const ChunkConfiguration&       chunkDataConfiguration,
+                              const PeriodicWindowGetter&     getWindow [[maybe_unused]] = {} )
     {
         if ( bitReader == nullptr ) {
             throw std::invalid_argument( "BitReader must be non-null!" );
@@ -429,6 +486,12 @@ public:
         std::vector<Subchunk> subchunks;
         startNewSubchunk( subchunks, result.encodedOffsetInBits );
 
+        /* Time spent in the custom/marker decoder only. The ISA-L continuation after the window becomes
+         * known is attributed to @ref ChunkData::Statistics::decodeDurationIsal instead of being lumped into
+         * the "custom inflate" statistic, which otherwise makes it impossible to see how much was actually
+         * decoded with markers. */
+        const auto tCustomStart = now();
+
     #ifdef LIBRAPIDARCHIVE_WITH_ISAL
         /** @todo ZlibInflateWrapper is missing the API methods setStoppingPoints, stoppedAt, isFinalBlock, and
          *        and compressionType. If we had that, we could improve performance for -P 1 without ISA-L, by
@@ -437,10 +500,24 @@ public:
          * Implementing compressedType would be another beast because we would have to parse the block type ourselves
          * as there seems to be no API. Should be doable though, especially as we need to store the bit offset anyway.
          */
-        if ( initialWindow ) {
-            return finishDecodeChunkWithInexactOffset<IsalInflateWrapper>(
-                bitReader, untilOffset, *initialWindow, maxDecompressedChunkSize,
-                std::move( result ), std::move( subchunks ) );
+        /* ISA-L and zlib cannot emit markers, so only the custom decoder may be used before the window is
+         * resolved. AUTOMATIC and ISAL switch to ISA-L as soon as that is safe. */
+        const auto backend = chunkDataConfiguration.inflateBackend;
+        const auto isalAllowed = ( backend == InflateBackend::AUTOMATIC ) || ( backend == InflateBackend::ISAL );
+
+        const auto handOffToIsal =
+            [&] ( const WindowView& window ) -> ChunkData
+            {
+                const auto customDuration = duration( tCustomStart );
+                auto decoded = finishDecodeChunkWithInexactOffset<IsalInflateWrapper>(
+                    bitReader, untilOffset, window, maxDecompressedChunkSize,
+                    std::move( result ), std::move( subchunks ), getWindow );
+                decoded.statistics.decodeDuration = customDuration;
+                return decoded;
+            };
+
+        if ( initialWindow && isalAllowed ) {
+            return handOffToIsal( *initialWindow );
         }
     #endif
 
@@ -453,7 +530,7 @@ public:
 
         /* Allocate on heap because it is ~217 kB large!
          * Allocating it once for this whole chunk should be negligible overhead. */
-        auto block = std::make_unique<deflate::Block<> >();
+        const auto block = std::make_unique<deflate::Block<> >();
         if ( initialWindow ) {
             block->setInitialWindow( *initialWindow );
         }
@@ -461,9 +538,10 @@ public:
         /* Loop over possibly gzip streams and deflate blocks. We cannot use GzipReader even though it does
          * something very similar because GzipReader only works with fully decodable streams but we
          * might want to return buffer with placeholders in case we don't know the initial window, yet! */
-        size_t nextBlockOffset{ 0 };
+        uint64_t nextBlockOffset{ 0 };
     #ifdef LIBRAPIDARCHIVE_WITH_ISAL
         size_t cleanDataCount{ 0 };
+        size_t lastWindowCheckOffset{ 0 };
     #endif
         while ( true )
         {
@@ -478,7 +556,7 @@ public:
                     throw std::logic_error( "[GzipChunkFetcher::decodeChunkWithRapidgzip] Invalid file type!" );
                 case FileType::BGZF:
                 case FileType::GZIP:
-                    error = gzip::readHeader( *bitReader ).second;
+                    error = gzip::readHeader( *bitReader, /* maxCapturedFieldSize */ 0 ).second;
                     break;
                 case FileType::ZLIB:
                     error = zlib::readHeader( *bitReader ).second;
@@ -498,10 +576,21 @@ public:
                     throw std::domain_error( std::move( message ).str() );
                 }
 
+                if ( result.configuration.fileType == FileType::DEFLATE ) {
+                    /* Raw deflate has no footer or header that could detect EOF. Stop cleanly only when no
+                     * bits remain. A trailing byte with a partial block header must still fail below. */
+                    try {
+                        (void)bitReader->peek<1>();
+                    } catch ( const EndOfFileReached& ) {
+                        nextBlockOffset = bitReader->tell();
+                        break;
+                    }
+                }
+
             #ifdef LIBRAPIDARCHIVE_WITH_ISAL
-                return finishDecodeChunkWithInexactOffset<IsalInflateWrapper>(
-                    bitReader, untilOffset, /* initialWindow */ {}, maxDecompressedChunkSize, std::move( result ),
-                    std::move( subchunks ) );
+                if ( isalAllowed ) {
+                    return handOffToIsal( WindowView{} );
+                }
             #endif
 
                 didReadHeader = true;
@@ -518,10 +607,30 @@ public:
             }
 
         #ifdef LIBRAPIDARCHIVE_WITH_ISAL
-            if ( cleanDataCount >= deflate::MAX_WINDOW_SIZE ) {
-                return finishDecodeChunkWithInexactOffset<IsalInflateWrapper>(
-                    bitReader, untilOffset, result.getLastWindow( {} ), maxDecompressedChunkSize, std::move( result ),
-                    std::move( subchunks ) );
+            if ( isalAllowed ) {
+                std::optional<deflate::DecodedVector> lastWindow;
+                if ( cleanDataCount >= deflate::MAX_WINDOW_SIZE ) {
+                    lastWindow.emplace( result.getLastWindow( {} ) );
+                } else if ( ( ( lastWindowCheckOffset == 0 )
+                              || ( totalBytesRead - lastWindowCheckOffset >= windowCheckInterval() ) )
+                            && getWindow && result.containsMarkers() )
+                {
+                    /* Periodic-window-check: while decoding speculatively, the chunk's needed window might become available
+                     * in the WindowMap after this chunk started when the previous chunk finished post-processing.
+                     * When that happens, hand the remainder over to the ISA-L fast path. */
+                    if ( const auto sharedWindow = getWindow( result.encodedOffsetInBits ) ) {
+                        /* Resolve the markers produced so far against the now-available window right away, so
+                         * the 16-bit markers are downcast to 8-bit immediately -> halves their memory footprint
+                         * and reduces the effective decoded-symbol size against the preemptive chunk-size limit. */
+                        //result.applyWindow( *sharedWindow, result.windowCompressionType() );
+                        lastWindow.emplace( result.getLastWindow( *sharedWindow ) );
+                    }
+                    lastWindowCheckOffset = totalBytesRead;
+                }
+
+                if ( lastWindow ) {
+                    return handOffToIsal( *lastWindow );
+                }
             }
         #endif
 
@@ -655,70 +764,118 @@ public:
         }
 
         finalizeChunk( result, std::move( subchunks ), *bitReader, nextBlockOffset );
+        result.statistics.decodeDuration = duration( tCustomStart );
         return result;
     }
 
 
+    template<typename InflateWrapper>
     [[nodiscard]] static ChunkData
-    decodeChunk( UniqueFileReader                      && sharedFileReader,
-                 size_t                             const blockOffset,
-                 size_t                             const untilOffset,
+    decodeChunkWithExactOffset( UniqueFileReader &&                        sharedFileReader,
+                                uint64_t                             const blockOffset,
+                                uint64_t                             const untilOffset,
+                                typename ChunkData::SharedWindow     const initialWindow,
+                                std::optional<size_t>                const decodedSize,
+                                ChunkConfiguration                  const& chunkDataConfiguration )
+    {
+        const auto fileSize = sharedFileReader->size();
+        const auto window = initialWindow->decompress();
+        auto result = decodeChunkWithInflateWrapper<InflateWrapper>(
+            std::move( sharedFileReader ),
+            blockOffset,
+            fileSize
+            ? static_cast<uint64_t>( std::min<uintmax_t>( untilOffset, *fileSize * BYTE_SIZE ) )
+            : untilOffset,
+            *window,
+            decodedSize,
+            chunkDataConfiguration );
+
+        if ( decodedSize && ( result.decodedSizeInBytes != *decodedSize ) ) {
+            std::stringstream message;
+            message << "Decoded chunk size does not match the requested decoded size!\n"
+                    << "  Block offset          : " << blockOffset << " b\n"
+                    << "  Until offset          : " << untilOffset << " b\n"
+                    << "  Encoded size          : " << ( untilOffset - blockOffset ) << " b\n"
+                    << "  Actual encoded size   : " << result.encodedSizeInBits << " b\n"
+                    << "  Decoded size          : " << result.decodedSizeInBytes << " B\n"
+                    << "  Expected decoded size : " << *decodedSize << " B\n"
+                    << "  Initial Window        : " << std::to_string( window->size() ) << "\n";
+            throw std::runtime_error( std::move( message ).str() );
+        }
+
+        return result;
+    }
+
+    [[nodiscard]] static ChunkData
+    decodeChunk( UniqueFileReader &&                      sharedFileReader,
+                 uint64_t                           const blockOffset,
+                 uint64_t                           const untilOffset,
                  typename ChunkData::SharedWindow   const initialWindow,
                  std::optional<size_t>              const decodedSize,
                  std::atomic<bool>                 const& cancelThreads,
                  ChunkConfiguration                const& chunkDataConfiguration,
-                 bool                               const untilOffsetIsExact = false )
+                 bool                               const untilOffsetIsExact = false,
+                 const PeriodicWindowGetter&              getWindow = {} )
     {
-        if ( initialWindow && untilOffsetIsExact ) {
-        #ifdef LIBRAPIDARCHIVE_WITH_ISAL
-            using InflateWrapper = IsalInflateWrapper;
-        #else
-            using InflateWrapper = ZlibInflateWrapper;
-        #endif
-
-            const auto fileSize = sharedFileReader->size();
-            const auto window = initialWindow->decompress();
-            auto result = decodeChunkWithInflateWrapper<InflateWrapper>(
-                std::move( sharedFileReader ),
-                blockOffset,
-                fileSize ? std::min( untilOffset, *fileSize * BYTE_SIZE ) : untilOffset,
-                *window,
-                decodedSize,
-                chunkDataConfiguration );
-
-            if ( decodedSize && ( result.decodedSizeInBytes != *decodedSize ) ) {
-                std::stringstream message;
-                message << "Decoded chunk size does not match the requested decoded size!\n"
-                        << "  Block offset          : " << blockOffset << " b\n"
-                        << "  Until offset          : " << untilOffset << " b\n"
-                        << "  Encoded size          : " << ( untilOffset - blockOffset ) << " b\n"
-                        << "  Actual encoded size   : " << result.encodedSizeInBits << " b\n"
-                        << "  Decoded size          : " << result.decodedSizeInBytes << " B\n"
-                        << "  Expected decoded size : " << *decodedSize << " B\n"
-                        << "  Until offset is exact : " << untilOffsetIsExact << "\n"
-                        << "  Initial Window        : " << std::to_string( window->size() ) << "\n";
-                throw std::runtime_error( std::move( message ).str() );
+        if ( initialWindow && untilOffsetIsExact
+             && ( chunkDataConfiguration.inflateBackend != InflateBackend::CUSTOM ) ) {
+            switch ( chunkDataConfiguration.inflateBackend )
+            {
+            case InflateBackend::ISAL:
+            #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+                return decodeChunkWithExactOffset<IsalInflateWrapper>(
+                    std::move( sharedFileReader ), blockOffset, untilOffset, initialWindow, decodedSize,
+                    chunkDataConfiguration );
+            #else
+                throw std::invalid_argument( "ISA-L was requested but is not compiled in!" );
+            #endif
+            case InflateBackend::ZLIB:
+                return decodeChunkWithExactOffset<ZlibInflateWrapper>(
+                    std::move( sharedFileReader ), blockOffset, untilOffset, initialWindow, decodedSize,
+                    chunkDataConfiguration );
+            case InflateBackend::AUTOMATIC:
+            #ifdef LIBRAPIDARCHIVE_WITH_ISAL
+                return decodeChunkWithExactOffset<IsalInflateWrapper>(
+                    std::move( sharedFileReader ), blockOffset, untilOffset, initialWindow, decodedSize,
+                    chunkDataConfiguration );
+            #else
+                return decodeChunkWithExactOffset<ZlibInflateWrapper>(
+                    std::move( sharedFileReader ), blockOffset, untilOffset, initialWindow, decodedSize,
+                    chunkDataConfiguration );
+            #endif
+            case InflateBackend::CUSTOM:
+                break;
             }
-
-            return result;
         }
 
         gzip::BitReader bitReader( std::move( sharedFileReader ) );
         if ( initialWindow ) {
             bitReader.seekTo( blockOffset );
             const auto window = initialWindow->decompress();
-            return decodeChunkWithRapidgzip( &bitReader, untilOffset, *window, chunkDataConfiguration );
+            auto result = decodeChunkWithRapidgzip(
+                &bitReader, untilOffset, *window, chunkDataConfiguration, getWindow );
+            /* The custom decoder stops at block boundaries and can overshoot a stale imported index. */
+            if ( untilOffsetIsExact && decodedSize && ( result.decodedSizeInBytes != *decodedSize ) ) {
+                std::stringstream message;
+                message << "Decoded chunk size does not match the requested decoded size!\n"
+                        << "  Block offset          : " << blockOffset << " b\n"
+                        << "  Until offset          : " << untilOffset << " b\n"
+                        << "  Decoded size          : " << result.decodedSizeInBytes << " B\n"
+                        << "  Expected decoded size : " << *decodedSize << " B\n";
+                throw std::runtime_error( std::move( message ).str() );
+            }
+            return result;
         }
 
         const auto tryToDecode =
-            [&] ( const std::pair<size_t, size_t>& offset ) -> std::optional<ChunkData>
+            [&] ( const std::pair<uint64_t, uint64_t>& offset ) -> std::optional<ChunkData>
             {
                 try {
                     /* For decoding, it does not matter whether we seek to offset.first or offset.second but it did
                      * matter a lot for interpreting and correcting the encodedSizeInBits in GzipBlockFetcer::get! */
                     bitReader.seekTo( offset.second );
                     auto result = decodeChunkWithRapidgzip(
-                        &bitReader, untilOffset, /* initialWindow */ std::nullopt, chunkDataConfiguration );
+                        &bitReader, untilOffset, /* initialWindow */ std::nullopt, chunkDataConfiguration, getWindow );
                     result.encodedOffsetInBits = offset.first;
                     result.maxEncodedOffsetInBits = offset.second;
                     result.encodedSizeInBits = result.encodedEndOffsetInBits - result.encodedOffsetInBits;
@@ -726,13 +883,24 @@ public:
                      *        length encoding or by only undoing the Huffman coding in parallel and the LZ77 serially,
                      *        or by stopping decoding at a threshold and fall back to serial decoding in that case? */
                     return result;
-                } catch ( const std::exception& exception ) {
-                    /* Ignore errors and try next block candidate. This is very likely to happen if @ref blockOffset
-                     * is only an estimated offset! If it happens because decodeChunkWithRapidgzip has a bug, then it
-                     * might indirectly trigger an exception when the next required block offset cannot be found. */
+                } catch ( const std::bad_alloc& ) {
+                    throw;
+                } catch ( const std::length_error& ) {
+                    throw;
+                } catch ( const deflate::SparseWindowVerificationError& ) {
+                    /* A failed verification is a real bug, not the expected failure of a false-positive candidate. */
+                    throw;
+                } catch ( const EndOfFileReached& ) {
+                    /* The candidate offset may run past the end of the stream. */
+                } catch ( const std::runtime_error& ) {
+                    /* A false-positive candidate can parse a plausible header but fail ISIZE or size validation. */
+                } catch ( const std::logic_error& ) {
+                    /* Invalid deflate data can trip a validation or consistency check; still just a candidate. */
                 }
                 return std::nullopt;
             };
+
+        size_t falsePositiveCount{ 0 };
 
         /* First simply try to decode at the current position to avoid expensive block finders in the case
          * that for some reason the @ref blockOffset guess was perfect. Note that this has to be added as
@@ -740,6 +908,7 @@ public:
         if ( auto result = tryToDecode( { blockOffset, blockOffset } ); result ) {
             return *std::move( result );
         }
+        ++falsePositiveCount;
 
         /**
          * Performance when looking for dynamic and uncompressed blocks:
@@ -777,18 +946,18 @@ public:
          */
 
         const auto findNextDynamic =
-            [&] ( size_t beginOffset, size_t endOffset ) {
+            [&] ( auto beginOffset, auto endOffset ) {
                 if ( beginOffset >= endOffset ) {
-                    return std::numeric_limits<size_t>::max();
+                    return std::numeric_limits<uint64_t>::max();
                 }
                 bitReader.seekTo( beginOffset );
                 return blockfinder::seekToNonFinalDynamicDeflateBlock( bitReader, endOffset );
             };
 
         const auto findNextUncompressed =
-            [&] ( size_t beginOffset, size_t endOffset ) {
+            [&] ( auto beginOffset, auto endOffset ) {
                 if ( beginOffset >= endOffset ) {
-                    return std::make_pair( std::numeric_limits<size_t>::max(), std::numeric_limits<size_t>::max() );
+                    return std::make_pair( std::numeric_limits<uint64_t>::max(), std::numeric_limits<uint64_t>::max() );
                 }
                 bitReader.seekTo( beginOffset );
                 return blockfinder::seekToNonFinalUncompressedDeflateBlock( bitReader, endOffset );
@@ -803,7 +972,6 @@ public:
          */
         const auto tBlockFinderStart = now();
         static constexpr auto CHUNK_SIZE = 8_Ki * BYTE_SIZE;
-        size_t falsePositiveCount{ 0 };
         for ( auto chunkBegin = blockOffset; chunkBegin < untilOffset; chunkBegin += CHUNK_SIZE ) {
             /* Only look in the first 512 KiB of data. If nothing can be found there, then something is likely
              * to be wrong with the file and looking in the rest will also likely fail. And looking in the whole
@@ -813,7 +981,7 @@ public:
                 break;
             }
 
-            const auto chunkEnd = std::min( static_cast<size_t>( chunkBegin + CHUNK_SIZE ), untilOffset );
+            const auto chunkEnd = std::min( static_cast<uint64_t>( chunkBegin + CHUNK_SIZE ), untilOffset );
 
             auto uncompressedOffsetRange = findNextUncompressed( chunkBegin, chunkEnd );
             auto dynamicHuffmanOffset = findNextDynamic( chunkBegin, chunkEnd );
@@ -824,7 +992,7 @@ public:
                 }
 
                 /* Choose the lower offset to test next. */
-                std::pair<size_t, size_t> offsetToTest;
+                std::pair<uint64_t, uint64_t> offsetToTest;
                 if ( dynamicHuffmanOffset < uncompressedOffsetRange.first ) {
                     offsetToTest = { dynamicHuffmanOffset, dynamicHuffmanOffset };
                     dynamicHuffmanOffset = findNextDynamic( dynamicHuffmanOffset + 1, chunkEnd );
@@ -837,7 +1005,6 @@ public:
                 const auto tBlockFinderStop = now();
                 if ( auto result = tryToDecode( offsetToTest ); result ) {
                     result->statistics.blockFinderDuration = duration( tBlockFinderStart, tBlockFinderStop );
-                    result->statistics.decodeDuration = duration( tBlockFinderStop );
                     result->statistics.falsePositiveCount = falsePositiveCount;
                     return *std::move( result );
                 }

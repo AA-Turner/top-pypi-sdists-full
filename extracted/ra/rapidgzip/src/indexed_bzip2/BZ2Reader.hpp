@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include <core/BlockMap.hpp>
 #include <core/common.hpp>
 #include <filereader/BitReader.hpp>
 #include <filereader/FileReader.hpp>
@@ -22,6 +24,7 @@
 
 #ifdef WITH_PYTHON_SUPPORT
     #include <filereader/Python.hpp>
+    #include <filereader/Standard.hpp>
 #endif
 
 
@@ -35,7 +38,9 @@ public:
     using BitReader = bzip2::BitReader;
 
 public:
-    static constexpr size_t IOBUF_SIZE = 4096;
+    /* Large enough to decode a 900k block in a few calls instead of about 220 at the old 4 KiB,
+     * which removes per-call RLE-scan tails and CRC dispatch without a multi-megabyte footprint. */
+    static constexpr size_t IOBUF_SIZE = 64UL << 10U;
 
 public:
     explicit
@@ -133,7 +138,7 @@ public:
         throw std::logic_error( "Not implemented!" );
     }
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tell() const override
     {
         if ( m_atEndOfFile ) {
@@ -147,16 +152,7 @@ public:
         return m_currentPosition;
     }
 
-    [[nodiscard]] std::optional<size_t>
-    size() const override
-    {
-        if ( !m_blockToDataOffsetsComplete ) {
-            return std::nullopt;
-        }
-        return m_blockToDataOffsets.rbegin()->second;
-    }
-
-    size_t
+    uintmax_t
     seek( long long int offset,
           int           origin = SEEK_SET ) override;
 
@@ -170,52 +166,18 @@ public:
 
     /* BZip2 specific methods */
 
-    [[nodiscard]] uint32_t
+    [[nodiscard]] std::optional<uint32_t>
     crc() const
     {
         return m_calculatedStreamCRC;
     }
 
-    [[nodiscard]] bool
-    blockOffsetsComplete() const override
-    {
-        return m_blockToDataOffsetsComplete;
-    }
-
-    /**
-     * @return vectors of block data: offset in file, offset in decoded data
-     *         (cumulative size of all prior decoded blocks).
-     */
-    [[nodiscard]] std::map<size_t, size_t>
-    blockOffsets() override
-    {
-        if ( !m_blockToDataOffsetsComplete ) {
-            read();
-        }
-
-        return m_blockToDataOffsets;
-    }
-
-    /**
-     * Same as @ref blockOffsets but it won't force calculation of all blocks and simply returns
-     * what is available at call time.
-     * @return vectors of block data: offset in file, offset in decoded data
-     *         (cumulative size of all prior decoded blocks).
-     */
-    [[nodiscard]] std::map<size_t, size_t>
-    availableBlockOffsets() const override
-    {
-        return m_blockToDataOffsets;
-    }
-
     void
-    setBlockOffsets( std::map<size_t, size_t> offsets ) override
+    setBlockOffsets( std::map<uint64_t, uint64_t> offsets ) override
     {
-        if ( offsets.size() < 2 ) {
-            throw std::invalid_argument( "Block offset map must contain at least one valid block and one EOS block!" );
-        }
-        m_blockToDataOffsetsComplete = true;
-        m_blockToDataOffsets = std::move( offsets );
+        bzip2::validateBzip2BlockOffsets( offsets, m_bitReader );
+        m_blockMap.setBlockOffsets( offsets );
+        m_calculatedStreamCRC = ( m_currentPosition == 0 ) ? std::optional<uint32_t>{ 0 } : std::nullopt;
     }
 
     /**
@@ -223,7 +185,7 @@ public:
      * @note Bzip2 is block based and blocks are currently read fully, meaning that the granularity
      *       of the returned position is ~100-900kB. It's only useful for a rough estimate.
      */
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tellCompressed() const override
     {
         return m_bitReader.tell();
@@ -238,6 +200,14 @@ public:
         size_t nBytesDecoded = 0;
         while ( ( nBytesDecoded < nBytesToRead ) && !eof() ) {
             if ( m_bitReader.eof() ) {
+                /* A complete EOS is a successful end of the stream even when the input is not seekable and
+                 * therefore has not reported EOF yet. */
+                if ( m_lastHeader.eos() ) {
+                    m_atEndOfFile = true;
+                    m_blockMap.finalize();
+                    break;
+                }
+
                 /* An empty input has no header at all. Report EOF so that callers looping on read() == 0
                  * while !eof() terminate. If input was consumed but no EOS block was found, the stream is
                  * truncated and must not be reported as a successfully decoded empty stream. */
@@ -249,26 +219,43 @@ public:
                  * block map whose single entry implies a decoded size of zero. This keeps tell() and
                  * size() usable after EOF was reached. */
                 m_atEndOfFile = true;
-                if ( !m_blockToDataOffsetsComplete ) {
-                    m_blockToDataOffsets.emplace( 0, 0 );
-                    m_blockToDataOffsetsComplete = true;
-                }
+                m_blockMap.finalize();
                 break;
             }
 
             /* The input may be a concatenation of multiple BZip2 files (like produced by pbzip2).
              * Therefore, iterate over those multiple files and decode them to the specified output. */
             if ( m_bitReader.tell() == 0 ) {
-                readBzip2Header();
+                try
+                {
+                    readBzip2Header();
+                } catch ( const rapidgzip::EndOfFileReached& ) {
+                    /* Non-seekable inputs only report EOF after a failed read, so the empty-input branch above,
+                     * which checks m_bitReader.eof(), is not reached before the first header read. */
+                    if ( m_bitReader.tell() != 0 ) {
+                        throw std::domain_error( "Truncated bzip2 stream: input ended inside the stream header." );
+                    }
+                    m_atEndOfFile = true;
+                    m_blockMap.finalize();
+                    break;
+                }
             } else if ( m_lastHeader.eos() ) {
+                const auto nextHeaderOffset = m_bitReader.tell();
                 try {
                     readBzip2Header();
+                } catch ( const rapidgzip::EndOfFileReached& ) {
+                    /* EOF directly after a complete EOS is a normal end of a non-seekable stream. A partial
+                     * next header advances the bit position and remains a truncation error. */
+                    if ( m_bitReader.tell() != nextHeaderOffset ) {
+                        throw std::domain_error( "Truncated bzip2 stream: input ended inside the next stream header." );
+                    }
+                    m_atEndOfFile = true;
+                    m_blockMap.finalize();
+                    break;
                 } catch ( const std::domain_error& ) {
-                    /* @TODO MIGHT THIS lead to a bug if the bzip2 file ends perfectly on a byte boundary
-                     * such that m_bitReader.eof() will be true before this code part has been reached?! */
                     std::cerr << "[Warning] Trailing garbage after EOF ignored!\n";
                     m_atEndOfFile = true;
-                    m_blockToDataOffsetsComplete = true;
+                    m_blockMap.finalize();
                     break;
                 }
             }
@@ -307,8 +294,12 @@ private:
     decodeStream( const WriteFunctor& writeFunctor,
                   size_t              nMaxBytesToDecode = std::numeric_limits<size_t>::max() );
 
-    BlockHeader
-    readBlockHeader( size_t offsetBits );
+    /**
+     * Read the next block header into @ref m_lastHeader in place so that the multi-megabyte BWT buffers
+     * are retained across blocks.
+     */
+    void
+    readBlockHeader( uint64_t offsetBits );
 
 protected:
     void
@@ -323,12 +314,12 @@ protected:
 
     uint8_t m_blockSize100k = 0;
     uint32_t m_streamCRC = 0;  /** CRC of stream as last block says */
-    uint32_t m_calculatedStreamCRC = 0;
-    bool m_blockToDataOffsetsComplete = false;
-    size_t m_currentPosition = 0;  /** the current position as can only be modified with read or seek calls. */
+    /** std::nullopt after seeking, because the CRCs of skipped blocks are then unknown. */
+    std::optional<uint32_t> m_calculatedStreamCRC{ 0 };
+    uintmax_t m_currentPosition = 0;  /** the current position as can only be modified with read or seek calls. */
     bool m_atEndOfFile = false;
 
-    std::map<size_t, size_t> m_blockToDataOffsets;
+    std::optional<uintmax_t> m_blockStartDecodedBytes;
 
 private:
     BlockHeader m_lastHeader;
@@ -342,19 +333,19 @@ private:
     size_t m_decodedBufferPos = 0;
 
     /** The sum over all decodeBuffer calls. This is used to create the block offset map */
-    size_t m_decodedBytesCount = 0;
+    uintmax_t m_decodedBytesCount = 0;
 
     BlockHeader::Statistics m_statistics;
 };
 
 
-inline size_t
+inline uintmax_t
 BZ2Reader::seek( long long int offset,
                  int           origin )
 {
     if ( origin == SEEK_END ) {
         /* size() requires the block offsets to be available! */
-        if ( !m_blockToDataOffsetsComplete ) {
+        if ( !m_blockMap.finalized() ) {
             read();
         }
     }
@@ -366,13 +357,13 @@ BZ2Reader::seek( long long int offset,
     }
 
     /* When block offsets are not complete yet, emulate forward seeking with a read. */
-    if ( !m_blockToDataOffsetsComplete && ( positiveOffset > tell() ) ) {
+    if ( !m_blockMap.finalized() && ( positiveOffset > tell() ) ) {
         read( -1, nullptr, positiveOffset - tell() );
         return tell();
     }
 
     /* size() and then seeking requires the block offsets to be available! */
-    if ( !m_blockToDataOffsetsComplete ) {
+    if ( !m_blockMap.finalized() ) {
         read();
     }
 
@@ -380,24 +371,29 @@ BZ2Reader::seek( long long int offset,
 
     flushOutputBuffer();  // ensure that no old data is left over
 
+    /* Seeking into the middle of a stream loses the blocks before the target, so the stream CRC cannot be
+     * accumulated. Seeking to the start decodes every block again and can accumulate it from zero. */
+    m_calculatedStreamCRC = ( positiveOffset == 0 ) ? std::optional<uint32_t>{ 0 } : std::nullopt;
+
     m_atEndOfFile = positiveOffset >= size();
     if ( m_atEndOfFile ) {
         return tell();
     }
 
-    /* find offset from map (key and values are sorted, so we can bisect!) */
-    const auto blockOffset = std::lower_bound(
-        m_blockToDataOffsets.rbegin(), m_blockToDataOffsets.rend(), std::make_pair( 0, positiveOffset ),
-        [] ( std::pair<size_t, size_t> a, std::pair<size_t, size_t> b ) { return a.second > b.second; } );
-
-    if ( ( blockOffset == m_blockToDataOffsets.rend() ) || ( positiveOffset < blockOffset->second ) ) {
+    const auto blockInfo = m_blockMap.findDataOffset( static_cast<uint64_t>( positiveOffset ) );
+    if ( !blockInfo.contains( positiveOffset ) ) {
         throw std::runtime_error( "Could not find block to seek to for given offset" );
     }
-    const auto nBytesSeekInBlock = positiveOffset - blockOffset->second;
+    const auto nBytesSeekInBlock = positiveOffset - blockInfo.decodedOffsetInBytes;
 
     m_statistics.merge( m_lastHeader.statistics );
-    m_lastHeader = readBlockHeader( blockOffset->first );
+    readBlockHeader( blockInfo.encodedOffsetInBits );
     m_lastHeader.readBlockData();
+    /* Imported offsets only provide the difference of two decoded offsets. If it does not match the actual
+     * block, decoding from the requested in-block offset would silently shift the output. */
+    if ( blockInfo.decodedSizeInBytes != m_lastHeader.decodedSize() ) {
+        throw std::invalid_argument( "Imported block offsets do not match the decoded block size!" );
+    }
     /* no decodeBzip2 necessary because we only seek inside one block! */
     const auto nBytesDecoded = decodeStream( {}, nBytesSeekInBlock );
 
@@ -412,35 +408,37 @@ BZ2Reader::seek( long long int offset,
 }
 
 
-inline BZ2Reader::BlockHeader
-BZ2Reader::readBlockHeader( size_t offsetBits )
+inline void
+BZ2Reader::readBlockHeader( uint64_t offsetBits )
 {
     /* note that blocks are NOT byte-aligned! Only the end of the stream has a necessary padding. */
-    if ( !m_blockToDataOffsetsComplete ) {
-        m_blockToDataOffsets.insert( { offsetBits, m_decodedBytesCount } );
-    }
-
     m_bitReader.seekTo( offsetBits );
-    BlockHeader header( m_bitReader );
+    m_lastHeader.reset( m_bitReader );
 
-    if ( header.eos() ) {
+    if ( m_lastHeader.eos() ) {
         /* EOS block contains CRC for whole stream */
-        m_streamCRC = header.headerCRC();
+        m_streamCRC = m_lastHeader.headerCRC();
 
-        if ( !m_blockToDataOffsetsComplete && ( m_streamCRC != m_calculatedStreamCRC ) ) {
+        if ( m_calculatedStreamCRC && ( m_streamCRC != *m_calculatedStreamCRC ) ) {
             std::stringstream msg;
             msg << "[BZip2 block header] Stream CRC 0x" << std::hex << m_streamCRC
-                << " does not match calculated CRC 0x" << m_calculatedStreamCRC;
+                << " does not match calculated CRC 0x" << *m_calculatedStreamCRC;
             throw std::runtime_error( std::move( msg ).str() );
         }
+
+        if ( !m_blockMap.finalized() ) {
+            m_blockMap.push( m_lastHeader.encodedOffsetInBits, m_lastHeader.encodedSizeInBits, 0 );
+        }
+        m_blockStartDecodedBytes.reset();
+    } else if ( !m_lastHeader.eof() ) {
+        m_blockStartDecodedBytes = m_decodedBytesCount;
     }
 
-    m_atEndOfFile = header.eof();
-    if ( header.eof() ) {
-        m_blockToDataOffsetsComplete = true;
+    m_atEndOfFile = m_lastHeader.eof();
+    if ( m_lastHeader.eof() ) {
+        m_blockMap.finalize();
+        m_blockStartDecodedBytes.reset();
     }
-
-    return header;
 }
 
 
@@ -479,7 +477,12 @@ BZ2Reader::decodeStream( WriteFunctor const& writeFunctor,
         /* If we need to refill dbuf, do it. Only won't be required for resuming interrupted decodations. */
         if ( m_lastHeader.eob() ) {
             m_statistics.merge( m_lastHeader.statistics );
-            m_lastHeader = readBlockHeader( m_bitReader.tell() );
+            if ( m_blockStartDecodedBytes && !m_blockMap.finalized() ) {
+                const auto decodedSize = m_decodedBytesCount - *m_blockStartDecodedBytes;
+                m_blockMap.push( m_lastHeader.encodedOffsetInBits, m_lastHeader.encodedSizeInBits, decodedSize );
+                m_blockStartDecodedBytes.reset();
+            }
+            readBlockHeader( m_bitReader.tell() );
             if ( m_lastHeader.eos() ) {
                 return nBytesDecoded;
             }
@@ -498,8 +501,8 @@ BZ2Reader::decodeStream( WriteFunctor const& writeFunctor,
         const auto nBytesToDecode = std::min( m_decodedBuffer.size(), nMaxBytesToDecode - nBytesDecoded );
         m_decodedBufferPos = m_lastHeader.read( nBytesToDecode, m_decodedBuffer.data() );
 
-        if ( m_lastHeader.eob() && !m_blockToDataOffsetsComplete ) {
-            m_calculatedStreamCRC = ( ( m_calculatedStreamCRC << 1U ) | ( m_calculatedStreamCRC >> 31U ) )
+        if ( m_lastHeader.eob() && m_calculatedStreamCRC ) {
+            m_calculatedStreamCRC = ( ( *m_calculatedStreamCRC << 1U ) | ( *m_calculatedStreamCRC >> 31U ) )
                                     ^ m_lastHeader.dataCRC();
         }
 

@@ -6,6 +6,7 @@ from typing import (
 from .cache.simpleCacheWithFile import SimpleCacheWithFile
 from .context.dataContext import DataContext
 from .context.parameterContext import ParameterContext
+from .strings.quotaStrings import QuotaStrings
 from .whoisCliInterface import WhoisCliInterface
 
 log = logging.getLogger(__name__)
@@ -19,25 +20,31 @@ log = logging.getLogger(__name__)
 # see: https://stackoverflow.com/questions/15959534/visibility-of-global-variables-in-imported-modules
 CACHE_STUB: Any = None
 
+# (cache_file, cache_age) of the default cache we created; None when the user set a cache with setMyCache()
+_DEFAULT_CACHE_KEY: tuple[str | None, int] | None = None
+
 
 def setMyCache(myCache: Any) -> None:
-    global CACHE_STUB
+    global CACHE_STUB, _DEFAULT_CACHE_KEY
 
     if myCache:
         CACHE_STUB = myCache
+        _DEFAULT_CACHE_KEY = None
 
 
 def _initDefaultCache(
     pc: ParameterContext,
     #    dc: DataContext,
 ) -> Any:
-    global CACHE_STUB
+    global CACHE_STUB, _DEFAULT_CACHE_KEY
 
     msg = f"CACHE_STUB {CACHE_STUB}"
     log.debug(msg)
 
-    # here you can override caching, if someone else already defined CACHE_STUB by this time, we use their caching
-    if CACHE_STUB:
+    # a cache set with setMyCache() is always used; the default cache follows cache_file / cache_age of this query
+    #   (before, the first query's values were kept for every later query)
+    key = (pc.cache_file, pc.cache_age)
+    if CACHE_STUB and (_DEFAULT_CACHE_KEY is None or key == _DEFAULT_CACHE_KEY):
         msg = "cache already initialized"
         log.debug(msg)
         return CACHE_STUB
@@ -49,9 +56,21 @@ def _initDefaultCache(
         cache_max_age=pc.cache_age,
     )
 
+    _DEFAULT_CACHE_KEY = key
     msg = "initializing default cache"
     log.debug(msg)
     return CACHE_STUB
+
+
+def _isCacheable(whoisStr: str | None) -> bool:
+    # quota / rate limit / error answers are temporary: caching them would hide the real answer for cache_age
+    #   (same tests as the parser: an "error" or quota text gives no data there)
+    if not whoisStr or not whoisStr.strip():
+        return False
+    s = whoisStr.lower()
+    if "error" in s:
+        return False
+    return not any(q in s for q in QuotaStrings())
 
 
 def doWhoisAndReturnString(
@@ -67,16 +86,17 @@ def doWhoisAndReturnString(
 
     if pc.force is False:
         oldData: str | None = cache.get(keyString)
-        if oldData:
+        if oldData and _isCacheable(oldData):  # also skips quota answers cached by older versions
             return str(oldData)
 
     wci.init()
-    return str(
-        cache.put(
-            keyString,
-            wci.executeWhoisQueryOrReturnFileData(),
-        ),
-    )
+    whoisStr = wci.executeWhoisQueryOrReturnFileData()
+    if not _isCacheable(whoisStr):
+        msg = f"not caching the whois answer for {keyString}: empty, error or quota"
+        log.debug(msg)
+        return str(whoisStr)
+
+    return str(cache.put(keyString, whoisStr))
 
 
 setMyCache(None)

@@ -20,6 +20,7 @@ from aiperf.common.environment import Environment
 from aiperf.common.loop_scheduler import LoopScheduler
 from aiperf.common.mixins import TaskManagerMixin
 from aiperf.common.phase import phase_runtime_key
+from aiperf.config.dataset.truncation import end_conversation_on_truncation_enabled
 from aiperf.credit.issuer import CreditIssuer
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import PluginType, TimingMode
@@ -139,14 +140,18 @@ class PhaseRunner(TaskManagerMixin):
             or getattr(config, "warmup_requests_per_lane", None) is not None
         )
 
-        # For FIXED_SCHEDULE mode, use actual dataset size instead of config values.
-        # Config values may reflect pre-filtered file size, but dataset_metadata
-        # reflects the actual filtered dataset after start/end offset filtering.
+        # Filtered trace size bounds the replay, while an explicit request
+        # limit may stop it sooner. An omitted limit means the whole trace.
         metadata = conversation_source.dataset_metadata
         if config.timing_mode == TimingMode.FIXED_SCHEDULE and metadata:
             self._config = config.model_copy(
                 update={
-                    "total_expected_requests": metadata.total_turn_count,
+                    "total_expected_requests": min(
+                        config.total_expected_requests
+                        if config.total_expected_requests is not None
+                        else metadata.total_request_count,
+                        metadata.total_request_count,
+                    ),
                     "expected_num_sessions": len(metadata.conversations),
                 }
             )
@@ -160,11 +165,20 @@ class PhaseRunner(TaskManagerMixin):
                 baseline_counts = getattr(
                     conversation_source, "warmup_credit_counts_by_lane", ()
                 )
-                request_cap = (
-                    sum(baseline_counts) + requests_per_lane * lane_count
-                    if len(baseline_counts) == lane_count
-                    else requests_per_lane * lane_count
-                )
+                if len(baseline_counts) == lane_count:
+                    request_cap = sum(baseline_counts) + requests_per_lane * lane_count
+                else:
+                    # baseline_counts should always align 1:1 with trajectories;
+                    # a mismatch means primer counts are unknown, so this falls
+                    # back to the pre-dataset placeholder estimate (no primer
+                    # add-on), which can under-provision and cut warmup short.
+                    self.warning(
+                        f"warmup_credit_counts_by_lane length ({len(baseline_counts)}) "
+                        f"!= lane count ({lane_count}); falling back to an "
+                        "unprimed total_expected_requests estimate for cache-"
+                        "pressure warmup, which may under-provision the phase."
+                    )
+                    request_cap = requests_per_lane * lane_count
                 self._config = config.model_copy(
                     update={"total_expected_requests": request_cap}
                 )
@@ -178,6 +192,22 @@ class PhaseRunner(TaskManagerMixin):
                     self._config = config.model_copy(
                         update={"total_expected_requests": warmup_count}
                     )
+
+        if config.sessions_from_dataset and metadata:
+            # Count only sampleable roots: the stop condition counts root
+            # sessions, and DAG children run inside their root's session.
+            num_sessions = len(metadata.sampleable_conversation_ids)
+            # A shared sampler an earlier phase (e.g. warmup) already advanced
+            # could otherwise repeat or skip conversations within this pass.
+            conversation_source.start_full_pass()
+            self._config = self._config.model_copy(
+                update={"expected_num_sessions": num_sessions}
+            )
+            self.info(
+                f"Phase {config.phase_name or config.phase}: sessions=all, running "
+                f"one full pass over {num_sessions:,} conversations"
+            )
+
         self._phase_publisher = phase_publisher
         self._credit_router = credit_router
         self._concurrency_manager = concurrency_manager
@@ -186,10 +216,13 @@ class PhaseRunner(TaskManagerMixin):
         )
         self._callback_handler = callback_handler
         self._on_phase_complete: Callable[[], None] | None = None
+        self._on_phase_error: Callable[[BaseException], None] | None = None
 
         # Per-phase components - order matters
-        self._scheduler = LoopScheduler()
-        self._lifecycle = PhaseLifecycle(self._config)
+        self._scheduler = LoopScheduler(
+            exception_handler=self._on_scheduled_task_failed
+        )
+        self._lifecycle = PhaseLifecycle(self._config, clock=self._credit_router.clock)
         self._progress = PhaseProgressTracker(self._config)
         self._stop_checker = StopConditionChecker(
             config=self._config,
@@ -201,6 +234,8 @@ class PhaseRunner(TaskManagerMixin):
                 self._conversation_source.dataset_metadata,
                 scheduler=self._scheduler,
                 root_idle_gap_cap_seconds=self._root_idle_gap_cap_seconds(),
+                strict_finite=self._config.finite_replay,
+                fail_finite=self._record_finite_error,
             )
             if (
                 self._config.timing_mode == TimingMode.AGENTIC_REPLAY
@@ -215,10 +250,20 @@ class PhaseRunner(TaskManagerMixin):
         self._execution_task: asyncio.Task | None = None
         self._progress_task: asyncio.Task | None = None
         self._return_wait_task: asyncio.Task | None = None
+        self._router_phase_started = False
         self._was_cancelled = False
+        self._cancel_event = asyncio.Event()
         self._rampers: list[RateControllerProtocol] = []
         self._baseline_start_ns: int | None = None
         self._baseline_end_ns: int | None = None
+
+    def _resolve_cache_bust_target(self) -> CacheBustTarget:
+        """Return the active cache-bust target, or NONE when no run is attached."""
+        return (
+            self._run.cfg.get_cache_bust_target()
+            if self._run is not None
+            else CacheBustTarget.NONE
+        )
 
     def _root_idle_gap_cap_seconds(self) -> float | None:
         """Per-trace runtime idle cap for AgentX profiling.
@@ -236,14 +281,6 @@ class PhaseRunner(TaskManagerMixin):
         dataset = self._run.cfg.get_default_dataset()
         cap = getattr(dataset, "trace_idle_gap_cap_seconds", None)
         return float(cap) if isinstance(cap, int | float) else None
-
-    def _resolve_cache_bust_target(self) -> CacheBustTarget:
-        """Return the active cache-bust target, or NONE when no run is attached."""
-        return (
-            self._run.cfg.get_cache_bust_target()
-            if self._run is not None
-            else CacheBustTarget.NONE
-        )
 
     def _build_credit_issuer(
         self, url_selection_strategy: URLSelectionStrategyProtocol | None
@@ -271,7 +308,12 @@ class PhaseRunner(TaskManagerMixin):
             ),
             replay_barrier=self._replay_barrier,
             cache_bust_target=self._resolve_cache_bust_target(),
+            finite_replay=self._config.finite_replay,
         )
+
+    def _record_finite_error(self, error: BaseException) -> None:
+        self._progress.record_fatal_error(error)
+        self._progress.all_credits_sent_event.set()
 
     def _maybe_construct_branch_orchestrator(
         self, conversation_source: ConversationSource
@@ -300,6 +342,17 @@ class PhaseRunner(TaskManagerMixin):
             conversation_source.dataset_metadata
         ):
             return
+        # Ending a root early would strand the branches the orchestrator spawns
+        # and later resumes through a join, so reject rather than miscount.
+        # Checked here because DAG-ness is only known once the dataset loads.
+        if self._run is not None and end_conversation_on_truncation_enabled(
+            self._run.cfg.get_default_dataset()
+        ):
+            raise ValueError(
+                "end_conversation_on_truncation (--end-conversation-on-truncation) "
+                "is not supported for DAG datasets or agentic replay; pass "
+                "--no-end-conversation-on-truncation."
+            )
         sticky_router = getattr(self._credit_router, "sticky_router", None)
         benchmark_id = self._run.benchmark_id if self._run is not None else "unknown"
         cache_bust_target = self._resolve_cache_bust_target()
@@ -370,6 +423,47 @@ class PhaseRunner(TaskManagerMixin):
         """
         self._on_phase_complete = callback
 
+    def set_phase_error_callback(
+        self, callback: Callable[[BaseException], None]
+    ) -> None:
+        """Set callback to invoke when a seamless non-final phase's detached
+        return-wait task ends with a fatal phase failure.
+
+        ``PhaseRunner.run()`` returns without awaiting the seamless return-wait
+        task, so raising inside it would only reject the background task and
+        never reach the orchestrator. This callback forwards the failure so the
+        run fails instead of reporting success.
+        """
+        self._on_phase_error = callback
+
+    @property
+    def return_wait_task(self) -> asyncio.Task | None:
+        """The detached seamless return-wait task (None unless this phase is
+        seamless non-final). The orchestrator awaits it as a barrier so a late
+        fatal phase failure surfaces before the run reports success."""
+        return self._return_wait_task
+
+    @property
+    def fatal_phase_error(self) -> BaseException | None:
+        """The first fatal phase error recorded on the progress tracker, if any."""
+        return self._progress.fatal_error
+
+    def record_control_fatal_error(self, error: BaseException) -> None:
+        """Record a fatal control-node failure on THIS phase's progress tracker.
+
+        Called by the orchestrator's fatal-error sink. A control-node failure is
+        fatal to the whole run, so it is recorded on every active phase rather
+        than only the callback handler's mutable ``progress`` slot -- which,
+        under seamless mode's concurrent runners, may point at the wrong phase.
+        """
+        self._progress.record_fatal_error(error)
+
+    def _on_scheduled_task_failed(self, task: asyncio.Task) -> None:
+        """Wake phase waits when detached issuance fails, retaining the first cause."""
+        if (error := task.exception()) is not None:
+            self._progress.record_fatal_error(error)
+            self._progress.all_credits_sent_event.set()
+
     def _is_phase_complete(self) -> bool:
         """Return True if the request-count cap has been reached AND no DAG
         children are still in flight.
@@ -413,6 +507,7 @@ class PhaseRunner(TaskManagerMixin):
     def cancel(self) -> None:
         """Cancel the phase runner (external cancellation like Ctrl+C)."""
         self._was_cancelled = True
+        self._cancel_event.set()
         self._lifecycle.cancel()
         if self._execution_task:
             self._execution_task.cancel()
@@ -423,6 +518,12 @@ class PhaseRunner(TaskManagerMixin):
         for ramper in self._rampers:
             ramper.stop()
         self._scheduler.cancel_all()
+        self._credit_issuer.cancel_paced_sends()
+
+    def _raise_if_phase_failed(self) -> None:
+        """Re-raise the first fatal phase error recorded on the progress tracker."""
+        if self._progress.fatal_error is not None:
+            raise self._progress.fatal_error
 
     def _on_return_wait_complete(self, task: asyncio.Task) -> None:
         """Handle completion of background return wait task (seamless mode).
@@ -432,7 +533,24 @@ class PhaseRunner(TaskManagerMixin):
         """
         if self._progress_task:
             self._progress_task.cancel()
+        self._release_router_phase_state()
 
+        # Retrieve the detached task's own exception so it is not left as an
+        # unretrieved-task-exception, and treat it as a phase failure.
+        task_exc = None if task.cancelled() else task.exception()
+
+        # run() returns before the detached wait completes, so forward fatal
+        # phase failures through the orchestrator's error callback.
+        fatal = self._progress.fatal_error or task_exc
+        if fatal is not None:
+            self.error(
+                lambda: (
+                    "Fatal phase failure in seamless "
+                    f"phase {self._config.phase}: {fatal!r}"
+                )
+            )
+            if self._on_phase_error is not None:
+                self._on_phase_error(fatal)
         if self._on_phase_complete:
             self._on_phase_complete()
 
@@ -464,6 +582,7 @@ class PhaseRunner(TaskManagerMixin):
     async def run(
         self,
         is_final_phase: bool,
+        seamless_to_next: bool = False,
     ) -> CreditPhaseStats:
         """Execute phase with full lifecycle management.
 
@@ -474,6 +593,8 @@ class PhaseRunner(TaskManagerMixin):
         Args:
             is_final_phase: True if this is the last phase. Non-final seamless phases
                 spawn background return-wait task; final phases wait synchronously.
+            seamless_to_next: True when the next phase should start before this
+                phase's in-flight requests finish returning.
 
         Returns:
             CreditPhaseStats snapshot of final phase state.
@@ -481,12 +602,45 @@ class PhaseRunner(TaskManagerMixin):
         strategy = self._build_strategy()
         try:
             self._register_strategy_with_callback_handler(strategy)
-            return await self._run_strategy(strategy, is_final_phase)
+            self._wire_join_schedule_target(strategy)
+            return await self._run_strategy(
+                strategy, is_final_phase, seamless_to_next=seamless_to_next
+            )
         except Exception as e:
             await self._publish_phase_failure_lifecycle()
             raise e
         finally:
-            self._detach_orchestrator_and_cleanup()
+            self._detach_orchestrator_and_cleanup(strategy)
+
+    def _wire_join_schedule_target(self, strategy: TimingStrategyProtocol) -> None:
+        """Let the orchestrator honour recorded timestamps on gated turns.
+
+        A turn gated on a SPAWN_JOIN is released by the BranchOrchestrator when
+        its children finish, which bypasses the timestamp scheduling the
+        fixed-schedule strategy applies to ordinary turns. Without this the
+        gated turn fires as soon as the children do, so a trace with subagents
+        replays faster than it was recorded.
+
+        Only fixed schedule has a notion of "when should this fire", so only it
+        supplies a resolver; every other mode keeps its reactive behaviour.
+        """
+        if self._branch_orchestrator is None:
+            return
+        if self._config.timing_mode != TimingMode.FIXED_SCHEDULE:
+            self._branch_orchestrator.set_schedule_target_resolver(None)
+            return
+
+        resolver = getattr(strategy, "schedule_target_perf_sec", None)
+        if resolver is None:
+            # Loud rather than silent: without the hook every gated turn goes
+            # back to firing as soon as its children finish, which compresses
+            # the very trace this mode exists to reproduce.
+            raise AttributeError(
+                f"{type(strategy).__name__} runs in fixed-schedule mode but does "
+                "not expose schedule_target_perf_sec(); SPAWN_JOIN-gated turns "
+                "would stop honouring their recorded timestamps"
+            )
+        self._branch_orchestrator.set_schedule_target_resolver(resolver)
 
     def _build_strategy(self) -> TimingStrategyProtocol:
         """Construct the timing strategy class for this phase."""
@@ -524,9 +678,15 @@ class PhaseRunner(TaskManagerMixin):
             strategy=strategy,
         )
         if self._branch_orchestrator is not None:
-            self._callback_handler.set_branch_orchestrator(self._branch_orchestrator)
+            self._callback_handler.set_branch_orchestrator(
+                self._branch_orchestrator,
+                phase=self._config.phase,
+                phase_index=self._config.phase_index,
+            )
 
-    def _detach_orchestrator_and_cleanup(self) -> None:
+    def _detach_orchestrator_and_cleanup(
+        self, strategy: TimingStrategyProtocol
+    ) -> None:
         """Final-pass orchestrator teardown for the phase.
 
         Detaches from the shared callback handler so a subsequent phase /
@@ -534,12 +694,31 @@ class PhaseRunner(TaskManagerMixin):
         Final stats are already snapshotted via ``_snapshot_branch_stats``
         before ``publish_phase_complete`` runs. Also sweeps any still-open
         session-tree slots (AGENTIC_REPLAY) so they don't leak into the next
-        phase.
+        phase. Also runs the strategy's abort-safe watchdog/observer cleanup
+        (idempotent no-op if ``finalize_phase`` already ran it on the normal
+        completion path) so an exception raised mid-phase doesn't leave a
+        dangling idle-watchdog timer or scheduler drain observer armed.
         """
+        cleanup_on_abort = getattr(strategy, "cleanup_on_abort", None)
+        if cleanup_on_abort is not None:
+            cleanup_on_abort()
         if self._branch_orchestrator is not None:
-            self._callback_handler.set_branch_orchestrator(None)
+            self._callback_handler.set_branch_orchestrator(
+                None,
+                phase=self._config.phase,
+                phase_index=self._config.phase_index,
+            )
             self._branch_orchestrator.cleanup()
         self._release_tree_slots()
+        if self._return_wait_task is None or self._return_wait_task.done():
+            self._release_router_phase_state()
+
+    def _release_router_phase_state(self) -> None:
+        """Release router state only after this phase's returns have drained."""
+        if not self._router_phase_started:
+            return
+        self._credit_router.end_phase(self._config.phase, self._config.phase_index)
+        self._router_phase_started = False
 
     def _release_tree_slots(self) -> None:
         """Release any still-open session-tree slots at phase teardown.
@@ -564,7 +743,10 @@ class PhaseRunner(TaskManagerMixin):
         )
 
     async def _run_strategy(
-        self, strategy: TimingStrategyProtocol, is_final_phase: bool
+        self,
+        strategy: TimingStrategyProtocol,
+        is_final_phase: bool,
+        seamless_to_next: bool = False,
     ) -> CreditPhaseStats:
         """Drive the strategy through its execute → sending-complete →
         returning-complete pipeline. The exception path (publishing partial
@@ -578,9 +760,13 @@ class PhaseRunner(TaskManagerMixin):
             self._phase_key,
             self._config.concurrency,
             self._config.prefill_concurrency,
+            self._config.request_concurrency,
         )
 
         await strategy.setup_phase()
+
+        self._credit_router.begin_phase(self._config.phase, self._config.phase_index)
+        self._router_phase_started = True
 
         # Gate credit issuance on worker readiness: on fast startup the first
         # credit can otherwise be issued before any worker registers, which
@@ -624,22 +810,16 @@ class PhaseRunner(TaskManagerMixin):
         self._execution_task = self.execute_async(strategy.execute_phase())
 
         await self._wait_for_sending_complete(strategy)
+        self._raise_if_phase_failed()
 
         if self._was_cancelled:
-            if not self._lifecycle.is_complete:
-                self._lifecycle.mark_complete(grace_period_triggered=False)
-                self._progress.freeze_completed_counts()
-            self._progress.all_credits_returned_event.set()
-            self._baseline_end_ns = (
-                await self._capture_baseline_boundary_before_completion(
-                    phase_id, BaselineKind.END
-                )
-            )
-            return self._create_final_stats()
+            return await self._finish_cancelled_phase(phase_id)
 
         # Seamless mode: phase flows into next without waiting for returns.
         # Progress task continues in background until phase complete.
-        if self._config.seamless and not is_final_phase:
+        # Warmup never detaches: the server-metrics barrier must finish before
+        # profiling credits start, even when the next phase is marked seamless.
+        if seamless_to_next and not is_final_phase and not self._is_warmup:
             self._return_wait_task = self.execute_async(
                 self._wait_for_returning_complete(strategy, phase_id=phase_id)
             )
@@ -647,6 +827,14 @@ class PhaseRunner(TaskManagerMixin):
         else:
             await self._wait_for_returning_complete(strategy, phase_id=phase_id)
             self._progress_task.cancel()
+            # Surface a fatal phase error recorded during the wait.
+            # Checked HERE -- after the wait returns via ANY of its exit paths,
+            # including the "all credits already returned" fast path that the
+            # fatal-error callback itself unblocks -- so it is never swallowed.
+            self._raise_if_phase_failed()
+
+        if self._config.finite_replay:
+            self._log_finite_replay_diagnostics()
 
         for ramper in self._rampers:
             ramper.stop()
@@ -663,12 +851,35 @@ class PhaseRunner(TaskManagerMixin):
             await self._credit_issuer.replay_gate.cancel(notify_refused=False)
 
         # Strategy-specific phase teardown BACKSTOP. Skipped when the live
-        # warmup early-abort already broadcast ProfileCancelCommand (see
+        # warmup early-abort already requested PROFILE_CANCEL (see
         # _should_fire_warmup_backstop), to avoid a double-fire.
         if self._should_fire_warmup_backstop(strategy):
             self._report_warmup_failures(strategy)
 
         return self._create_final_stats()
+
+    async def _finish_cancelled_phase(self, phase_id: str) -> CreditPhaseStats:
+        if not self._lifecycle.is_complete:
+            self._lifecycle.mark_complete(grace_period_triggered=False)
+            self._progress.freeze_completed_counts()
+        self._progress.all_credits_returned_event.set()
+        self._baseline_end_ns = await self._capture_baseline_boundary_before_completion(
+            phase_id, BaselineKind.END
+        )
+        return self._create_final_stats()
+
+    def _log_finite_replay_diagnostics(self) -> None:
+        count, total_ns, max_ns, spread_ns = (
+            self._credit_issuer.replay_gate.finite_diagnostics()
+        )
+        mean_ns = total_ns / count if count else 0
+        self.info(
+            "Finite replay timing diagnostics: "
+            f"scheduled dispatches={count}, "
+            f"mean lateness={mean_ns / 1e6:.3f}ms, "
+            f"max lateness={max_ns / 1e6:.3f}ms, "
+            f"max clock-offset sample spread={spread_ns / 1e6:.3f}ms"
+        )
 
     def _create_final_stats(self) -> CreditPhaseStats:
         return self._progress.create_stats_with_baseline_window(
@@ -686,7 +897,7 @@ class PhaseRunner(TaskManagerMixin):
 
         In production this is a backstop, not the primary path: when the live
         warmup early-abort is wired (``callback_handler.on_warmup_abort`` is not
-        None), the FIRST terminal failure already broadcast ProfileCancelCommand
+        None), the FIRST terminal failure already requested PROFILE_CANCEL
         and cancelled this runner, so raising here too is unnecessary and would
         double-fire. We therefore fire only when the live path is NOT wired (and
         the runner was not otherwise cancelled). Gating on ``on_warmup_abort is
@@ -904,12 +1115,17 @@ class PhaseRunner(TaskManagerMixin):
         parts.append(
             f"completed={stats.final_requests_completed:,}, "
             f"cancelled={stats.final_requests_cancelled:,}, "
-            f"errors={stats.final_request_errors:,}"
+            f"worker_errors={stats.final_request_errors:,}"
         )
         if stats.final_sent_sessions and stats.final_sent_sessions > 0:
             parts.append(
                 f"sessions: completed={stats.final_completed_sessions:,}, "
                 f"cancelled={stats.final_cancelled_sessions:,}"
+            )
+        if stats.sessions_ended_on_truncation:
+            parts.append(
+                f"ended_on_truncation={stats.sessions_ended_on_truncation:,} "
+                f"(skipped_turns={stats.turns_skipped_on_truncation:,})"
             )
         elapsed = stats.requests_elapsed_time
         parts.append(f"elapsed={elapsed:.2f}s")
@@ -932,7 +1148,7 @@ class PhaseRunner(TaskManagerMixin):
             returned_desc,
             f"sent={stats.requests_sent:,}",
             f"in_flight={stats.in_flight_requests:,}",
-            f"errors={stats.request_errors:,}",
+            f"worker_errors={stats.request_errors:,}",
             f"elapsed={stats.requests_elapsed_time:.1f}s",
         ]
         return " | ".join(parts)
@@ -961,6 +1177,9 @@ class PhaseRunner(TaskManagerMixin):
             f"cancelled={stats.requests_cancelled}, "
             f"in_flight={stats.in_flight_requests}"
         )
+        # Turns still queued behind a lane slot give their prefill slots back
+        # now, before any forced release of stuck slots below.
+        self._credit_issuer.cancel_paced_sends()
         await self._credit_router.cancel_all_credits()
         drain_timeout = Environment.TIMING.CANCEL_DRAIN_TIMEOUT
         try:
@@ -1160,6 +1379,9 @@ class PhaseRunner(TaskManagerMixin):
             if not self._lifecycle.is_complete:
                 self._lifecycle.mark_complete(grace_period_triggered=timed_out)
                 self._progress.freeze_completed_counts()
+            # Skip on cancel: a cancelled run has no settled boundary worth
+            # waiting for (same rationale as PROFILE_CANCEL).
+            await self._prepare_server_metrics_warmup_boundary()
             if phase_id is not None and self._baseline_end_ns is None:
                 self._baseline_end_ns = (
                     await self._capture_baseline_boundary_before_completion(
@@ -1169,19 +1391,135 @@ class PhaseRunner(TaskManagerMixin):
             stats = self._create_final_stats()
             self.notice(self._format_phase_complete(stats))
             await self._phase_publisher.publish_progress(stats)
-            await self._phase_publisher.publish_phase_complete(
-                stats, branch_stats=self._snapshot_branch_stats()
+            await self._publish_phase_complete_with_server_metrics_gate(stats)
+
+    async def _prepare_server_metrics_warmup_boundary(self) -> None:
+        """Flush wait + clear ready event before publishing phase-complete."""
+        if self._was_cancelled:
+            return
+        await self._wait_for_server_metrics_warmup_flush()
+        self._phase_publisher.clear_warmup_boundary_ready()
+
+    async def _publish_phase_complete_with_server_metrics_gate(
+        self, stats: CreditPhaseStats
+    ) -> None:
+        """Publish phase-complete, then wait for warmup metrics drain ack."""
+        await self._phase_publisher.publish_phase_complete(
+            stats, branch_stats=self._snapshot_branch_stats()
+        )
+        if self._was_cancelled:
+            return
+        await self._wait_for_server_metrics_warmup_boundary_ready()
+
+    @property
+    def _is_warmup(self) -> bool:
+        """True when this runner owns a warmup phase."""
+        return (
+            self._config.phase == CreditPhase.WARMUP
+            or self._config.phase_kind == "warmup"
+        )
+
+    def _server_metrics_collection_active(self) -> bool:
+        """True when ServerMetricsManager reported reachable collectors.
+
+        Gates the warmup flush/ack barrier on the runtime
+        ``ServerMetricsStatusMessage`` rather than static
+        ``cfg.server_metrics.enabled``. When collection is inactive (no
+        reachable /metrics, or ``--no-server-metrics``), skip the barrier so
+        the run matches main's exit-0 behaviour.
+        """
+        return bool(self._phase_publisher.server_metrics_runtime_active)
+
+    async def _wait_for_server_metrics_warmup_flush(self) -> None:
+        """Hold warmup completion until server metrics can settle.
+
+        ``ServerMetricsManager`` scrapes the warmup boundary after the same
+        ``COLLECTION_FLUSH_PERIOD`` deadline. Sleeping here (before publishing
+        ``CREDIT_PHASE_COMPLETE``) keeps the next phase from issuing profiling
+        credits during that window. The runner then waits for the manager's
+        drain acknowledgment before ``run()`` returns.
+
+        Skipped when server metrics collection is runtime-inactive.
+        """
+        if not self._is_warmup or not self._server_metrics_collection_active():
+            return
+        flush_period = Environment.SERVER_METRICS.COLLECTION_FLUSH_PERIOD
+        if flush_period <= 0:
+            return
+        end_ns = self._lifecycle.complete_at_ns or time.time_ns()
+        remaining_seconds = (
+            end_ns + int(flush_period * 1_000_000_000) - time.time_ns()
+        ) / 1_000_000_000
+        if remaining_seconds > 0:
+            self.info(
+                f"Waiting {remaining_seconds:.1f}s for server metrics flush "
+                "before ending warmup..."
+            )
+            await asyncio.sleep(remaining_seconds)
+
+    def _server_metrics_warmup_boundary_ready_timeout(self) -> float:
+        """Bound the runner wait for the manager's warmup boundary work.
+
+        After ``CREDIT_PHASE_COMPLETE``, ``ServerMetricsManager`` drains
+        in-flight scrapes then takes a serial final scrape per collector.
+        Prefer ``AIPERF_SERVER_METRICS_WARMUP_BOUNDARY_TIMEOUT`` when set;
+        otherwise derive from the runtime reachable collector count
+        (``flush + SCRAPE_TIMEOUT * (N + 2) + 5``). The manager can spend up to
+        one ``SCRAPE_TIMEOUT`` draining in-flight scrapes, up to another
+        waiting on cancelled periodic scrapes, then ``N`` serial final scrapes.
+        """
+        override = Environment.SERVER_METRICS.WARMUP_BOUNDARY_TIMEOUT
+        if override is not None and override > 0:
+            return float(override)
+        collector_count = int(self._phase_publisher.server_metrics_collector_count or 0)
+        # Active collection implies at least one collector; floor at 1 so a
+        # missing count cannot collapse the budget to zero.
+        collector_budget = max(collector_count, 1)
+        return (
+            Environment.SERVER_METRICS.COLLECTION_FLUSH_PERIOD
+            + Environment.SERVER_METRICS.SCRAPE_TIMEOUT * (collector_budget + 2)
+            + 5.0
+        )
+
+    async def _wait_for_server_metrics_warmup_boundary_ready(self) -> None:
+        """Wait until in-flight warmup scrapes are drained and baselined.
+
+        ``CREDIT_PHASE_COMPLETE`` is fire-and-forget over PUB/SUB, so the
+        manager's drain and final scrape can still be running when the
+        orchestrator would otherwise start profiling. Waiting for
+        ``SERVER_METRICS_WARMUP_BOUNDARY_READY`` closes that gap.
+
+        Applies only when collection is runtime-active. A missing
+        acknowledgement in that case is a failed boundary: raise so ``run()``
+        aborts and profiling credits are never released. Soft-continuing after
+        timeout reintroduces warmup/profiling misattribution.
+        """
+        if not self._is_warmup or not self._server_metrics_collection_active():
+            return
+        timeout = self._server_metrics_warmup_boundary_ready_timeout()
+        # Race the ack against cancel(): nothing else interrupts this wait, so
+        # a Ctrl+C here should leave through the cancel path, not the timeout.
+        ready = await self._phase_publisher.wait_for_warmup_boundary_ready(
+            timeout, cancel_event=self._cancel_event
+        )
+        if self._was_cancelled:
+            return
+        if not ready:
+            raise TimeoutError(
+                f"Timed out after {timeout:.1f}s waiting for server-metrics "
+                "warmup boundary ready; aborting before profiling credits start"
             )
 
     def _release_stuck_slots(self) -> None:
         """Release concurrency slots for credits that will never return."""
-        session_released, prefill_released = (
+        session_released, prefill_released, request_released = (
             self._concurrency_manager.release_stuck_slots(self._phase_key)
         )
-        if session_released or prefill_released:
+        if session_released or prefill_released or request_released:
             self.warning(
                 f"Released stuck slots for phase {self._config.phase}: "
-                f"session={session_released}, prefill={prefill_released}"
+                f"session={session_released}, prefill={prefill_released}, "
+                f"request={request_released}"
             )
 
     async def _wait_for_event_with_timeout(

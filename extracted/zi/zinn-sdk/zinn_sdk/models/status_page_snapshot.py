@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.status_page_snapshot_colours import StatusPageSnapshotColours
     from ..models.status_page_snapshot_incidents_item import StatusPageSnapshotIncidentsItem
+    from ..models.status_page_snapshot_maintenance_item import StatusPageSnapshotMaintenanceItem
     from ..models.status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem
     from ..models.status_page_snapshot_posts_item import StatusPageSnapshotPostsItem
 
@@ -39,6 +40,9 @@ class StatusPageSnapshot:
         show_response_times (bool | Unset):
         posts (list[StatusPageSnapshotPostsItem] | Unset): The customer's incident posts, open first, then ones resolved
             in the last 14 days.
+        maintenance (list[StatusPageSnapshotMaintenanceItem] | Unset): Planned maintenance running now or starting
+            within 7 days, earliest first. `monitor` is the public name of a monitor on this page, or empty for every
+            monitor.
         canonical (str | Unset):
     """
 
@@ -57,6 +61,7 @@ class StatusPageSnapshot:
     favicon: str | Unset = UNSET
     show_response_times: bool | Unset = UNSET
     posts: list[StatusPageSnapshotPostsItem] | Unset = UNSET
+    maintenance: list[StatusPageSnapshotMaintenanceItem] | Unset = UNSET
     canonical: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -104,6 +109,13 @@ class StatusPageSnapshot:
                 posts_item = posts_item_data.to_dict()
                 posts.append(posts_item)
 
+        maintenance: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.maintenance, Unset):
+            maintenance = []
+            for maintenance_item_data in self.maintenance:
+                maintenance_item = maintenance_item_data.to_dict()
+                maintenance.append(maintenance_item)
+
         canonical = self.canonical
 
         field_dict: dict[str, Any] = {}
@@ -136,6 +148,8 @@ class StatusPageSnapshot:
             field_dict["show_response_times"] = show_response_times
         if posts is not UNSET:
             field_dict["posts"] = posts
+        if maintenance is not UNSET:
+            field_dict["maintenance"] = maintenance
         if canonical is not UNSET:
             field_dict["canonical"] = canonical
 
@@ -145,6 +159,7 @@ class StatusPageSnapshot:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.status_page_snapshot_colours import StatusPageSnapshotColours  # noqa: PLC0415
         from ..models.status_page_snapshot_incidents_item import StatusPageSnapshotIncidentsItem  # noqa: PLC0415
+        from ..models.status_page_snapshot_maintenance_item import StatusPageSnapshotMaintenanceItem  # noqa: PLC0415
         from ..models.status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem  # noqa: PLC0415
         from ..models.status_page_snapshot_posts_item import StatusPageSnapshotPostsItem  # noqa: PLC0415
 
@@ -201,6 +216,15 @@ class StatusPageSnapshot:
 
                 posts.append(posts_item)
 
+        _maintenance = d.pop("maintenance", UNSET)
+        maintenance: list[StatusPageSnapshotMaintenanceItem] | Unset = UNSET
+        if _maintenance is not UNSET:
+            maintenance = []
+            for maintenance_item_data in _maintenance:
+                maintenance_item = StatusPageSnapshotMaintenanceItem.from_dict(maintenance_item_data)
+
+                maintenance.append(maintenance_item)
+
         canonical = d.pop("canonical", UNSET)
 
         status_page_snapshot = cls(
@@ -219,6 +243,7 @@ class StatusPageSnapshot:
             favicon=favicon,
             show_response_times=show_response_times,
             posts=posts,
+            maintenance=maintenance,
             canonical=canonical,
         )
 

@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from dagster import (
     AssetCheckEvaluation,
+    AssetCheckKey,
     AssetKey,
     AssetMaterialization,
     AssetObservation,
@@ -28,6 +29,7 @@ from dagster_dbt.cloud_v2.run_handler import (
     DbtCloudJobRunResults,
 )
 from dagster_dbt.cloud_v2.types import DbtCloudRun
+from dagster_dbt.compat import NodeStatus
 from dagster_dbt.dagster_dbt_translator import DagsterDbtTranslator
 
 MAIN_LOOP_TIMEOUT_SECONDS = DEFAULT_SENSOR_GRPC_TIMEOUT - 20
@@ -38,8 +40,7 @@ START_LOOKBACK_SECONDS = 60  # Lookback one minute in time for the initial setti
 @record
 class BatchResult:
     idx: int
-    asset_events: Sequence[AssetMaterialization]
-    all_asset_keys_materialized: set[AssetKey]
+    asset_events: Sequence[AssetMaterialization | AssetCheckEvaluation]
 
 
 @whitelist_for_serdes
@@ -59,7 +60,7 @@ def materializations_from_batch_iter(
     offset: int,
     workspace: DbtCloudWorkspace,
     dagster_dbt_translator: DagsterDbtTranslator,
-) -> Iterator[BatchResult | None]:
+) -> Iterator[BatchResult]:
     client = workspace.get_client()
     workspace_data = workspace.get_or_fetch_workspace_data()
 
@@ -84,9 +85,8 @@ def materializations_from_batch_iter(
             offset=latest_offset,
         )
         if len(runs) == 0:
-            yield None
             context.log.info("Received no runs. Breaking.")
-            break
+            return
         context.log.info(
             f"Processing {len(runs)}/{total_runs} runs for dbt Cloud "
             f"project {workspace.project_id} and environment {workspace.environment_id}..."
@@ -113,46 +113,54 @@ def materializations_from_batch_iter(
                 manifest=workspace_data.manifest,
                 dagster_dbt_translator=dagster_dbt_translator,
             )
-            # Currently, only materializations are tracked
-            mats = [event for event in events if isinstance(event, AssetMaterialization)]
-            context.log.info(f"Found {len(mats)} materializations for {run.id}")
-
-            all_asset_keys_materialized = {mat.asset_key for mat in mats}
-            yield (
-                BatchResult(
-                    idx=i + latest_offset,
-                    asset_events=mats,
-                    all_asset_keys_materialized=all_asset_keys_materialized,
-                )
-                if mats
-                else None
+            # Include dbt test results as check evaluations.
+            batch_events: list[AssetMaterialization | AssetCheckEvaluation] = [
+                event
+                for event in events
+                if isinstance(event, AssetMaterialization)
+                or (isinstance(event, AssetCheckEvaluation) and not _is_skipped(event))
+            ]
+            mat_count = sum(1 for e in batch_events if isinstance(e, AssetMaterialization))
+            context.log.info(
+                f"Found {mat_count} materializations and {len(batch_events) - mat_count} "
+                f"check evaluations for {run.id}"
             )
+            # Yield even when empty so the caller's offset advances past this run.
+            yield BatchResult(idx=i + latest_offset, asset_events=batch_events)
         total_processed_runs += len(runs)
         context.log.info(
             f"Processed {total_processed_runs}/{total_runs} runs for dbt Cloud "
             f"project {workspace.project_id} and environment {workspace.environment_id}..."
         )
         if total_processed_runs == total_runs:
-            yield None
             context.log.info("Processed all runs. Breaking.")
-            break
+            return
+
+
+def _is_skipped(event: AssetCheckEvaluation) -> bool:
+    status = event.metadata.get("status")
+    return status is not None and status.value == NodeStatus.Skipped
 
 
 def sorted_asset_events(
     asset_events: Sequence[AssetMaterialization | AssetObservation | AssetCheckEvaluation],
     repository_def: RepositoryDefinition,
 ) -> list[AssetMaterialization | AssetObservation | AssetCheckEvaluation]:
-    """Sort asset events by end date and toposort order."""
+    """Sort asset events by toposort order, then end date.
+
+    Keys outside the asset graph sort last instead of raising. The sensor filters them out
+    first, so this is only a safeguard.
+    """
     topo_aks = repository_def.asset_graph.toposorted_asset_keys
-    materializations_and_timestamps = [
-        (mat.metadata[COMPLETED_AT_TIMESTAMP_METADATA_KEY].value, mat) for mat in asset_events
-    ]
-    return [
-        sorted_event[1]
-        for sorted_event in sorted(
-            materializations_and_timestamps, key=lambda x: (topo_aks.index(x[1].asset_key), x[0])
-        )
-    ]
+    topo_index = {key: i for i, key in enumerate(topo_aks)}
+    unknown_index = len(topo_aks)
+    return sorted(
+        asset_events,
+        key=lambda event: (
+            topo_index.get(event.asset_key, unknown_index),
+            event.metadata[COMPLETED_AT_TIMESTAMP_METADATA_KEY].value,
+        ),
+    )
 
 
 def build_dbt_cloud_polling_sensor(
@@ -217,7 +225,7 @@ def build_dbt_cloud_polling_sensor(
             dagster_dbt_translator=dagster_dbt_translator,
         )
 
-        all_asset_events: list[AssetMaterialization] = []
+        all_asset_events: list[AssetMaterialization | AssetCheckEvaluation] = []
         latest_offset = current_offset
         repository_def = check.not_none(context.repository_def)
         batch_result = None
@@ -249,8 +257,26 @@ def build_dbt_cloud_polling_sensor(
             f"Exiting sensor for dbt Cloud account {workspace.credentials.account_id}, "
             f"project {workspace.project_id} and environment {workspace.environment_id}"
         )
+        asset_graph = repository_def.asset_graph
+        known_asset_events = []
+        unknown_keys: set[AssetKey | AssetCheckKey] = set()
+        for event in all_asset_events:
+            # A check evaluation needs both its check and the check's asset defined here.
+            if isinstance(event, AssetCheckEvaluation) and not asset_graph.has(
+                event.asset_check_key
+            ):
+                unknown_keys.add(event.asset_check_key)
+            elif not asset_graph.has(event.asset_key):
+                unknown_keys.add(event.asset_key)
+            else:
+                known_asset_events.append(event)
+        if unknown_keys:
+            context.log.warning(
+                "Dropping events for keys not defined in this code location: "
+                + ", ".join(sorted(key.to_user_string() for key in unknown_keys))
+            )
         return SensorResult(
-            asset_events=sorted_asset_events(all_asset_events, repository_def),
+            asset_events=sorted_asset_events(known_asset_events, repository_def),
         )
 
     return dbt_cloud_run_sensor

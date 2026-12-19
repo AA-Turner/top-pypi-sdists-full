@@ -44,7 +44,7 @@ from momwire.deck import parse as parse_nec2
 from momwire.deck._nec5 import Nec5Conductivity, parse_nec5
 from momwire.dropin.nec5 import _serve
 from momwire.dropin.nec5._shell import render
-from momwire._wire_loading import wire_internal_impedance
+from momwire._wire_loading import nec2c_skin, wire_internal_impedance
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eznec_ld5_1082"
 
@@ -157,15 +157,12 @@ def test_undeclared_tag_refuses():
         parse_nec5(_with_card(f"LD 5,9,1,11,{SIGMA:g},1."))
 
 
-def test_ld_4_still_refuses_an_invalid_end_code():
-    """The LD 4 branch's own refusal survives the LD 5 split, reshaped by
-    momwire#1085: the fourth field is an explicit end code (0, 1 or 2, the
-    manual's LDTAGT), not a range, so a value outside that set still
-    refuses -- just with a different reason than before #1085 (there is no
-    longer a "single-point" rule to violate, since 1 and 2 are now read as
-    antennaknobs' own end-code spelling)."""
-    with pytest.raises(DeckError, match="LDTAGT"):
-        parse_nec5(_with_card("LD 4,1,1,3,50.,0."))
+def test_ld_4_reads_an_end_code_past_2_as_end_2():
+    """The LD 4 branch survives the LD 5 split.  Its fourth field is an
+    end code, not a range (momwire#1085); licensed NEC-5 reads a value past
+    2 as end 2 (momwire#1891), so it is one load at node 1."""
+    (load,) = parse_nec5(_with_card("LD 4,1,1,3,50.,0.")).loads
+    assert (load.at.tag, load.at.node) == (1, 1)
 
 
 # --------------------------------------------------------------------------
@@ -312,21 +309,24 @@ def _solve_dipole_directly(sigma: float) -> np.ndarray:
 
 
 def test_same_basis_cross_check_agrees_bit_exact():
+    """Each dialect reads LD 5 as its own reference engine does, so the two
+    no longer reach the solver as one value: the nec5 dialect carries the
+    conductivity (NEC-5's exact internal impedance), the nec2 dialect
+    nec2c's surface impedance (momwire#2400).  The nec5 value still reaches
+    the bare solver bit for bit."""
     nec5_sigma = parse_nec5(_with_card(f"LD 5,0,1,11,{SIGMA:g},1.")).wire_conductivity[
         1
     ]
-    nec2_sigma = (
-        parse_nec2(NEC2_DIPOLE + f"LD 5 0 0 0 {SIGMA:g}\nXQ\nNX\n")
-        .wires[0]
-        .material.conductivity
+    nec2_material = (
+        parse_nec2(NEC2_DIPOLE + f"LD 5 0 0 0 {SIGMA:g}\nXQ\nNX\n").wires[0].material
     )
-    assert nec5_sigma == nec2_sigma == SIGMA
+    assert nec5_sigma == SIGMA
+    assert nec2_material.conductivity is None
+    assert nec2_material.distributed_rlc.skin == nec2c_skin(0.0005, SIGMA)
 
-    y_nec5 = _solve_dipole_directly(nec5_sigma)
-    y_nec2 = _solve_dipole_directly(nec2_sigma)
-    # Bit-exact: same solver, same basis, same float -- there is nothing left
-    # to differ by.
-    assert np.array_equal(y_nec5, y_nec2)
+    assert np.array_equal(
+        _solve_dipole_directly(nec5_sigma), _solve_dipole_directly(SIGMA)
+    )
 
 
 # --------------------------------------------------------------------------

@@ -7,13 +7,15 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
 from pytest import param
 
 from aiperf.common.accumulator_protocols import ExportContext
-from aiperf.common.enums import CreditPhase, ProfileCancelReason
+from aiperf.common.control_structs import Command
+from aiperf.common.enums import CommandType, CreditPhase
 from aiperf.common.environment import Environment
-from aiperf.common.messages import BaseServiceErrorMessage, ProfileCancelCommand
+from aiperf.common.messages import BaseServiceErrorMessage
 from aiperf.common.messages.inference_messages import (
     MetricRecordsData,
     RecordsMessage,
@@ -32,7 +34,6 @@ from aiperf.common.models import (
 )
 from aiperf.common.models.error_models import ErrorDetails
 from aiperf.common.models.record_models import MetricRecordMetadata
-from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.types import MetricTagT
 from aiperf.credit.messages import (
     CreditPhaseCompleteMessage,
@@ -54,6 +55,39 @@ from aiperf.records.records_tracker import RecordsTracker
 from aiperf.timing.config import CreditPhaseConfig
 
 # Helper functions
+
+
+@pytest.mark.parametrize(
+    "timestamps,expected",
+    [
+        param((100, 300), 300, id="latest-second"),
+        param((300, 100), 300, id="latest-first"),
+        param((None, 300), 300, id="missing-first"),
+        param((None, None), None, id="no-content"),
+    ],
+)  # fmt: skip
+def test_aggregate_stats_keep_latest_streaming_content(
+    timestamps: tuple[int | None, int | None],
+    expected: int | None,
+) -> None:
+    tracker = RecordsTracker()
+    for phase_index, timestamp in enumerate(timestamps):
+        tracker.update_phase_info(
+            CreditPhaseStats(
+                phase=CreditPhase.PROFILING,
+                phase_index=phase_index,
+                last_streaming_content_ns=timestamp,
+            )
+        )
+    tracker.update_phase_info(
+        CreditPhaseStats(
+            phase=CreditPhase.WARMUP, phase_index=2, last_streaming_content_ns=900
+        )
+    )
+
+    aggregate = tracker.create_aggregate_stats_for_phase(CreditPhase.PROFILING)
+
+    assert aggregate.last_streaming_content_ns == expected
 
 
 def test_orphan_phase_tracker_does_not_block_aggregate_completion() -> None:
@@ -96,117 +130,50 @@ def test_orphan_phase_tracker_does_not_block_aggregate_completion() -> None:
     assert tracker.check_and_set_all_records_received_for_phase(CreditPhase.PROFILING)
 
 
-def test_live_phase_counters_use_indexed_tracker_without_creating_orphan() -> None:
+def test_aggregate_stats_sums_truncation_early_end_counts() -> None:
     tracker = RecordsTracker()
-    tracker.update_phase_info(
-        CreditPhaseStats(
-            phase=CreditPhase.PROFILING,
-            phase_index=0,
-            profiling_index=0,
-            phase_name="profiling",
-            phase_kind="profiling",
-            start_ns=100,
-        )
-    )
-    metadata = MetricRecordMetadata(
-        session_num=1,
-        request_start_ns=101,
-        request_end_ns=110,
-        worker_id="worker",
-        record_processor_id="processor",
-        benchmark_phase=CreditPhase.PROFILING,
-        phase_index=0,
-    )
-    tracker.update_from_request(metadata, None)
-    tracker.update_from_request(
-        metadata, ErrorDetails(type="ClientConnectorError", message="refused")
-    )
-
-    assert tracker.total_records_for_phase(CreditPhase.PROFILING, 0) == 2
-    assert tracker.error_records_for_phase(CreditPhase.PROFILING, 0) == 1
-    assert tracker.total_records_for_phase(CreditPhase.PROFILING) == 2
-    assert tracker.error_records_for_phase(CreditPhase.PROFILING) == 1
-    assert (CreditPhase.PROFILING, None) not in tracker._phase_trackers
-
-
-@pytest.mark.asyncio
-async def test_failed_request_threshold_checks_current_phase_index() -> None:
-    manager = RecordsManager.__new__(RecordsManager)
-    manager._failed_request_threshold = 0.10
-    manager._failed_request_grace_floor = 10
-    manager._failed_request_abort_triggered = False
-    manager._records_tracker = RecordsTracker()
-    manager.warning = MagicMock()
-    manager.publish = AsyncMock()
-    manager._on_profile_cancel_command = AsyncMock()
-    manager.service_id = "records-manager"
-
-    error = ErrorDetails(type="ClientConnectorError", message="refused")
-    for phase_index in (0, 1):
-        manager._records_tracker.update_phase_info(
+    for phase_index, ended, skipped in ((1, 2, 3), (2, 1, 4)):
+        tracker.update_phase_info(
             CreditPhaseStats(
                 phase=CreditPhase.PROFILING,
                 phase_index=phase_index,
-                profiling_index=phase_index,
-                phase_name=f"profiling-{phase_index}",
-                phase_kind="profiling",
-                start_ns=100 + phase_index,
+                start_ns=100,
+                sessions_ended_on_truncation=ended,
+                turns_skipped_on_truncation=skipped,
             )
         )
-        metadata = MetricRecordMetadata(
-            session_num=phase_index,
-            request_start_ns=101,
-            request_end_ns=110,
-            worker_id="worker",
-            record_processor_id="processor",
-            benchmark_phase=CreditPhase.PROFILING,
-            phase_index=phase_index,
+
+    aggregate = tracker.create_aggregate_stats_for_phase(CreditPhase.PROFILING)
+
+    assert aggregate.sessions_ended_on_truncation == 3
+    assert aggregate.turns_skipped_on_truncation == 7
+
+
+def test_indexed_phase_counter_accessors_aggregate_without_creating_orphan() -> None:
+    """Counter reads must observe named phases without creating ``(phase, None)``."""
+    tracker = RecordsTracker()
+    for phase_index, error in (
+        (1, None),
+        (3, ErrorDetails(code=500, type="ServerError", message="failed")),
+    ):
+        tracker.update_from_request(
+            MetricRecordMetadata(
+                session_num=phase_index,
+                request_start_ns=1,
+                request_end_ns=2,
+                worker_id="worker",
+                record_processor_id="processor",
+                benchmark_phase=CreditPhase.PROFILING,
+                phase_index=phase_index,
+            ),
+            error,
         )
-        for request_index in range(10):
-            request_error = error if phase_index == 0 and request_index > 0 else None
-            manager._records_tracker.update_from_request(metadata, request_error)
 
-    await manager._maybe_trigger_failed_request_abort(
-        CreditPhase.PROFILING, phase_index=1
-    )
-    manager.publish.assert_not_awaited()
-
-    await manager._maybe_trigger_failed_request_abort(
-        CreditPhase.PROFILING, phase_index=0
-    )
-
-    manager.publish.assert_awaited_once()
-    command = manager.publish.await_args.args[0]
-    assert isinstance(command, ProfileCancelCommand)
-    assert command.reason == ProfileCancelReason.FAILED_REQUEST_THRESHOLD
-    assert command.reason_detail == (
-        "9/10 profiling requests failed (90.0%), exceeding the "
-        "--failed-request-threshold limit of 10.0%. Check inference server logs."
-    )
-    manager._on_profile_cancel_command.assert_awaited_once_with(command)
-    assert manager._failed_request_abort_triggered
-
-
-@pytest.mark.asyncio
-async def test_failed_request_threshold_publish_failure_retries_later() -> None:
-    manager = RecordsManager.__new__(RecordsManager)
-    manager._failed_request_threshold = 0.10
-    manager._failed_request_grace_floor = 10
-    manager._failed_request_abort_triggered = False
-    manager._records_tracker = MagicMock()
-    manager._records_tracker.total_records_for_phase.return_value = 10
-    manager._records_tracker.error_records_for_phase.return_value = 10
-    manager.warning = MagicMock()
-    manager.publish = AsyncMock(side_effect=RuntimeError("message bus unavailable"))
-    manager._on_profile_cancel_command = AsyncMock()
-    manager.service_id = "records-manager"
-
-    await manager._maybe_trigger_failed_request_abort(
-        CreditPhase.PROFILING, phase_index=0
-    )
-
-    assert not manager._failed_request_abort_triggered
-    manager._on_profile_cancel_command.assert_not_awaited()
+    assert tracker.total_records_for_phase(CreditPhase.PROFILING) == 2
+    assert tracker.error_records_for_phase(CreditPhase.PROFILING) == 1
+    assert tracker.total_records_for_phase(CreditPhase.PROFILING, phase_index=1) == 1
+    assert tracker.error_records_for_phase(CreditPhase.PROFILING, phase_index=1) == 0
+    assert (CreditPhase.PROFILING, None) not in tracker._phase_trackers
 
 
 def create_metric_record_data(
@@ -243,6 +210,19 @@ def _telemetry_record(gpu_index: int = 0) -> TelemetryRecord:
 
 class TestRecordsManagerTelemetry:
     """Telemetry records route through the unified record dispatcher."""
+
+    @staticmethod
+    def _create_drain_manager() -> RecordsManager:
+        manager = RecordsManager.__new__(RecordsManager)
+        manager._telemetry_state = ErrorTrackingState()
+        manager._telemetry_completion_expected = True
+        manager._telemetry_final_sequence = None
+        manager._telemetry_processed_high_water = 0
+        manager._telemetry_processed_out_of_order = set()
+        manager._telemetry_completion_event = asyncio.Event()
+        manager.error = MagicMock()
+        manager.warning = MagicMock()
+        return manager
 
     @pytest.mark.asyncio
     async def test_on_telemetry_records_valid_dispatches_each_record(self) -> None:
@@ -306,6 +286,77 @@ class TestRecordsManagerTelemetry:
         assert manager._telemetry_state.error_counts[error] == 1
         manager._dispatch_record.assert_not_awaited()
 
+    @pytest.mark.asyncio
+    async def test_completion_marker_waits_for_every_prior_sequence(self) -> None:
+        manager = self._create_drain_manager()
+        first_dispatch_started = asyncio.Event()
+        release_first_dispatch = asyncio.Event()
+
+        async def dispatch(record: TelemetryRecord) -> list[BaseException]:
+            if record.gpu_index == 0:
+                first_dispatch_started.set()
+                await release_first_dispatch.wait()
+            return []
+
+        manager._dispatch_record = AsyncMock(side_effect=dispatch)
+        first_task = asyncio.create_task(
+            manager._on_telemetry_records(
+                TelemetryRecordsMessage(
+                    service_id="telemetry",
+                    collector_id="collector",
+                    telemetry_source_url="source",
+                    records=[_telemetry_record(0)],
+                    sequence=1,
+                )
+            )
+        )
+        await first_dispatch_started.wait()
+        await manager._on_telemetry_records(
+            TelemetryRecordsMessage(
+                service_id="telemetry",
+                collector_id="collector",
+                telemetry_source_url="source",
+                records=[_telemetry_record(1)],
+                sequence=2,
+            )
+        )
+        await manager._on_telemetry_records(
+            TelemetryRecordsMessage(
+                service_id="telemetry",
+                collector_id="telemetry",
+                telemetry_source_url="",
+                records=[],
+                sequence=2,
+                collection_complete=True,
+            )
+        )
+
+        assert not manager._telemetry_completion_event.is_set()
+        assert manager._telemetry_processed_out_of_order == {2}
+
+        release_first_dispatch.set()
+        await first_task
+        assert manager._telemetry_processed_high_water == 2
+        assert manager._telemetry_completion_event.is_set()
+        assert await manager._await_telemetry_ingest_complete() == []
+
+    @pytest.mark.asyncio
+    async def test_missing_sequence_fails_drain_closed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        manager = self._create_drain_manager()
+        manager._telemetry_final_sequence = 2
+        manager._telemetry_processed_high_water = 1
+        monkeypatch.setattr(Environment.SERVICE, "COMMAND_RESPONSE_TIMEOUT", 0.001)
+
+        errors = await manager._await_telemetry_ingest_complete()
+
+        assert len(errors) == 1
+        # Reported, but explicitly non-fatal: a dead telemetry container must
+        # not suppress the export of an otherwise valid record set.
+        assert errors[0].details == {"stage": "gpu_telemetry_drain", "fatal": False}
+        assert "producer ended at sequence 2" in errors[0].message
+
 
 class TestRecordsManagerMetricRecordDispatchErrors:
     """Metric-handler failures must surface in the phase error summary rather
@@ -325,6 +376,8 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         manager._complete_credit_phases = set()
         manager._warned_missing_cache_reporting = False
         manager._failed_request_threshold = None
+        manager._failed_request_thresholds = {}
+        manager._failed_request_grace_floors = {}
         manager._failed_request_abort_triggered = False
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
@@ -460,6 +513,38 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         assert results is not None
         assert [r.phase_name for r in results] == ["warmup", "load"]
 
+    def test_phase_scoped_export_skips_timeslices(self) -> None:
+        """Per-phase breakdowns only keep run-level results."""
+        manager = RecordsManager.__new__(RecordsManager)
+        manager._error_tracker = ErrorTracker()
+        stats = PhaseRecordsStats(
+            phase=CreditPhase.PROFILING,
+            phase_index=1,
+            profiling_index=0,
+            phase_name="load",
+            phase_kind="profiling",
+            start_ns=3_000,
+            requests_end_ns=4_000,
+        )
+
+        ctx = RecordsManager._phase_metric_export_context(
+            manager, stats, cancelled=False
+        )
+
+        assert ctx.include_timeslices is False
+        assert (ctx.start_ns, ctx.end_ns, ctx.phase_index) == (3_000, 4_000, 1)
+
+    @pytest.mark.asyncio
+    async def test_warmup_summary_skips_timeslices(self) -> None:
+        base = [MetricResult(tag="request_latency", header="h", unit="ms", avg=1.0)]
+        manager = self._warmup_summary_manager(warmup_overflow=0, base_metrics=base)
+
+        await RecordsManager._summarize_warmup_metric_records(manager)
+
+        manager._summarize_metric_record_accumulators.assert_awaited_once_with(
+            CreditPhase.WARMUP, False, include_timeslices=False
+        )
+
     @staticmethod
     def _warmup_summary_manager(
         warmup_overflow: int, base_metrics: list[MetricResult]
@@ -577,7 +662,7 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         assert results is None
 
     @pytest.mark.asyncio
-    async def test_phase_telemetry_exports_use_baseline_window(self) -> None:
+    async def test_phase_telemetry_export_uses_baseline_window(self) -> None:
         manager = RecordsManager.__new__(RecordsManager)
         manager._records_tracker = MagicMock()
         warmup_tracker = MagicMock()
@@ -621,9 +706,7 @@ class TestRecordsManagerMetricRecordDispatchErrors:
                 return self.result
 
         gpu_accumulator = _CaptureAccumulator(SimpleNamespace(endpoints={}))
-        server_accumulator = _CaptureAccumulator(SimpleNamespace(endpoint_summaries={}))
         manager._gpu_telemetry_accumulator = gpu_accumulator
-        manager._server_metrics_accumulator = server_accumulator
 
         results = await RecordsManager._build_phase_profile_results(
             manager, CreditPhase.PROFILING, cancelled=False
@@ -636,9 +719,6 @@ class TestRecordsManagerMetricRecordDispatchErrors:
         assert gpu_accumulator.contexts[1].start_ns == 900
         assert gpu_accumulator.contexts[1].end_ns == 2_200
         assert gpu_accumulator.contexts[1].is_phase_scoped is True
-        assert server_accumulator.contexts[1].start_ns == 900
-        assert server_accumulator.contexts[1].end_ns == 2_200
-        assert server_accumulator.contexts[1].is_phase_scoped is True
         assert load_result.telemetry_results is None
         assert load_result.server_metrics_results is None
         assert load_result.telemetry_warnings == []
@@ -1053,20 +1133,30 @@ def _create_manager_for_timing_dispatch() -> RecordsManager:
     manager.trace = MagicMock()
     manager.is_enabled_for = MagicMock(return_value=False)
     manager._handle_all_records_received = AsyncMock()
+    manager._publish_processing_stats = AsyncMock()
     manager._credits_complete_received = False
     manager._all_records_received_phases = set()
     manager._warned_missing_cache_reporting = False
     manager._failed_request_threshold = None
+    manager._failed_request_thresholds = {}
+    manager._failed_request_grace_floors = {}
     manager._failed_request_abort_triggered = False
     manager._skipped_context_overflow_counts_by_phase = {
         CreditPhase.WARMUP: 0,
         CreditPhase.PROFILING: 0,
     }
+    # Built via __new__, so TaskManagerMixin.__init__ never ran. The
+    # failed-request self-abort path calls execute_async, which needs `tasks`.
+    manager.tasks = set()
+    manager._cancel_finalize_task = None
+    manager._on_profile_cancel_command = AsyncMock()
     return manager
 
 
 def _metric_records_message(
     phase: CreditPhase = CreditPhase.PROFILING,
+    phase_index: int | None = None,
+    profiling_index: int | None = None,
 ) -> RecordsMessage:
     metadata = MetricRecordMetadata(
         session_num=17,
@@ -1077,6 +1167,8 @@ def _metric_records_message(
         worker_id="worker-a100-03",
         record_processor_id="record-processor-rp-7f2a",
         benchmark_phase=phase,
+        phase_index=phase_index,
+        profiling_index=profiling_index,
     )
     return RecordsMessage(
         service_id="record-processor-rp-7f2a",
@@ -1090,6 +1182,25 @@ def _metric_records_message(
 
 
 class TestRecordsManagerTimingDispatch:
+    @pytest.mark.asyncio
+    async def test_all_records_received_publishes_terminal_progress_once(self) -> None:
+        """A duplicate completion signal must not republish terminal progress."""
+        manager = _create_manager_for_timing_dispatch()
+        progress = MagicMock()
+        overall = MagicMock()
+        manager._records_tracker.create_overall_worker_stats.return_value = overall
+        manager._records_tracker.create_progress_stats_for_phase.return_value = [
+            progress
+        ]
+
+        await manager._handle_all_records_received_once(CreditPhase.PROFILING)
+        await manager._handle_all_records_received_once(CreditPhase.PROFILING)
+
+        manager._publish_processing_stats.assert_awaited_once_with(progress, overall)
+        manager._handle_all_records_received.assert_awaited_once_with(
+            CreditPhase.PROFILING
+        )
+
     @pytest.mark.asyncio
     async def test_on_credit_phase_start_dispatches_timing_snapshot(self) -> None:
         manager = _create_manager_for_timing_dispatch()
@@ -1206,6 +1317,13 @@ class TestRecordsManagerTimingDispatch:
             )
         )
 
+        manager._records_tracker.check_and_set_all_records_received_for_phase.assert_not_called()
+        manager._handle_all_records_received.assert_not_awaited()
+
+        await manager._on_credits_complete(
+            CreditsCompleteMessage(service_id="timing-manager")
+        )
+
         manager._records_tracker.check_and_set_all_records_received_for_phase.assert_called_once_with(
             CreditPhase.PROFILING
         )
@@ -1285,6 +1403,13 @@ class TestRecordsManagerTimingDispatch:
         manager._records_tracker.check_and_set_all_records_received_for_phase.return_value = True
 
         await manager._on_records(_metric_records_message())
+
+        manager._records_tracker.check_and_set_all_records_received_for_phase.assert_not_called()
+        manager._handle_all_records_received.assert_not_awaited()
+
+        await manager._on_credits_complete(
+            CreditsCompleteMessage(service_id="timing-manager")
+        )
 
         manager._records_tracker.check_and_set_all_records_received_for_phase.assert_called_once_with(
             CreditPhase.PROFILING
@@ -1366,6 +1491,12 @@ class TestRecordsManagerTimingDispatch:
         release_timing_dispatch.set()
         await phase_complete_task
 
+        manager._handle_all_records_received.assert_not_awaited()
+
+        await manager._on_credits_complete(
+            CreditsCompleteMessage(service_id="timing-manager")
+        )
+
         manager._handle_all_records_received.assert_awaited_once_with(
             CreditPhase.PROFILING
         )
@@ -1379,6 +1510,7 @@ class TestRecordsManagerTimingDispatch:
             return_value=[RuntimeError("handler boom")]
         )
         manager._complete_credit_phases = {CreditPhase.PROFILING}
+        manager._credits_complete_received = True
         manager._records_tracker.check_and_set_all_records_received_for_phase.return_value = True
 
         await manager._on_records(_metric_records_message())
@@ -1392,13 +1524,194 @@ class TestRecordsManagerTimingDispatch:
         )
 
     @pytest.mark.asyncio
-    async def test_on_records_defers_finalization_for_multi_profiling_until_credits_complete(
+    async def test_failed_request_abort_counts_indexed_named_phase_records(
         self,
     ) -> None:
-        """Multi-profiling runs must not finalize PROFILING before CREDITS_COMPLETE."""
+        """The abort ratio must read indexed records instead of an empty orphan."""
+        manager = _create_manager_for_timing_dispatch()
+        manager._records_tracker = RecordsTracker()
+        manager._failed_request_threshold = 0.2
+        manager._failed_request_grace_floor = 10
+        manager.service_id = "records-manager"
+        manager.warning = MagicMock()
+        manager.publish = AsyncMock()
+        manager.send_command_to_controller = AsyncMock()
+        request_error = ErrorDetails(
+            code=500,
+            type="ServerError",
+            message="inference failed",
+        )
+
+        for _ in range(10):
+            message = _metric_records_message(phase_index=4)
+            message.error = request_error
+            await manager._on_records(message)
+
+        assert manager._failed_request_abort_triggered
+        manager.send_command_to_controller.assert_awaited_once()
+        assert (
+            manager.send_command_to_controller.await_args.args[0]
+            == CommandType.PROFILE_CANCEL
+        )
+        assert orjson.loads(
+            manager.send_command_to_controller.await_args.kwargs["payload"]
+        ) == {
+            "origin_service_id": "records-manager",
+            "reason": "failed_request_threshold",
+            "reason_detail": (
+                "10/10 profiling requests failed (100.0%), exceeding the "
+                "--failed-request-threshold limit of 20.0%. Check inference "
+                "server logs."
+            ),
+        }
+        assert (
+            manager._records_tracker.total_records_for_phase(CreditPhase.PROFILING)
+            == 10
+        )
+        assert (
+            manager._records_tracker.error_records_for_phase(CreditPhase.PROFILING)
+            == 10
+        )
+        phase_trackers = manager._records_tracker._phase_trackers
+        assert (CreditPhase.PROFILING, None) not in phase_trackers
+
+    @pytest.mark.asyncio
+    async def test_failed_request_abort_scopes_ratio_to_current_phase(self) -> None:
+        """A fully-failed second phase must abort despite a clean first phase.
+
+        ``--failed-request-threshold`` is a per-phase field, so aggregating
+        across every profiling-phase instance lets a large healthy phase mask a
+        later phase that is failing every request.
+        """
+        manager = _create_manager_for_timing_dispatch()
+        manager._records_tracker = RecordsTracker()
+        manager._failed_request_threshold = 0.5
+        manager._failed_request_grace_floor = 10
+        manager.service_id = "records-manager"
+        manager.warning = MagicMock()
+        manager.publish = AsyncMock()
+        manager.send_command_to_controller = AsyncMock()
+        request_error = ErrorDetails(
+            code=500,
+            type="ServerError",
+            message="inference failed",
+        )
+
+        for _ in range(20):
+            await manager._on_records(
+                _metric_records_message(phase_index=0, profiling_index=0)
+            )
+        assert not manager._failed_request_abort_triggered
+
+        for _ in range(12):
+            message = _metric_records_message(phase_index=1, profiling_index=1)
+            message.error = request_error
+            await manager._on_records(message)
+
+        assert manager._failed_request_abort_triggered
+        manager.send_command_to_controller.assert_awaited_once()
+        assert (
+            manager.send_command_to_controller.await_args.args[0]
+            == CommandType.PROFILE_CANCEL
+        )
+        assert orjson.loads(
+            manager.send_command_to_controller.await_args.kwargs["payload"]
+        ) == {
+            "origin_service_id": "records-manager",
+            "reason": "failed_request_threshold",
+            "reason_detail": (
+                "10/10 profiling requests failed (100.0%), exceeding the "
+                "--failed-request-threshold limit of 50.0%. Check inference "
+                "server logs."
+            ),
+        }
+
+    @pytest.mark.asyncio
+    async def test_failed_request_threshold_read_from_owning_phase(self) -> None:
+        """Each profiling phase contributes its own threshold and grace floor."""
+        thresholds, grace_floors = (
+            records_manager_module.build_failed_request_abort_config(
+                [
+                    SimpleNamespace(failed_request_threshold=None, concurrency=64),
+                    SimpleNamespace(failed_request_threshold=0.5, concurrency=4),
+                ]
+            )
+        )
+
+        assert thresholds == {0: None, 1: 0.5}
+        assert grace_floors == {0: 64, 1: 10}
+
+    @pytest.mark.asyncio
+    async def test_trailing_named_warmup_defers_profiling_finalization(
+        self,
+    ) -> None:
+        """A ``profiling -> cooldown(warmup)`` run finalizes only after credits complete."""
+        manager = _create_manager_for_timing_dispatch()
+        manager._records_tracker = RecordsTracker()
+        profiling_complete = CreditPhaseCompleteMessage(
+            service_id="timing-manager",
+            stats=_create_credit_phase_stats().model_copy(
+                update={
+                    "phase_index": 0,
+                    "profiling_index": 0,
+                    "phase_name": "measured-load",
+                    "phase_kind": "profiling",
+                    "final_requests_completed": 1,
+                }
+            ),
+        )
+        cooldown_complete = CreditPhaseCompleteMessage(
+            service_id="timing-manager",
+            stats=_create_credit_phase_stats().model_copy(
+                update={
+                    "phase": CreditPhase.WARMUP,
+                    "phase_index": 1,
+                    "profiling_index": None,
+                    "phase_name": "cooldown",
+                    "phase_kind": "warmup",
+                    "final_requests_completed": 1,
+                }
+            ),
+        )
+
+        await manager._on_credit_phase_complete(profiling_complete)
+        await manager._on_records(_metric_records_message(phase_index=0))
+
+        finalized_phases = [
+            awaited.args[0]
+            for awaited in manager._handle_all_records_received.await_args_list
+        ]
+        assert CreditPhase.PROFILING not in finalized_phases
+
+        await manager._on_credit_phase_complete(cooldown_complete)
+        await manager._on_records(
+            _metric_records_message(CreditPhase.WARMUP, phase_index=1)
+        )
+
+        finalized_phases = [
+            awaited.args[0]
+            for awaited in manager._handle_all_records_received.await_args_list
+        ]
+        assert CreditPhase.PROFILING not in finalized_phases
+
+        await manager._on_credits_complete(
+            CreditsCompleteMessage(service_id="timing-manager")
+        )
+
+        finalized_phases = [
+            awaited.args[0]
+            for awaited in manager._handle_all_records_received.await_args_list
+        ]
+        assert finalized_phases[-1] == CreditPhase.PROFILING
+        assert finalized_phases.count(CreditPhase.PROFILING) == 1
+
+    @pytest.mark.asyncio
+    async def test_on_records_defers_profiling_finalization_until_credits_complete(
+        self,
+    ) -> None:
+        """Profiling results cannot finalize before the run-level terminal signal."""
         manager = _create_manager_for_timing_dispatch()
         manager._complete_credit_phases = {CreditPhase.PROFILING}
-        manager._has_multiple_profiling_phases = MagicMock(return_value=True)
         manager._credits_complete_received = False
         manager._records_tracker.check_and_set_all_records_received_for_phase.return_value = True
 
@@ -1416,6 +1729,187 @@ class TestRecordsManagerTimingDispatch:
         manager._handle_all_records_received.assert_awaited_once_with(
             CreditPhase.PROFILING
         )
+
+
+class TestRecordsManagerErrorAccounting:
+    @pytest.mark.parametrize(
+        ("worker_errors", "worker_completed", "overflow_skips", "expected_accounting"),
+        [
+            param(1, 3, 0, "worker_errors=1, response_processing_errors=1, total_errors=2", id="processing-error"),
+            param(0, 3, 0, "worker_errors=0, response_processing_errors=2, total_errors=2", id="processing-errors-only"),
+            param(2, 3, 0, None, id="worker-errors-only"),
+            param(None, 3, 0, None, id="unknown-worker-errors"),
+            param(1, None, 0, None, id="unknown-worker-completions"),
+            param(1, 4, 0, None, id="missing-records"),
+            param(1, 2, 0, None, id="extra-records"),
+            param(3, 3, 0, None, id="fewer-record-errors"),
+            param(2, 4, 1, "worker_errors=1, response_processing_errors=1, total_errors=2", id="overflow-and-worker-error"),
+            param(1, 4, 1, "worker_errors=0, response_processing_errors=2, total_errors=2", id="overflow-and-processing-errors-only"),
+            param(3, 5, 2, "worker_errors=1, response_processing_errors=1, total_errors=2", id="multiple-overflow-skips"),
+            param(3, 4, 1, None, id="overflow-and-worker-errors-only"),
+            param(None, 4, 1, None, id="overflow-and-unknown-worker-errors"),
+            param(0, 4, 1, None, id="overflow-exceeds-worker-errors"),
+        ],
+    )  # fmt: skip
+    @pytest.mark.asyncio
+    async def test_final_error_accounting_explains_only_reconciled_processing_errors(
+        self,
+        worker_errors: int | None,
+        worker_completed: int | None,
+        overflow_skips: int,
+        expected_accounting: str | None,
+    ) -> None:
+        manager = RecordsManager.__new__(RecordsManager)
+        manager.info = MagicMock()
+        manager.tasks = set()
+        manager._finalize_and_process_results = AsyncMock()
+        manager._records_tracker = RecordsTracker()
+        manager._skipped_context_overflow_counts_by_phase = {}
+        manager._complete_credit_phases = set()
+        for phase, phase_index, errors in (
+            (CreditPhase.WARMUP, 0, 3),
+            (CreditPhase.PROFILING, 1, 2),
+        ):
+            manager._records_tracker.update_phase_info(
+                CreditPhaseStats(
+                    phase=phase,
+                    phase_index=phase_index,
+                    final_requests_completed=worker_completed,
+                    final_request_errors=worker_errors,
+                )
+            )
+            for index in range(3):
+                manager._records_tracker.update_from_request(
+                    MetricRecordMetadata(
+                        session_num=index,
+                        request_start_ns=1,
+                        request_end_ns=2,
+                        worker_id="worker",
+                        record_processor_id="processor",
+                        benchmark_phase=phase,
+                        phase_index=phase_index,
+                    ),
+                    ErrorDetails(type="SyntheticError", message="failed")
+                    if index < errors
+                    else None,
+                )
+            for index in range(1 if phase == CreditPhase.WARMUP else overflow_skips):
+                await manager._handle_context_overflow_skip(
+                    RecordsMessage(
+                        service_id="processor",
+                        metadata=MetricRecordMetadata(
+                            session_num=3 + index,
+                            request_start_ns=1,
+                            request_end_ns=2,
+                            worker_id="worker",
+                            record_processor_id="processor",
+                            benchmark_phase=phase,
+                            phase_index=phase_index,
+                            context_overflow_skip=True,
+                        ),
+                        records=[],
+                        error=ErrorDetails(type="ContextOverflow", message="overflow"),
+                    ),
+                    phase,
+                )
+
+        await manager._handle_all_records_received(CreditPhase.PROFILING)
+        await manager.wait_for_tasks()
+
+        messages = [
+            arg() if callable(arg := call.args[0]) else arg
+            for call in manager.info.call_args_list
+        ]
+        assert (
+            f"Processed {1 + overflow_skips} valid requests and 2 errors ({3 + overflow_skips} total)."
+            in messages
+        )
+        accounting = [msg for msg in messages if msg.startswith("Error accounting:")]
+        assert accounting == (
+            [f"Error accounting: {expected_accounting}."]
+            if expected_accounting is not None
+            else []
+        )
+        manager._finalize_and_process_results.assert_awaited_once_with(
+            phase=CreditPhase.PROFILING, cancelled=False
+        )
+
+    @pytest.mark.parametrize(
+        ("second_phase_index", "second_worker_errors"),
+        [
+            param(2, None, id="indexed-unknown"),
+            param(None, None, id="unindexed-unknown"),
+            param(2, 0, id="indexed-known-zero"),
+            param(None, 0, id="unindexed-known-zero"),
+            param(2, 1, id="indexed-known-error"),
+            param(None, 1, id="unindexed-known-error"),
+        ],
+    )  # fmt: skip
+    @pytest.mark.asyncio
+    async def test_error_accounting_requires_all_profiling_worker_error_counts(
+        self, second_phase_index: int | None, second_worker_errors: int | None
+    ) -> None:
+        manager = RecordsManager.__new__(RecordsManager)
+        manager.info = MagicMock()
+        manager.tasks = set()
+        manager._finalize_and_process_results = AsyncMock()
+        manager._records_tracker = RecordsTracker()
+        manager._skipped_context_overflow_counts_by_phase = {}
+        manager._records_tracker.update_phase_info(
+            CreditPhaseStats(phase=CreditPhase.WARMUP)
+        )
+        for phase_index, worker_errors, record_count in (
+            (second_phase_index, second_worker_errors, 2),
+            (1, 0, 1),
+        ):
+            manager._records_tracker.update_phase_info(
+                CreditPhaseStats(
+                    phase=CreditPhase.PROFILING,
+                    phase_index=phase_index,
+                    final_requests_completed=record_count,
+                    final_request_errors=worker_errors,
+                )
+            )
+            for index in range(record_count):
+                manager._records_tracker.update_from_request(
+                    MetricRecordMetadata(
+                        session_num=index,
+                        request_start_ns=1,
+                        request_end_ns=2,
+                        worker_id="worker",
+                        record_processor_id="processor",
+                        benchmark_phase=CreditPhase.PROFILING,
+                        phase_index=phase_index,
+                    ),
+                    ErrorDetails(type="SyntheticError", message="failed")
+                    if phase_index == second_phase_index
+                    else None,
+                )
+
+        await manager._handle_all_records_received(CreditPhase.PROFILING)
+        await manager.wait_for_tasks()
+
+        accounting = [
+            call.args[0]
+            for call in manager.info.call_args_list
+            if isinstance(call.args[0], str)
+            and call.args[0].startswith("Error accounting:")
+        ]
+        assert accounting == (
+            [
+                f"Error accounting: worker_errors={second_worker_errors}, "
+                f"response_processing_errors={2 - second_worker_errors}, total_errors=2."
+            ]
+            if second_worker_errors is not None
+            else []
+        )
+        aggregate = manager._records_tracker.create_aggregate_stats_for_phase(
+            CreditPhase.PROFILING
+        )
+        assert aggregate.final_request_errors == (second_worker_errors or 0)
+        assert aggregate.final_requests_completed == 3
+        assert aggregate.success_records == 1
+        assert aggregate.error_records == 2
 
 
 class TestRecordsManagerAnalyzerMetrics:
@@ -1441,6 +1935,7 @@ class TestRecordsManagerAnalyzerMetrics:
         manager.exception = MagicMock()
         manager.service_id = "records-manager-test"
         manager._latest_branch_stats = None
+        manager._incomplete_reason = None
         manager.publish = AsyncMock()
         manager._skipped_context_overflow_counts_by_phase = {
             CreditPhase.WARMUP: 0,
@@ -1518,6 +2013,8 @@ class TestRecordsManagerAnalyzerMetrics:
 
         manager._process_results_lock = asyncio.Lock()
         manager._processed_results = {}
+        manager._finalize_record_processor_artifacts = AsyncMock()
+        manager._await_telemetry_ingest_complete = AsyncMock(return_value=[])
 
         result = await manager._process_results(
             CreditPhase.PROFILING, cancelled=cancelled
@@ -1527,6 +2024,7 @@ class TestRecordsManagerAnalyzerMetrics:
         assert result.results.successful_request_count == success_count
         assert result.results.error_request_count == error_count
         assert result.results.was_cancelled is cancelled
+        assert result.results.is_complete is not cancelled
         assert len(result.results.records) == len(summary_metrics) + len(
             analyzer_metrics
         )
@@ -1538,6 +2036,36 @@ class TestRecordsManagerAnalyzerMetrics:
             "output_tokens_per_joule",
         }
         stub_analyzer.analyze.assert_awaited_once()
+        manager._finalize_record_processor_artifacts.assert_awaited_once()
+
+
+class TestRecordsManagerArtifactFinalization:
+    @pytest.mark.asyncio
+    async def test_profile_cancel_waits_for_artifact_barrier(self) -> None:
+        manager = RecordsManager.__new__(RecordsManager)
+        manager.service_id = "records-manager-test"
+        manager.warning = MagicMock()
+        manager.debug = MagicMock()
+        manager.info = MagicMock()
+        manager._records_tracker = MagicMock()
+        manager.run = SimpleNamespace(
+            cfg=SimpleNamespace(runtime=SimpleNamespace(service_run_type="kubernetes"))
+        )
+        manager._process_results_lock = asyncio.Lock()
+        manager._processed_results = {}
+        manager._finalize_record_processor_artifacts = AsyncMock(
+            side_effect=RuntimeError("artifact barrier failed")
+        )
+
+        with pytest.raises(RuntimeError, match="artifact barrier failed"):
+            await manager._on_profile_cancel_command(
+                Command(cid="c-1", cmd=CommandType.PROFILE_CANCEL)
+            )
+
+        manager._records_tracker.mark_phase_cancelled.assert_called_once_with(
+            CreditPhase.PROFILING
+        )
+        manager._finalize_record_processor_artifacts.assert_awaited_once()
 
 
 class TestMidRunCacheReportingHint:
@@ -1684,56 +2212,6 @@ class TestRecordsManagerDatasetConfiguredBarrier:
         manager._dispatch_record.assert_not_called()
 
 
-class TestProcessServerMetricsResults:
-    """Warmup-bound plumbing for the server metrics export path."""
-
-    def _manager_with_accumulator(self) -> RecordsManager:
-        manager = _create_manager_for_timing_dispatch()
-        manager._server_metrics_state = MagicMock()
-        manager._server_metrics_state.error_counts = {}
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_export_receives_profiling_and_warmup_bounds(self) -> None:
-        manager = self._manager_with_accumulator()
-        profiling_stats = MagicMock(
-            start_ns=10_000_000_000, requests_end_ns=20_000_000_000
-        )
-        warmup_stats = MagicMock(start_ns=1_000_000_000, requests_end_ns=5_000_000_000)
-        manager._records_tracker.create_stats_for_phase.side_effect = (
-            lambda phase: profiling_stats
-            if phase == CreditPhase.PROFILING
-            else warmup_stats
-        )
-        exported = ServerMetricsResults(
-            start_ns=10_000_000_000,
-            end_ns=20_000_000_000,
-            warmup_start_ns=1_000_000_000,
-            warmup_end_ns=5_000_000_000,
-        )
-        accumulator = MagicMock()
-        accumulator.export_results = AsyncMock(return_value=exported)
-        manager._server_metrics_accumulator = accumulator
-
-        result = await manager._process_server_metrics_results()
-
-        ctx = accumulator.export_results.await_args.args[0]
-        assert ctx.start_ns == 10_000_000_000
-        assert ctx.end_ns == 20_000_000_000
-        assert ctx.warmup_start_ns == 1_000_000_000
-        assert ctx.warmup_end_ns == 5_000_000_000
-        assert result.results is exported
-
-    @pytest.mark.asyncio
-    async def test_no_accumulator_returns_empty_results(self) -> None:
-        manager = self._manager_with_accumulator()
-        manager._server_metrics_accumulator = None
-
-        result = await manager._process_server_metrics_results()
-
-        assert result.results is None
-
-
 @pytest.mark.asyncio
 async def test_a_failed_abort_request_clears_the_latch_so_a_later_record_retries() -> (
     None
@@ -1747,14 +2225,13 @@ async def test_a_failed_abort_request_clears_the_latch_so_a_later_record_retries
     manager = _create_manager_for_timing_dispatch()
     manager._failed_request_threshold = 0.2
     manager._failed_request_grace_floor = 1
-    manager._failed_request_abort_triggered = False
     manager.warning = MagicMock()
     manager._records_tracker.total_records_for_phase.return_value = 10
     manager._records_tracker.error_records_for_phase.return_value = 10
     manager._request_profile_cancel = AsyncMock(return_value=False)
 
     await RecordsManager._maybe_trigger_failed_request_abort(
-        manager, CreditPhase.PROFILING, phase_index=0
+        manager, CreditPhase.PROFILING, phase_index=0, profiling_index=0
     )
 
     manager._request_profile_cancel.assert_awaited_once()

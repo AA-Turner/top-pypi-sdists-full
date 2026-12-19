@@ -8,6 +8,11 @@ _ACTIVE = _SQL + "SparkSession.withActive"
 _RESOLVE = _SQL + "catalyst.analysis.Analyzer$ResolveRelations$."
 _METADATA = "com.microsoft.azure.trident.spark.sql.SparkCatalogHelper.getDatabaseMetadata"
 _CATALOG = "com.microsoft.fabric.spark.catalog."
+_ABFS = "org.apache.hadoop.fs.azurebfs.services."
+
+
+class SessionCancelled(DbtRuntimeError):
+    pass
 
 
 def initial_catalog_lookup(exc: Exception) -> bool:
@@ -20,7 +25,7 @@ def initial_catalog_lookup(exc: Exception) -> bool:
         lookup = _driver_lookup(origin)
         if not lookup:
             return False
-        if _is_catalog_read(lookup):
+        if _is_catalog_read(lookup) or _is_delta_log_read(lookup):
             return True
         if (
             lookup[0] != _METADATA
@@ -86,7 +91,7 @@ def _driver_lookup(throwable) -> list[str]:
 
 def _is_catalog_read(lookup: list[str]) -> bool:
     for i, frame in enumerate(lookup):
-        if frame.endswith(
+        if frame == _CATALOG + "metadata.Helpers$.await" or frame.endswith(
             (".AzureStorageHandler.listPaths", ".UserContextOnelakePbiObjectsResolver.getArtifact")
         ):
             return any(
@@ -96,6 +101,35 @@ def _is_catalog_read(lookup: list[str]) -> bool:
                 for f in lookup[i + 1 :]
             )
     return False
+
+
+def _is_delta_log_read(lookup: list[str]) -> bool:
+    if not lookup[0].startswith(_ABFS + "AbfsRestOperation.") or any(
+        marker in frame
+        for frame in lookup
+        for marker in (
+            ".commands.",
+            ".OptimisticTransaction",
+            ".TransactionalWrite.",
+            ".DataFrameWriter",
+            ".FileFormatWriter.",
+            ".AbfsOutputStream.",
+        )
+    ):
+        return False
+    read = next(
+        (
+            i
+            for i, frame in enumerate(lookup)
+            if frame in (_ABFS + "AbfsDfsClient.listPath", _ABFS + "AbfsDfsClient.getPathStatus")
+        ),
+        None,
+    )
+    if read is None:
+        return False
+    log_store = lookup.index("io.delta.storage.AzureLogStoreWildfire.listFrom", read + 1)
+    snapshot = lookup.index(_SQL + "delta.SnapshotManagement.listFrom", log_store + 1)
+    return _SQL + "delta.catalog.DeltaTableV2.initialSnapshot" in lookup[snapshot + 1 :]
 
 
 def _driver_sql(tail: list[str], package: str) -> bool:

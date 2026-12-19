@@ -17,7 +17,7 @@ from probe.mcp.tools.reads.compare import CompareMixin
 from probe.mcp.tools.reads.compute import ComputeToolMixin
 from probe.mcp.tools.reads.context import ContextMixin
 from probe.mcp.tools.reads.entity import GetEntityMixin
-from probe.mcp.tools.reads.episodes import EpisodesToolMixin
+from probe.mcp.tools.reads.samples import SamplesToolMixin
 from probe.mcp.tools.reads.listing import BrowseListMixin
 from probe.mcp.tools.reads.listings.catalog import CatalogRowsMixin
 from probe.mcp.tools.reads.listings.files import FileRowsMixin
@@ -115,7 +115,7 @@ class ResearchReadService(
     ContextMixin,
     SqlMixin,
     CompareMixin,
-    EpisodesToolMixin,
+    SamplesToolMixin,
     ComputeToolMixin,
 ):
     """Compact, provenance-bearing read model exposed through MCP."""

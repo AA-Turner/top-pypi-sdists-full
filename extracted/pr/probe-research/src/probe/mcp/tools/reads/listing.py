@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import logging
 import uuid
 from typing import Any
 from ....sdk import errors
@@ -21,6 +22,8 @@ from probe.mcp.tools.view import _supported_views
 from probe.mcp.source import PeopleFilters, RunListQuery
 from probe.foundation.compose.compose import fold_parts
 from probe.mcp.tools.shaping.people import get_owner_echo
+
+_logger = logging.getLogger("probe.mcp.reads.listing")
 
 
 class BrowseListMixin:
@@ -233,7 +236,8 @@ class BrowseListMixin:
         end: str | None = None
         hidden: frozenset[str] | None = None
         # Rows the caller's own session accounted for, in the positions this
-        # call read: said when they left the page short (`hidden_own_session_work`).
+        # call read: said when they left the page short (`hidden_own_session_work`);
+        # a runs listing says it on its first page only, for the whole list.
         hidden_count = 0
         hidden_count_more = False
 
@@ -502,12 +506,13 @@ class BrowseListMixin:
             position = backend_next
         else:
             missing.append(MissingMarker.PAGE_HIDDEN_AS_OWN_SESSION_WORK)
-        if hide_session is not None and hidden is not None and not end and len(visible) < page_size:
-            # The listing ended short, and the server left the session's
-            # runs out before the page was cut, so nothing here saw them:
-            # read the same positions once without the exclusion and count
-            # the ones the session created. Unknown, and left unsaid, when
-            # that read fails -- never a failed browse.
+        if (hide_session is not None and hidden is not None and backend_cursor is None and not end
+                and len(visible) < page_size):
+            # A first page that ended short, and the server left the session's runs out before the page was cut,
+            # so nothing here saw them: read the list once from its start without the exclusion and count the
+            # ones the session created -- the whole list's, which on a first page is the range this call read.
+            # A later page says nothing: its range cannot be re-read without the exclusion its cursor is bound
+            # to (plan I/D14). Unknown, and left unsaid, when the read fails -- never a failed browse, never silent.
             try:
                 count_page = self.source.run_list(
                     project_id=project_id,
@@ -515,13 +520,13 @@ class BrowseListMixin:
                     status=status,
                     tags=tags,
                     active=bool(active),
-                    cursor=backend_cursor,
                     limit=self._HIDDEN_COUNT_READ,
                     query=query,
                     people=people,
                 )
                 probe, probe_next = count_page.items, count_page.next_cursor
-            except Exception:  # noqa: BLE001 -- the count is optional
+            except Exception as exc:  # noqa: BLE001 -- the count is optional
+                _logger.warning("browse(runs): the hidden-run count read failed: %s: %s", type(exc).__name__, exc)
                 probe, probe_next = [], None
             hidden_count = sum(
                 1

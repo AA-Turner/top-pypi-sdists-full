@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import functools
 import importlib
-import json
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -35,7 +34,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
@@ -138,9 +137,8 @@ def decode_fe_inputs(
             detail=f"fe_inputs exceeds the {max_bytes}-byte limit",
         )
     try:
-        # orjson.JSONDecodeError subclasses json.JSONDecodeError.
-        parsed = orjson.loads(raw)
-    except json.JSONDecodeError as exc:
+        parsed = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         # A fixed message: no parser or exception text in a response body.
         raise HTTPException(
             status_code=400, detail="fe_inputs is not valid JSON"
@@ -205,9 +203,12 @@ def tree_input_contract(
 ) -> type[BaseModel]:
     """The generated ``AppInputContract`` for *entrypoint*, resolved from disk.
 
-    Looks where the contract toolkit writes it: ``generated/<ep>/_input.py``
-    (or the bundle relocation ``<package>/<ep>/_input.py``) for a nested entry
-    point, ``generated/_input.py`` for the app-level one. Raises
+    Looks where the contract toolkit writes it:
+    ``generated/<ep_snake>/_input.py`` for a nested entry point,
+    ``generated/_input.py`` for the app-level one. ``<package>/<ep_snake>/_input.py``
+    is the legacy fallback: an older toolkit wrote a hyphenated entry point's file
+    under its kebab-case dir, which Python cannot import, so apps copied it
+    there. Raises
     ``HTTPException(404)`` when there is none.
     """
     default = tree_default_entrypoint(generated_dir)
@@ -341,7 +342,9 @@ def _redacted(exc: HTTPException) -> HTTPException:
     status and message; its detail is scrubbed as an ``AppError`` message is on
     the other handler routes. A non-string detail is scrubbed as JSON text.
     """
-    detail = exc.detail if isinstance(exc.detail, str) else orjson.dumps(exc.detail)
+    detail = (
+        exc.detail if isinstance(exc.detail, str) else msgspec.json.encode(exc.detail)
+    )
     if isinstance(detail, bytes):
         detail = detail.decode()
     return HTTPException(
@@ -497,6 +500,10 @@ def credential_gaps(
     method = (getattr(input_data, "extraction_method", "") or "direct").strip().lower()
     if method == "agent":
         spec = getattr(input_data, "agent_json", None)
+        if spec is not None and spec.sealed is not None and spec.agent_name:
+            # Its fields are inside the envelope, which only the activity that
+            # connects opens; nothing here can check them.
+            return gaps
         if spec is None or not spec.is_populated():
             gaps.append(("agent_json",))
             return gaps
@@ -650,7 +657,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         if target is None:
             return available_configmaps, served_name, None
         with open(target, encoding="utf-8") as f:
-            raw: dict[str, Any] = json.load(f)
+            raw: dict[str, Any] = msgspec.json.decode(f.read())
         return available_configmaps, served_name, raw
 
     @app.get("/workflows/v1/configmap/{config_map_id}")
@@ -688,7 +695,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                             # is a JSON string — with the parsed keys repeated
                             # alongside it for a client that wants them.
                             "data": {
-                                "config": orjson.dumps(identity).decode(),
+                                "config": msgspec.json.encode(identity).decode(),
                                 **identity,
                             },
                         },
@@ -720,7 +727,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         )
         if raw is not None:
             data: dict[str, Any] = {
-                "config": orjson.dumps(raw.get("config", raw)).decode()
+                "config": msgspec.json.encode(raw.get("config", raw)).decode()
             }
             # Some configmaps (e.g., connector apps) carry a top-level
             # `defaultConnectorType`; surface it alongside `config` when present.
@@ -872,7 +879,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 if isinstance(fe_inputs, dict)
                 else decode_fe_inputs(fe_inputs, source.max_fe_inputs_bytes())
             )
-            manifest_dict = orjson.loads(raw)
+            manifest_dict = msgspec.json.decode(raw)
             # The other handler routes' boundary: an HTTPException is the
             # hook's own answer, a typed AppError answers with its category's
             # status and message, and anything else is a generic 500 whose
@@ -894,7 +901,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             # wholesale, so a token it re-introduced would otherwise be served
             # unreconciled. Idempotent, so a no-op unless the hook added one.
             raw = _resolve_manifest_placeholders(
-                orjson.dumps(computed),
+                msgspec.json.encode(computed),
                 f"entrypoint {entrypoint_name!r} (compute_manifest output)",
             )
 
@@ -1040,7 +1047,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         """
         contract = _resolve_input_contract(entrypoint)
         return Response(
-            content=orjson.dumps(contract.model_json_schema()),
+            content=msgspec.json.encode(contract.model_json_schema()),
             media_type="application/json",
         )
 

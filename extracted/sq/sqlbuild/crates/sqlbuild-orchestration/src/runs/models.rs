@@ -14,9 +14,9 @@ use crate::lost_runs::models::{ConfirmedFrom, Takeover};
 use crate::runs::_helpers::lifecycle::{error_text::bounded_error_text, narrowing};
 use crate::runs::constants::{
     CANCEL_REQUESTED_EVENT, FORCE_CANCEL_REQUESTED_EVENT, LOST_RUN_BLOCK_CLEARED_EVENT,
-    NODES_HELD_BACK_EVENT, RUN_LAUNCHED_EVENT, RUN_TERMINATED_EVENT, SINK_DELIVERIES_EVENT,
-    STATEMENTS_CONFIRMED_STOPPED_EVENT, UNTAGGED_STATEMENTS_EVENT, WAREHOUSE_DEADLINE_EVENT,
-    WAREHOUSE_USER_EVENT,
+    NODE_STOPPING_EVENT, NODES_HELD_BACK_EVENT, RUN_LAUNCHED_EVENT, RUN_TERMINATED_EVENT,
+    SINK_DELIVERIES_EVENT, STATEMENTS_CONFIRMED_STOPPED_EVENT, UNTAGGED_STATEMENTS_EVENT,
+    WAREHOUSE_DEADLINE_EVENT, WAREHOUSE_USER_EVENT,
 };
 use crate::runs::types::CommandPlanner;
 
@@ -420,9 +420,13 @@ pub struct RunRecord {
     /// Whether a person forced the cancel, so its worker was killed without waiting for it to stop; the canceller and reason are then the force's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancel_forced: bool,
+    /// When the last Python step the run's worker reported stopping reaches the end of its cancel grace; null unless a cancelled run's steps are running their cancel callbacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopping_until: Option<DateTime<Utc>>,
     /// The latest heartbeat the server has from the run's worker, while a worker holds the run; null before one claims it and once the run ends.
     #[serde(default)]
     pub last_heartbeat_at: Option<DateTime<Utc>>,
+    pub worker_stop: Option<crate::worker::models::WorkerStop>,
     pub node_counts_json: BTreeMap<String, i64>,
     /// Error-severity audit failures the run let through; a group sums its members'.
     #[serde(default)]
@@ -1065,6 +1069,8 @@ pub enum RunReasonCode {
     ReportsRefused,
     /// The worker stopped or vanished without reporting an outcome.
     WorkerLost,
+    /// The supervisor deliberately stopped the worker without a result.
+    SupervisorStopped,
     /// The launcher refused the run's worker configuration, such as an image it can't run.
     LaunchRejected,
     /// The launcher couldn't start the worker.
@@ -1086,18 +1092,6 @@ pub enum RunReasonCode {
     /// A code from a newer release than this one.
     #[serde(other)]
     Other,
-}
-
-/// What a worker's heartbeat learns: whether to stop, and which nodes other runs still hold.
-#[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct HeartbeatResponse {
-    pub cancel_requested: bool,
-    /// The run writes each of these once a later heartbeat no longer lists it.
-    #[serde(default)]
-    pub waiting_nodes: BTreeSet<String>,
-    /// Ended runs whose statements may still write nodes another run handed this one, which it hasn't started; it stops each before writing them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub takeovers: Vec<Takeover>,
 }
 
 /// This is a server-owned instruction, not an arbitrary status supplied by a worker.
@@ -1136,6 +1130,11 @@ pub enum RunChange {
         node_key: String,
         level: NodeLogLevel,
         message: String,
+    },
+    /// A Python step's run was cancelled, or its worker lost the server, and its cancel callbacks are running; the worker may take `grace_seconds` to stop it, within the server's `max_cancel_grace`.
+    NodeStopping {
+        node_key: String,
+        grace_seconds: u32,
     },
     NodeFinished {
         node_key: String,
@@ -1218,6 +1217,12 @@ pub enum RunChange {
         last_heartbeat_at: Option<DateTime<Utc>>,
         exit_code: Option<i64>,
     },
+    /// The server signalled the run's worker to stop, giving it `grace_seconds` after `terminate` before it kills it.
+    WorkerSignalled {
+        signal: crate::worker::models::WorkerSignal,
+        at: DateTime<Utc>,
+        grace_seconds: u32,
+    },
     Finished {
         outcome: RunOutcome,
         reason: String,
@@ -1293,6 +1298,7 @@ impl RunChange {
             Self::NodeStarted { .. }
                 | Self::NodeProgress { .. }
                 | Self::NodeLog { .. }
+                | Self::NodeStopping { .. }
                 | Self::NodeFinished { .. }
                 | Self::CheckStarted { .. }
                 | Self::CheckFinished { .. }
@@ -1319,6 +1325,7 @@ impl RunChange {
             Self::NodeStarted { .. } => "run_node_started",
             Self::NodeProgress { .. } => "run_node_progress",
             Self::NodeLog { .. } => "run_node_log",
+            Self::NodeStopping { .. } => NODE_STOPPING_EVENT,
             Self::NodeFinished { .. } => "run_node_finished",
             Self::CheckStarted { .. } => "run_check_started",
             Self::CheckFinished { .. } => "run_check_finished",
@@ -1329,6 +1336,7 @@ impl RunChange {
             Self::CancelRequested { .. } => CANCEL_REQUESTED_EVENT,
             Self::ForceCancelRequested { .. } => FORCE_CANCEL_REQUESTED_EVENT,
             Self::WorkerLost { .. } => "run_worker_lost",
+            Self::WorkerSignalled { .. } => crate::runs::constants::WORKER_SIGNALLED_EVENT,
             Self::Finished { .. } => RUN_TERMINATED_EVENT,
             Self::ClaimsReleased { .. } => "run_claims_released",
             Self::AuditFailuresIgnored { .. } => "run_audit_failures_ignored",
@@ -1600,22 +1608,6 @@ impl JobGroupContext {
 pub(crate) struct ClaimMetadata {
     pub(crate) claimed_at: DateTime<Utc>,
     pub(crate) sqb_version: String,
-}
-
-/// A physical launcher uses the database clock and current liveness, never an old run event.
-#[derive(Debug, Deserialize)]
-pub struct RunObservation {
-    pub status: RunStatus,
-    pub cancel_requested_at: Option<DateTime<Utc>>,
-    /// Whether a person forced the cancel, so the worker is killed without its grace period; read from the force's event.
-    #[serde(default)]
-    pub force_cancel_requested: bool,
-    pub claimed_at: Option<DateTime<Utc>>,
-    /// When the run's newest launch was interrupted before its container started, while the run waits to start; its next launch follows it.
-    #[serde(default)]
-    pub launch_interrupted_at: Option<DateTime<Utc>>,
-    pub last_heartbeat_at: Option<DateTime<Utc>>,
-    pub observed_at: DateTime<Utc>,
 }
 
 /// A person's command as argument tokens after `sqb`, never shell text; selectors resolve on the server.

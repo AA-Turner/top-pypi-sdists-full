@@ -14,11 +14,14 @@ import importlib
 from typing import Any
 
 EXTRAS: dict[str, str] = {
+    "boxd": "boxd",
     "chardet": "docker",
     "docker": "docker",
     "pypdf": "docker",
     "httpx": "remote",
     "kubernetes": "kubernetes",
+    "floo_sandbox": "floo",
+    "sandboxplease": "sandboxplease",
     "PIL": "images",
 }
 """Module name -> the extra that installs it."""

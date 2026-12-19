@@ -250,7 +250,6 @@ from .enums import (  # noqa: F401 - re-exported
     PaneErrorCode,
     PanePartialReason,
     PanePreviewMode,
-    PanePreviewState,
     PaneRule,
     PaneShowsOn,
     PaneSourceState,
@@ -1205,15 +1204,6 @@ class CanvasTotals(BaseModel):
     projects: int = Field(..., title='Projects')
     root_hidden_run_count: int | None = Field(None, title='Root Hidden Run Count')
     runs: int = Field(..., title='Runs')
-
-
-class CanvasViewBox(BaseModel):
-    """
-    A preview's viewBox size, in its own units (a 440-wide box is about 440 drawn px).
-    """
-
-    height: float = Field(..., title='Height')
-    width: float = Field(..., title='Width')
 
 
 class CanvasWindowHoursOut(BaseModel):
@@ -6300,31 +6290,6 @@ class PreemptNoticeOut(BaseModel):
     recorded: bool = Field(..., title='Recorded')
 
 
-class Slug(RootModel[str]):
-    root: str = Field(..., pattern='^[a-z0-9][a-z0-9-]{0,62}$', title='Slug')
-
-
-class PreviewChoice(BaseModel):
-    """
-    `PUT .../preview`: null turns previews off; a slug (choosing a pane by hand) is refused while
-    previews are agent-managed.
-    """
-
-    slug: Slug | None = Field(..., title='Slug')
-
-
-class PreviewPane(BaseModel):
-    """
-    A project's chosen preview pane, as the canvas box and a client name it; never its HTML.
-    """
-
-    id: UUID = Field(..., title='Id')
-    is_static: bool | None = Field(False, title='Is Static')
-    slug: str = Field(..., title='Slug')
-    title: str = Field(..., title='Title')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-
-
 class ProjectAncestorOut(BaseModel):
     """
     One breadcrumb segment of the parent chain.
@@ -7011,21 +6976,6 @@ class ProjectPointsStoreOut(BaseModel):
     points_store: PointsStore
     project_id: UUID = Field(..., title='Project Id')
     synthetic: bool | None = Field(False, title='Synthetic')
-
-
-class ProjectPreview(BaseModel):
-    """
-    Which of a project's own panes fills its canvas box (`preview/`), answered for the caller.
-    """
-
-    can_choose: bool | None = Field(False, title='Can Choose')
-    is_explicit: bool | None = Field(False, title='Is Explicit')
-    needs_data: bool | None = Field(False, title='Needs Data')
-    pane: PreviewPane | None = None
-    project_id: UUID = Field(..., title='Project Id')
-    set_via: PaneWriterKind | None = None
-    state: PanePreviewState
-    updated_at: AwareDatetime | None = Field(None, title='Updated At')
 
 
 class ProjectReferenceCreate(BaseModel):
@@ -12196,19 +12146,6 @@ class CanvasPaperEdge(BaseModel):
     via: str | None = Field(None, title='Via')
 
 
-class CanvasPreview(BaseModel):
-    """
-    The pane a project chose as its canvas preview: a ref the dashboard fetches near the viewport,
-    never its HTML, recipe or data. `updated_at` is the pane's revision: a newer one on a poll reloads
-    it.
-    """
-
-    pane_id: UUID = Field(..., title='Pane Id')
-    slug: str = Field(..., title='Slug')
-    updated_at: AwareDatetime = Field(..., title='Updated At')
-    view_box: CanvasViewBox | None = None
-
-
 class CanvasProject(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     direct_run_count: int | None = Field(0, title='Direct Run Count')
@@ -12221,7 +12158,6 @@ class CanvasProject(BaseModel):
     )
     name: str = Field(..., title='Name')
     parent_project_id: UUID | None = Field(None, title='Parent Project Id')
-    preview: CanvasPreview | None = None
     ref: str | None = Field(None, title='Ref')
     repo: str | None = Field(None, title='Repo')
     semantic: Readiness | None = 'pending'
@@ -18373,11 +18309,10 @@ class PaneFilesData(BaseModel):
 
 class PaneList(BaseModel):
     """
-    An anchor's panes, in `position` order, and a project's canvas preview (None for an experiment).
+    An anchor's panes, in `position` order.
     """
 
     panes: list[Pane] = Field(..., title='Panes')
-    preview: ProjectPreview | None = None
 
 
 class PanePushCheck(BaseModel):
@@ -18421,7 +18356,6 @@ class PaneSaved(BaseModel):
     html: str = Field(..., title='Html')
     id: UUID = Field(..., title='Id')
     position: int = Field(..., title='Position')
-    preview: ProjectPreview | None = None
     previous_updated_at: AwareDatetime | None = Field(None, title='Previous Updated At')
     recipe: PaneRecipe
     replaced: bool = Field(..., title='Replaced')

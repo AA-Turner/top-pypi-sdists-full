@@ -315,6 +315,24 @@ def _check(request: dict[str, Any]) -> dict[str, Any]:
         return {"facts": facts}
 
 
+def _refuse_gepa_batch_samplers(module: Any) -> None:
+    """Refuse a module-level ``dspy.GEPA`` whose ``gepa_kwargs`` name a batch sampler of its own.
+
+    A file ported from a local run may still build the ``dspy.GEPA`` it ran. The hosted
+    run reads none of that object, and draws its minibatches with GEPA's default sampler,
+    so a sampler there would be dropped without a word.
+    """
+    import dspy
+
+    from . import optimization
+
+    for value in vars(module).values():
+        if isinstance(value, dspy.GEPA):
+            kwargs = getattr(value, "gepa_kwargs", None) or {}
+            if "batch_sampler" in kwargs:
+                optimization.check_batch_sampler(kwargs["batch_sampler"])
+
+
 def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
     """The optimize file's answer: one import, every entrypoint the run needs.
 
@@ -333,6 +351,8 @@ def _check_optimize(request: dict[str, Any]) -> dict[str, Any]:
             for key in ("checkset", "dataset_metric"):
                 if hasattr(module, key):
                     raise ValueError(f"{optimizer} does not support {key}")
+        else:
+            _refuse_gepa_batch_samplers(module)
         declared_lms: dict[str, Any] | None = None
         if hasattr(module, "lms"):
             lms_config: dict[str, Any] = {}

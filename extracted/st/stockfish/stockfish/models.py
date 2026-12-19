@@ -6,23 +6,27 @@ License: MIT. See LICENSE for more details.
 """
 
 from __future__ import annotations
-import subprocess
-from typing import Any
+
 import copy
+import datetime
 import os
+import platform
+import re
+import subprocess
+import threading
+import warnings
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
-import re
-import datetime
-import warnings
-import platform
+from typing import Any, ClassVar
 
+from .streaming import StreamState, stream_reader
 from .types import (
-    MoveEvaluation,
-    StockfishParameters,
-    StockfishException,
-    StockfishVersion,
     Func,
+    MoveEvaluation,
+    StockfishException,
+    StockfishParameters,
+    StockfishVersion,
 )
 
 
@@ -32,7 +36,11 @@ class Stockfish:
     # Used in test_models: will count how many times the del function is called.
     _del_counter: int = 0
 
-    _RELEASES: dict[str, str] = {
+    # Set while a stream (see `start_streaming`) is running. A class attribute so it exists even
+    # if `__init__` fails part way and `__del__` still runs.
+    _stream_thread: threading.Thread | None = None
+
+    _RELEASES: ClassVar[dict[str, str]] = {
         "18.0": "2026-01-31",
         "17.1": "2025-03-30",
         "17.0": "2024-09-06",
@@ -52,7 +60,7 @@ class Stockfish:
 
     # _PARAM_RESTRICTIONS stores the types of each of the params, and any applicable min and max values, based
     # off the Stockfish source code: https://github.com/official-stockfish/Stockfish/blob/65ece7d985291cc787d6c804a33f1dd82b75736d/src/ucioption.cpp#L58-L82
-    _PARAM_RESTRICTIONS: dict[str, tuple[type, int | None, int | None]] = {
+    _PARAM_RESTRICTIONS: ClassVar[dict[str, tuple[type, int | None, int | None]]] = {
         "Debug Log File": (str, None, None),
         "Threads": (int, 1, 1024),
         "Hash": (int, 1, 2 ** (25 if "64" in platform.machine() else 11)),
@@ -108,6 +116,7 @@ class Stockfish:
         >>> stockfish = Stockfish()
         """
         self._debug_view: bool = debug_view
+        self._stream = StreamState()
 
         self._path: str = path
         self._stockfish = subprocess.Popen(
@@ -254,6 +263,10 @@ class Stockfish:
     def _put(self, command: str) -> None:
         """Sends a command to the Stockfish engine. Note that this function shouldn't be called if
         there's any existing output in stdout that's still needed."""
+        if self._stream_thread is not None:
+            raise RuntimeError(
+                "Stockfish is streaming; call stop_streaming() before using other functions."
+            )
         if not self._stockfish.stdin:
             raise BrokenPipeError()
         if any(x in command for x in ("\n", "\r")):
@@ -371,6 +384,29 @@ class Stockfish:
             )
         self._put(f"position fen {' '.join(fen_position.split())}")
 
+    def _make_moves_from_given_position(self, moves: list[str], fen: str) -> None:
+        if any(x for x in moves if x != "".join(x.split())):
+            raise ValueError(
+                "Each move should be a string, and should not contain any whitespace"
+            )
+        old_fen = self.get_fen_position()
+        self.set_fen_position(fen)
+        if not moves:
+            return
+        expected_new_fullmove_count = (
+            self._full_move_count() + self._expected_full_move_increase(len(moves))
+        )
+        should_be_whites_turn_after = self._will_be_whites_turn_after_moves(len(moves))
+        self._put(f"position fen {fen} moves {' '.join(moves)}")
+        if (
+            self._full_move_count() != expected_new_fullmove_count
+            or self._is_whites_turn() != should_be_whites_turn_after
+        ):
+            self.set_fen_position(old_fen)
+            raise ValueError(
+                f"Incorrect move sequence sent to Stockfish. The wrapper has reset the position back to {old_fen}."
+            )
+
     def make_moves_from_start(self, moves: list[str] | None = None) -> None:
         """Sets the position by making a sequence of moves from the starting position of chess.
 
@@ -382,12 +418,12 @@ class Stockfish:
 
         >>> stockfish.make_moves_from_start(['e2e4', 'e7e5'])
         """
-        self.set_fen_position(
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        self._make_moves_from_given_position(
+            [] if moves is None else moves,
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         )
-        self.make_moves_from_current_position(moves)
 
-    def make_moves_from_current_position(self, moves: list[str] | None) -> None:
+    def make_moves_from_current_position(self, moves: list[str]) -> None:
         """Sets a new position by playing the moves from the current position.
 
         `moves`
@@ -399,26 +435,7 @@ class Stockfish:
 
         >>> stockfish.make_moves_from_current_position(["g4d7", "a8b8", "f1d1"])
         """
-        if not moves:
-            return
-        if any(x for x in moves if x != "".join(x.split())):
-            raise ValueError(
-                "Each move should be a string, and should not contain any whitespace"
-            )
-        fen = self.get_fen_position()
-        expected_new_fullmove_count = (
-            self._full_move_count() + self._expected_full_move_increase(len(moves))
-        )
-        should_be_whites_turn_after = self._will_be_whites_turn_after_moves(len(moves))
-        self._put(f"position fen {fen} moves {' '.join(moves)}")
-        if (
-            self._full_move_count() != expected_new_fullmove_count
-            or self._is_whites_turn() != should_be_whites_turn_after
-        ):
-            self.set_fen_position(fen)
-            raise ValueError(
-                f"Incorrect move sequence sent to Stockfish. The wrapper has reset the position to {fen}."
-            )
+        self._make_moves_from_given_position(moves, self.get_fen_position())
 
     def _expected_full_move_increase(self, num_moves: int) -> int:
         return int(num_moves / 2) + (
@@ -567,8 +584,12 @@ class Stockfish:
             {"UCI_LimitStrength": False, "Skill Level": skill_level}
         )
 
-    def set_elo_rating(self, elo_rating: int = 1350) -> None:
+    def set_elo_rating(self, elo_rating: int) -> None:
         """Sets the elo rating of the Stockfish engine, ignoring skill level.
+
+        Note that by default, Stockfish uses a skill level of 20 (ignoring elo), which is full strength.
+        So you should only call `set_elo_rating` if you want Stockfish to instead ignore skill level and play
+        at a specified elo strength.
 
         `elo_rating`
 
@@ -685,6 +706,105 @@ class Stockfish:
         """
         self._go_time(time)
         return self._get_best_move_from_sf_popen_process(self.get_best_move_time)
+
+    def start_streaming(self, max_depth: int | None) -> None:
+        """Starts a search in the current position, and returns immediately. The engine keeps searching
+        deeper in the background until it reaches `max_depth`, or until `stop_streaming()` is called.
+        While streaming, any other function that talks to the engine raises a `RuntimeError`.
+
+        Use `get_streaming_info()` or `iter_streaming_info()` to read the results.
+
+        `stop_streaming()` must always be called to end the stream, even if the engine has already
+        reached `max_depth` and ended the search by itself. Until it's called, other functions that
+        talk to the engine will raise a `RuntimeError`.
+
+        `max_depth`
+
+        - The depth at which the search ends (a positive integer), or `None` to search until stopped.
+          Setting a max depth is recommended, so that the engine can't end up searching forever even if
+          you forget to call `stop_streaming()`.
+
+        Example:
+
+        >>> stockfish.start_streaming(None)
+        """
+        if max_depth is not None and max_depth < 1:
+            raise ValueError("max_depth must be positive")
+        if self._stream_thread is not None:
+            raise RuntimeError("Already streaming.")
+        if not self._stockfish.stdout:
+            raise BrokenPipeError()
+        # The engine can't output more lines per depth than there are legal moves.
+        lines_per_depth = max(
+            1, min(self._parameters.multipv, len(self.get_perft(1)[1]))
+        )
+        self._put("go infinite" if max_depth is None else f"go depth {max_depth}")
+        self._stream = StreamState(lines_per_depth, done=False)
+        self._stream_thread = threading.Thread(
+            target=stream_reader,
+            args=(self._stockfish.stdout, self._stream, self._debug_view),
+            daemon=True,
+        )
+        self._stream_thread.start()
+
+    def get_streaming_info(self) -> list[str]:
+        """Returns the raw `info` lines from the deepest depth the stream has completed so far (one line
+        per multipv line), or an empty list if no depth has been completed yet. It returns immediately,
+        so it can return the same depth again if the engine hasn't finished the next one.
+        After `stop_streaming()`, it keeps returning the last depth reached.
+
+        Example:
+
+        >>> stockfish.get_streaming_info()
+        ['info depth 22 seldepth 30 multipv 1 score cp 31 nodes 1203322 nps 1500000 ... pv e2e4 e7e5 g1f3']
+        """
+        state = self._stream
+        with state.cond:
+            if state.error is not None:
+                raise state.error
+            return list(state.history[-1]) if state.history else []
+
+    def iter_streaming_info(self) -> Iterator[list[str]]:
+        """Returns a generator that yields the raw `info` lines of each depth as it's completed, starting
+        with the first depth of the current (or most recent) stream. It blocks while waiting for the next
+        depth, and ends once the stream has stopped and all its depths have been yielded.
+        Only the 256 most recent depths are kept, so a consumer that falls further behind than that skips ahead.
+
+        Example:
+
+        >>> stockfish.start_streaming(None)
+        >>> for lines in stockfish.iter_streaming_info():
+        ...     print(lines[0])
+        ...     if "depth 30 " in lines[0]:
+        ...         break
+        >>> stockfish.stop_streaming()
+        """
+        return self._stream.snapshots()
+
+    def stop_streaming(self) -> None:
+        """Stops the stream.
+        The engine can be used normally again afterwards.
+
+        If the engine crashed during the stream, the resulting `StockfishException` is raised here (once).
+        The last depth reached is still available from `get_streaming_info()` afterwards.
+
+        Example:
+
+        >>> stockfish.stop_streaming()
+        """
+        if self._stream_thread is None:
+            raise RuntimeError("Not currently streaming.")
+        try:
+            if self._stockfish.poll() is None and self._stockfish.stdin:
+                self._stockfish.stdin.write("stop\n")
+                self._stockfish.stdin.flush()
+        except OSError:
+            pass  # The process has died; the streaming thread will report it.
+        self._stream_thread.join()
+        self._stream_thread = None
+        error, self._stream.error = self._stream.error, None
+        if error is not None:
+            raise error
 
     def _get_best_move_from_sf_popen_process(
         self, store_raw_output_for: Func | None
@@ -1253,7 +1373,7 @@ class Stockfish:
                 self._version.minor = 0
             self._version.major_minor = f"{self._version.major}.{self._version.minor}"
         except Exception as e:
-            raise Exception(
+            raise RuntimeError(
                 "Unable to parse Stockfish version. You may be using an unsupported version of Stockfish."
             ) from e
 
@@ -1265,11 +1385,12 @@ class Stockfish:
         }
         key_for_date = None
         for key, value in releases_datetime.items():
-            if value <= date_object:
-                if key_for_date is None or value > releases_datetime[key_for_date]:
-                    key_for_date = key
+            if value <= date_object and (
+                key_for_date is None or value > releases_datetime[key_for_date]
+            ):
+                key_for_date = key
         if key_for_date is None:
-            raise Exception(
+            raise RuntimeError(
                 "There was a problem with finding the release associated with the engine publish date."
             )
         return key_for_date
@@ -1277,6 +1398,17 @@ class Stockfish:
     def send_quit_command(self) -> None:
         """Sends the `quit` command to the Stockfish engine, getting the process to stop."""
 
+        if self._stream_thread is not None:
+            # The streaming thread owns stdout, so quit by writing to stdin directly (`_put` would read
+            # stdout). The thread ends by itself once the engine exits.
+            self._stream_thread = None
+            if self._stockfish.stdin and self._stockfish.poll() is None:
+                try:
+                    self._stockfish.stdin.write("quit\n")
+                    self._stockfish.stdin.flush()
+                except OSError:
+                    pass
+                self._has_quit_command_been_sent = True
         if self._stockfish.poll() is None:
             self._put("quit")
             while self._stockfish.poll() is None:

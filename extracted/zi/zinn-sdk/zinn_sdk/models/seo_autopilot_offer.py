@@ -20,7 +20,10 @@ class SeoAutopilotOffer:
         plan (SeoAutopilotOfferPlan):
         niche (SeoAutopilotOfferNiche): `adult_gambling` is the plan's variant for adult and gambling sites (its own
             price and link sources, owner prices 2026-12-10).
-        name (str):
+        name (str): The row's name in the reader's language (`?locale=`, else the account's).
+        named (bool): False for the five plans, their adult / gambling variants and the custom budget: label them by
+            `plan`. True for every other row (a managed bundle, an AI Visibility tier): label it by `name`, since several
+            rows share one `plan`.
         price_amount_minor (int): Integer minor units.
         currency (str):
         interval (str):
@@ -32,6 +35,7 @@ class SeoAutopilotOffer:
     plan: SeoAutopilotOfferPlan
     niche: SeoAutopilotOfferNiche
     name: str
+    named: bool
     price_amount_minor: int
     currency: str
     interval: str
@@ -46,6 +50,8 @@ class SeoAutopilotOffer:
         niche = self.niche.value
 
         name = self.name
+
+        named = self.named
 
         price_amount_minor = self.price_amount_minor
 
@@ -63,6 +69,7 @@ class SeoAutopilotOffer:
                 "plan": plan,
                 "niche": niche,
                 "name": name,
+                "named": named,
                 "price_amount_minor": price_amount_minor,
                 "currency": currency,
                 "interval": interval,
@@ -83,6 +90,8 @@ class SeoAutopilotOffer:
 
         name = d.pop("name")
 
+        named = d.pop("named")
+
         price_amount_minor = d.pop("price_amount_minor")
 
         currency = d.pop("currency")
@@ -96,6 +105,7 @@ class SeoAutopilotOffer:
             plan=plan,
             niche=niche,
             name=name,
+            named=named,
             price_amount_minor=price_amount_minor,
             currency=currency,
             interval=interval,

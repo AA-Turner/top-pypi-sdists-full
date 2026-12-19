@@ -24,7 +24,7 @@ use crate::bindings::_helpers::check::check_core::build_check_relation_targets;
 use crate::bindings::_helpers::check::check_core::load_results_by_loader_name;
 use crate::bindings::_helpers::check::check_core::record_python_run_state_results;
 use crate::bindings::_helpers::check::check_core::relevant_check_functions;
-use crate::bindings::_helpers::check::check_results::write_check_results;
+use crate::bindings::_helpers::check::check_results::write_results;
 use crate::bindings::_helpers::command_runtime::warehouses::describe_connection_warehouse;
 use crate::bindings::_helpers::sql_test_command::test_command::timeout_record;
 use crate::bindings::_helpers::sql_test_command::timeouts::TimeoutKind;
@@ -275,22 +275,17 @@ pub(crate) fn prepare_build_execution<'py>(
         write_run_context(context, pipeline)?;
     } else {
         write_execution_header(
-            py,
-            Some(keywords(
-                py,
-                &[
-                    ("stream", context.stream.clone()),
-                    (
-                        "command",
-                        text(py, &format!("sqb {}", context.command_name()?)),
-                    ),
-                    ("target", none(py)),
-                    ("concurrency", concurrency.into_pyobject(py)?.into_any()),
-                    ("use_color", boolean(py, context.use_color)),
-                ],
-            )?),
-        )
-        .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?;
+            &context.stream,
+            CliStyle {
+                use_color: context.use_color,
+            },
+            (
+                &format!("sqb {}", context.command_name()?),
+                None,
+                concurrency,
+            ),
+            None,
+        )?;
     }
     let connection_progress: Bound<'py, PyAny> = ConnectionProgressReporter::new(
         py,
@@ -407,6 +402,10 @@ pub(crate) fn execute_build_plan<'py>(
                                 .unwrap_or_default(),
                             target_config.loader_schema(),
                         ),
+                        (
+                            &connection_config,
+                            &context.get("loader_connection_config")?,
+                        ),
                     )?
                     .into_any(),
                 ),
@@ -420,6 +419,10 @@ pub(crate) fn execute_build_plan<'py>(
                                 .extract::<Option<String>>()?
                                 .as_deref(),
                             loader_schema.extract::<Option<String>>()?.as_deref(),
+                        ),
+                        (
+                            &connection_config,
+                            &context.get("loader_connection_config")?,
                         ),
                     )?
                     .into_any(),
@@ -468,14 +471,8 @@ pub(crate) fn execute_build_plan<'py>(
                 ),
                 (
                     "project_relations",
-                    build_project_relation_targets(
-                        py,
-                        Some(keywords(
-                            py,
-                            &[("adapter", adapter.clone()), ("plan_output", plan.clone())],
-                        )?),
-                    )
-                    .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?,
+                    build_project_relation_targets(&adapter, &plan)
+                        .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?,
                 ),
             ],
         ]
@@ -744,17 +741,8 @@ fn check_runtime<'py>(
             ),
             (
                 "project_relations",
-                build_project_relation_targets(
-                    py,
-                    Some(keywords(
-                        py,
-                        &[
-                            ("adapter", adapter),
-                            ("plan_output", native_field(pipeline, "plan_output")?),
-                        ],
-                    )?),
-                )
-                .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?,
+                build_project_relation_targets(&adapter, &native_field(pipeline, "plan_output")?)
+                    .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?,
             ),
             ("providers", providers.clone()),
             (
@@ -879,20 +867,14 @@ pub(crate) fn run_post_build_python_checks<'py>(
     let closed: PyResult<Bound<'py, PyAny>> = adapter.call_method1("close", (connection,));
     let check_results: Bound<'py, PyAny> = executed?;
     closed?;
-    write_check_results(
-        py,
-        Some(keywords(
-            py,
-            &[
-                ("stream", context.stream.clone()),
-                ("results", check_results.clone()),
-                ("use_color", boolean(py, context.use_color)),
-                ("check_functions", tuple(py, &checks)?),
-                ("python_graph", graph),
-            ],
-        )?),
-    )
-    .and_then(|value| pyo3::IntoPyObjectExt::into_bound_py_any(value, py))?;
+    write_results(
+        &context.stream,
+        &check_results.try_iter()?.collect::<PyResult<Vec<_>>>()?,
+        (&tuple(py, &checks)?, &graph),
+        CliStyle {
+            use_color: context.use_color,
+        },
+    )?;
     Ok(check_results)
 }
 

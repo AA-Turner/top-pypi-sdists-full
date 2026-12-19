@@ -50,10 +50,32 @@ class PhaseProgressTracker:
         """
         self._config = config
         self._counter = CreditCounter(config)
+        self._last_streaming_content_ns: int | None = None
 
         # Events for synchronization
         self.all_credits_sent_event: asyncio.Event = asyncio.Event()
         self.all_credits_returned_event: asyncio.Event = asyncio.Event()
+
+        # Fatal error from scheduled work or a request-free control node. Recorded
+        # here so a detached failure surfaces to the phase instead of being
+        # logged and swallowed while the graph silently stops progressing.
+        self._fatal_error: BaseException | None = None
+
+    @property
+    def fatal_error(self) -> BaseException | None:
+        """The first recorded fatal phase error, or None."""
+        return self._fatal_error
+
+    def record_fatal_error(self, error: BaseException) -> None:
+        """Record a fatal phase error and unblock the drain wait.
+
+        Keeps only the first error. Sets ``all_credits_returned_event`` so the
+        runner's completion wait returns promptly; the runner then re-raises the
+        recorded error so the phase exits visibly rather than hanging.
+        """
+        if self._fatal_error is None:
+            self._fatal_error = error
+        self.all_credits_returned_event.set()
 
     # =========================================================================
     # Counter Properties (delegated to CreditCounter via protocol)
@@ -106,9 +128,10 @@ class PhaseProgressTracker:
         self,
         is_final_turn: bool,
         cancelled: bool,
-        errored: bool = False,
         *,
+        errored: bool = False,
         is_child: bool = False,
+        no_request: bool = False,
     ) -> bool:
         """Atomically increment returned count.
 
@@ -124,6 +147,9 @@ class PhaseProgressTracker:
                 real HTTP requests — but skip session-level bookkeeping
                 (``completed_sessions`` / ``cancelled_sessions``)
                 because children inherit the parent's session slot.
+            no_request: Whether the returned credit is a virtual ``no_request``
+                orchestrator credit (excluded from the billable request count,
+                symmetric with ``increment_sent``). Orthogonal to ``is_child``.
 
         Returns:
             True if ALL credits returned (this was the final return).
@@ -139,7 +165,11 @@ class PhaseProgressTracker:
         checking lifecycle.is_complete before calling this method.
         """
         return self._counter.increment_returned(
-            is_final_turn, cancelled, errored=errored, is_child=is_child
+            is_final_turn,
+            cancelled,
+            errored=errored,
+            is_child=is_child,
+            no_request=no_request,
         )
 
     def increment_prefill_released(self) -> None:
@@ -150,6 +180,17 @@ class PhaseProgressTracker:
         2. Credit returns without TTFT (prefill never completed)
         """
         self._counter.increment_prefill_released()
+
+    def end_session_early(self, skipped_turns: int) -> bool:
+        """Account for a root session ended early on a truncated turn.
+
+        Delegates to :meth:`CreditCounter.end_session_early`. If it returns
+        True, the caller should freeze sent counts and set
+        ``all_credits_sent_event``.
+
+        CRITICAL: No async calls in this method - preserves atomicity.
+        """
+        return self._counter.end_session_early(skipped_turns)
 
     def account_lane_session(self, session_turns: int) -> None:
         """Count a deferred-lane session that acquires its slot directly.
@@ -202,6 +243,13 @@ class PhaseProgressTracker:
     # Stats Creation
     # =========================================================================
 
+    def observe_streaming_content(self, timestamp_ns: int | None) -> None:
+        """Retain the latest content timestamp independently of completion counts."""
+        if timestamp_ns is not None:
+            self._last_streaming_content_ns = max(
+                self._last_streaming_content_ns or 0, timestamp_ns
+            )
+
     def create_stats(self, lifecycle: PhaseLifecycle) -> CreditPhaseStats:
         """Create immutable stats snapshot.
 
@@ -221,6 +269,7 @@ class PhaseProgressTracker:
             phase_kind=self._config.phase_kind,
             # Timestamps from lifecycle
             start_ns=lifecycle.started_at_ns,
+            last_streaming_content_ns=self._last_streaming_content_ns,
             sent_end_ns=lifecycle.sending_complete_at_ns,
             requests_end_ns=lifecycle.complete_at_ns,
             # Configuration (stop conditions)
@@ -237,6 +286,8 @@ class PhaseProgressTracker:
             completed_sessions=self._counter.completed_sessions,
             cancelled_sessions=self._counter.cancelled_sessions,
             total_session_turns=self._counter.total_session_turns,
+            sessions_ended_on_truncation=self._counter.sessions_ended_on_truncation,
+            turns_skipped_on_truncation=self._counter.turns_skipped_on_truncation,
             # Final counts (frozen values)
             final_requests_sent=self._counter.final_requests_sent,
             final_requests_completed=self._counter.final_requests_completed,

@@ -1,6 +1,6 @@
 import base64
 import os
-from typing import assert_never
+from typing import Final, assert_never
 
 import boto3
 import flask
@@ -17,8 +17,10 @@ from uncountable.integration.queue_runner.command_server import (
 )
 from uncountable.integration.telemetry import Logger
 from uncountable.types import job_definition_t
+from werkzeug.exceptions import RequestEntityTooLarge
 
 _AWS_CREDENTIALS_REQUIRED_ENV_NAME = "UNC_AWS_CREDENTIALS_REQUIRED"
+REQUEST_BODY_SIZE_LIMIT_BYTES: Final = 32 * 1024 * 1024
 
 HttpJobDefinition = (
     job_definition_t.CustomHttpJobDefinition
@@ -50,6 +52,19 @@ def _request_source_attributes() -> dict[str, str]:
         "http.request.header.traceparent": flask.request.headers.get("traceparent"),
     }
     return {key: value for key, value in source_values.items() if value is not None}
+
+
+def _read_request_body() -> bytes:
+    content_length = flask.request.content_length
+    if content_length is not None and content_length >= REQUEST_BODY_SIZE_LIMIT_BYTES:
+        raise HttpException.payload_too_large()
+    try:
+        body = flask.request.get_data()
+    except RequestEntityTooLarge as exception:
+        raise HttpException.payload_too_large() from exception
+    if len(body) >= REQUEST_BODY_SIZE_LIMIT_BYTES:
+        raise HttpException.payload_too_large()
+    return body
 
 
 def register_route(
@@ -92,7 +107,7 @@ def register_route(
                         message="[internal] http job must descend from HttpJob"
                     )
                 http_request = GenericHttpRequest(
-                    body_base64=base64.b64encode(flask.request.get_data()).decode(),
+                    body_base64=base64.b64encode(_read_request_body()).decode(),
                     headers=dict(flask.request.headers),
                     query_params=flask.request.args.to_dict(flat=False),
                 )
@@ -160,6 +175,7 @@ def create_webhook_app(
     *, profiles: list[job_definition_t.ProfileMetadata], job_queue: JobQueue
 ) -> flask.Flask:
     app = flask.Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = REQUEST_BODY_SIZE_LIMIT_BYTES
     server_logger = Logger(get_current_span())
     aws_credentials_ready = os.environ.get(_AWS_CREDENTIALS_REQUIRED_ENV_NAME) != "true"
     if not aws_credentials_ready:

@@ -32,14 +32,11 @@ from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper
-from trilogy.core.models.datasource import (
-    Address,
-    Datasource,
-    DatasourceTemplate,
-    StorageValue,
-    UpdateKeys,
-)
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.address import Address, StorageValue
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import UpdateKeys
+from trilogy.core.models.datasource.template import DatasourceTemplate
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
@@ -86,9 +83,6 @@ from trilogy.core.statements.execute import (
     ProcessedValidateNaturalStatement,
     ProcessedValidateStatement,
 )
-from trilogy.core.validation.common import (
-    ValidationTest,
-)
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.cancel import resolve_query_canceller
 from trilogy.dialect.config import DialectConfig, RetryPolicy
@@ -115,6 +109,9 @@ from trilogy.engine import (
     escape_literal_colons,
 )
 from trilogy.execution.staged_write import is_remote_target, staged_write
+from trilogy.execution.validation.common import (
+    ValidationTest,
+)
 from trilogy.hooks.base_hook import BaseHook
 from trilogy.parser import parse_text
 from trilogy.render import get_dialect_generator
@@ -2262,7 +2259,7 @@ class Executor:
         targets: list[str] | None = None,
         generate_only: bool = False,
     ) -> list[ValidationTest]:
-        from trilogy.core.validation.environment import validate_environment
+        from trilogy.execution.validation.environment import validate_environment
 
         return validate_environment(
             self.environment, scope, targets, exec=None if generate_only else self

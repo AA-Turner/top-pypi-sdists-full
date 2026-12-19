@@ -1,0 +1,17 @@
+//! Run SQL statements in one session.
+
+use crate::adapters::snowflake::_helpers::session::link::{run_script, sql_rows};
+use crate::adapters::snowflake::models::SnowflakeDestination;
+use sqlload_auth::http::errors::ApiError;
+
+/// Run `statements` in order in one session, so `BEGIN` ... `COMMIT` among them is one transaction.
+pub(in crate::adapters) async fn run_statements(
+    destination: &SnowflakeDestination,
+    statements: &[String],
+) -> Result<(), ApiError> {
+    match statements {
+        [] => Ok(()),
+        [statement] => sql_rows(destination, statement).await.map(|_| ()),
+        _ => run_script(destination, statements).await,
+    }
+}

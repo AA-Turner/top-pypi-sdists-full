@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pydantic-ai-backend
-Version: 0.3.0
+Version: 0.4.0
 Summary: Sandbox, browser and desktop environments for Pydantic AI agents
 Project-URL: Homepage, https://github.com/vstorm-co/pydantic-ai-backend
 Project-URL: Documentation, https://vstorm-co.github.io/pydantic-ai-backend/
@@ -24,6 +24,8 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: pydantic>=2.0
 Requires-Dist: wcmatch>=8.0
+Provides-Extra: boxd
+Requires-Dist: boxd<0.4,>=0.3.7; extra == 'boxd'
 Provides-Extra: browser
 Requires-Dist: anyio>=4.1.0; extra == 'browser'
 Requires-Dist: httpx>=0.28.0; extra == 'browser'
@@ -46,24 +48,31 @@ Requires-Dist: kubernetes>=29.0.0; extra == 'dev'
 Requires-Dist: mypy>=1.0.0; extra == 'dev'
 Requires-Dist: pillow>=10.0.0; extra == 'dev'
 Requires-Dist: pre-commit>=4.0.0; extra == 'dev'
+Requires-Dist: pydantic-ai-harness>=0.76.0; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: pydantic-ai-slim>=2.52.0; extra == 'dev'
 Requires-Dist: pyright>=1.1.400; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
 Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
 Requires-Dist: pytest>=9.0.0; extra == 'dev'
-Requires-Dist: ruff==0.17.6; extra == 'dev'
+Requires-Dist: ruff==0.17.8; extra == 'dev'
+Requires-Dist: ty==1.5.0; extra == 'dev'
 Provides-Extra: docker
 Requires-Dist: chardet>=5.2.0; extra == 'docker'
 Requires-Dist: docker>=7.0; extra == 'docker'
 Requires-Dist: pypdf>=5.1.0; extra == 'docker'
+Provides-Extra: floo
+Requires-Dist: floo-sandbox<1,>=0.2.0; extra == 'floo'
 Provides-Extra: images
 Requires-Dist: pillow>=10.0.0; extra == 'images'
 Provides-Extra: kubernetes
 Requires-Dist: kubernetes>=29.0.0; extra == 'kubernetes'
 Provides-Extra: remote
 Requires-Dist: httpx>=0.28.0; extra == 'remote'
+Provides-Extra: sandboxplease
+Requires-Dist: sandboxplease<1,>=0.5.0; extra == 'sandboxplease'
 Provides-Extra: server
 Requires-Dist: anyio>=4.1.0; extra == 'server'
+Requires-Dist: certifi; extra == 'server'
 Requires-Dist: chardet>=5.2.0; extra == 'server'
 Requires-Dist: cryptography>=50.0.2; extra == 'server'
 Requires-Dist: docker>=7.0; extra == 'server'
@@ -116,7 +125,7 @@ Description-Content-Type: text/markdown
 </p>
 
 <p align="center">
-  <b>Pydantic AI workspaces</b> &nbsp;&bull;&nbsp; <b>Docker / sandboxd / Kubernetes / Daytona / State</b> &nbsp;&bull;&nbsp; <b>Browser use & computer use</b> &nbsp;&bull;&nbsp; <b>Console tools & permissions</b> &nbsp;&bull;&nbsp; <b>No docker-in-docker</b>
+  <b>Pydantic AI workspaces</b> &nbsp;&bull;&nbsp; <b>Docker / sandboxd / Kubernetes / Daytona / boxd / Floo / SandboxPlease / State</b> &nbsp;&bull;&nbsp; <b>Browser use & computer use</b> &nbsp;&bull;&nbsp; <b>Console tools & permissions</b> &nbsp;&bull;&nbsp; <b>No docker-in-docker</b>
 </p>
 
 ---
@@ -124,8 +133,6 @@ Description-Content-Type: text/markdown
 > **Part of [Pydantic Deep Agents](https://github.com/vstorm-co/pydantic-deepagents)** — the open-source Claude Code alternative & Python agent framework. Use this library standalone, or get everything wired together in one `create_deep_agent()` call.
 
 **Pydantic AI Backend** manages environments where agents work: sandboxes for code and files, browser sessions for web automation, and desktops for computer use. Applications can use the native Browser/Desktop APIs without a model call. Pydantic AI workspace integrations and the console toolset connect agents to those environments.
-
-> **Version 0.3.0:** Browser/Desktop APIs and managed interactive sessions are included in the planned 0.3.0 release. The installation commands below target that version and require its publication to PyPI.
 
 `sandboxd` owns container admission, resource limits and idle retirement. Browser sessions have exact context/tab identities, private debugger transport, and idle/maximum-lifetime policies; desktop adapters provide screenshots, physical input and application launching. Your application retains tenant authorization, user consent, model tools and UI. Workspace files, retained browser profiles, Desktop HOME and unsaved live state have separate lifetimes.
 
@@ -167,6 +174,9 @@ pip install "pydantic-ai-backend[console]"
 pip install "pydantic-ai-backend[workspaces,docker]"      # DockerWorkspace
 pip install "pydantic-ai-backend[workspaces,kubernetes]"  # KubernetesWorkspace
 pip install "pydantic-ai-backend[workspaces,daytona]"     # DaytonaWorkspace
+pip install "pydantic-ai-backend[workspaces,floo]"        # FlooWorkspace
+pip install "pydantic-ai-backend[workspaces,boxd]"        # BoxdWorkspace
+pip install "pydantic-ai-backend[workspaces,sandboxplease]"  # SandboxPleaseWorkspace
 pip install "pydantic-ai-backend[workspaces]"             # SandboxdWorkspace, StateWorkspace
 
 # The sandbox service itself (install in the service image, not your app)
@@ -178,16 +188,13 @@ pip install "pydantic-ai-backend[remote]"
 
 ## Browser use and computer use
 
-For the planned 0.3.0 release, install these extras after publication to PyPI:
+Install the extras for your application and the matching version of `sandboxd` on its service host.
 
 ```bash
-pip install "pydantic-ai-backend[browser,desktop,workspaces]==0.3.0"
+pip install "pydantic-ai-backend[browser,desktop,workspaces]==0.4.0"
 # Install sandboxd separately on its service host.
-pip install "pydantic-ai-backend[server]==0.3.0"
+pip install "pydantic-ai-backend[server]==0.4.0"
 ```
-
-Use the matching service version for managed Browser/Desktop APIs. Before
-publication, validate a local wheel and retain its SHA-256 with test results.
 
 | API | What it owns | What closing means |
 | --- | --- | --- |
@@ -264,6 +271,9 @@ agent = Agent(
 | `SandboxdWorkspace` | A container behind the `sandboxd` service | Yes | Containerised apps that must not hold the Docker socket |
 | `KubernetesWorkspace` | A pod, through `pods/exec` | Yes | Sandboxes scheduled by a cluster |
 | `DaytonaWorkspace` | A Daytona sandbox | Yes | Hosted sandboxes |
+| `FlooWorkspace` | A [Floo](https://getfloo.com) sandbox | Yes | Hosted workspaces that keep files while compute is idle |
+| `BoxdWorkspace` | An isolated [boxd](https://boxd.sh?ref=pydantic-ai-backend) machine | Yes | Hosted VMs that keep their disk between runs |
+| `SandboxPleaseWorkspace` | A [SandboxPlease](https://sandboxplease.com) sandbox, on the provider it routes to | Yes | Hosted sandboxes on several providers through one key |
 
 Pydantic AI ships `LocalWorkspace`, and its harness covers E2B, Modal and Sprites; `ConsoleCapability` works in all of them. Every workspace here is created on first use, attached again by its ref, and never deleted for you. `DockerWorkspace` and `SandboxdWorkspace` pass Pydantic AI's own conformance suite against a real Docker daemon, and `StateWorkspace` passes it in CI.
 

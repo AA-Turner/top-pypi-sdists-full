@@ -9,6 +9,7 @@ import re
 import shutil
 import sys
 import tempfile
+import warnings
 from typing import (
     TYPE_CHECKING,
     Callable,
@@ -195,6 +196,47 @@ DEFAULT_TENSOR_SIZE_THRESHOLDHOLD = "1.5GB"
 # ``--save-as-external-data`` -- see the ``external_data_threshold`` param
 # below and ``main()``'s ``--external-data-threshold`` flag.
 DEFAULT_EXTERNAL_DATA_THRESHOLD = "100MB"
+
+
+def _iter_graph_initializers(graph: onnx.GraphProto):
+    yield from graph.initializer
+    for node in graph.node:
+        for attr in node.attribute:
+            if attr.type == onnx.AttributeProto.GRAPH:
+                yield from _iter_graph_initializers(attr.g)
+            elif attr.type == onnx.AttributeProto.GRAPHS:
+                for g in attr.graphs:
+                    yield from _iter_graph_initializers(g)
+
+
+def _save_as_external_data(model: onnx.ModelProto, output_path: str) -> None:
+    """Save ``model`` to ``output_path`` with its weights in one companion file,
+    ``<model file name>.data``, next to it -- what
+    ``onnx.save(model, output_path, save_as_external_data=True,
+    all_tensors_to_one_file=True, location=...)`` does, minus two cwd pitfalls.
+
+    ``onnx.save`` writes the data file relative to the *model's* directory and
+    appends to an existing one, so a stale ``<name>.data`` there must be removed
+    first; but its ``location`` pre-check looks for that name relative to the
+    *current working directory* and raises ``FileExistsError`` if an unrelated
+    file happens to have it. Removing a cwd-relative path (as this code used to)
+    both misses the real stale file -- every re-run into another directory
+    appended a full extra copy of the weights -- and can delete someone else's
+    file. So remove the stale file next to the output, then mark the tensors as
+    external ourselves (same rule as ``onnx.save``'s defaults: initializers,
+    including subgraphs', whose ``raw_data`` is at least 1024 bytes) and let a
+    plain ``onnx.save`` write them out.
+
+    Mutates ``model`` in place, like ``onnx.save(save_as_external_data=True)``.
+    """
+    location = os.path.basename(output_path) + ".data"
+    full_path = os.path.join(os.path.dirname(os.path.abspath(output_path)), location)
+    if os.path.exists(full_path):
+        os.remove(full_path)
+    for tensor in _iter_graph_initializers(model.graph):
+        if tensor.HasField("raw_data") and sys.getsizeof(tensor.raw_data) >= 1024:
+            onnx.external_data_helper.set_external_data(tensor, location)
+    onnx.save(model, output_path)
 
 
 # ONNX ``TensorProto`` element types that onnxoptimizer's tensor-value hashing
@@ -1150,7 +1192,33 @@ def quantize_weight_only_int4(model: Union[str, onnx.ModelProto]) -> onnx.ModelP
     """
     if isinstance(model, str):
         model = onnx.load(model, load_external_data=False)
-    return onnx.load_from_string(C.quantize_weight_only_int4(model.SerializeToString()))
+    result = onnx.load_from_string(
+        C.quantize_weight_only_int4(model.SerializeToString())
+    )
+
+    # The C++ rewrite skips nodes silently (opset < 21, non-constant weights,
+    # K not divisible by 32, ...). Warn when no weight was actually quantized
+    # so a caller cannot ship an unchanged model believing it is INT4.
+    candidates = sum(n.op_type in ("MatMul", "Gemm", "Conv") for n in model.graph.node)
+    dq_before = sum(n.op_type == "DequantizeLinear" for n in model.graph.node)
+    dq_after = sum(n.op_type == "DequantizeLinear" for n in result.graph.node)
+    if candidates and dq_after == dq_before:
+        opset = _default_domain_opset(model)
+        hint = (
+            f"the model imports default-domain opset {opset}, but INT4 "
+            "DequantizeLinear needs opset >= 21 (use "
+            "simplify(..., target_opset_version=21))"
+            if opset < 21
+            else "no weight matched (weights must be constant float32 with a "
+            "reduction size divisible by 32)"
+        )
+        warnings.warn(
+            f"quantize_weight_only_int4 quantized 0 of {candidates} MatMul/Gemm/Conv "
+            f"nodes: {hint}.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return result
 
 
 def quantize_weight_only_matmul_nbits(
@@ -8913,7 +8981,7 @@ def _with_range_opt(fn):
 @_with_hazard_checks
 @_with_certify
 @_with_range_opt
-def simplify(
+def _simplify(
     model: Union[str, onnx.ModelProto],
     check_n: int = 0,
     perform_optimization: bool = True,
@@ -8946,6 +9014,9 @@ def simplify(
     gemm_fusion_backend: Literal[
         "ort_cpu", "unrestricted", "webgpu", "webnn"
     ] = "ort_cpu",
+    attention_fusion_backend: Literal[
+        "auto", "onnx", "ort_contrib", "none", "webgpu"
+    ] = "auto",
     profile: Optional[str] = None,
     ort_profile: Optional[str] = None,
     merge_ort_profile: bool = False,
@@ -9027,6 +9098,15 @@ def simplify(
             ``perform_optimization`` is ``False``. An unknown name raises, since -- unlike a typo in
             ``skipped_optimizers``, which just means nothing new is skipped -- a typo here means the
             pass you asked for silently never runs.
+            One opt-in pass worth knowing: ``"fuse_skip_layer_norm"`` fuses a residual ``Add`` that
+            feeds a last-axis ``LayerNormalization`` (opset >= 17) into one
+            ``com.microsoft::SkipLayerNormalization`` node, removing the round trip of the Add output
+            through memory. It matches ``Add(x, skip)`` with both operands non-constant (or
+            ``Add(Add(x, skip), bias)`` with a constant ``[C]`` bias), where the Add output has no
+            other consumer and is not a graph output; anything else is left unchanged. It is off by
+            default, so ``simplify(model)`` output is unchanged; the fused graph needs a runtime that
+            implements ``SkipLayerNormalization`` (e.g. ONNX Runtime). Equivalent CLI:
+            ``onnxsim a.onnx b.onnx --enable-optimization fuse_skip_layer_norm``.
     :param custom_rewriter: An optional callable ``ModelProto -> Optional[ModelProto]`` run as an extra
             stage inside onnxsim's simplification fixed point, interleaved with the built-in optimizer,
             shape inference and constant folding so a rewrite can unlock further simplification and vice
@@ -9113,6 +9193,13 @@ def simplify(
             there, since that is the only distinction the C++ side actually
             makes), so it works from every binding; setting this argument
             simply sets that variable for the call.
+    :param attention_fusion_backend: Which ``Attention`` form ``fuse_attention`` may emit
+            (implemented via ``ONNXSIM_ATTENTION_FUSION_BACKEND``):
+            ``"auto"``: both forms, as before this option existed (default).
+            ``"onnx"``: only the ai.onnx ``Attention`` (opset 23) causal/masked form; the com.microsoft form is disabled.
+            ``"ort_contrib"``: only the com.microsoft ``Attention`` form (unmasked self-attention); the causal form is disabled.
+            ``"none"``: no attention fusion.
+            ``"webgpu"``: only the com.microsoft form, which never has an ``attn_mask`` input that onnxruntime-web's WebGPU kernel rejects.
     :param profile: When set, profile every simplification fixed-point function
             (shape inference, the onnx-optimizer passes, constant folding and any
             custom rewriter) -- recording each one's wall-clock and CPU duration
@@ -9161,7 +9248,7 @@ def simplify(
             tensor values from it afterward. Note this is a secondary optimization: the
             dominant peak-memory cost for a large external-data model was traced to the C++
             core's own working copy of the model, not to this reload -- see
-            ``bench/RESULTS_synthetic_decoder_oom.md`` for the measurements and the (now
+            ``docs/bench/RESULTS_synthetic_decoder_oom.md`` for the measurements and the (now
             separately fixed, via ``SimplifyConsumeInput`` in ``onnxsim.cpp``) root cause.
             Outside the fast-path case (``check_n > 0``, or another reason it doesn't apply)
             the model is still saved to ``output_path`` before returning, just without that
@@ -9319,6 +9406,10 @@ def simplify(
                 os.environ["ONNXSIM_PROFILE"] = _fast_profile_path
             _fast_prev_gemm_backend_env = os.environ.get("ONNXSIM_GEMM_FUSION_BACKEND")
             os.environ["ONNXSIM_GEMM_FUSION_BACKEND"] = _gemm_fusion_backend_for_cpp
+            _fast_prev_attention_backend_env = os.environ.get(
+                "ONNXSIM_ATTENTION_FUSION_BACKEND"
+            )
+            os.environ["ONNXSIM_ATTENTION_FUSION_BACKEND"] = attention_fusion_backend
             try:
                 if isinstance(model, str):
                     # ``output_path`` given: write the result there directly instead of a
@@ -9327,9 +9418,9 @@ def simplify(
                     # ``ModelProto``-returning contract for callers who only need the graph
                     # shape, not the tensor values. See ``output_path``'s docstring above for
                     # why this is a secondary optimization rather than the main fix for
-                    # bench/TODO_large_decoder_submodule_oom.md -- that turned out to be
+                    # docs/bench/TODO_large_decoder_submodule_oom.md -- that turned out to be
                     # inside the C++ core (``SimplifyConsumeInput`` in ``onnxsim.cpp``), not
-                    # here; see ``bench/RESULTS_synthetic_decoder_oom.md`` for how that was
+                    # here; see ``docs/bench/RESULTS_synthetic_decoder_oom.md`` for how that was
                     # found.
                     if output_path is not None:
                         C.simplify_path(
@@ -9453,6 +9544,12 @@ def simplify(
                     os.environ["ONNXSIM_GEMM_FUSION_BACKEND"] = (
                         _fast_prev_gemm_backend_env
                     )
+                if _fast_prev_attention_backend_env is None:
+                    os.environ.pop("ONNXSIM_ATTENTION_FUSION_BACKEND", None)
+                else:
+                    os.environ["ONNXSIM_ATTENTION_FUSION_BACKEND"] = (
+                        _fast_prev_attention_backend_env
+                    )
 
     # Slow path: either check_n > 0 (needs the original model to compare
     # against) or a shape dict uses the "None key" convenience (needs the
@@ -9513,6 +9610,12 @@ def simplify(
     # does not leak into later calls in the same process.
     _prev_gemm_backend_env = os.environ.get("ONNXSIM_GEMM_FUSION_BACKEND")
     os.environ["ONNXSIM_GEMM_FUSION_BACKEND"] = _gemm_fusion_backend_for_cpp
+
+    # Same for attention_fusion_backend -> ONNXSIM_ATTENTION_FUSION_BACKEND, read
+    # by fuse_attention via attention_fusion_backend.h. The C++ side parses the
+    # name directly, so no alias translation is needed here.
+    _prev_attention_backend_env = os.environ.get("ONNXSIM_ATTENTION_FUSION_BACKEND")
+    os.environ["ONNXSIM_ATTENTION_FUSION_BACKEND"] = attention_fusion_backend
 
     # Turn on onnxruntime's own session profiler by setting ``ONNXSIM_ORT_PROFILE``
     # (read by the executor). It has two modes: ``ort_profile`` writes standalone
@@ -9660,6 +9763,10 @@ def simplify(
             os.environ.pop("ONNXSIM_GEMM_FUSION_BACKEND", None)
         else:
             os.environ["ONNXSIM_GEMM_FUSION_BACKEND"] = _prev_gemm_backend_env
+        if _prev_attention_backend_env is None:
+            os.environ.pop("ONNXSIM_ATTENTION_FUSION_BACKEND", None)
+        else:
+            os.environ["ONNXSIM_ATTENTION_FUSION_BACKEND"] = _prev_attention_backend_env
         # Fold onnxruntime's captured per-operator traces into the onnxsim trace,
         # then drop the temporary files. Best-effort: a merge failure must not
         # sink an otherwise-successful simplification.
@@ -9684,17 +9791,29 @@ def simplify(
                 raise ValueError("external_data_threshold")
             onnx.save(model_opt, output_path)
         except (ValueError, EncodeError):
-            external_data_path = os.path.basename(output_path) + ".data"
-            if os.path.exists(external_data_path):
-                os.remove(external_data_path)
-            onnx.save(
-                model_opt,
-                output_path,
-                save_as_external_data=True,
-                all_tensors_to_one_file=True,
-                location=external_data_path,
-            )
+            _save_as_external_data(model_opt, output_path)
     return model_opt, check_ok
+
+
+@functools.wraps(_simplify)
+def simplify(
+    model: Union[str, onnx.ModelProto],
+    *args,
+    outline_residual_min_bytes: Optional[int] = None,
+    **kwargs,
+) -> Tuple[onnx.ModelProto, bool]:
+    """Same as ``_simplify``; additionally, when ``outline_residual_min_bytes``
+    is given (opt-in, default ``None``), each residual ``Add -> LayerNormalization``
+    pair whose measured traffic saving is at least that many bytes is replaced by
+    a call to a model-local function. See ``onnxsim.local_function_fusion``.
+    """
+    result, check_ok = _simplify(model, *args, **kwargs)
+    if outline_residual_min_bytes is None:
+        return result, check_ok
+    from onnxsim.local_function_fusion import outline_residual_add_norm
+
+    outlined = outline_residual_add_norm(result, outline_residual_min_bytes)
+    return outlined.model, check_ok
 
 
 class PyModelExecutor(C.ModelExecutor):
@@ -10075,154 +10194,6 @@ def main():
         help="Path to the onnx-mlir compiler binary, used with "
         "'--mlir-target onnx'. Defaults to $ONNX_MLIR, "
         "$ONNX_MLIR_HOME/bin/onnx-mlir, then the onnx-mlir on PATH.",
-    )
-    parser.add_argument(
-        "--emit-coreml",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="PATH",
-        help="Also convert the simplified model to Core ML (via coremltools; "
-        "pip install coremltools). Requires fully static input shapes. Optionally "
-        "give an output path (a '.mlpackage' directory, or '.mlmodel' with "
-        "'--coreml-format neuralnetwork'); when the flag is passed without one, it "
-        "is written next to the output model with a '.mlpackage'/'.mlmodel' "
-        "extension.",
-    )
-    parser.add_argument(
-        "--coreml-format",
-        choices=["mlprogram", "neuralnetwork"],
-        default="mlprogram",
-        help="Core ML model type --emit-coreml produces: 'mlprogram' (the modern "
-        "'.mlpackage' format) or 'neuralnetwork' (the legacy '.mlmodel' format). "
-        "Default: mlprogram.",
-    )
-    parser.add_argument(
-        "--coreml-compute-units",
-        choices=["ALL", "CPU_ONLY", "CPU_AND_GPU", "CPU_AND_NE"],
-        default="ALL",
-        help="Which compute devices the --emit-coreml model may run on. Default: ALL.",
-    )
-    parser.add_argument(
-        "--coreml-io-dtype",
-        choices=["fp32", "fp16"],
-        default="fp32",
-        help="Dtype of the --emit-coreml model's float inputs and outputs. 'fp16' "
-        "matches the precision an ML Program already computes in, so Core ML stops "
-        "converting every float tensor at the model boundary on each call (needs "
-        "--coreml-format mlprogram and iOS16/macOS13 or newer). Default: fp32.",
-    )
-    parser.add_argument(
-        "--coreml-minimum-deployment-target",
-        default=None,
-        metavar="TARGET",
-        help="Minimum OS version the --emit-coreml model must run on, e.g. 'iOS16' "
-        "or 'macOS13'. Defaults to coremltools' own default.",
-    )
-    parser.add_argument(
-        "--emit-tflite",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="PATH",
-        help="Also convert the simplified model to TensorFlow Lite (via "
-        "TensorFlow; pip install tensorflow). Requires fully static input shapes. "
-        "Optionally give an output path; when the flag is passed without one, it "
-        "is written next to the output model with a '.tflite' extension.",
-    )
-    parser.add_argument(
-        "--tflite-optimize",
-        action="store_true",
-        help="Enable TFLite's default post-training (dynamic-range) quantization "
-        "when converting with --emit-tflite. Only applies to --tflite-backend "
-        "builtin.",
-    )
-    parser.add_argument(
-        "--tflite-backend",
-        choices=["builtin", "onnx2tf"],
-        default="builtin",
-        help="Which ONNX-to-TensorFlow translator --emit-tflite uses: 'builtin' "
-        "(default, covers a practical op subset, keeps the model's NCHW I/O "
-        "layout) or 'onnx2tf' (via https://github.com/PINTO0309/onnx2tf; pip "
-        "install onnx2tf -- far broader op coverage, but a much heavier "
-        "dependency and a default channel-last I/O layout). Reach for onnx2tf "
-        "when a model hits an unsupported op with the builtin translator.",
-    )
-    parser.add_argument(
-        "--tflite-int8",
-        action="store_true",
-        help="Full-integer quantize when converting with --emit-tflite "
-        "(TFLITE_BUILTINS_INT8, with quantized I/O). This is the quantization "
-        "the Coral Edge TPU requires; without it, use --tflite-optimize for "
-        "plain dynamic-range quantization instead (the two are mutually "
-        "exclusive). Only applies to --tflite-backend builtin. Calibration "
-        "uses uniform-random data unless the model needs real inputs -- see "
-        "--tflite-calibration-samples.",
-    )
-    parser.add_argument(
-        "--tflite-calibration-samples",
-        default=None,
-        type=int,
-        metavar="N",
-        help="Random calibration batches for --tflite-int8/--tflite-edgetpu "
-        "(default: 100). Random data is enough to produce a valid quantized "
-        "model, but real representative inputs give better accuracy -- for "
-        "that, use the Python API's representative_dataset= instead.",
-    )
-    parser.add_argument(
-        "--tflite-io-dtype",
-        choices=["uint8", "int8"],
-        default=None,
-        help="Quantized model I/O type for --tflite-int8/--tflite-edgetpu "
-        "(default: uint8). Quantized I/O avoids a CPU-side quantize/dequantize "
-        "pair at each model boundary on the Edge TPU.",
-    )
-    parser.add_argument(
-        "--tflite-flex",
-        action="store_true",
-        help="Allow TensorFlow Flex (SELECT_TF_OPS) kernels when converting "
-        "with --emit-tflite for the few ops TFLite has no builtin for (e.g. "
-        "Atan) instead of failing conversion. Flex ops always run on the CPU, "
-        "so a model that needs Flex cannot target the Edge TPU (mutually "
-        "exclusive with --tflite-int8/--tflite-edgetpu). Only applies to "
-        "--tflite-backend builtin.",
-    )
-    parser.add_argument(
-        "--tflite-layout",
-        choices=["nchw", "nhwc"],
-        default="nchw",
-        help="Dimension order of the --emit-tflite model's 4-D tensors "
-        "(default: nchw, ONNX's own order, with transposes around conv/pool). "
-        "'nhwc' carries 4-D tensors channel-last end to end and emits no "
-        "transposes -- required for Edge TPU compilation of larger models, "
-        "whose NCHW entry transpose the compiler refuses ('large activation "
-        "tensors'). Only applies to --tflite-backend builtin.",
-    )
-    parser.add_argument(
-        "--tflite-edgetpu",
-        nargs="?",
-        const="",
-        default=None,
-        metavar="PATH",
-        help="Compile the --emit-tflite model for the Coral Edge TPU with "
-        "edgetpu_compiler (implies --tflite-int8 with quantized I/O). "
-        "Optionally give an output path; when the flag is passed without one, "
-        "it is written next to the .tflite file with a '_edgetpu' suffix. "
-        "Only applies to --tflite-backend builtin.",
-    )
-    parser.add_argument(
-        "--tflite-edgetpu-compiler",
-        default=None,
-        metavar="PATH",
-        help="Explicit path to the edgetpu_compiler binary for --tflite-edgetpu "
-        "(default: $EDGETPU_COMPILER or PATH lookup).",
-    )
-    parser.add_argument(
-        "--tflite-edgetpu-check",
-        action="store_true",
-        help="Before converting with --emit-tflite, statically check the "
-        "simplified model against the Edge TPU requirements (static shapes, "
-        "supported ops) and print the findings. Needs nothing but onnx.",
     )
     parser.add_argument(
         "--node-reduction-plot",
@@ -11056,23 +11027,12 @@ def main():
         # large models (>2GB) which onnx.save doesn't support, explicitly
         # specified --save-as-external-data, or the model's serialized size
         # exceeds --external-data-threshold (100MB by default)
-        external_data_path = os.path.basename(args.output_model) + ".data"
-        if os.path.exists(external_data_path):
-            os.remove(external_data_path)
-        # Mutate ``model_opt`` in place (no deepcopy): ``save_as_external_data=True``
-        # moves each initializer's raw_data out to the external file, so the same
-        # object is left with external references instead of inline bytes. That
-        # matters below: model_info re-serializes ``model_opt`` to report size/diff,
-        # which would otherwise hit this same >2GB EncodeError on the very model we
-        # just went out of our way to save. main() doesn't need the inline-data
-        # version of model_opt again after this point.
-        onnx.save(
-            model_opt,
-            args.output_model,
-            save_as_external_data=True,
-            all_tensors_to_one_file=True,
-            location=external_data_path,
-        )
+        # (``model_opt`` is mutated in place, no deepcopy: moving each
+        # initializer's raw_data to the external file means model_info below,
+        # which re-serializes ``model_opt`` to report size/diff, does not hit
+        # the same >2GB EncodeError on the very model we just went out of our
+        # way to save. main() doesn't need the inline-data version again.)
+        _save_as_external_data(model_opt, args.output_model)
 
     if args.emit_mlir is not None:
         from onnxsim import mlir_export
@@ -11094,177 +11054,6 @@ def main():
             print(Text(str(e), style="bold red"))
             sys.exit(1)
         print(f"MLIR written to {mlir_path}")
-
-    if args.emit_coreml is not None:
-        from onnxsim import coreml_export
-
-        if args.emit_coreml:
-            coreml_path = args.emit_coreml
-        else:
-            ext = ".mlpackage" if args.coreml_format == "mlprogram" else ".mlmodel"
-            coreml_path = os.path.splitext(args.output_model)[0] + ext
-        print(f"Converting to Core ML ({args.coreml_format}) at {coreml_path} ...")
-        try:
-            coreml_export.export_coreml(
-                model_opt,
-                coreml_path,
-                convert_to=args.coreml_format,
-                compute_units=args.coreml_compute_units,
-                minimum_deployment_target=args.coreml_minimum_deployment_target,
-                io_dtype=args.coreml_io_dtype,
-            )
-        except RuntimeError as e:
-            print(Text(str(e), style="bold red"))
-            sys.exit(1)
-        print(f"Core ML model written to {coreml_path}")
-
-    if args.emit_tflite is not None:
-        from onnxsim import tflite_export
-
-        if args.tflite_optimize and args.tflite_backend != "builtin":
-            print(
-                Text(
-                    "--tflite-optimize only applies to --tflite-backend builtin.",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        edgetpu_active = args.tflite_edgetpu is not None
-        int8_active = bool(args.tflite_int8) or edgetpu_active
-        if args.tflite_optimize and int8_active:
-            print(
-                Text(
-                    "--tflite-optimize and --tflite-int8/--tflite-edgetpu are "
-                    "mutually exclusive.",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        if int8_active and args.tflite_backend != "builtin":
-            print(
-                Text(
-                    "--tflite-int8/--tflite-edgetpu only apply to "
-                    "--tflite-backend builtin (use onnx2tf's own quantization "
-                    "options via the Python API instead).",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        if args.tflite_flex and args.tflite_backend != "builtin":
-            print(
-                Text(
-                    "--tflite-flex only applies to --tflite-backend builtin.",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        if args.tflite_flex and int8_active:
-            print(
-                Text(
-                    "--tflite-flex and --tflite-int8/--tflite-edgetpu are "
-                    "mutually exclusive.",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        if args.tflite_layout != "nchw" and args.tflite_backend != "builtin":
-            print(
-                Text(
-                    "--tflite-layout only applies to --tflite-backend builtin "
-                    "(onnx2tf is channel-last by default).",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        if args.tflite_edgetpu_check:
-            from onnxsim import edgetpu_export
-
-            report = edgetpu_export.check_onnx_for_edgetpu(model_opt)
-            print(report.summary())
-            if report.errors:
-                print(
-                    Text(
-                        "Edge TPU compatibility errors above must be fixed "
-                        "before the model can run on the device.",
-                        style="bold red",
-                    )
-                )
-        if args.emit_tflite:
-            tflite_path = args.emit_tflite
-        else:
-            tflite_path = os.path.splitext(args.output_model)[0] + ".tflite"
-        print(
-            f"Converting to TensorFlow Lite (backend: {args.tflite_backend}) at "
-            f"{tflite_path} ..."
-        )
-        tflite_kwargs = {"backend": args.tflite_backend}
-        if args.tflite_backend == "builtin":
-            # onnx2tf rejects onnxsim's builtin-only options (and is
-            # channel-last by default), so io_layout stays on the builtin path.
-            tflite_kwargs["io_layout"] = args.tflite_layout
-        if args.tflite_optimize:
-            tflite_kwargs["optimizations"] = ["DEFAULT"]
-        if args.tflite_flex:
-            tflite_kwargs["flex_ops"] = True
-        if int8_active:
-            tflite_kwargs["int8_quantize"] = True
-            if args.tflite_calibration_samples is not None:
-                tflite_kwargs["num_calibration_samples"] = (
-                    args.tflite_calibration_samples
-                )
-            tflite_kwargs["inference_io_dtype"] = args.tflite_io_dtype or "uint8"
-        elif (
-            args.tflite_calibration_samples is not None
-            or args.tflite_io_dtype is not None
-        ):
-            print(
-                Text(
-                    "--tflite-calibration-samples/--tflite-io-dtype only apply "
-                    "with --tflite-int8/--tflite-edgetpu.",
-                    style="bold red",
-                )
-            )
-            sys.exit(1)
-        try:
-            tflite_bytes = tflite_export.export_tflite(
-                model_opt, tflite_path, **tflite_kwargs
-            )
-        except (RuntimeError, ValueError) as e:
-            print(Text(str(e), style="bold red"))
-            sys.exit(1)
-        print(f"TFLite model written to {tflite_path}")
-        if edgetpu_active:
-            from onnxsim import edgetpu_export
-
-            if args.tflite_edgetpu:
-                edgetpu_path = args.tflite_edgetpu
-            else:
-                stem, _ = os.path.splitext(tflite_path)
-                edgetpu_path = stem + "_edgetpu.tflite"
-            print(f"Compiling for the Edge TPU at {edgetpu_path} ...")
-            try:
-                result = edgetpu_export.compile_for_edgetpu(
-                    tflite_bytes,
-                    output_path=edgetpu_path,
-                    compiler=args.tflite_edgetpu_compiler,
-                )
-            except (RuntimeError, ValueError) as e:
-                print(Text(str(e), style="bold red"))
-                sys.exit(1)
-            print(result.summary())
-            if not result.success:
-                print(Text("Edge TPU compilation failed.", style="bold red"))
-                sys.exit(1)
-            if not result.fully_mapped:
-                print(
-                    Text(
-                        "Warning: part of the model falls back to the CPU; "
-                        "see the operator statuses above.",
-                        style="bold yellow",
-                    )
-                )
-            else:
-                print(f"Edge TPU model written to {edgetpu_path}")
 
     if check_ok:
         print("Finish! Here is the difference:")

@@ -470,3 +470,11 @@ class ReopenConflictMixin:
             return self.supports_feature("run_reopen_takeover")
         except errors.RosError:
             return False
+
+    def _supports_reopen_precondition(self) -> bool:
+        """Whether a reopen may carry `expected_write_epoch` without keep_epoch (D20): an older server 422s it, so
+        a failed preflight reads as "no" and the reopen goes without the precondition, as before."""
+        try:
+            return self.supports_feature("run_reopen_expected_epoch")
+        except errors.RosError:
+            return False

@@ -30,17 +30,17 @@ pub const ALLOWED_WHEN_CONSTRAINTS: &[AllowedWhen] = &[
     AllowedWhen {
         parent_pointer: "",
         leaf_name: "codeStatus",
-        when: &[("kind", &["databaseObject", "script", "etl"])],
+        when: &[("kind", &["databaseObject", "script", "etl", "bi"])],
     },
     AllowedWhen {
         parent_pointer: "",
         leaf_name: "files",
-        when: &[("kind", &["databaseObject", "script", "etl"])],
+        when: &[("kind", &["databaseObject", "script", "etl", "bi"])],
     },
     AllowedWhen {
         parent_pointer: "",
         leaf_name: "issues",
-        when: &[("kind", &["databaseObject", "script", "etl"])],
+        when: &[("kind", &["databaseObject", "script", "etl", "bi"])],
     },
     AllowedWhen {
         parent_pointer: "",
@@ -50,7 +50,7 @@ pub const ALLOWED_WHEN_CONSTRAINTS: &[AllowedWhen] = &[
     AllowedWhen {
         parent_pointer: "",
         leaf_name: "planning",
-        when: &[("kind", &["databaseObject", "script", "etl"])],
+        when: &[("kind", &["databaseObject", "script", "etl", "bi"])],
     },
     AllowedWhen {
         parent_pointer: "",
@@ -85,7 +85,7 @@ pub const ALLOWED_WHEN_CONSTRAINTS: &[AllowedWhen] = &[
     AllowedWhen {
         parent_pointer: "/properties/source",
         leaf_name: "format",
-        when: &[("kind", &["databaseObject", "script"])],
+        when: &[("kind", &["databaseObject", "script", "bi"])],
     },
     AllowedWhen {
         parent_pointer: "/properties/target",
@@ -95,7 +95,7 @@ pub const ALLOWED_WHEN_CONSTRAINTS: &[AllowedWhen] = &[
     AllowedWhen {
         parent_pointer: "/properties/target",
         leaf_name: "format",
-        when: &[("kind", &["databaseObject", "script"])],
+        when: &[("kind", &["databaseObject", "script", "bi"])],
     },
 ];
 

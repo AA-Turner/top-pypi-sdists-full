@@ -25,6 +25,7 @@
 // core/common/endian.h (which neither ships).
 #include "onnxruntime_cxx_api.h"
 #endif
+#include "attention_fusion_backend.h"
 #include "bev_custom_op_schemas.h"
 #include "constant_folding.h"
 #include "contrib_schemas.h"
@@ -340,7 +341,7 @@ static onnx::ModelProto SimplifyImpl(
   // checker below does not reject the model (GitHub issues #107, #220).
   RegisterCustomDefaultDomainOpSchemas(model);
 
-  Check(model);
+  CheckInput(model);
 
   config.tensor_size_threshold = tensor_size_threshold;
   config.initializers_as_constants = initializers_as_constants;
@@ -481,6 +482,16 @@ static onnx::ModelProto SimplifyImpl(
           ? onnxsim::ParseGemmFusionBackend(
                 std::getenv("ONNXSIM_GEMM_FUSION_BACKEND"))
           : onnxsim::GemmFusionBackend::kOrtCpu);
+
+  // Which attention Attention form fuse_attention may emit -- see
+  // attention_fusion_backend.h. Same pattern as the gemm backend above:
+  // read from ONNXSIM_ATTENTION_FUSION_BACKEND, set unconditionally so this
+  // call never inherits a prior call's setting.
+  onnxsim::SetAttentionFusionBackend(
+      std::getenv("ONNXSIM_ATTENTION_FUSION_BACKEND")
+          ? onnxsim::ParseAttentionFusionBackend(
+                std::getenv("ONNXSIM_ATTENTION_FUSION_BACKEND"))
+          : onnxsim::AttentionFusionBackend::kAuto);
 
   // Optionally profile every fixed-point function. Turned on by pointing
   // ``ONNXSIM_PROFILE`` at an output file (``ONNXSIM_PROFILE=1`` uses the
@@ -744,7 +755,7 @@ static onnx::ModelProto SimplifyImpl(
   // the same move-based Import/Export round trip as OptAndShape's own
   // resident Graph above, instead of a deep copy -- this is what actually
   // avoids the extra ~1x-model-size peak documented in
-  // bench/RESULTS_synthetic_decoder_oom.md, since it was traced to exactly
+  // docs/bench/RESULTS_synthetic_decoder_oom.md, since it was traced to exactly
   // this copy, not (as first suspected) anything on the Python side.
   onnx::ModelProto sim_model;
   if (mutable_model != nullptr) {
@@ -762,6 +773,10 @@ static onnx::ModelProto SimplifyImpl(
   } else {
     sim_model = model;
   }
+  // An input exported with an ir_version older than its tensor types need
+  // (e.g. IR 8 with uint4 weights) is raised here so the later Check() and
+  // every folding sub-model accept it.
+  RaiseIrVersionForDataTypes(sim_model);
   // Matches onnx_simplifier.py's default (mutable_initializer=False): fold
   // initializers that also appear as graph inputs like any other constant.
   if (!mutable_initializer) {
@@ -1102,10 +1117,10 @@ void SimplifyPath(
     // result and never read again beforehand -- exactly the case
     // SimplifyConsumeInput's doc comment calls out as safe, and the one this
     // investigation was written for (see
-    // bench/RESULTS_synthetic_decoder_oom.md): it avoids the ~1x-model-size
-    // deep copy ``Simplify()`` would otherwise make of ``model`` to get a
-    // mutable working copy, cutting the peak RSS of simplifying a large
-    // external-data model roughly in half.
+    // docs/bench/RESULTS_synthetic_decoder_oom.md): it avoids the
+    // ~1x-model-size deep copy ``Simplify()`` would otherwise make of ``model``
+    // to get a mutable working copy, cutting the peak RSS of simplifying a
+    // large external-data model roughly in half.
     model = SimplifyConsumeInput(
         executor, model, skip_optimizers, constant_folding, shape_inference,
         tensor_size_threshold, target_opset_version, rewriter,

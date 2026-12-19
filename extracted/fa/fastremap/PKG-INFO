@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: fastremap
-Version: 1.21.0
+Version: 1.22.0
 Summary: Remap, mask, renumber, unique, and in-place transposition of 3D labeled images. Point cloud too.
 Author-Email: William Silversmith <ws9@princeton.edu>
 License: LGPL-3.0
@@ -18,7 +18,7 @@ Classifier: Topic :: Utilities
 Project-URL: Homepage, https://github.com/seung-lab/fastremap
 Project-URL: Repository, https://github.com/seung-lab/fastremap/
 Project-URL: Bug Tracker, https://github.com/seung-lab/fastremap/issues
-Requires-Python: <4.0,>=3.11
+Requires-Python: <4.0,>=3.9
 Requires-Dist: numpy>=1.17.0
 Description-Content-Type: text/markdown
 
@@ -65,6 +65,7 @@ num_pairs = fastremap.pixel_pairs(labels)
 n_foreground = fastremap.foreground(labels) # number of nonzero voxels
 is_solid = fastremap.is_solid(labels, 1) # checks if all 1 w/ early exit, no copy
 is_sorted = fastremap.is_sorted(labels, asc=True) # checks sorted in ascending order
+has_value = fastremap.contains(labels, 122) # checks if the array has the given value
 
 # computes the cutout.tobytes(order) of each chunk and returns
 # the binaries indexed by fortran order in the order specified (C or F)

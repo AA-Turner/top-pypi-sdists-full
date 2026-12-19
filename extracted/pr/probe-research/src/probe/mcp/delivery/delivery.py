@@ -464,8 +464,10 @@ def page(
     # _source_state can turn the service's partial into complete (the atomic
     # overflow marker is not a gap here), so defaults are dropped AFTER it.
     whole = _get_compact_unless_verbose(whole, args)
-    if "offset" not in state and "row" not in state and budget.fits(wrap(whole)):
-        return wrap(whole)
+    if "offset" not in state and "row" not in state:
+        finished = wrap(whole)  # once: the answer sent is the one measured
+        if budget.fits(finished):
+            return finished
 
     stable = _get_stable_payload(payload)
     if "completeness" in stable:
@@ -824,13 +826,16 @@ def invoke(
     scope: str,
     *,
     defaults: Mapping[str, Any] | None = None,
+    finish: Callable[[dict], dict] | None = None,
 ) -> dict:
     """Run an authenticated tool read and budget the complete emitted result.
 
     With `defaults` (the tool's declared argument defaults) every cursor this
     read emits also carries the request's optional non-default arguments
     (`bind`), for `resume` to fill back in; the MCP tool layer passes them and
-    resumes first. Without, cursors are hash-only.
+    resumes first. Without, cursors are hash-only. `finish` adds to each page
+    before it is measured (`probe paper find`'s `next_command`), so the budget
+    counts it.
     """
     if tool == "browse":
         from .browse import invoke as browse_invoke
@@ -854,7 +859,7 @@ def invoke(
     if tool == "entity" and len(arguments.get("refs", [])) > 1:
         return _batch(arguments, native_args, call, state, request, budget)
     payload = _read(call, native_args, state, request)
-    return page(payload, tool, arguments, state, request, budget)
+    return page(payload, tool, arguments, state, request, budget, finish=finish)
 
 
 def _batch(

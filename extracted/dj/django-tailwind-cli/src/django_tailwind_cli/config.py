@@ -5,6 +5,7 @@ https://django-tailwind-cli.readthedocs.io/latest/settings.html
 """
 
 import functools
+import importlib.util
 import os
 import platform
 import re
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from django_tailwind_cli.utils import http
+from django.apps import apps
 from django.conf import settings
 from semver import Version
 
@@ -234,12 +236,12 @@ def _validate_css_settings() -> None:
         if not isinstance(css_map_raw, (list, tuple)):
             raise ConfigurationError("TAILWIND_CLI_CSS_MAP must be a list or tuple of (source, destination) pairs.")
 
-        css_map: list[tuple[str, str]] | tuple[tuple[str, str], ...] = css_map_raw  # pyright: ignore[reportUnknownVariableType]
+        css_map: list[tuple[str, str]] | tuple[tuple[str, str], ...] = css_map_raw
         names_seen: set[str] = set()
         dists_seen: set[str] = set()
         for i, entry in enumerate(css_map):
-            # Runtime validation - pyright sees typed entry, but we validate for user input
-            if not isinstance(entry, (list, tuple)) or len(entry) != 2:  # pyright: ignore[reportUnnecessaryIsInstance]
+            # The annotation states a pair, but the setting is user input.
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
                 raise ConfigurationError(
                     f"TAILWIND_CLI_CSS_MAP entry {i} must be a (source, destination) pair, got {entry!r}."
                 )
@@ -266,6 +268,26 @@ def _validate_css_settings() -> None:
                     "Each entry must write its own output file."
                 )
             dists_seen.add(normalised_dist)
+
+
+def get_server_command() -> str | None:
+    """Return TAILWIND_CLI_SERVER_COMMAND, or None when `tailwind runserver` picks the command itself.
+
+    This is not part of `Config`: `get_config()` can look up the latest release, and
+    `tailwind runserver` needs no version to start its subprocesses.
+    """
+    return getattr(settings, "TAILWIND_CLI_SERVER_COMMAND", None)
+
+
+def default_server_command() -> str:
+    """Return the server `tailwind runserver` starts when no server command is set.
+
+    runserver_plus exists only with django_extensions in INSTALLED_APPS, and it needs werkzeug.
+    Picking it is deprecated: from 4.12.0 the default is runserver.
+    """
+    if apps.is_installed("django_extensions") and importlib.util.find_spec("werkzeug") is not None:
+        return "runserver_plus"
+    return "runserver"
 
 
 def get_platform_info() -> PlatformInfo:

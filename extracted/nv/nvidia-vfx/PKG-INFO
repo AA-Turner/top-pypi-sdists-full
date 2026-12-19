@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: nvidia-vfx
-Version: 0.2.0.0
+Version: 0.2.1.0
 Summary: Python bindings for NVIDIA Video Effects SDK
 Author: NVIDIA Python Bindings Contributors
 License: LicenseRef-NvidiaProprietary
@@ -22,21 +22,36 @@ Description-Content-Type: text/markdown
 
 - **Video Frame Generation** – generate intermediate frames between consecutive frames for smoother playback or slow motion.
 - **Video Super Resolution** – upscale and enhance SDR video up to 4x while reducing compression artifacts.
-- **TrueHDR** – convert SDR frames to HDR10 with configurable contrast, saturation, middle gray, target luminance, and debanding.
+- **TrueHDR** – convert SDR frames to HDR10 with configurable contrast, saturation, middle gray, target luminance, and debanding. Also emits scRGB linear FP16 for compositor/shader pipelines (`output_encoding=TrueHDR.ImageEncoding.RGBA_F16`).
 - **Same-resolution denoise/deblur** – set output dimensions equal to input and use denoise or deblur quality levels to clean noisy or blurry footage without changing resolution.
-- **RGB10A2 image encoding** - pass packed 10-bit RGBA frames to VideoSuperRes or VideoFrameGeneration as `(H, W)` CUDA `uint32` DLPack tensors and receive packed `uint32` output.
-- **Zero-copy interop** – exchange data with PyTorch, CuPy, and other frameworks via the DLPack protocol.
+- **RGB10A2 image encoding** - pass packed 10-bit RGBA frames to VideoSuperRes, VideoFrameGeneration, or TrueHDR as `(H, W)` CUDA `uint32` DLPack tensors and receive packed `uint32` output.
+- **Zero-copy interop** – exchange data with PyTorch, CuPy, and other frameworks via the DLPack protocol, subject to the documented limitations.
 - **GPU-accelerated** – runs entirely on NVIDIA GPUs with Tensor Cores for real-time or near-real-time performance on supported hardware.
 
 ## Requirements
 
 - **Python:** 3.10 or later
-- **GPU:** NVIDIA GPU with Tensor Cores (Turing, Ampere, Ada, Blackwell, or Hopper architecture)
+  - NVIDIA RTX Spark: native ARM64 Python 3.11 and Python 3.12 or later via the
+    CPython stable ABI (`abi3`)
+- **GPU:** NVIDIA GPU with Tensor Cores
+  - Video Super Resolution
+    - Windows x64: Turing, Ampere, Ada, or Blackwell
+    - Linux x64: Turing, Ampere, Ada, Hopper, or Blackwell
+    - Windows on ARM: NVIDIA RTX Spark
+  - Video Frame Generation
+    - Windows x64: Ada or Blackwell
+    - Linux x64: Ada, Hopper, or Blackwell
+    - Windows on ARM: NVIDIA RTX Spark
+  - TrueHDR
+    - Windows x64: Turing, Ampere, Ada, or Blackwell
+    - Linux x64: Turing, Ampere, Ada, Hopper, or Blackwell
+    - Windows on ARM: NVIDIA RTX Spark
 - **GPU driver:**
-  - Windows: 570.65 or later (for Tesla Compute Cluster (TCC) devices, 595 or later is required)
+  - Windows x64: 570.65 or later (for Tesla Compute Cluster devices, 595 or later)
+  - NVIDIA RTX Spark (Windows on ARM): 616.41 or later
   - Linux: 570.190+, 580.82+, or 590.44+
 - **OS:**
-  - Windows: 64-bit Windows 10 or later
+  - Windows: 64-bit Windows 10 or later on x64, or NVIDIA RTX Spark on Windows on ARM
   - Linux: Ubuntu 20.04, 22.04, 24.04, Debian 12, or RHEL 8/9
 
 ## Installation
@@ -65,7 +80,7 @@ vsr.output_width = 3840  # 1920 * 2
 vsr.output_height = 2160  # 1080 * 2
 vsr.load()
 
-# Run Video Super Resolution; returns DLPack capsule
+# Run VSR; returns a DLPack-compatible VideoSuperResOutput
 result = vsr.run(frame)
 # IMPORTANT: convert and clone before reusing the effect
 out = torch.from_dlpack(result.image).clone()
@@ -109,7 +124,8 @@ in `[31:30]`.
 - **Upscaling (2x, 3x, 4x):** Set `output_width` and `output_height` to the desired size (e.g. 2x input width and height). Use standard quality levels (e.g. `VideoSuperRes.QualityLevel.HIGH`) or high-bitrate levels for clean sources.
 - **Same-resolution (denoise/deblur):** Set `output_width` and `output_height` equal to the input dimensions. Use a `DENOISE_*` or `DEBLUR_*` quality level.
 - **`QualityLevel`** is an `IntEnum` (e.g. `VideoSuperRes.QualityLevel`) with values grouped into:
-  - Standard upscaling modes (BICUBIC through ULTRA)
+  - Bicubic interpolation (`BICUBIC`)
+  - Standard upscaling modes (`LOW` ... `ULTRA`)
   - Denoise modes (`DENOISE_LOW` ... `DENOISE_ULTRA`)
   - Deblur modes (`DEBLUR_LOW` ... `DEBLUR_ULTRA`)
   - High-bitrate upscaling modes (`HIGHBITRATE_LOW` ... `HIGHBITRATE_ULTRA`)
@@ -121,7 +137,7 @@ Pass a `QualityLevel` enum member to the `quality` argument (e.g. `VideoSuperRes
 
 - For `ImageEncoding.RGB8`, keep tensors on the GPU and in channels-first RGB `(3, H, W)` format with `float32` values in `[0.0, 1.0]`. For `ImageEncoding.RGB10A2`, pass packed `(H, W)` CUDA `uint32` tensors.
 - Use moderate quality levels for interactive previews, and then switch to ULTRA or high-bitrate variants for final renders.
-- **`run()`** returns a **`VideoSuperResOutput`** whose `.image` is a DLPack capsule. Convert with `torch.from_dlpack(result.image).clone()` or `cp.from_dlpack(result.image).copy()` and keep that copy before the next **`run()`** so the underlying buffer is not overwritten.
+- **`run()`** returns a **`VideoSuperResOutput`** whose `.image` implements the DLPack protocol. Convert with `torch.from_dlpack(result.image).clone()` or `cp.from_dlpack(result.image).copy()` and keep that copy before the next **`run()`** so the underlying buffer is not overwritten.
 
 ## Video Frame Generation
 
@@ -170,13 +186,60 @@ print(hdr10.shape, hdr10.dtype)  # -> (1080, 1920) torch.uint32
 
 TrueHDR is same-resolution (output shape matches the input) and lazy-loading (`load()` runs on the first `run()`, or call it explicitly to prewarm). Tunables (`contrast`, `saturation`, `middle_gray`, `luminance`, `debanding_off`) may be set at construction or reassigned between calls.
 
-The output is a packed `(H, W)` CUDA `uint32` tensor. Packed pixel layout is R in bits `[9:0]`, G in `[19:10]`, B in `[29:20]`, and A in `[31:30]`.
+The default output is a packed `(H, W)` CUDA `uint32` tensor: RGB10A2 pixels in the Rec. 2020 (BT.2020) color space with the PQ (SMPTE ST 2084) transfer function. This is the raw pixel surface you'd feed into an HDR10 encoder; it isn't an HDR10 bitstream itself (Main10 HEVC encoding, VUI color signalling, and ST 2086/MaxCLL/MaxFALL metadata are the caller's responsibility). Packed pixel layout is R in bits `[9:0]`, G in `[19:10]`, B in `[29:20]`, and A in `[31:30]`.
+
+### RGB10A2 input
+
+For packed 10-bit *SDR* input (Rec. 709/gamma-2.2 pixels packed at 10 bits per
+channel, not an HDR10 PQ signal), construct with
+`input_encoding=TrueHDR.ImageEncoding.RGB10A2` and pass a contiguous CUDA
+`uint32` tensor with shape `(H, W)`.
+
+```python
+packed_sdr = torch.zeros(1080, 1920, dtype=torch.uint32, device="cuda")
+
+with TrueHDR(input_encoding=TrueHDR.ImageEncoding.RGB10A2, luminance=1000) as thdr:
+    result = thdr.run(packed_sdr)
+    hdr10 = torch.from_dlpack(result.image).clone()
+    torch.cuda.current_stream().synchronize()
+```
+
+Packed pixel layout follows the VFX SDK `NVCV_RGB10A2` / `NVCV_P32` layout:
+bits `[9:0]` are R, `[19:10]` are G, `[29:20]` are B, and `[31:30]` are A.
+
+### FP16 linear output
+
+For linear-light compositors or shaders, construct with
+`output_encoding=TrueHDR.ImageEncoding.RGBA_F16`. The returned tensor is
+interleaved `float16` RGBA with shape `(H, W, 4)` in the Rec. 709/D65 color
+space with a linear transfer function. `1.0` maps to SDR 100% white (~80 nits);
+the HDR peak extends above `1.0` and scales approximately as `luminance / 80`
+(e.g. `luminance=1000` → peak ~12.5).
+
+```python
+with TrueHDR(
+    output_encoding=TrueHDR.ImageEncoding.RGBA_F16,
+    luminance=1000,
+) as thdr:
+    result = thdr.run(frame)
+    scrgb = torch.from_dlpack(result.image).clone()
+
+print(scrgb.shape, scrgb.dtype)  # -> torch.Size([1080, 1920, 4]) torch.float16
+```
 
 ## Documentation
 
 For the complete API reference, parameter details, and advanced usage, refer to the [NVIDIA Video Effects (VFX) Python Bindings Guide](https://docs.nvidia.com/maxine/vfx-python/latest/index.html).
 
 ## Changelog
+
+### 0.2.1.0
+
+- **Internal VFX SDK version:** 1.3.1.0.
+- Added configurable TrueHDR input and output encodings, including packed RGB10A2 SDR input and scRGB linear FP16 RGBA output.
+- Added DLPack output protocol and CUDA stream synchronization, including input lifetime and effect lifecycle handling for asynchronous execution.
+- Fixed Linux cuDNN loading conflicts with JAX by preferring a compatible CUDA 12 cuDNN 9 runtime when available.
+- Improved diagnostics for imports from source checkouts and incomplete installations while preserving `ImportError` compatibility.
 
 ### 0.2.0.0
 

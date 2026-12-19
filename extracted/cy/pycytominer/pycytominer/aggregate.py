@@ -8,32 +8,35 @@ import numpy as np
 import pandas as pd
 
 from pycytominer.cyto_utils import check_aggregate_operation, infer_cp_features
-from pycytominer.cyto_utils.util import write_to_file_if_user_specifies_output_details
+from pycytominer.cyto_utils.util import (
+    deprecate_renamed_parameter,
+    write_to_file_if_user_specifies_output_details,
+)
 
 
+@deprecate_renamed_parameter(old_name="population_df", new_name="profiles")
 @write_to_file_if_user_specifies_output_details
 def aggregate(
-    population_df: pd.DataFrame,
+    profiles: pd.DataFrame,
     strata: list[str] = ["Metadata_Plate", "Metadata_Well"],
     features: Union[list[str], str] = "infer",
     image_features: bool = False,
     operation: str = "median",
     output_file: Optional[str] = None,
-    output_type: Literal[
-        "csv", "parquet", "anndata_h5ad", "anndata_zarr", None
-    ] = "csv",
+    output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr", None] = None,
     compute_object_count: bool = False,
     object_feature: str = "Metadata_ObjectNumber",
     subset_data_df: Optional[pd.DataFrame] = None,
-    compression_options: Optional[Union[str, dict[str, Any]]] = None,
+    compression_options: Optional[Union[str, dict[str, Any]]] = "infer",
     float_format: Optional[str] = None,
 ) -> pd.DataFrame:
-    """Combine population dataframe variables by strata groups using given operation.
+    """Combine profiles by strata groups using given operation.
 
     Parameters
     ----------
-    population_df : pd.DataFrame
-        DataFrame to group and aggregate.
+    profiles : pd.DataFrame
+        DataFrame containing single-cell profiles to be aggregated according
+        to the specified grouping criteria.
     strata : list of str, default ["Metadata_Plate", "Metadata_Well"]
         Columns to groupby and aggregate.
     features : list of str, default "infer"
@@ -51,16 +54,19 @@ def aggregate(
         We recommend naming the file based on the plate name.
     output_type : str, optional
         If provided, will write aggregated profiles as a specified file type (either CSV or parquet).
-        If not specified and output_file is provided, then the file will be outputed as CSV as default.
+        If not specified, it is inferred from the output_file suffix: ".csv",
+        ".tsv" or ".gz" give CSV, ".h5ad" or ".zarr" give AnnData, otherwise parquet.
     compute_object_count : bool, default False
         Whether or not to compute object counts.
     object_feature : str, default "Metadata_ObjectNumber"
         Object number feature. Only used if compute_object_count=True.
     subset_data_df : pd.DataFrame
         How to subset the input.
-    compression_options : str or dict, optional
+    compression_options : str or dict, default "infer"
         Contains compression options as input to
         pd.DataFrame.to_csv(compression=compression_options). pandas version >= 1.2.
+        "infer" gzip-compresses CSV output whose name ends in ".gz". None turns
+        compression off and raises a ValueError for such a name.
     float_format : str, optional
         Decimal precision to use in writing output file as input to
         pd.DataFrame.to_csv(float_format=float_format). For example, use "%.3g" for 3
@@ -87,56 +93,56 @@ def aggregate(
 
     # Subset the data to specified samples
     if isinstance(subset_data_df, pd.DataFrame):
-        population_df = subset_data_df.merge(
-            population_df, how="inner", on=subset_data_df.columns.tolist()
-        ).reindex(population_df.columns, axis="columns")
+        profiles = subset_data_df.merge(
+            profiles, how="inner", on=subset_data_df.columns.tolist()
+        ).reindex(profiles.columns, axis="columns")
 
     # Subset dataframe to only specified variables if provided
-    strata_df = population_df[strata]
+    strata_df = profiles[strata]
 
     # Only extract single object column in preparation for count
     if compute_object_count:
         count_object_df = (
-            population_df
+            profiles
             .loc[:, list(np.union1d(strata, [object_feature]))]
-            .groupby(strata)[object_feature]
+            .groupby(strata, dropna=False)[object_feature]
             .count()
             .reset_index()
             .rename(columns={f"{object_feature}": "Metadata_Object_Count"})
         )
 
     if features == "infer":
-        features = infer_cp_features(population_df, image_features=image_features)
+        features = infer_cp_features(profiles, image_features=image_features)
 
     # recast as dataframe to protect against scenarios where a series may be returned
-    population_df = pd.DataFrame(population_df[features])
+    profiles = pd.DataFrame(profiles[features])
 
     # Fix dtype of input features (they should all be floats!)
-    population_df = population_df.astype(float)
+    profiles = profiles.astype(float)
 
     # Merge back metadata used to aggregate by
-    population_df = pd.concat([strata_df, population_df], axis="columns")
+    profiles = pd.concat([strata_df, profiles], axis="columns")
 
     # Perform aggregating function
     # Note: type ignore added below to address the change in variable types for
-    # label `population_df`.
-    population_df = population_df.groupby(strata, dropna=False)  # type: ignore[assignment]
+    # label `profiles`.
+    profiles = profiles.groupby(strata, dropna=False)  # type: ignore[assignment]
 
     if operation == "median":
-        population_df = population_df.median().reset_index()
+        profiles = profiles.median().reset_index()
     else:
-        population_df = population_df.mean().reset_index()
+        profiles = profiles.mean().reset_index()
 
     # Compute objects counts
     if compute_object_count:
-        population_df = count_object_df.merge(population_df, on=strata, how="right")
+        profiles = count_object_df.merge(profiles, on=strata, how="right")
 
     # Aggregated image number and object number do not make sense
     if columns_to_drop := [
         column
-        for column in population_df.columns
+        for column in profiles.columns
         if column in ["ImageNumber", "ObjectNumber"]
     ]:
-        population_df = population_df.drop(columns=columns_to_drop, axis="columns")
+        profiles = profiles.drop(columns=columns_to_drop, axis="columns")
 
-    return population_df
+    return profiles

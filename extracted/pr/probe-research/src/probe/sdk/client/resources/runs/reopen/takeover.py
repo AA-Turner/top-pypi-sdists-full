@@ -2,10 +2,12 @@
 within the takeover budget (twin: app/runs)."""
 
 from __future__ import annotations
+import math
 import os
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from enum import Enum
 from ..... import agent_session
 from ......foundation.safe_warn import safe_warn as _diagnostics
@@ -31,10 +33,13 @@ def _env_seconds(name: str, default: float) -> float:
     if raw is None or not raw.strip():
         return default
     try:
-        return max(0.0, float(raw))
+        value = float(raw)
     except ValueError:
-        _diagnostics.warn(f"ignoring malformed {name}={raw!r}; expected seconds as a number")
+        value = math.nan
+    if not math.isfinite(value):  # inf would wait forever, nan compares false everywhere
+        _diagnostics.warn(f"ignoring malformed {name}={raw!r}; expected a finite number of seconds")
         return default
+    return max(0.0, value)
 
 
 def _takeover_wait_budget() -> float:
@@ -130,6 +135,8 @@ class TakeoverMixin:
         heartbeat: bool | None = None,
         launcher: bool = False,
         writer: dict | None = None,
+        expected_write_epoch: int | None = None,
+        resolve_rewind: Callable[[], int] | None = None,
     ) -> dict:
         """Reopen a `running` incumbent once the server judges it silent.
 
@@ -153,15 +160,19 @@ class TakeoverMixin:
         while True:
             try:
                 # What the incumbent sent must be stored before the epoch moves (T14), within the same budget.
-                self._wait_for_incumbent_data(old, started + budget, rewind_to_step=rewind_to_step)
+                self._wait_for_incumbent_data(
+                    old, started + budget, is_rewind=rewind_to_step is not None or resolve_rewind is not None
+                )
                 return self.reopen_run(
                     old["id"],
                     session_id=session_id,
-                    rewind_to_step=rewind_to_step,
+                    # Asked again before each attempt: what the wait delivered may change the step (D20).
+                    rewind_to_step=resolve_rewind() if resolve_rewind is not None else rewind_to_step,
                     takeover_stale_after_seconds=threshold,
                     heartbeat=heartbeat,
                     launcher=launcher,
                     writer=writer,
+                    expected_write_epoch=expected_write_epoch,
                 )
             except errors.ConflictError as exc:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
@@ -204,6 +215,7 @@ class TakeoverMixin:
         writer: dict | None = None,
         wait: bool = False,
         is_token_alone: bool = False,
+        resolve_rewind: Callable[[], int] | None = None,
     ) -> dict:
         """``POST /v1/runs/{id}/reopen`` — flip a dead run back to running.
 
@@ -229,9 +241,19 @@ class TakeoverMixin:
         choices (a rewind, or a new attempt). It never appends onto a completed
         run. The same path ``probe.init(external_id=...)`` takes.
 
+        ``expected_write_epoch`` without ``keep_epoch`` (D20): the epoch the caller read the run on, not completed.
+        The server refuses (409 ``changed``) a run that moved epoch or completed meanwhile, so a rewind never
+        erases a finished run. Sent only to a server declaring ``run_reopen_expected_epoch`` (an older one 422s it).
+
+        ``resolve_rewind`` (wait only, instead of ``rewind_to_step``): asked for the rewind step after the old
+        attempt's queue is delivered and its data stored, before each reopen attempt, so a checkpoint the drain
+        delivered is the one it picks (`probe run resume --checkpoint latest`).
+
         ``is_token_alone`` (D15): this process holds the run's per-run token and no PROBE_RUN_ID from its launcher.
         The server then refuses (409 ``TOKEN_LEFT_OVER``) a run an attempt already ran in; an older server ignores
         it."""
+        if resolve_rewind is not None and (not wait or rewind_to_step is not None):
+            raise errors.ValidationError("resolve_rewind goes with wait=True and no rewind_to_step")
         if wait:
             if keep_epoch or takeover_stale_after_seconds is not None:
                 raise errors.ValidationError(
@@ -252,6 +274,8 @@ class TakeoverMixin:
                 should_heartbeat=heartbeat,
                 is_launcher=launcher,
                 writer=writer,
+                expected_write_epoch=expected_write_epoch,
+                resolve_rewind=resolve_rewind,
             )
         try:
             body: dict = {"session_id": session_id}
@@ -259,6 +283,8 @@ class TakeoverMixin:
                 body["rewind_to_step"] = rewind_to_step
             if keep_epoch:
                 body["keep_epoch"] = True
+                body["expected_write_epoch"] = expected_write_epoch
+            elif expected_write_epoch is not None and self._supports_reopen_precondition():
                 body["expected_write_epoch"] = expected_write_epoch
             if takeover_stale_after_seconds is not None:
                 # 2.3: only after `supports_feature("run_reopen_takeover")`; an
@@ -498,7 +524,11 @@ class TakeoverMixin:
         """A script opening or joining a run is that run's process from now on
         (`agent_session.mark_run_process`, R41): its writes are the run's, not
         its agent being active. A `probe` command's run is one write its agent
-        made, so the CLI's client marks nothing (`probe exec` marks itself)."""
+        made, so the CLI's client marks nothing (`probe exec` marks itself).
+        Its writes go under the run's lease, never an uploader slot (D19b)."""
+        slots = getattr(self, "_uploader_slots", None)
+        if slots is not None:
+            slots.is_enabled = False
         if getattr(self.transport, "surface", None) == Surface.SDK.value:
             agent_session.mark_run_process()
 from probe.sdk.client.resources.runs.reopen.conflict import _repin_bracket_lease, _build_writer_registration  # noqa: E402 -- pieces need each other; the front door loads this one first

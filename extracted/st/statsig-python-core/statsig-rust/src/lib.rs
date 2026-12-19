@@ -24,7 +24,7 @@ pub use override_adapter::{
 pub use persistent_storage::persistent_storage_trait::*;
 pub use spec_store::SpecStore;
 pub use specs_adapter::*;
-pub use statsig::Statsig;
+pub use statsig::{Statsig, StatsigBuilder};
 pub use statsig_core_api_options::{
     DynamicConfigEvaluationOptions, ExperimentEvaluationOptions, FeatureGateEvaluationOptions,
     LayerEvaluationOptions, ParameterStoreEvaluationOptions,
@@ -45,6 +45,7 @@ mod data_store_lifecycle;
 pub mod evaluation;
 pub mod event_logging;
 pub mod experimental;
+pub mod exposure_delivery;
 pub mod gcir;
 pub mod global_configs;
 pub mod hashing;

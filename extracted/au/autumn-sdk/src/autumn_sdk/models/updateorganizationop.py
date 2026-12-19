@@ -451,7 +451,7 @@ class UpdateOrganizationInvoiceSettingsResponseTypedDict(TypedDict):
         List[UpdateOrganizationAllowedPaymentMethodsResponse]
     ]
     r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
-    default_net_terms_days: Nullable[int]
+    default_net_terms_days: NotRequired[Nullable[int]]
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
     hold_zero_renewals: NotRequired[bool]
     r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
@@ -467,7 +467,7 @@ class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
     ]
     r"""Payment methods offered on invoices Autumn sends for payment, when the request names none. Null uses the Stripe account's own settings."""
 
-    default_net_terms_days: Nullable[int]
+    default_net_terms_days: OptionalNullable[int] = None
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
 
     hold_zero_renewals: Optional[bool] = False
@@ -478,8 +478,15 @@ class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["hold_zero_renewals", "void_on_subscription_deletion"])
+        optional_fields = set(
+            [
+                "default_net_terms_days",
+                "hold_zero_renewals",
+                "void_on_subscription_deletion",
+            ]
+        )
         nullable_fields = set(["allowed_payment_methods", "default_net_terms_days"])
+        null_default_fields = set(["default_net_terms_days"])
         serialized = handler(self)
         m = {}
 
@@ -488,7 +495,10 @@ class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

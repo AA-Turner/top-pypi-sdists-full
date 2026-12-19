@@ -1,14 +1,16 @@
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -20,128 +22,66 @@
 #include <core/AffinityHelpers.hpp>
 #include <core/BitStringFinder.hpp>
 #include <core/common.hpp>
+#include <core/FileRanges.hpp>
 #include <core/FileUtils.hpp>
 #include <core/ParallelBitStringFinder.hpp>
-#include <filereader/Standard.hpp>
+#include <filereader/Shared.hpp>
 #include <indexed_bzip2/bzip2.hpp>
 #include <indexed_bzip2/BZ2Reader.hpp>
+#include <indexed_bzip2/Bzip2Compressor.hpp>
+#include <indexed_bzip2/IndexFileFormat.hpp>
 #include <indexed_bzip2/ParallelBZ2Reader.hpp>
 
 #include "CLIHelper.hpp"
 #include "thirdparty.hpp"
 
 
+namespace indexed_bzip2
+{
 using namespace rapidgzip;
-using namespace indexed_bzip2;
 
 
-namespace
-{
-/* Check whether the found offsets actually point to BZ2 magic bytes. */
 void
-checkOffsets( const std::string&         filePath,
-              const std::vector<size_t>& offsets )
+dumpOffsets( const std::vector<uint64_t>& offsets,
+             const CheckedWrite&          checkedWrite )
 {
-    if ( !fileExists( filePath ) ) {
-        return;
-    }
-
-    const std::set<uint64_t> bitStringsToFind = { bzip2::MAGIC_BITS_BLOCK, bzip2::MAGIC_BITS_EOS };
-    bzip2::BitReader bitReader( std::make_unique<StandardFileReader>( filePath ) );
     for ( const auto offset : offsets ) {
-        bitReader.seek( static_cast<long long int>( offset ) );
-        /* Because bitReader is limited to 32-bit. */
-        static_assert( bzip2::MAGIC_BITS_SIZE % 2 == 0, "Assuming magic bit string size to be an even number." );
-        constexpr uint8_t BITS_PER_READ = bzip2::MAGIC_BITS_SIZE / 2;
-        const auto magicBytes = ( static_cast<uint64_t>( bitReader.read( BITS_PER_READ ) ) << BITS_PER_READ )
-                                | bitReader.read( BITS_PER_READ );
-
-        if ( bitStringsToFind.count( magicBytes ) == 0 ) {
-            std::stringstream msg;
-            msg << "Magic bytes " << std::hex << magicBytes << std::dec << " at offset "
-                << ( offset / CHAR_BIT ) << " B " << ( offset % CHAR_BIT ) << "b "
-                << "do not match bzip2 magic bytes!";
-            throw std::logic_error( std::move( msg ).str() );
-        }
+        const auto line = std::to_string( offset ) + "\n";
+        checkedWrite( line.data(), line.size() );
     }
 }
 
 
-void
-dumpOffsets( std::ostream&              out,
-             const std::vector<size_t>& offsets )
-{
-    if ( !out.good() ) {
-        return;
-    }
-
-    for ( const auto offset : offsets ) {
-        out << offset << "\n";
-    }
-}
-
-
-void
-dumpOffsets( std::ostream&                   out,
-             const std::map<size_t, size_t>& offsets )
-{
-    if ( !out.good() ) {
-        return;
-    }
-
-    for ( const auto [compressedOffset, offset] : offsets ) {
-        out << compressedOffset << "," << offset << "\n";
-    }
-}
-
-
-void
-findCompressedBlocks( const std::string& inputFilePath,
-                      const std::string& offsetOutputFilePath,
+[[nodiscard]] std::vector<uint64_t>
+findCompressedBlocks( const FileReader&  fileReader,
                       const unsigned int parallelism,
-                      const unsigned int bufferSize,
-                      const bool         test,
-                      const bool         verbose )
+                      const unsigned int bufferSize )
 {
     /* Having to go over the file twice is not optimal. This is because, the bit string finder is highly
      * optimized for finding non-EOS blocks for parallel decoding. Allowing a list of bit strings to test
      * for would make that algorithm more complex and possibly slower. It was not intended for debugging output */
-    std::vector<size_t> offsets;
+    std::vector<uint64_t> offsets;
     const std::set<uint64_t> bitStringsToFind = { bzip2::MAGIC_BITS_BLOCK, bzip2::MAGIC_BITS_EOS };
     for ( const auto bitStringToFind : bitStringsToFind ) {
         using Finder = BitStringFinder<bzip2::MAGIC_BITS_SIZE>;
         using ParallelFinder = ParallelBitStringFinder<bzip2::MAGIC_BITS_SIZE>;
 
-        auto file = openFileOrStdin( inputFilePath );
+        /* Clone the already-open reader instead of reopening the path. The clone shares the underlying file
+         * and uses pread, so it also works inside a Landlock sandbox that denies new path opens. */
+        auto file = fileReader.clone();
 
         std::unique_ptr<Finder> finder =
             parallelism == 1
             ? std::make_unique<Finder>( std::move( file ), bitStringToFind, bufferSize )
             : std::make_unique<ParallelFinder>( std::move( file ), bitStringToFind, parallelism, 0, bufferSize );
 
-        for ( auto offset = finder->find(); offset != std::numeric_limits<size_t>::max(); offset = finder->find() ) {
-            offsets.push_back( offset );
+        for ( auto offset = finder->find(); offset; offset = finder->find() ) {
+            offsets.push_back( *offset );
         }
     }
 
     std::sort( offsets.begin(), offsets.end() );
-
-    if ( test ) {
-        checkOffsets( inputFilePath, offsets );
-    }
-
-    if ( offsetOutputFilePath.empty() ) {
-        for ( const auto offset : offsets ) {
-            std::cout << offset << "\n";
-        }
-    } else {
-        std::ofstream file( offsetOutputFilePath, std::ios_base::out | std::ios_base::binary );
-        dumpOffsets( file, offsets );
-    }
-
-    if ( verbose ) {
-        std::cout << "Found " << offsets.size() << " blocks\n";
-    }
+    return offsets;
 }
 
 void
@@ -151,8 +91,6 @@ printIbzip2Help( const cxxopts::Options& options )
     << options.help()
     << "\n"
     << "If no file names are given, ibzip2 decompresses from standard input to standard output.\n"
-    << "If the output is discarded by piping to /dev/null, then the actual decoding step might\n"
-    << "be omitted if neither --test nor -l nor -L nor --force are given.\n"
     << "\n"
     << "Examples:\n"
     << "\n"
@@ -162,8 +100,25 @@ printIbzip2Help( const cxxopts::Options& options )
     << "Decompress a file in parallel:\n"
     << "  ibzip2 -d -P 0 file.bz2\n"
     << "\n"
+    << "Compress a file to bzip2 in parallel:\n"
+    << "  ibzip2 -z -P 0 file\n"
+    << "  ibzip2 -z -P 0 --level 9 -o file.bz2 file\n"
+    << "\n"
+    << "Compress and write the block index while compressing, also for stdout:\n"
+    << "  ibzip2 -z --level 9 --export-index file.bz2.index -o file.bz2 file\n"
+    << "\n"
+    << "Write the block offset index while decoding (-L is an alias):\n"
+    << "  ibzip2 -L file.bz2.index -- file.bz2\n"
+    << "\n"
     << "Find and list the bzip2 block offsets to be used for another tool:\n"
     << "  ibzip2 -l blockoffsets.dat -- file.bz2\n"
+    << "\n"
+    << "Print the decompressed size or line count:\n"
+    << "  ibzip2 --count file.bz2\n"
+    << "  ibzip2 --count-lines file.bz2\n"
+    << "\n"
+    << "Decompress only a byte range:\n"
+    << "  ibzip2 -d -c --ranges 10@0,1KiB@15KiB file.bz2\n"
     << "\n"
     << "List block offsets in both the compressed as well as the decompressed data during downloading:\n"
     << "  wget -O- 'ftp://example.com/file.bz2' | tee saved-file.bz2 | ibzip2 -L blockoffsets.dat > /dev/null\n"
@@ -172,64 +127,46 @@ printIbzip2Help( const cxxopts::Options& options )
 
 
 int
-ibzip2CLI( int argc, char** argv )
+ibzip2CLI( int argc, char const* const* argv )
 {
     /**
      * @note For some reason implicit values do not mix very well with positional parameters!
      *       Parameters given to arguments with implicit values will be matched by the positional argument instead!
      */
-    cxxopts::Options options( "ibzip2",
-                              "A bzip2 decompressor tool based on the indexed_bzip2 backend from ratarmount" );
-    options.add_options( "Decompression" )
-    ( "c,stdout", "Output to standard output. This is the default, when reading from standard input." )
-    ( "d,decompress", "Force decompression. Only for compatibility. No compression supported anyways." )
-    ( "f,force", "Force overwriting existing output files. "
-                 "Also forces decompression even when piped to /dev/null." )
-    ( "i,input", "Input file. If none is given, data is read from standard input.",
-      cxxopts::value<std::string>() )
-    ( "o,output",
-      "Output file. If none is given, use the input file name with '.bz2' stripped or '<input file>.out'. "
-      "If no input is read from standard input and not output file is given, then will write to standard output.",
-      cxxopts::value<std::string>() )
-    ( "k,keep", "Keep (do not delete) input file. Only for compatibility. "
-                "This tool will not delete anything automatically!" )
-    ( "t,test", "Test compressed file integrity." )
+    cxxopts::Options options(
+        "ibzip2", "A parallel bzip2 decompressor and compressor based on the indexed_bzip2 backend from ratarmount" );
 
-    ( "p,block-finder-parallelism",
-      "This only has an effect if the parallel decoder is used with the -P option. "
-      "If an optional integer >= 1 is given, then that is the number of threads to use for finding bzip2 blocks. "
-      "If 0 is given, then the parallelism will be determined automatically.",
-      cxxopts::value<unsigned int>()->default_value( "1" ) )
-
-    ( "P,decoder-parallelism",
-      "Use the parallel decoder. "
-      "If an optional integer >= 1 is given, then that is the number of decoder threads to use. "
-      "Note that there might be further threads being started with non-decoding work. "
-      "If 0 is given, then the parallelism will be determined automatically.",
-      cxxopts::value<unsigned int>()->default_value( "0" ) );
+    addCommonFileOptions( options, ".bz2", /* countLinesShort */ "" );
 
     options.add_options( "Output" )
-    ( "h,help", "Print this help message." )
-    ( "q,quiet", "Suppress noncritical error messages." )
-    ( "v,verbose", "Be verbose. A second -v (or shorthand -vv) gives even more verbosity." )
-    ( "V,version", "Display software version." )
-    ( "oss-attributions", "Display open-source software licenses." )
-    ( "oss-attributions-yaml", "Display open-source software licenses in YAML format for use with Conda." )
     ( "l,list-compressed-offsets",
-      "List only the bzip2 block offsets given in bits one per line to the specified output file. "
-      "If no file is given, it will print to stdout or to stderr if the decoded data is already written to stdout. "
-      "Specifying '-' as file path, will write to stdout.",
-      cxxopts::value<std::string>() )
-    ( "L,list-offsets",
-      "List bzip2 block offsets in bits and also the corresponding offsets in the decoded data at the beginning "
-      "of each block in bytes as a comma separated pair per line '<encoded bits>,<decoded bytes>'. "
-      "Specifying '-' as file path, will write to stdout.",
+      "List only the bzip2 block offsets given in bits, one per line, to the specified output file. "
+      "Specifying '-' writes to stdout, or to stderr when the decoded data itself is written to stdout.",
       cxxopts::value<std::string>() );
+    addExportIndexOption( options, "L,list-offsets",
+                          "Write a block offset index with one '<encoded bits>,<decoded bytes>' pair "
+                          "per line. Entries are written incrementally while decoding or compressing. "
+                          "Specifying '-' writes to stdout, or to stderr when the output data itself is written "
+                          "to stdout. The former --list-offsets spelling is accepted as an alias." );
+
+    options.add_options( "Decompression" )
+    ( "p,block-finder-parallelism",
+      "This only has an effect for the parallel decoder and the block finder used by "
+      "--list-compressed-offsets. "
+      "If an optional integer >= 1 is given, then that is the number of threads to use for finding bzip2 blocks. "
+      "If 0 is given, then the number of threads is chosen automatically.",
+      cxxopts::value<unsigned int>()->default_value( "1" ) );
+
+    options.add_options( "Compression" )
+    ( "z,compress", "Compress to bzip2. Each worker writes an independent bzip2 stream. "
+                    "The complete streams are concatenated in input order, which bzip2 tools accept." )
+    ( "level", "bzip2 block size / compression level in the range 1..9.",
+      cxxopts::value<int>()->default_value( "9" ) );
 
     options.add_options( "Advanced" )
     ( "buffer-size",
       "Specifies the output buffer size between calls to the Bzip2 decoder and writing to standard out. "
-      "If only --list-offsets is used with nothing else then it affects the input buffer for the block finder.",
+      "If only --export-index is used with nothing else then it affects the input buffer for the block finder.",
       cxxopts::value<unsigned int>()->default_value( "0" ) );
 
     options.parse_positional( { "input" } );
@@ -240,219 +177,340 @@ ibzip2CLI( int argc, char** argv )
 
     const auto parsedArgs = options.parse( argc, argv );
 
-    const auto force   = parsedArgs["force"].as<bool>();
-    const auto quiet   = parsedArgs["quiet"].as<bool>();
-    const auto test    = parsedArgs["test"].as<bool>();
-    const auto verbose = parsedArgs["verbose"].as<bool>();
+    /* Check against simple commands like help and version. */
 
-    const auto getParallelism = [] ( const auto p ) { return p > 0 ? p : availableCores(); };
-    const auto blockFinderParallelism = getParallelism( parsedArgs["block-finder-parallelism"].as<unsigned int>() );
-    const auto decoderParallelism     = getParallelism( parsedArgs["decoder-parallelism"].as<unsigned int>() );
+    const auto informationalExitCode = handleInformationalAction(
+        parsedArgs, "indexed_bzip2",
+        "ibzip2, CLI to the indexed and seekable bzip2 decoding library indexed-bzip2 version 2.1.0\n",
+        std::array{
+            thirdparty::CXXOPTS,
+        #ifdef LIBRAPIDARCHIVE_WITH_BZIP2_COMPRESSION
+            thirdparty::BZIP2,
+        #endif
+            thirdparty::LIBSAIS,
+            thirdparty::TOYBOX,
+        },
+        [&options] () { printIbzip2Help( options ); } );
+    if ( informationalExitCode ) {
+        return *informationalExitCode;
+    }
 
-    if ( verbose ) {
-        for ( auto const* const path : { "input", "output", "list-compressed-offsets", "list-offsets" } ) {
-            std::string value = "<none>";
-            try {
-                value = getFilePath( parsedArgs, path );
-                if ( value.empty() && ( parsedArgs.count( path ) > 0 ) ) {
-                    value = "<stdout>";
-                }
-            } catch ( ... ) {}
-            std::cerr << "file path for " << path << ": " << value << "\n";
+    const auto compress = parsedArgs.count( "compress" ) > 0;
+#ifndef LIBRAPIDARCHIVE_WITH_BZIP2_COMPRESSION
+    if ( compress ) {
+        std::cerr << "This build does not have libbz2 compression support enabled!\n";
+        return 1;
+    }
+#endif
+
+    const auto level = parsedArgs["level"].as<int>();
+    if ( compress && ( ( level < 1 ) || ( level > 9 ) ) ) {
+        std::cerr << "bzip2 compression level must be in the range 1..9!\n";
+        return 1;
+    }
+
+    /* Resolve the automatic physical-core default before the sandbox is installed. The topology file in
+     * /sys is not readable after Landlock restricts filesystem access, which would silently fall back to
+     * the logical core count. */
+    const auto defaultPhysicalCores = availablePhysicalCores();
+
+    const auto compressedOffsetsFilePath = getFilePath( parsedArgs, "list-compressed-offsets" );
+    if ( !checkOutputFileWritable( compressedOffsetsFilePath, parsedArgs["force"].as<bool>() ) ) {
+        return 1;
+    }
+
+    const auto listCompressedOffsets = parsedArgs.count( "list-compressed-offsets" ) > 0;
+    const auto blockFinderParallelism = parsedArgs["block-finder-parallelism"].as<unsigned int>();
+    const auto bufferSize = parsedArgs["buffer-size"].as<unsigned int>();
+
+    /* Keep the line-range limitation local to ibzip2 so it is easy to remove later. Validate before
+     * parseArguments opens any deduced output file. */
+    if ( parsedArgs.count( "ranges" ) > 0 ) {
+        for ( const auto& range : parseFileRanges( parsedArgs["ranges"].as<std::string>() ) ) {
+            if ( range.offsetIsLine || range.sizeIsLine ) {
+                std::cerr << "Line-based ranges are not supported for bzip2. Use byte ranges instead.\n";
+                return 1;
+            }
+            if ( range.offset > static_cast<uint64_t>( std::numeric_limits<long long int>::max() ) ) {
+                std::cerr << "Range offset out of range: " << range.offset << "\n";
+                return 1;
+            }
         }
     }
 
-    /* Check against simple commands like help and version. */
-
-    if ( parsedArgs.count( "help" ) > 0 ) {
-        printIbzip2Help( options );
-        return 0;
+    std::optional<OutputFile> compressedOffsetsFile;
+    ArgumentsOptions argumentsOptions;
+    argumentsOptions.compressionSuffix = ".bz2";
+    argumentsOptions.decompressionSuffixes = { ".bz2", ".bzip2" };
+    argumentsOptions.additionalPathOptions = { "list-compressed-offsets" };
+    if ( listCompressedOffsets ) {
+        argumentsOptions.additionalOutputPaths = { compressedOffsetsFilePath };
+        argumentsOptions.openAdditionalFiles =
+            [&compressedOffsetsFile, &compressedOffsetsFilePath] ( Arguments& args )
+            {
+                compressedOffsetsFile.emplace( pathFromString( compressedOffsetsFilePath ),
+                                               /* useStderr */ args.primaryOutputIsStdout() );
+                return true;
+            };
     }
 
-    if ( parsedArgs.count( "version" ) > 0 ) {
-        std::cout << "ibzip2, CLI to the indexed and seekable bzip2 decoding library indexed-bzip2 version 1.7.0.\n";
-        return 0;
+    Arguments args;
+    if ( !parseArguments( args, parsedArgs, argumentsOptions ) ) {
+        return 1;
     }
-
-    if ( parsedArgs.count( "oss-attributions" ) > 0 ) {
-        std::cout
-            << "# " << thirdparty::cxxopts::name << "\n\n"
-            << thirdparty::cxxopts::url << "\n\n"
-            << thirdparty::cxxopts::license << "\n";
-        return 0;
-    }
-
-    if ( parsedArgs.count( "oss-attributions-yaml" ) > 0 ) {
-        std::cout
-            << "root_name: rapidgzip\n"
-            << "third_party_libraries:\n"
-            << "  - package_name: " << thirdparty::cxxopts::name << "\n"
-            << "    package_version: "
-            << static_cast<uint32_t>( cxxopts::version.major ) << "."
-            << static_cast<uint32_t>( cxxopts::version.minor ) << "."
-            << static_cast<uint32_t>( cxxopts::version.patch ) << "\n"
-            << "    license: Unlicense\n"
-            << "    licenses:\n"
-            << "      - license: Unlicense\n"
-            << "        text: " << toYamlString( thirdparty::cxxopts::license ) << "\n";
-        return 0;
+    if ( args.decoderParallelism == 0 ) {
+        args.decoderParallelism = defaultPhysicalCores;
     }
 
     /* Parse input and output file specifications. */
 
-    if ( parsedArgs.count( "input" ) > 1 ) {
-        std::cerr << "One or none bzip2 filename to decompress must be specified!\n";
+    if ( ( parsedArgs.count( "decompress" ) > 0 ) && compress ) {
+        std::cerr << "Only either compression or decompression may be requested!\n";
         return 1;
     }
 
-    if ( !stdinHasInput() && ( parsedArgs.count( "input" ) != 1 ) ) {
-        std::cerr << "Either stdin must have input, e.g., by piping to it, or an input file must be specified!\n";
-        return 1;
-    }
-
-    std::string inputFilePath;  /* Can be empty. Then, read from STDIN. */
-    if ( parsedArgs.count( "input" ) == 1 ) {
-        inputFilePath = parsedArgs["input"].as<std::string>();
-    }
-
-    auto outputFilePath = getFilePath( parsedArgs, "output" );
-    if ( ( parsedArgs.count( "stdout" ) == 0 ) && outputFilePath.empty() && !inputFilePath.empty() ) {
-        const std::string& suffix = ".bz2";
-        if ( endsWith( inputFilePath, suffix, /* case sensitive */ false ) ) {
-            outputFilePath = std::string( inputFilePath.begin(),
-                                          inputFilePath.end()
-                                          - static_cast<std::string::difference_type>( suffix.size() ) );
-        } else {
-            outputFilePath = inputFilePath + ".out";
-            if ( !quiet ) {
-                std::cerr << "Could not deduce output file name. Will write to '" << outputFilePath << "'\n";
-            }
-        }
-    }
-
-    /* Parse other arguments. */
-
-    const auto listCompressedOffsets = parsedArgs.count( "list-compressed-offsets" ) > 0;
-    const auto listOffsets = parsedArgs.count( "list-offsets" ) > 0;
-    const auto decompress = parsedArgs.count( "decompress" ) > 0;
-
-    if ( decompress && ( outputFilePath != "/dev/null" ) && fileExists( outputFilePath ) && !force ) {
-        std::cerr << "Output file '" << outputFilePath << "' already exists! Use --force to overwrite.\n";
-        return 1;
-    }
-
-    const auto bufferSize = parsedArgs["buffer-size"].as<unsigned int>();
-
-    const auto offsetsFilePath = getFilePath( parsedArgs, "list-offsets" );
-    if ( !offsetsFilePath.empty() && fileExists( offsetsFilePath ) && !force ) {
-        std::cerr << "Output file for offsets'" << offsetsFilePath
-                  << "' for offsets already exists! Use --force to overwrite.\n";
-        return 1;
-    }
-
-    const auto compressedOffsetsFilePath = getFilePath( parsedArgs, "list-compressed-offsets" );
-    if ( !compressedOffsetsFilePath.empty() && fileExists( compressedOffsetsFilePath ) && !force ) {
-        std::cerr << "Output file compressed offsets '" << compressedOffsetsFilePath
-                  << "' for offsets already exists! Use --force to overwrite.\n";
-        return 1;
-    }
+    const auto decode = !compress
+                        && ( args.decompress || args.test || args.countBytes || args.countLines
+                             || args.fileRanges || args.indexSaveFile );
+    /* --test only implies discarding the result when no explicit output was requested. With -c or -o, the
+     * data is still written while it is verified, matching rapidgzip and the usual CLI expectation.
+     * Do not special-case /dev/null: the write path is intentionally kept identical to any other output so
+     * that CLI benchmark results remain comparable with other decoders. */
+    const auto writeOutput = !compress && args.writesOutput();
 
     /* Actually do things as requested. */
 
-    if ( decompress || listOffsets ) {
-        if ( verbose ) {
-            std::cerr << "Decompress " << inputFilePath << " -> " << outputFilePath << " with " << decoderParallelism
-                      << " threads\n";
+    if ( compress ) {
+    #ifdef LIBRAPIDARCHIVE_WITH_BZIP2_COMPRESSION
+        auto* const outputFile = args.primaryOutputFile();
+
+        if ( args.verbose ) {
+            std::cerr << "Compress " << ( args.inputFilePath.empty() ? "<stdin>" : args.inputFilePath.c_str() )
+                      << " -> ";
+            if ( outputFile->writingToStdout() ) {
+                std::cerr << "<stdout>";
+            } else {
+                std::cerr << args.outputFilePath;
+            }
+            std::cerr << " with " << args.decoderParallelism << " worker(s), level " << level << "\n";
         }
 
-        auto fileReader = openFileOrStdin( inputFilePath );
+        const auto writeBlockOffset =
+            [&args] ( const uint64_t compressedOffset, const uint64_t decodedOffset )
+            {
+                writeBzip2IndexEntry(
+                    [&args] ( const void* data, const size_t size )
+                    { args.indexSaveFile->write( data, size ); },
+                    compressedOffset, decodedOffset );
+            };
+        const std::function<void( uint64_t, uint64_t )> blockOffsetCallback =
+            args.indexSaveFile
+            ? std::function<void( uint64_t, uint64_t )>( writeBlockOffset )
+            : std::function<void( uint64_t, uint64_t )>();
 
-        std::unique_ptr<OutputFile> outputFile;
-        if ( decompress ) {
-            outputFile = std::make_unique<OutputFile>( outputFilePath );
+        try {
+            const auto tCompressionStart = now();
+            const auto result = indexed_bzip2::compressBzip2Parallel(
+                *args.inputFile,
+                [outputFile] ( const std::vector<uint8_t>& data ) {
+                    outputFile->write( data.data(), data.size() );
+                },
+                level, args.decoderParallelism, blockOffsetCallback );
+            const auto compressionDuration = duration( tCompressionStart );
+            if ( args.indexSaveFile ) {
+                args.indexSaveFile->truncateToWrittenSize();
+            }
+            outputFile->truncateToWrittenSize();
+            if ( args.verbose ) {
+                std::cerr << "Compressed " << result.uncompressedBytes << " B to "
+                          << result.compressedBytes << " B in " << compressionDuration << " s -> "
+                          << static_cast<double>( result.uncompressedBytes ) / 1e6 / compressionDuration
+                          << " MB/s input, ratio "
+                          << ( result.uncompressedBytes > 0
+                               ? static_cast<double>( result.compressedBytes ) / result.uncompressedBytes
+                               : 0.0 )
+                          << "\n";
+            }
+        } catch ( const BrokenPipeException& ) {
+            return 128 + /* SIGPIPE */ 13;
+        } catch ( const std::exception& exception ) {
+            std::cerr << "Compression failed: " << exception.what() << "\n";
+            return 1;
         }
+    #endif
+        return 0;
+    }
+
+    if ( decode ) {
+        if ( args.verbose ) {
+            std::cerr << "Decompress " << args.inputFilePath << " -> " << args.outputFilePath << " with "
+                      << args.decoderParallelism << " threads\n";
+        }
+
+        auto* const outputFile = args.primaryOutputFile();
         const auto outputFileDescriptor = outputFile ? outputFile->fd() : -1;
 
+        const auto structuredOutputOnStdout =
+            ( args.indexSaveFile && args.indexSaveFile->writingToStdout() )
+            || ( compressedOffsetsFile && compressedOffsetsFile->writingToStdout() );
+        const auto writeToStdErr = ( outputFile && outputFile->writingToStdout() ) || structuredOutputOnStdout;
+        auto& out = writeToStdErr ? std::cerr : std::cout;
+
+        const auto offsetOutputRequested = args.indexSaveFile.has_value() || compressedOffsetsFile.has_value();
+
         std::unique_ptr<BZ2ReaderInterface> reader;
-        if ( decoderParallelism == 1 ) {
-            reader = std::make_unique<BZ2Reader>( std::move( fileReader ) );
+        if ( args.decoderParallelism == 1 ) {
+            reader = std::make_unique<BZ2Reader>( std::move( args.inputFile ) );
         } else {
-            reader = std::make_unique<ParallelBZ2Reader>( std::move( fileReader ), decoderParallelism );
+            reader = std::make_unique<ParallelBZ2Reader>( std::move( args.inputFile ), args.decoderParallelism,
+                                                          blockFinderParallelism );
         }
-        reader->setShowProfileOnDestruction( verbose );
+        if ( args.indexLoadFile ) {
+            reader->importIndex( std::move( args.indexLoadFile ) );
+        }
+        reader->setShowProfileOnDestruction( args.verbose );
 
-        size_t nBytesWrittenTotal = 0;
-        if ( bufferSize > 0 ) {
-            do {
-                std::vector<char> buffer( bufferSize, 0 );
-                const auto nBytesRead = reader->read( -1, buffer.data(), buffer.size() );
-                assert( nBytesRead <= buffer.size() );
+        const auto actualBufferSize = bufferSize > 0 ? bufferSize : 1_Mi;
+        std::vector<char> buffer( actualBufferSize );
+        uintmax_t nBytesDecodedTotal = 0;
+        uintmax_t newlineCount = 0;
 
-                const auto nBytesWritten = write( outputFileDescriptor, buffer.data(), nBytesRead );
-                if ( static_cast<size_t>( nBytesWritten ) != nBytesRead ) {
-                    std::cerr << "Could not write all the decoded data to the specified output!\n";
+        std::optional<uint64_t> lastPrintedOffset;
+        uint64_t printedOffsetCount{ 0 };
+        const auto printNewOffset =
+            [&] ( const uint64_t compressedOffset,
+                  const uint64_t decodedOffset )
+            {
+                if ( lastPrintedOffset && ( compressedOffset <= *lastPrintedOffset ) ) {
+                    return;
+                }
+                if ( args.indexSaveFile ) {
+                    writeBzip2IndexEntry(
+                        [&args] ( const void* data, const size_t size ) {
+                            args.indexSaveFile->write( data, size );
+                        },
+                        compressedOffset, decodedOffset );
+                }
+                if ( compressedOffsetsFile ) {
+                    const auto line = std::to_string( compressedOffset ) + "\n";
+                    compressedOffsetsFile->write( line.data(), line.size() );
+                }
+                lastPrintedOffset = compressedOffset;
+                ++printedOffsetCount;
+            };
+
+        if ( offsetOutputRequested ) {
+            reader->setBlockOffsetCallback( printNewOffset );
+            /* An imported or already known map will not produce callbacks for its existing entries. */
+            for ( const auto [compressedOffset, decodedOffset] : reader->availableBlockOffsets() ) {
+                printNewOffset( compressedOffset, decodedOffset );
+            }
+        }
+
+        std::optional<int> writeError;
+        const auto process =
+            [&] ( const char* const data,
+                  const size_t size )
+            {
+                nBytesDecodedTotal += size;
+                if ( args.countLines ) {
+                    newlineCount += static_cast<uintmax_t>( std::count( data, data + size, '\n' ) );
+                }
+                if ( !writeOutput ) {
+                    return;
                 }
 
-                nBytesWrittenTotal += nBytesWritten;
-            } while ( !reader->eof() );
+                const auto errorCode = writeAllToFd( outputFileDescriptor, data, size );
+                if ( errorCode != 0 ) {
+                    writeError = errorCode;
+                    return;
+                }
+            };
+
+        if ( args.fileRanges ) {
+            for ( const auto& range : *args.fileRanges ) {
+                reader->seekTo( range.offset );
+                auto remaining = range.size;
+                while ( remaining > 0 ) {
+                    const auto toRead = static_cast<size_t>( std::min<uint64_t>( buffer.size(), remaining ) );
+                    const auto nBytesRead = reader->read( -1, buffer.data(), toRead );
+                    if ( nBytesRead == 0 ) {
+                        break;
+                    }
+                    process( buffer.data(), nBytesRead );
+                    if ( writeError ) {
+                        break;
+                    }
+                    remaining -= nBytesRead;
+                }
+                if ( writeError ) {
+                    break;
+                }
+            }
         } else {
-            nBytesWrittenTotal = reader->read( outputFileDescriptor );
+            while ( true ) {
+                const auto nBytesRead = reader->read( -1, buffer.data(), buffer.size() );
+                if ( nBytesRead == 0 ) {
+                    break;
+                }
+                process( buffer.data(), nBytesRead );
+                if ( writeError ) {
+                    break;
+                }
+            }
         }
 
-        const auto writeToStdErr = outputFile && outputFile->writingToStdout();
-        auto& out = writeToStdErr ? std::cerr : std::cout;
+        if ( writeError ) {
+            std::cerr << "Could not write all the decoded data to the specified output: errno " << *writeError << "\n";
+            return *writeError == EPIPE ? 128 + /* SIGPIPE */ 13 : 1;
+        }
+
+        if ( compressedOffsetsFile ) {
+            compressedOffsetsFile->truncateToWrittenSize();
+        }
+        if ( args.indexSaveFile ) {
+            args.indexSaveFile->truncateToWrittenSize();
+        }
+
         if ( outputFile ) {
-            outputFile->truncate( nBytesWrittenTotal );
-            outputFile.reset();  // Close the file here to include it in the time measurement.
+            outputFile->truncateToWrittenSize();
+            /* Close the files here to include them in the time measurement. */
+            args.outputFile.reset();
+            args.stdoutFile.reset();
         }
 
-
-        const auto offsets = reader->blockOffsets();
-
-        std::vector<size_t> compressedOffsets;
-        compressedOffsets.reserve( offsets.size() );
-        for ( const auto [offset, _] : offsets ) {
-            compressedOffsets.push_back( offset );
+        if ( args.verbose ) {
+            /* The callback already delivered every offset, so avoid another full block-map copy here.
+             * In range mode, blockOffsets() would decode the whole input and could fail on corruption
+             * outside the requested range. */
+            const auto blockCount = offsetOutputRequested
+                                    ? printedOffsetCount
+                                    : ( args.fileRanges
+                                        ? reader->availableBlockOffsets().size()
+                                        : reader->blockOffsets().size() );
+            out << "Found " << blockCount << " blocks\n";
         }
 
-        if ( verbose ) {
-            out << "Found " << offsets.size() << " blocks\n";
-        }
-
-        if ( test ) {
-            checkOffsets( inputFilePath, compressedOffsets );
-
-            const auto readerSize = reader->size();
-            if ( !readerSize ) {
-                throw std::logic_error( "Bzip2 reader size should be available at this point!" );
+        if ( args.test ) {
+            if ( !args.fileRanges ) {
+                const auto readerSize = reader->size();
+                if ( !readerSize ) {
+                    throw std::logic_error( "Bzip2 reader size should be available at this point!" );
+                }
+                if ( nBytesDecodedTotal != *readerSize ) {
+                    std::stringstream msg;
+                    msg << "Wrote less bytes (" << nBytesDecodedTotal << " B) than decoded stream is large("
+                        << *readerSize << " B)!";
+                    throw std::logic_error( std::move( msg ).str() );
+                }
             }
-            if ( nBytesWrittenTotal != *readerSize ) {
-                std::stringstream msg;
-                msg << "Wrote less bytes (" << nBytesWrittenTotal << " B) than decoded stream is large("
-                    << *readerSize << " B)!";
-                throw std::logic_error( std::move( msg ).str() );
-            }
         }
 
-        if ( listOffsets ) {
-            if ( !offsetsFilePath.empty() ) {
-                std::ofstream file( offsetsFilePath, std::ios_base::out | std::ios_base::binary );
-                dumpOffsets( file, offsets );
-            } else if ( outputFilePath.empty() ) {
-                dumpOffsets( std::cerr, offsets );
+        if ( args.countBytes || args.countLines ) {
+            if ( args.countBytes && args.countLines ) {
+                out << nBytesDecodedTotal << " " << newlineCount << "\n";
             } else {
-                dumpOffsets( std::cout, offsets );
-            }
-        }
-
-        if ( listCompressedOffsets ) {
-            if ( !compressedOffsetsFilePath.empty() ) {
-                std::ofstream file( compressedOffsetsFilePath, std::ios_base::out | std::ios_base::binary );
-                dumpOffsets( file, compressedOffsets );
-            } else if ( outputFilePath.empty() ) {
-                dumpOffsets( std::cerr, compressedOffsets );
-            } else {
-                dumpOffsets( std::cout, compressedOffsets );
+                out << ( args.countBytes ? nBytesDecodedTotal : newlineCount ) << "\n";
             }
         }
 
@@ -460,17 +518,29 @@ ibzip2CLI( int argc, char** argv )
     }
 
     if ( listCompressedOffsets ) {
-        if ( verbose ) {
+        if ( args.verbose ) {
             std::cerr << "Find block offsets\n";
         }
 
         /* If effectively only the compressed offsets are requested, then we can use the blockfinder directly! */
-        findCompressedBlocks( inputFilePath,
-                              compressedOffsetsFilePath,
-                              blockFinderParallelism,
-                              bufferSize > 0 ? bufferSize : 32_Ki,
-                              test,
-                              parsedArgs.count( "verbose" ) > 0 );
+        if ( !args.inputWasSeekable ) {
+            std::cerr << "Listing compressed offsets requires seekable input. "
+                         "Spool non-seekable input to a file first.\n";
+            return 1;
+        }
+        auto sharedInputFile = ensureSharedFileReader( std::move( args.inputFile ) );
+
+        const auto offsets = findCompressedBlocks(
+            *sharedInputFile, blockFinderParallelism,
+            static_cast<unsigned int>( bufferSize > 0 ? bufferSize : 32_Ki ) );
+        dumpOffsets( offsets, [&compressedOffsetsFile] ( const void* data, const size_t size )
+                     { compressedOffsetsFile->write( data, size ); } );
+        compressedOffsetsFile->truncateToWrittenSize();
+
+        if ( args.verbose ) {
+            auto& out = compressedOffsetsFile->writingToStdout() ? std::cerr : std::cout;
+            out << "Found " << offsets.size() << " blocks\n";
+        }
         return 0;
     }
 
@@ -483,25 +553,13 @@ ibzip2CLI( int argc, char** argv )
 }
 
 
-#ifndef WITH_PYTHON_SUPPORT
+#if defined( WITH_PYTHON_SUPPORT )
+using namespace indexed_bzip2;
+using namespace rapidgzip;
+#elif !defined( WITHOUT_MAIN )
 int
 main( int argc, char** argv )
 {
-    try {
-        return ibzip2CLI( argc, argv );
-    } catch ( const EndOfFileReached& exception ) {
-        std::cerr << "Unexpected end of file. Truncated or invalid bzip2?\n";
-        return 1;
-    } catch ( const std::exception& exception ) {
-        const std::string_view message{ exception.what() };
-        if ( message.empty() ) {
-            std::cerr << "Caught exception with typeid: " << typeid( exception ).name() << "\n";
-        } else {
-            std::cerr << "Caught exception: " << message << "\n";
-        }
-        return 1;
-    }
-
-    return 1;
+    return rapidgzip::runCLI( [argc, argv] () { return indexed_bzip2::ibzip2CLI( argc, argv ); } );
 }
 #endif

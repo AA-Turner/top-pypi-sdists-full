@@ -39,13 +39,13 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Generate app token
         id: app-token
-        uses: OvertureMaps/workflows/.github/actions/releaser-token@b7c248ccc5c359f79d425e95207d7ebe0358ed80 # v1.0.4
+        uses: OvertureMaps/workflows/.github/actions/releaser-token@a7abcb32c665a51e51666db299b2e292295cca57 # v2.2.0
 
       - name: Create draft release
         id: release
@@ -88,7 +88,7 @@ jobs:
     steps:
       - name: Generate app token
         id: app-token
-        uses: OvertureMaps/workflows/.github/actions/releaser-token@b7c248ccc5c359f79d425e95207d7ebe0358ed80 # v1.0.4
+        uses: OvertureMaps/workflows/.github/actions/releaser-token@a7abcb32c665a51e51666db299b2e292295cca57 # v2.2.0
 
       - name: Publish release
         env:

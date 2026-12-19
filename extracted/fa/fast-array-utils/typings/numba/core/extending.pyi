@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Concatenate, Protocol
 
@@ -62,21 +62,26 @@ def unbox[T: Type](
     [Callable[[T, Value, UnboxContext], NativeValue]],
     Callable[[T, Value, UnboxContext], NativeValue],
 ]: ...
+
+# The decorated function types the call at compile time (its arguments are numba types);
+# the intrinsic is then called from nopython code with runtime values, and numba decides the result type.
+type _Codegen = Callable[..., NativeValue | Value]
+
 @typing.overload
-def intrinsic[**P](
-    func: Callable[Concatenate[TypingContext, P], tuple[Signature, Callable[..., NativeValue]]],
+def intrinsic(
+    func: Callable[Concatenate[TypingContext, ...], tuple[Signature, _Codegen]],
     /,
-) -> Callable[P, object]: ...
+) -> Callable[..., object]: ...
 @typing.overload
-def intrinsic[**P](
+def intrinsic(
     *,
     prefer_literal: bool = False,
     **kwargs: object,
 ) -> Callable[
-    [Callable[Concatenate[TypingContext, P], tuple[Signature, Callable[..., NativeValue]]]],
-    Callable[P, object],
+    [Callable[Concatenate[TypingContext, ...], tuple[Signature, _Codegen]]],
+    Callable[..., object],
 ]: ...
 def make_attribute_wrapper(typeclass: type[Type], struct_attr: str, python_attr: str) -> None: ...
-def overload[F: Callable[..., object]](f: Callable[..., object]) -> Callable[[F], F]: ...
+def overload[F: Callable[..., object]](f: Callable[..., object], jit_options: Mapping[str, object] | None = None) -> Callable[[F], F]: ...
 def overload_method[F: Callable[..., object]](typecls: type[Type], name: str) -> Callable[[F], F]: ...
 def overload_attribute[F: Callable[..., object]](typecls: type[Type], name: str) -> Callable[[F], F]: ...

@@ -11,7 +11,7 @@ The agent runs in a scratch workspace seeded with the model's text files
 local DB path in the toml is rewritten to its absolute location), so its
 writes can never dirty the model repo. Scoring executes both the agent's
 candidate and the authored expected SQL through the same engine and compares
-rows via :mod:`trilogy.core.validation.rows`.
+rows via :mod:`trilogy.execution.validation.rows`.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Literal
 
 from trilogy.core.enums import QueryComparison
-from trilogy.core.validation.rows import rows_equal
+from trilogy.execution.validation.rows import rows_equal
 
 ANSWER_FILENAME = "answer.preql"
 MOCK_DB_FILENAME = "mock_data.duckdb"
@@ -208,7 +208,7 @@ def _mock_name(datasource) -> str:
     its physical address. The same key is derived from the flattened-env
     datasource (for materialization) and the per-file datasource statement (for
     repointing), so the two always agree."""
-    from trilogy.core.models.datasource import Address
+    from trilogy.core.models.datasource.address import Address
 
     address = datasource.address
     if isinstance(address, Address):
@@ -294,8 +294,8 @@ def build_mock_image(
     query, and script datasources all become mock tables, so the unit tier has
     no address-shape restrictions."""
     from trilogy.core.exceptions import ConfigurationException
-    from trilogy.core.models.datasource import Datasource
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.datasource.datasource import Datasource
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.parser import parse_text
     from trilogy.parsing.render import Renderer
 
@@ -452,7 +452,7 @@ def score_workspace(
     """Execute the agent's candidate and the expected SQL on the workspace's
     engine and compare rows. Returns a result with status pass/fail/error/
     missing (agent-process statuses are applied by the caller)."""
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     candidate_file = workspace / ANSWER_FILENAME
     if not candidate_file.exists():
@@ -623,7 +623,7 @@ def execute_natural_select(executor, question: str):
     import tempfile
 
     from trilogy.core.exceptions import ConfigurationException
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     model_dir = Path(executor.environment.working_path)
     check_agent_ready(model_dir)

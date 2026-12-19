@@ -12,3 +12,22 @@ class AssistantResponseMode(CaseInsensitiveStrEnum):
 
     LIVE = "live"
     """Accumulate message deltas and responses generated during the run."""
+
+
+class SweepType(CaseInsensitiveStrEnum):
+    """Defines the sweep strategy for parameter exploration."""
+
+    GRID = "grid"
+    """All combinations of variable values (Cartesian product)."""
+
+    ZIP = "zip"
+    """Element-wise pairing of variable values."""
+
+    SCENARIOS = "scenarios"
+    """Hand-picked configurations merged with base."""
+
+    ADAPTIVE_SEARCH = "adaptive_search"
+    """Planner-driven adaptive outer-loop search."""
+
+    SOBOL = "sobol"
+    """Sobol quasi-random sampling over dimensions."""

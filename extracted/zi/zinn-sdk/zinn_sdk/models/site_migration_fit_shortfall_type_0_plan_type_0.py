@@ -11,11 +11,12 @@ T = TypeVar("T", bound="SiteMigrationFitShortfallType0PlanType0")
 
 @_attrs_define
 class SiteMigrationFitShortfallType0PlanType0:
-    """The cheapest on-sale plan of the site's product line that holds the move, or `null` when none does.
+    """The cheapest on-sale plan of the site's product line (and of its application, for an app plan) that holds the move,
+    or `null` when none does.
 
-    Attributes:
-        code (str):
-        name (str):
+        Attributes:
+            code (str):
+            name (str):
     """
 
     code: str

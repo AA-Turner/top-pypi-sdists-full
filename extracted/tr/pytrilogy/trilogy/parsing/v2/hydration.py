@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from trilogy.constants import DEFAULT_NAMESPACE, Parsing
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.lineage import Comment
-from trilogy.core.models.environment import Environment, Import
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     PropertiesDeclarationStatement,
@@ -446,7 +447,7 @@ class NativeHydrator:
             for p in self.plans
         ]
         # Concept hydration calls v1 function helpers (FunctionFactory /
-        # parsing.common) which read the environment's concept dict
+        # core.construction) which read the environment's concept dict
         # directly. The pending overlay exposes staged concepts to those
         # reads without mutating the underlying store, so forward
         # references resolve during hydrate without any parse-time write.

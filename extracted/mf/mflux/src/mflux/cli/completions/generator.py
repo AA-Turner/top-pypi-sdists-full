@@ -76,6 +76,7 @@ class CompletionGenerator:
             list_parser.add_argument(
                 "--paths", nargs="+", type=Path, help="Override LORA_LIBRARY_PATH with these directories"
             )
+            list_parser.add_argument("--json", action="store_true", help="Print one JSON object for each file")
 
         elif command == "mflux-info":
             parser.add_info_arguments()
@@ -263,6 +264,7 @@ class CompletionGenerator:
 
         # Quantization choices
         quant_choices = " ".join(f"'{q}[{q}-bit quantization]'" for q in ui_defaults.QUANTIZE_CHOICES)
+        quant_choices += " 'bf16[unquantized weights]' 'none[upstream weights, unquantized]'"
         helpers.append(f"""_mflux_quantize() {{
     _values 'quantization' \\
         {quant_choices}

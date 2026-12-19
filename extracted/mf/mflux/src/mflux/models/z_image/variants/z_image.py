@@ -12,6 +12,7 @@ from mflux.models.common.vae.vae_util import VAEUtil
 from mflux.models.common.weights.saving.model_saver import ModelSaver
 from mflux.models.z_image.latent_creator import ZImageLatentCreator
 from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder
+from mflux.models.z_image.model.z_image_text_encoder.small_text_encoder import ZImageSmallTextEncoder
 from mflux.models.z_image.model.z_image_text_encoder.text_encoder import TextEncoder
 from mflux.models.z_image.model.z_image_transformer.transformer import ZImageTransformer
 from mflux.models.z_image.model.z_image_vae.vae import VAE
@@ -25,7 +26,9 @@ from mflux.utils.image_util import ImageUtil
 
 class ZImage(nn.Module):
     vae: VAE
-    text_encoder: TextEncoder
+    text_encoder: TextEncoder | ZImageSmallTextEncoder
+    small_text_encoder: bool = False
+    ssd_stream: bool = False
     transformer: ZImageTransformer
 
     def __init__(
@@ -38,6 +41,8 @@ class ZImage(nn.Module):
         model_config: ModelConfig = ModelConfig.z_image_turbo(),
         float32: bool = False,
         compute_precision: mx.Dtype | None = None,
+        small_text_encoder: bool = False,
+        ssd_stream: bool = False,
     ):
         super().__init__()
         ZImageInitializer.init(
@@ -50,6 +55,8 @@ class ZImage(nn.Module):
             model_config=model_config,
             float32=float32,
             compute_precision=compute_precision,
+            small_text_encoder=small_text_encoder,
+            ssd_stream=ssd_stream,
         )
 
     def generate_image(
@@ -108,7 +115,8 @@ class ZImage(nn.Module):
         # 3. Create callback context and call before_loop
         ctx = self.callbacks.start(seed=seed, prompt=prompt, config=config)
         ctx.before_loop(latents)
-        predict = self._predict(self.transformer)
+        # A compiled trace would not see the weights the streamer installs and removes around each block.
+        predict = self._predict(self.transformer, compile_predict=not self.ssd_stream)
 
         for t in config.time_steps:
             try:
@@ -167,12 +175,16 @@ class ZImage(nn.Module):
             negative_prompt=negative_prompt,
             pid_decode=pid_decode,
             pid_degrade_sigma=pid_degrade_sigma,
-            generation_parameters={
-                **({"float32": True} if self.float32 else {}),
-                **self.compute_precision.generation_parameters(),
-                **VAEDecodeOptions.generation_parameters(self),
-            },
+            generation_parameters=self._generation_parameters(),
         )
+
+    def _generation_parameters(self) -> dict:
+        return {
+            **({"float32": True} if self.float32 else {}),
+            **self.compute_precision.generation_parameters(),
+            **VAEDecodeOptions.generation_parameters(self),
+            **({"small_text_encoder": True} if self.small_text_encoder else {}),
+        }
 
     def _encode_prompts(
         self,
@@ -181,10 +193,12 @@ class ZImage(nn.Module):
         negative_prompt: str | None,
         guidance: float,
     ) -> tuple[mx.array, mx.array | None]:
+        prompt_cache = getattr(self, "prompt_cache", None)
         text_encodings = PromptEncoder.encode_prompt(
             prompt=prompt,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
+            prompt_cache=prompt_cache,
         )
         if guidance <= 1.0:
             return text_encodings, None
@@ -193,6 +207,7 @@ class ZImage(nn.Module):
             prompt=negative_text,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
+            prompt_cache=prompt_cache,
         )
         return text_encodings, negative_encodings
 
@@ -214,6 +229,14 @@ class ZImage(nn.Module):
         return VAEUtil.decode(vae=self.vae, latent=unpacked, tiling_config=self.tiling_config)
 
     def save_model(self, base_path: str) -> None:
+        if self.small_text_encoder:
+            raise ValueError(
+                "save_model() is not supported with small_text_encoder: it would write the Qwen3-1.7B student "
+                "where Z-Image's Qwen3-4B text encoder belongs. Build the model without it to save it."
+            )
+        if self.ssd_stream:
+            # The streamed layers are placeholders between calls, so a save would write a checkpoint without them.
+            raise ValueError("A model loaded with ssd_stream=True cannot be saved. Load it without --ssd-stream.")
         ModelSaver.save_model(
             model=self,
             bits=self.bits,
@@ -222,7 +245,7 @@ class ZImage(nn.Module):
         )
 
     @staticmethod
-    def _predict(transformer: ZImageTransformer):
+    def _predict(transformer: ZImageTransformer, compile_predict: bool = True):
         def predict(
             latents: mx.array,
             timestep: mx.array,
@@ -247,6 +270,6 @@ class ZImage(nn.Module):
             )
             return noise + guidance * (noise - negative_noise)
 
-        if AppleSiliconUtil.is_m1_or_m2():
+        if not compile_predict or AppleSiliconUtil.is_m1_or_m2():
             return predict
         return mx.compile(predict)

@@ -27,7 +27,9 @@ class DomainNameserverResync:
         holder (str): `zinn`, `locked`, `connected_unknown`, `none`, or the vendor slug of the linked registrar account
             holding the domain (`godaddy`, `namecheap`, `porkbun`, `namecom`, `gandi`, `spaceship`, `namesilo`, `hostinger`,
             `ovh`).
-        has_site (bool):
+        has_site (bool): Whether a LIVE site is attached. A link to a deleted site (kept through its restore window)
+            reads `false`: the domain is parked and the `POST` takes the "use our nameservers" path, publishing the holder
+            page at the apex first.
         has_zone (bool): Whether we hold a DNS zone for this domain. For a domain with no site the `POST` PREPARES that
             zone when this is `false` (a copy of what the domain publishes today, changing nothing at the registrar) and
             switches the domain to it when `true`.

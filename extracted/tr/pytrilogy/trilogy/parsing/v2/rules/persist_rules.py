@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import PersistMode
-from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.statements.author import PersistStatement, SelectStatement
 from trilogy.parsing.v2.rules.datasource_rules import DatasourcePartitionClause
 from trilogy.parsing.v2.rules_context import (
@@ -12,7 +13,7 @@ from trilogy.parsing.v2.rules_context import (
     fail,
     hydrated_children,
 )
-from trilogy.parsing.v2.select_finalize import finalize_select_tree
+from trilogy.parsing.v2.select_finalize.finalize import finalize_select_tree
 from trilogy.parsing.v2.syntax import SyntaxNode, SyntaxNodeKind
 
 

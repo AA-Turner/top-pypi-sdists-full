@@ -277,6 +277,16 @@ tools:
     version: 0.3.0
     repo: Kobzol/cargo-pgo
     tag_prefix: v
+  # The Kani stage's driver, source-built by `cargo install --locked`. Its
+  # verifier bundle comes from the release, checked against these digests,
+  # which are GitHub's own asset sha256 values.
+  kani-verifier:
+    version: "0.68.0"
+    repo: model-checking/kani
+    tag_prefix: kani-
+    sha256:
+      amd64: 32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3
+      arm64: 0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c
   # The quality stage's feature matrix (`cargo hack --each-feature`). Source-
   # built by `cargo install --locked --version` on first use, and reinstalled
   # when the copy found differs. Same spelling as cargo-pgo: the bare version
@@ -410,9 +420,10 @@ tools:
   pip-audit:
     version: 2.10.1
     pypi: pip-audit
-  # diagram-check runs `merrow diagram lint --no-render`, which needs no browser.
+  # diagram-check runs `merrow diagram lint`, with --no-render except on a CI
+  # main push or release, where merrow[render] fetches its own browser.
   merrow:
-    version: "0.1.13"
+    version: "0.1.15"
     pypi: merrow
   pip-licenses:
     version: 5.5.5
@@ -442,6 +453,9 @@ tools:
   checkov:
     version: "3.4.11"
     pypi: checkov
+    # checkov caps aiodns<4, which holds pycares at 4.x, and pycares 4.x ships
+    # no cp315 wheel, so 3.15 builds it from source and fails with no C compiler.
+    python: "3.14"
   # lint-iac's ansible dimension. ansible-galaxy runs from the ansible-lint
   # environment, so the ansible-core it installs with matches the linter's.
   ansible-lint:

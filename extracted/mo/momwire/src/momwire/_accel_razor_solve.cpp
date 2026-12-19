@@ -619,6 +619,7 @@ mw::razor::FrontInputs front_inputs(const py::dict &kw) {
                 e.r = v.attr("r").cast<double>();
                 e.l = v.attr("l").cast<double>();
                 e.c = v.attr("c").cast<double>();
+                e.skin = v.attr("skin").cast<double>();
             }
             in.loading.rlc.push_back(e);
         }
@@ -1355,7 +1356,7 @@ py::dict seam_kwargs(const mw::nec5::Prepared &p) {
                 rlc.append(py::none());
             else
                 rlc.append(rlc_type(e.kind == mw::razor::WireRLC::series ? "series" : "parallel",
-                                    e.r, e.l, e.c));
+                                    e.r, e.l, e.c, e.skin));
         }
         kw["distributed_rlc"] = rlc;
     }
@@ -1598,7 +1599,7 @@ py::dict bspline_kwargs(const mw::nec5::Prepared &p) {
             if (e.kind == 0)
                 rlc.append(py::none());
             else
-                rlc.append(rlc_type(e.kind == 1 ? "series" : "parallel", e.r, e.l, e.c));
+                rlc.append(rlc_type(e.kind == 1 ? "series" : "parallel", e.r, e.l, e.c, e.skin));
         }
         kw["distributed_rlc"] = rlc;
     }
@@ -1687,7 +1688,7 @@ py::list bspline_front_geometry(py::bytes latin1, uintptr_t syrk_addr,
         wa.has_conductivity = in.has_conductivity;
         wa.conductivity = in.conductivity;
         wa.has_rlc = in.has_rlc;
-        for (const auto &e : in.rlc) wa.rlc.push_back({e.kind, e.r, e.l, e.c});
+        for (const auto &e : in.rlc) wa.rlc.push_back({e.kind, e.r, e.l, e.c, e.skin});
         for (const auto &f : in.feeds) wa.feeds.push_back({f.wire, f.arc});
         for (const auto &g : in.node_gaps) wa.node_gaps.push_back({g.wire, g.end == mw::nec5::End::start});
         wa.junctions_given = !in.junctions.empty();
@@ -1988,6 +1989,13 @@ py::dict bspline_serve_bookkeeping(bool reset) {
     d["team_groups"] = r.team_groups;
     d["team_end_sums"] = r.team_end_sums;
     d["team"] = r.team;
+    d["far_skipped"] = r.far_skipped;
+    d["far_range_skipped"] = r.far_range_skipped;
+    d["far_point_checks"] = r.far_point_checks;
+    d["direct_unread"] = r.direct_unread;
+    d["direct_range_skipped"] = r.direct_range_skipped;
+    d["aca_early"] = r.aca_early;
+    d["range_hits"] = r.range_hits;
     return d;
 }
 
@@ -2154,10 +2162,17 @@ py::list bspline_buried_stages(py::bytes latin1, std::vector<uintptr_t> blas, bo
             // pairs, after the buried fill (momwire#1619 stage 1), as the
             // printout applies it: "auto" engages on a buried deck whose
             // above-ground segments are short -- a plane split's sliver
-            // included -- so the stages a gate compares carry it too
-            if (fr.exact_kernel)
+            // included -- so the stages a gate compares carry it too; then
+            // the buried coaxial pairs at Re(k_m) (momwire#2418)
+            if (fr.exact_kernel) {
                 mw::bspline::add_exact_correction(Z, fr.geom, fr.basis, fr.radii, fp, fr.omega, mw::nec5::BSPLINE_EPS,
                                                   mw::nec5::BSPLINE_MU, 256.0, &fr.basis.below_wire);
+                const mw::bspline::BuriedMedium bm = mw::bspline::buried_medium(
+                    fr.ground_eps_r, fr.ground_sigma, fr.omega, mw::nec5::BSPLINE_EPS, fr.k);
+                mw::bspline::add_exact_correction(Z, fr.geom, fr.basis, fr.radii, fp, fr.omega, mw::nec5::BSPLINE_EPS,
+                                                  mw::nec5::BSPLINE_MU, 256.0, &fr.basis.below_wire, true,
+                                                  bm.k_m.real(), bm.eps_m);
+            }
             py::gil_scoped_acquire acquire;
             d["Z"] = Z;
             if (cross) {
@@ -2606,6 +2621,12 @@ void register_razor_solve(py::module_ &m) {
     m.def("bspline_serve_team", &mw::bspline::set_serve_team, py::arg("on"),
           "TEST HOOK (momwire#2380): the crossing serve's bookkeeping by a team (TEST-ONLY off: the shipped "
           "serial code); returns the previous setting.");
+    m.def("bspline_range_settled", &mw::bspline::set_range_settled, py::arg("on"),
+          "TEST HOOK (momwire#2338): a restricted fill asks an unread block's extent whether it is settled "
+          "before its points (TEST-ONLY off: the points alone); returns the previous setting.");
+    m.def("bspline_dense_beats_aca_early", &mw::bspline::set_dense_beats_aca_early, py::arg("on"),
+          "TEST HOOK (momwire#2338): a far block's route decided once its distinct rho settle it "
+          "(TEST-ONLY off: every rho counted); returns the previous setting.");
     m.def("bspline_share_two_radius_main", &bspline_share_two_radius_main, py::arg("on"),
           "TEST HOOK (momwire#2237 step 1b): share the one-radius two-radius main (TEST-ONLY off); "
           "returns the previous setting.");

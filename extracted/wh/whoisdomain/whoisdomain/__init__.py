@@ -9,6 +9,7 @@ Module providing all public accessible functions and data for the whoisdomain pa
 All public data is vizible via the __all__ List
 """
 
+import dataclasses
 import logging
 import os
 import sys
@@ -29,6 +30,8 @@ from .exceptions import (
     UnknownTldError,
     WhoisCommandFailedError,
     WhoisCommandTimeoutError,
+    WhoisExceptionError,
+    WhoisInvalidDomainError,
     WhoisPrivateRegistryError,
     WhoisQuotaExceededError,
 )
@@ -41,6 +44,7 @@ from .helpers import (
     mergeExternalDictWithRegex,
     validTlds,
 )
+from .idnDomain import domainToAscii
 from .lastWhois import (
     get_last_raw_whois_data,
     initLastWhois,
@@ -60,7 +64,7 @@ log = logging.getLogger(__name__)
 
 HAS_REDIS = False
 try:
-    import redis  # noqa: F401
+    import redis  # ruff: ignore[unused-import]
 
     HAS_REDIS = True
 except ImportError as e:
@@ -78,7 +82,7 @@ if "SIMPLISTIC" in WD:
 
 TLD_LIB_PRESENT: bool = False
 try:
-    import tld as lib_tld  # noqa: F401
+    import tld as lib_tld  # ruff: ignore[unused-import]
 
     TLD_LIB_PRESENT = True
 except ImportError as e:
@@ -97,7 +101,6 @@ __all__ = [
     "ProcFunc",
     "QuotaStrings",
     "QuotaStringsAdd",
-    "RedisCache",
     "SimpleCacheBase",
     "SimpleCacheWithFile",
     "TldInfo",
@@ -105,6 +108,8 @@ __all__ = [
     "UnknownTldError",
     "WhoisCommandFailedError",
     "WhoisCommandTimeoutError",
+    "WhoisExceptionError",
+    "WhoisInvalidDomainError",
     "WhoisPrivateRegistryError",
     "WhoisQuotaExceededError",
     "WhoisRdap",
@@ -155,15 +160,14 @@ def remoteQ2(
             if verbose:
                 print("remoteQ2:Receive:", request, file=sys.stderr)
 
-            pc: ParameterContext = ParameterContext()
-            pc.from_json(request["pc"])
+            pc: ParameterContext = ParameterContext.from_json(request["pc"])  # from_json returns a new object
 
             # call the func
             allOk = True
             try:
                 d = q2(domain=request["domain"], pc=pc)
                 # pickle the result
-                reply["result"] = d.__dict__
+                reply["result"] = d.__dict__ if d is not None else None
             except Exception as e:
                 allOk = False
 
@@ -193,18 +197,46 @@ def remoteQ2(
             break
 
 
+def _rdapDomain(asciiDomain: str, pc: ParameterContext) -> str:
+    # same www rule as the whois path; rdap has no data for www.<domain>
+    if not pc.noIgnoreWww and asciiDomain.startswith("www.") and asciiDomain.count(".") >= 2:  # ruff: ignore[magic-value-comparison]
+        return asciiDomain[4:]
+    return asciiDomain
+
+
 def q2(
     domain: str,
     pc: ParameterContext,
 ) -> Domain | None:
+    # the lookup fills in per-TLD values (server, slow_down, raw flags, cmd): work on a copy,
+    #   so a ParameterContext reused by the caller does not carry them into the next query
+    pc = dataclasses.replace(pc)
+
+    # one form for every lookup: bidi controls removed, normalized, punycode (IDNA2008)
+    try:
+        asciiDomain = domainToAscii(domain)
+    except WhoisInvalidDomainError as e:
+        if pc.simplistic is False:
+            raise
+        dc = DataContext(domain=domain, hasLibTld=TLD_LIB_PRESENT)
+        dc.exceptionStr = f"{e}"
+        dom = Domain(pc=pc, dc=dc)
+        dom.init(pc=pc, dc=dc)
+        return dom
+
+    if asciiDomain != domain:
+        msg = f"domain {domain!r} looked up as {asciiDomain!r}"
+        log.debug(msg)
+    domain = asciiDomain
+
     dc = DataContext(
         domain=domain,
         hasLibTld=TLD_LIB_PRESENT,
     )
 
     if pc.whoisOnly is False:
-        wr = WhoisRdap()
-        dd = wr.do_one_domain(domain)
+        wr = WhoisRdap(useTruststore=pc.useTruststore)
+        dd = wr.do_one_domain(_rdapDomain(domain, pc))
         if dd.status:
             with_rdap_whois = True
             d: dict[str, Any] = wr.map_data_to_whoisdomain(dd.data, with_rdap_whois=with_rdap_whois)
@@ -263,7 +295,7 @@ def query(
     #    server: str | None = None,
     #    verbose: bool = False,
     #    with_cleanup_results: bool = False,
-    #    internationalized: bool = False,
+    #    internationalized: bool = False, (no effect: domains are always converted to punycode)
     #    include_raw_whois_text: bool = False,
     #    return_raw_text_for_unsupported_tld: bool = False,
     #    timeout: float | None = None,
@@ -279,6 +311,8 @@ def query(
     #    noIgnoreWww: bool = False,
     #    rdapOnly: bool = false,
     #    whoisOnly: bool = false,
+    #    useTruststore: bool = False,
+    #    strictDates: bool = False,
 ) -> Domain | None:
     assert isinstance(domain, str), Exception("`domain` - must be <str>")
     _ = verbose  # ha_ck

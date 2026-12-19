@@ -1,7 +1,7 @@
 from typing import (
     TYPE_CHECKING,
     Tuple,
-    Self,
+    TypeVar,
 )
 
 from xoa_driver.internals.commands import (
@@ -10,7 +10,7 @@ from xoa_driver.internals.commands import (
 from .prbs import Prbs
 from .pcs import PcsLayer
 from .impair import Impair
-from .medium import BasicMedium
+from .medium import BaseMedium
 from .eye_diagram import EyeDiagram
 from .rs_fault import RsFault
 from ..tcvr.transceiver import Transceiver
@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from xoa_driver.internals.core import interfaces as itf
     from ..family_loki import FamilyLoki
     
+Self = TypeVar("Self", bound="SerDesLoki")
+
+
 class SerDesLoki:
     """L23 high-speed port SerDes configuration and status."""
 
@@ -30,7 +33,7 @@ class SerDesLoki:
         :type: Prbs
         """
 
-        self.medium = BasicMedium(conn, module_id, port_id, serdes_xindex)
+        self.medium = BaseMedium(conn, module_id, port_id, serdes_xindex)
         """Basic medium
 
         :type: BasicMedium
@@ -45,14 +48,14 @@ class SerDesLoki:
     def __await__(self):
         return self._setup().__await__()
 
-    async def _setup(self) -> Self:
+    async def _setup(self: Self) -> Self:
         await self.eye_diagram
         return self
 
 
 class Layer1:
     def __init__(self, conn: "itf.IConnection", port: "FamilyLoki") -> None:
-        module_id, port_id = port.kind
+        module_id, port_id = port.identity
         self.serdes: Tuple[SerDesLoki, ...] = tuple(
                 SerDesLoki(conn, module_id, port_id, serdes_xindex=idx)
                 for idx in range(port.info.capabilities.serdes_count)

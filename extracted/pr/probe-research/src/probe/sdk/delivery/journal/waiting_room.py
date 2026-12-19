@@ -10,7 +10,7 @@ import secrets
 from pathlib import Path
 import time
 
-from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, write_text_atomic
+from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, read_plain_file, write_text_atomic
 from probe.sdk.secret_gate import CredentialBlocked, InspectionResult, read_source, refuse_rewrite
 from probe.sdk.delivery.journal.contract import has_plain_names, is_plain_name
 from probe.sdk.delivery.journal.producers import ANY_PRODUCER
@@ -87,13 +87,18 @@ class WaitingRoomMixin:
         return {"op_id": op["op_id"], "blob": None, "size_bytes": size_bytes, "staged": True,
                 "unstaged_reason": None, "waiting": True}
 
-    def _waiting_items(self) -> list[tuple[str, str, str | None, bool, bool]]:
+    def _waiting_items(self, *, unreadable: list[str] | None = None) -> list[tuple[str, str, str | None, bool, bool]]:
         """`(queue position, op id, run_ref, readable, blocking)` per waiting item, in queue
-        order. An unreadable record sorts first, so it is dealt with before anything it might be
-        holding up."""
+        order. An unreadable record (torn, a link, a FIFO: never followed or blocked on) sorts first, so it is dealt
+        with before anything it might be holding up. ``unreadable``: given the folder when its listing failed other
+        than by not existing (read as empty here)."""
         try:
             names = os.listdir(self.waiting_dir)
+        except FileNotFoundError:
+            return []
         except OSError:
+            if unreadable is not None:
+                unreadable.append(str(self.waiting_dir))
             return []
         items: dict[str, tuple[str, str, str | None, bool, bool]] = {}
         for op_id in {name.split(".", 1)[0] for name in names if name.endswith(".json")}:
@@ -103,7 +108,7 @@ class WaitingRoomMixin:
             record, prepared, _, _ = self._waiting_paths(op_id)
             for path in (record, prepared):
                 try:
-                    body = json.loads(path.read_text())
+                    body = json.loads(read_plain_file(path))
                     op = body.get("op") or body
                     items[op_id] = (str(op["queue_filename"]), op_id, op.get("run_ref"), True,
                                     op.get("blocking", True) is not False)

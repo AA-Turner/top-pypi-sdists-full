@@ -33,6 +33,13 @@ DEFAULT_SESSION_ID_FILENAME = "livy-session-id.txt"
 DEFAULT_STREAM_STOP_TIMEOUT_SECONDS = 30.0
 
 
+def _validate_session_statement_retries(value: Any) -> None:
+    if not isinstance(value, bool):
+        raise DbtRuntimeError(
+            "session_statement_retries must be true or false, not a quoted string or a number"
+        )
+
+
 def _validate_experimental_flag(value: Any) -> None:
     if not isinstance(value, bool):
         raise DbtRuntimeError(
@@ -53,6 +60,26 @@ def _validate_stream_stop_timeout_seconds(value: Any) -> None:
             "stream_stop_timeout_seconds must be a finite int or float greater than 0 "
             f"and no greater than threading.TIMEOUT_MAX ({threading.TIMEOUT_MAX})."
         )
+
+
+def _validate_catalog_resilience(creds: Any) -> None:
+    for name in ("analysis_retry", "namespace_cache", "catalog_backpressure"):
+        if not isinstance(getattr(creds, name), bool):
+            raise DbtRuntimeError(f"{name} must be true or false in profiles.yml")
+    for name in ("analysis_retry_max_attempts", "catalog_backpressure_min_concurrency"):
+        value = getattr(creds, name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise DbtRuntimeError(f"{name} must be an integer >= 1; got {value!r}")
+    for name in ("analysis_retry_window_seconds", "catalog_backpressure_restore_seconds"):
+        value = getattr(creds, name)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+            or value > threading.TIMEOUT_MAX
+        ):
+            raise DbtRuntimeError(f"{name} must be a finite number > 0; got {value!r}")
 
 
 @dataclass
@@ -88,6 +115,13 @@ class FabricSparkCredentials(Credentials):
     job_retry_max_attempts: int = 3
     job_retry_initial_wait_seconds: float = 30.0
     job_retry_max_wait_seconds: float = 300.0
+    analysis_retry: bool = True
+    analysis_retry_max_attempts: int = 8
+    analysis_retry_window_seconds: float = 3600.0
+    namespace_cache: bool = True
+    catalog_backpressure: bool = True
+    catalog_backpressure_min_concurrency: int = 16
+    catalog_backpressure_restore_seconds: float = 120.0
     shortcuts_json_str: Optional[str] = None
     shortcuts_json_file: Optional[str] = None
     # Auto-detected at connection time via Fabric REST API; not user-configurable.
@@ -158,6 +192,7 @@ class FabricSparkCredentials(Credentials):
     # ``DBT_FABRICSPARK_SKIP_OPTIMIZE`` environment variable disables it outright.
     auto_optimize: bool = True
     enable_experimental_unstable: bool = False
+    session_statement_retries: bool = True
 
     def __repr__(self) -> str:
         """Mask sensitive fields in repr to prevent credential leakage in logs/tracebacks."""
@@ -178,6 +213,7 @@ class FabricSparkCredentials(Credentials):
     @classmethod
     def __pre_deserialize__(cls, data: Any) -> Any:
         _validate_experimental_flag(data.get("enable_experimental_unstable", False))
+        _validate_session_statement_retries(data.get("session_statement_retries", True))
         _validate_stream_stop_timeout_seconds(
             data.get("stream_stop_timeout_seconds", DEFAULT_STREAM_STOP_TIMEOUT_SECONDS)
         )
@@ -220,9 +256,12 @@ class FabricSparkCredentials(Credentials):
         ):
             raise DbtRuntimeError("Set only one of shortcuts_json_file and shortcuts_json_str")
         _validate_experimental_flag(self.enable_experimental_unstable)
+        _validate_session_statement_retries(self.session_statement_retries)
         _validate_stream_stop_timeout_seconds(self.stream_stop_timeout_seconds)
         if self.method is None:
             raise DbtRuntimeError("Must specify `method` in profile")
+        if not self.session_statement_retries and not self.is_session_method:
+            raise DbtRuntimeError("session_statement_retries: false requires method: session")
 
         # Fabric-specific validations
         if not self.is_local_mode:
@@ -346,6 +385,7 @@ class FabricSparkCredentials(Credentials):
                     raise DbtRuntimeError(
                         f"Invalid job_retry_on_messages regex {entry!r}: {exc}"
                     ) from exc
+        _validate_catalog_resilience(self)
 
     def apply_lakehouse_properties(self, lakehouse_properties: dict) -> None:
         """Apply lakehouse properties after fetching them from the Fabric REST API.
@@ -442,11 +482,19 @@ class FabricSparkCredentials(Credentials):
             "workspace_name",
             "quote_identifiers",
             "auto_optimize",
+            "session_statement_retries",
             "enable_job_retry",
             "job_retry_on_messages",
             "job_retry_max_attempts",
             "job_retry_initial_wait_seconds",
             "job_retry_max_wait_seconds",
+            "analysis_retry",
+            "analysis_retry_max_attempts",
+            "analysis_retry_window_seconds",
+            "namespace_cache",
+            "catalog_backpressure",
+            "catalog_backpressure_min_concurrency",
+            "catalog_backpressure_restore_seconds",
             "enable_experimental_unstable",
             "high_concurrency",
             "spark_config",

@@ -4,13 +4,29 @@ Isolates all date parsing in one place.
 str_to_date() is the only entry point
 """
 
-import datetime
+import datetime as dt
 import logging
 import re
 
 from .exceptions import UnknownDateFormatError
 
 log = logging.getLogger(__name__)
+
+
+def _toNaiveUtc(d: dt.datetime) -> dt.datetime:
+    """
+    Return the date as naive UTC.
+
+    A date with an offset is converted to UTC; a date without one is taken as UTC already.
+    Never use the local zone of the host (astimezone() without argument): the result would depend on TZ.
+
+    Returns:
+        the same moment as a naive datetime in UTC
+
+    """
+    if d.tzinfo is None:
+        return d
+    return d.astimezone(dt.UTC).replace(tzinfo=None)
 
 
 # http://docs.python.org/library/datetime.html#strftime-strptime-behavior
@@ -84,11 +100,22 @@ _CUSTOM_DATE_FORMATS = {
 }
 
 
+def _tryFormats(text: str) -> dt.datetime | None:
+    for f in _DATE_FORMATS:
+        try:
+            z = dt.datetime.strptime(text, f)  # ruff: ignore[call-datetime-strptime-without-zone]
+        except ValueError as v:
+            _ = v
+        else:
+            return _toNaiveUtc(z)
+    return None
+
+
 def str_to_date(
     text: str,
     *,
     tld: str | None = None,
-) -> datetime.datetime | None:
+) -> dt.datetime | None:
     text = text.strip().lower()
 
     noDate = [
@@ -123,28 +150,28 @@ def str_to_date(
     # Remove consecutive whitespace
     text = re.sub(r"\s\s+", r" ", text)
 
+    # %f takes at most 6 digits: 2025-01-01t10:00:00.1234567z -> .123456
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
+
     # 07 january 2020 at 23:38:30.772
     # %d %B %Y at %H:%M %S.%f
     if tld and tld in _CUSTOM_DATE_FORMATS:
-        return (
-            datetime.datetime.strptime(
-                text,
-                _CUSTOM_DATE_FORMATS[tld],
-            )
-            .astimezone()
-            .replace(tzinfo=None)
-        )
-
-    for f in _DATE_FORMATS:
+        # naive on purpose: _toNaiveUtc handles both (formats with and without %z)
         try:
-            z = datetime.datetime.strptime(text, f).astimezone().replace(tzinfo=None)
-            if z.tzinfo is None:
-                z = z.replace(tzinfo=datetime.timezone.utc)
-        except ValueError as v:  # noqa: PERF203
+            return _toNaiveUtc(dt.datetime.strptime(text, _CUSTOM_DATE_FORMATS[tld]))  # ruff: ignore[call-datetime-strptime-without-zone]
+        except ValueError as v:  # registry changed its format: try the general ones
             _ = v
-        else:
-            # CLAUDE FIX
-            return z.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+
+    # a trailing " utc" / " gmt" (2025-01-01 10:00:00 utc) means no offset; try without it as well
+    candidates = [text]
+    stripped = re.sub(r"\s+(utc|gmt)$", "", text)
+    if stripped != text:
+        candidates.append(stripped)
+
+    for candidate in candidates:
+        z = _tryFormats(candidate)
+        if z is not None:
+            return z
 
     msg = f"Unknown date format: '{text}'"
     raise UnknownDateFormatError(msg)

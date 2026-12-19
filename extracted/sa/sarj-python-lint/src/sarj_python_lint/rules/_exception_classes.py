@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
@@ -41,12 +42,52 @@ class ExceptionClass:
 
 
 @dataclass(slots=True)
+class _References:
+    named: set[str] = field(default_factory=set)
+    framework_mapped: set[str] = field(default_factory=set)
+    guard_raised: set[str] = field(default_factory=set)
+    raised_in_validator: set[str] = field(default_factory=set)
+
+
+@dataclass(slots=True)
 class ExceptionClassFacts:
     classes: dict[str, list[ExceptionClass]] = field(default_factory=dict)
-    named: set[str] = field(default_factory=set)
     subclassed: set[str] = field(default_factory=set)
-    framework_mapped: set[str] = field(default_factory=set)
-    raised_in_validator: set[str] = field(default_factory=set)
+    trees: list[tuple[str, ast.Module]] = field(default_factory=list)
+    references: _References | None = None
+
+    @property
+    def named(self) -> set[str]:
+        return self._references().named
+
+    @property
+    def framework_mapped(self) -> set[str]:
+        return self._references().framework_mapped
+
+    @property
+    def guard_raised(self) -> set[str]:
+        return self._references().guard_raised
+
+    @property
+    def raised_in_validator(self) -> set[str]:
+        return self._references().raised_in_validator
+
+    def _references(self) -> _References:
+        if self.references is None:
+            references = _References()
+            if tracked := self._tracked_exception_names():
+                pattern = _tracked_pattern(tracked)
+                for source, tree in self.trees:
+                    if pattern is None or pattern.search(source) is not None:
+                        _collect_references(references, tree, tracked)
+            self.references = references
+        return self.references
+
+    def _tracked_exception_names(self) -> frozenset[str]:
+        tracked = {name for name in self.classes if self._exception_ancestry(name, 0)}
+        for name in tuple(tracked):
+            tracked.update(self.ancestors(name))
+        return frozenset(tracked)
 
     def exception_class(self, name: str) -> ExceptionClass | None:
         found = self.classes.get(name, ())
@@ -105,30 +146,37 @@ def _facts(units: Iterable[tuple[Path, ast.Module | None, str]]) -> ExceptionCla
     facts = ExceptionClassFacts()
     for path, tree, source in units:
         if tree is not None and not (is_test_path(path) or is_test_support_path(path) or is_generated(path, source)):
-            _collect(facts, path, tree)
+            _collect(facts, path, tree, source)
     return facts
 
 
-def _collect(facts: ExceptionClassFacts, path: Path, tree: ast.Module) -> None:
+def _collect(facts: ExceptionClassFacts, path: Path, tree: ast.Module, source: str) -> None:
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             bases = tuple(name for base in node.bases if (name := reference_name(base)) is not None)
             facts.subclassed.update(bases)
             if len(bases) == len(node.bases):
                 facts.classes.setdefault(node.name, []).append(ExceptionClass(path, node, bases))
+    facts.trees.append((source, tree))
+
+
+def _tracked_pattern(tracked: frozenset[str]) -> re.Pattern[str] | None:
+    if not all(name.isascii() for name in tracked):
+        return None
+    return re.compile("|".join(re.escape(name) for name in sorted(tracked)))
+
+
+def _collect_references(facts: _References, tree: ast.Module, tracked: frozenset[str]) -> None:
     ignored: set[int] = set()
+    candidates: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         ignored.update(_unnamed_positions(node, facts))
-    facts.named.update(
-        name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name | ast.Attribute)
-        and id(node) not in ignored
-        and (name := reference_name(node)) is not None
-    )
+        if isinstance(node, ast.Name | ast.Attribute) and (name := reference_name(node)) in tracked:
+            candidates.append((id(node), name))
+    facts.named.update(name for node_id, name in candidates if node_id not in ignored)
 
 
-def _unnamed_positions(node: ast.AST, facts: ExceptionClassFacts) -> Iterator[int]:
+def _unnamed_positions(node: ast.AST, facts: _References) -> Iterator[int]:
     match node:
         case ast.Raise(exc=ast.Name() | ast.Attribute() as raised):
             yield id(raised)
@@ -142,6 +190,8 @@ def _unnamed_positions(node: ast.AST, facts: ExceptionClassFacts) -> Iterator[in
             yield id(func)
         case ast.ClassDef(bases=bases):
             yield from (id(base) for base in bases)
+        case ast.If(body=body, orelse=orelse):
+            facts.guard_raised.update(_guard_raised_names((*body, *orelse)))
         case ast.FunctionDef() | ast.AsyncFunctionDef():
             yield from _annotation_positions(node)
             if any("validator" in (reference_name(_decorator(item)) or "") for item in node.decorator_list):
@@ -150,6 +200,14 @@ def _unnamed_positions(node: ast.AST, facts: ExceptionClassFacts) -> Iterator[in
             yield from (id(item) for item in ast.walk(annotation))
         case _:
             pass
+
+
+def _guard_raised_names(branch: Iterable[ast.stmt]) -> Iterator[str]:
+    for statement in branch:
+        if isinstance(statement, ast.Raise) and statement.exc is not None and statement.cause is None:
+            name = reference_name(_decorator(statement.exc))
+            if name is not None:
+                yield name
 
 
 def _annotation_positions(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[int]:

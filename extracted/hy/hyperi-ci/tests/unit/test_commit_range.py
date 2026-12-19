@@ -23,6 +23,7 @@ from hyperi_ci.commit_range import (
     is_harmless_path,
     is_release_worthy,
     is_zero_sha,
+    local_base,
     touches_code,
     unreleased_annotation,
     unreleased_since_tag,
@@ -93,6 +94,65 @@ class TestCommitsInRange:
 
         _commits, resolved = commits_in_range()
         assert resolved is False
+
+
+class TestLocalRange:
+    """A local check validates only the branch's own commits, whatever the remote."""
+
+    @pytest.mark.parametrize(
+        ("refs", "tag"),
+        [
+            # The default branch's remote is not origin, and origin is stale.
+            ({"ga/main": "released", "origin/main": "stale"}, False),
+            # Only the stale origin/main and the tags ship, as on an offload copy.
+            ({"origin/main": "stale"}, True),
+            # The remote's symbolic HEAD counts, under any name.
+            ({"upstream/HEAD": "released"}, False),
+        ],
+    )
+    def test_the_released_commit_is_never_revalidated(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        refs: dict[str, str],
+        tag: bool,
+    ) -> None:
+        repo = init_repo(tmp_path)
+        seed = commit(repo, "chore: seed")
+        main = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+        git(repo, "checkout", "-q", "-b", "archived")
+        shas = {"stale": commit(repo, "Old history")}
+        git(repo, "checkout", "-q", main)
+        git(repo, "reset", "-q", "--hard", seed)
+        shas["released"] = commit(repo, "feat: grippo 0.5.0")
+        if tag:
+            git(repo, "tag", "v0.5.0", shas["released"])
+        for ref, target in refs.items():
+            git(repo, "update-ref", f"refs/remotes/{ref}", shas[target])
+        commit(repo, "fix: one")
+        commit(repo, "docs: two")
+        monkeypatch.chdir(repo)
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+
+        commits, resolved = commits_in_range()
+
+        assert resolved is True
+        assert [m.splitlines()[0] for _, m in commits] == ["docs: two", "fix: one"]
+
+    def test_no_base_falls_back_to_the_last_twenty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = init_repo(tmp_path)
+        for n in range(22):
+            commit(repo, f"fix: change {n}")
+        monkeypatch.chdir(repo)
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+
+        commits, resolved = commits_in_range()
+
+        assert resolved is True
+        assert len(commits) == 20
+        assert local_base(repo) is None
 
 
 def _upstream_sync(tmp_path: Path) -> tuple[Path, str, str]:
@@ -659,6 +719,45 @@ class TestTouchesCode:
         )
         assert touched is True
         assert path in reason
+
+    @pytest.mark.parametrize(
+        ("pr_files", "base_moved_on", "expected"),
+        [
+            ({"docs/guide.md": "x\n", "README.md": "x\n"}, False, False),
+            ({"docs/guide.md": "x\n"}, True, False),
+            ({"docs/guide.md": "x\n", "src/app.py": "x = 1\n"}, False, True),
+        ],
+        ids=["docs-only", "docs-only-after-base-took-code", "code"],
+    )
+    def test_a_pull_request_is_judged_on_its_own_changes(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        pr_files: dict[str, str],
+        base_moved_on: bool,
+        expected: bool,
+    ) -> None:
+        # A stale base sha diffed two-dot against the merge ref would count
+        # the base branch's own later code as the PR's.
+        repo = init_repo(tmp_path, branch="main")
+        base = _commit_files(repo, "chore: seed", {"seed.txt": "seed\n"})
+        git(repo, "checkout", "-q", "-b", "feature")
+        head = _commit_files(repo, "docs: the guide", pr_files)
+        if base_moved_on:
+            git(repo, "checkout", "-q", "main")
+            _commit_files(repo, "fix: code", {"src/lib.py": "y = 2\n"})
+            git(repo, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+        payload = tmp_path / "event.json"
+        payload.write_text(
+            json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})
+        )
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(payload))
+
+        touched, reason = touches_code()
+        assert touched is expected
+        assert "src/lib.py" not in reason
 
 
 @pytest.mark.parametrize(

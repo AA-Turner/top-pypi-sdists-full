@@ -187,9 +187,14 @@ the testing-path integral of Z_s against each tent:
 In the wing idiom that is two numbers per shared segment — 3h/8 when the
 path half and the tent ramp rise at the same end of the segment, h/8 when
 they rise at opposite ends — times the σ·σ that dots the path's direction
-with the current's. `_loading_stencil` carries the full derivation, the
-sign's oracle, the junction and grounded-end readings, and why the
-resulting L is symmetric while the field matrix is not.
+with the current's. razor2p (`nec5_quadrature`) weights the same pairs by
+the tents' Galerkin overlap instead, h/3 and h/6, because that is the
+weighting licensed NEC-5 answers with at every mesh (momwire#2416, Steve
+2026-12-18), and over the PEC plane its grounded tent's row takes half its
+load, licensed NEC-5's answer there and not image theory's (momwire#2440).
+`_loading_stencil` carries the full derivation, the sign's
+oracle, the junction and grounded-end readings, the lane split's evidence,
+and why the resulting L is symmetric while the field matrix is not.
 
 DISTRIBUTED loading (`wire_conductivity`, `insulation_radius`,
 `insulation_eps_r`, `insulation_loss_tangent`, `distributed_rlc`) is the
@@ -1334,6 +1339,14 @@ _CXX_POOL_MAX_BASIS = 1024
 # TEST-ONLY: keep a copy of the filled Z (before the LU) as `solver._cxx_z`.
 _CXX_WANT_Z = False
 
+# The series-loading stencil's two weights per shared segment, (same end,
+# opposite end) times h (`RazorSolver._loading_stencil`): the razor-path
+# integral of the tent for plain razor, the tents' Galerkin overlap for
+# razor2p (momwire#2416). `Front::loading_stencil` carries razor2p's in C++,
+# spelled 1.0 / 3.0 and 1.0 / 6.0, the same doubles.
+_LOAD_WEIGHTS_PATH = (0.375, 0.125)
+_LOAD_WEIGHTS_GRAM = (1.0 / 3.0, 1.0 / 6.0)
+
 # The razor2p FRONT half in C++ (`_razor_front_core.cpp`, unit 1 of the
 # standalone executable): under the same opt-in, a `compute_port_solution`
 # with nothing prepared hands the constructor's OWN arguments to C++, which
@@ -2233,6 +2246,16 @@ class RazorSolver(
             feed_wire_index = _sites["feed_wire_index"][0][0]
         lumped_loads = _sites["lumped_loads"]
         node_gaps = _sites["node_gaps"]
+        # momwire#2111: per SOLVED wire, the deck's own tags (`momwire.deck`
+        # passes each wire's GW tags), which the advisories and the sector
+        # route name; None through the Python API, which names indices.
+        self._wire_labels = (
+            None
+            if wire_labels is None
+            else self._wire_dedup.to_solved(wire_labels)
+            if self._wire_dedup is not None
+            else list(wire_labels)
+        )
         for name in unsupported:
             if name in _OUT_OF_SCOPE:
                 raise NotImplementedError(f"{name}: {_OUT_OF_SCOPE[name]}")
@@ -2348,23 +2371,13 @@ class RazorSolver(
         # wording, same ValueErrors, including sommerfeld's requirement of a
         # ground_eps to be the permittivity OF), and the factory's branching
         # then lands where the caller asked.
-        self.ground_z = None if ground_z is None else float(ground_z)
-        if self.ground_z is not None and not np.isfinite(self.ground_z):
-            raise ValueError("ground_z must be finite")
-        if ground_model not in ("refl-coef", "sommerfeld"):
-            raise ValueError(
-                "ground_model must be 'refl-coef' or 'sommerfeld', "
-                f"got {ground_model!r}"
-            )
-        if ground_model == "sommerfeld" and ground_eps is None:
-            raise ValueError("ground_model='sommerfeld' requires ground_eps")
-        if ground_eps is not None and self.ground_z is None:
-            raise ValueError("ground_eps requires ground_z to be set")
-        if ground_phi_mode not in _ground_refl.PHI_MODES:
-            raise ValueError(
-                f"ground_phi_mode must be one of {_ground_refl.PHI_MODES}, "
-                f"got {ground_phi_mode!r}"
-            )
+        self.ground_z = _ground_spec.normalize_ground_kwargs(
+            ground_z,
+            ground_eps,
+            ground_model,
+            ground_phi_mode,
+            checks=("finite_z", "model", "eps_needs_z", "phi_mode"),
+        )
         self.ground_eps = ground_eps
         self.ground_model = ground_model
         self.ground_phi_mode = ground_phi_mode
@@ -2431,9 +2444,7 @@ class RazorSolver(
         # — `BSplineSolver._cached_wire_media` is the same store under the
         # same rule.
         self._cached_wire_media = None
-        for i, pl in enumerate(self.wires_polylines):
-            if pl.ndim != 2 or pl.shape[0] < 2 or pl.shape[1] != 3:
-                raise ValueError(f"wire {i}: polyline must be (M, 3) with M >= 2")
+        _wire_spec.check_polylines(self.wires_polylines)
         # Validates the geometry against the plane (and is re-read at
         # basis-build time for the grounded ends themselves).
         self._ground_ends()
@@ -2447,7 +2458,10 @@ class RazorSolver(
         if self.ground_eps is not None and self.ground_model == "refl-coef":
             touching = _ground_spec.contact_ends(self.wires_polylines, self.ground_z)
             if touching:
-                where = ", ".join(f"wire {w} {kind}" for w, kind in touching)
+                where = ", ".join(
+                    f"{_wire_spec.wire_name(self._wire_labels, w, bare=True)} {kind}"
+                    for w, kind in touching
+                )
                 raise NotImplementedError(
                     f"{where} lies in the ground plane: "
                     f"{_ground_spec.CONTACT_UNDER_REFL_COEF_REFUSAL}"
@@ -2505,29 +2519,14 @@ class RazorSolver(
             auto_skip=_bspline._solved_wires(exact_kernel_auto_skip, self._wire_dedup),
         )
 
-        if n_per_edge_per_wire is None:
-            n_per_edge_per_wire = [None] * n_w
-        if len(n_per_edge_per_wire) != n_w:
-            raise ValueError(
-                f"n_per_edge_per_wire length {len(n_per_edge_per_wire)} "
-                f"!= number of wires {n_w}"
-            )
-        self.n_per_edge_per_wire = []
-        for i, (pl, npe) in enumerate(zip(self.wires_polylines, n_per_edge_per_wire)):
-            n_edges_w = pl.shape[0] - 1
-            if npe is None:
-                npe = self.nsegs
-            if np.isscalar(npe):
-                npe = [int(npe)] * n_edges_w
-            npe = [int(v) for v in npe]
-            if len(npe) != n_edges_w:
-                raise ValueError(
-                    f"wire {i}: n_per_edge length {len(npe)} "
-                    f"!= number of edges {n_edges_w}"
-                )
-            if any(v < 1 for v in npe):
-                raise ValueError(f"wire {i}: every edge needs >= 1 segment")
-            self.n_per_edge_per_wire.append(npe)
+        self.n_per_edge_per_wire = _wire_spec.normalize_mesh(
+            self.wires_polylines,
+            n_per_edge_per_wire,
+            self.nsegs,
+            int_counts=True,
+            every_edge=True,
+            terse=False,
+        )
 
         # ---- the outer path order (momwire#800) --------------------------
         # Resolved HERE rather than beside the other quadrature knobs,
@@ -2692,37 +2691,22 @@ class RazorSolver(
         )
         self.lumped_loads = _wire_loading.normalize_lumped_loads(lumped_loads, n_w)
 
-        if feeds is None:
-            if not (0 <= feed_wire_index < n_w):
-                raise ValueError(f"feed_wire_index {feed_wire_index} out of range")
-            self.feeds = [(int(feed_wire_index), feed_arclength, 1.0 + 0.0j)]
-        else:
-            # An EMPTY list is legal once there is a second kind of port
-            # (momwire#603 U4): a deck whose only source is a series EMF at
-            # an apex -- 0013's `EX 4,5,-1` -- has no gap feed at all, and
-            # inventing one would be a spurious second port. What must not
-            # happen is a solve with NO port, and that is the check below,
-            # which sees both kinds.
-            norm = []
-            for i, f in enumerate(feeds):
-                if len(f) != 3:
-                    raise ValueError(
-                        f"feeds[{i}]: expected (wire_index, arclength, voltage), "
-                        f"got {f!r}"
-                    )
-                w_i, arc_i, v_i = f
-                if not (0 <= w_i < n_w):
-                    raise ValueError(
-                        f"feeds[{i}]: wire_index {w_i} out of range [0, {n_w})"
-                    )
-                norm.append(
-                    (int(w_i), None if arc_i is None else float(arc_i), complex(v_i))
-                )
-            self.feeds = norm
-        if not self.feeds and not self.node_gaps:
-            raise ValueError(
+        # An EMPTY list is legal once there is a second kind of port
+        # (momwire#603 U4): a deck whose only source is a series EMF at an
+        # apex -- 0013's `EX 4,5,-1` -- has no gap feed at all, and inventing
+        # one would be a spurious second port. What must not happen is a
+        # solve with NO port, which is refused seeing both kinds.
+        self.feeds = _wire_spec.normalize_feeds(
+            feeds,
+            feed_wire_index,
+            feed_arclength,
+            n_w,
+            other_ports=(self.node_gaps,),
+            empty_refusal=(
                 "no ports: give at least one feeds= gap or one node_gaps= series EMF"
-            )
+            ),
+            empty_after_entries=True,
+        )
         # The single-feed convenience attributes, and None when there is no
         # gap feed to describe — a node-gap-only model is a legal shape since
         # momwire#603 U4 and these two were never more than a shorthand for
@@ -2749,6 +2733,7 @@ class RazorSolver(
             self.n_per_edge_per_wire,
             self._radius_per_wire,
             exact_kernel=short_ek,
+            wire_labels=self._wire_labels,
         )
         # momwire#959: segments below the radius AT A GAP. Advisory, once per
         # solver. Razor's gaps are knots of zero width, so under the exact
@@ -4415,6 +4400,58 @@ class RazorSolver(
         `wire_loss_power` uses that one, because dissipated power is a
         physical integral and does not care which rule tested the equation.
 
+        **razor2p takes the Gram instead** (`nec5_quadrature=True`;
+        momwire#2416, Steve 2026-12-18: the twin answers as NEC-5 does AT
+        EACH MESH, not only in the limit). The pairs, σ's and segments are
+        the ones above; only the two numbers change, to the overlap of the
+        two tents on the shared segment,
+
+            ∫_0^h (τ/h)² dτ = h/3          (same end)
+            ∫_0^h (τ/h)(1 − τ/h) dτ = h/6  (opposite ends)
+
+        i.e. the series term is Galerkin-tested on the tent rather than
+        tested on the razor path. Every other reading here carries over: a
+        uniform row still sums to Z'·h (h/6 + 2h/3 + h/6), L is still
+        symmetric, and σ = 0 still drops the grounded image wing. The two
+        rows differ by (Z'h/24)·(−1, 2, −1), a second difference of the
+        current, so both converge to one limit and differ at a finite mesh
+        by Z'h³I''/24: invisible on copper (2 mΩ), and 10 % of the drive
+        resistance on an `LD 3` of 1e5 Ω/m at 11 segments, up to 22 % on
+        heavier loads (`scratch/razor2p-heavy-ld/`). Against licensed NEC-5
+        at the same segmentation the Gram reproduces the printout to its
+        rounding over that study's 80 decks (worst 0.008 %; no other (A, B)
+        does), and on the junction, buried and crossing decks of
+        `scratch/razor2p-load-weighting/`, where keeping the path weights on
+        the junction and crossing tents alone is worse. A load ON a
+        grounded tent's base segment over the PEC plane takes one more
+        rule, below (momwire#2440). Plain razor keeps the path weights: it
+        has no reference engine to answer as, and the path rule is its own
+        consistent test.
+
+        **razor2p over the PEC plane: a grounded tent's ROW takes half its
+        load** (momwire#2440; Steve, 2026-12-18: "Razor2p should follow nec5
+        on answers, not always on methods"). Licensed NEC-5's loaded
+        grounded monopole is not its own mirror dipole: 2779.5 - j2567.6
+        against 2676.9 - j2552.0 at 11 segments. Its answer is the Gram
+        above with the grounded row's entries halved, (h/6, h/12) where the
+        image reading gives (h/3, h/6), and every other row as it was, the
+        first tent's included, so L is no longer symmetric there. A
+        one-segment vertical reads the coefficient directly (one unknown,
+        the loading increment over Z_s·h is 0.166665 on the printout), and
+        a free four-coefficient fit of the base block on 14-16 decks per
+        segment count returns (2, 1, 2, 4)/12 at 2, 3, 11 and 21 segments.
+        Over 400 invented decks (LD 2, 3, 5 at four conductivities; base
+        only, base and the next, the next only, the whole wire; 2 to 41
+        segments; slanted, top-down, inverted-L and paired verticals) it
+        reads the printout to 0.009 % (`scratch/razor2p-grounded-base-load/`).
+        It is a statement about NEC-5's answer, not a method razor2p shares:
+        the image reading is the physically consistent one, which plain
+        razor keeps. Only the PEC plane: over the Sommerfeld ground
+        licensed NEC-5's loading increment reads the full real half (within
+        1.5 % on the image reading, up to 47 % off on the halved one), so
+        `ground_eps` keeps it. A LUMPED load at the contact knot is not
+        touched: NEC-5 reads it at full value, as `_apply_loading` adds it.
+
         **Junction tents need no special case.** A junction tent is two
         wings on two real segments exactly like an interior tent's, with σ
         telling each half which way the through-current runs there; a load
@@ -4461,6 +4498,10 @@ class RazorSolver(
         lumped load at the contact knot is likewise the base GAP's load, in
         series with the base gap's source, and lands on that tent's diagonal
         at full value — the same convention as the feed voltage there.
+        That is plain razor's reading everywhere and razor2p's over the
+        Sommerfeld ground; razor2p over the PEC plane then halves the
+        grounded ROW's distributed entries, licensed NEC-5's answer
+        (momwire#2440, above), and leaves the lumped one at full value.
 
         **Lumped loads are the delta case of the same integral.** A load at
         knot p is Z_s(l) = Z_L·δ(l − l_p). Only P_p contains knot p (its
@@ -4469,18 +4510,16 @@ class RazorSolver(
         the integral collapses to L[p, p] += Z_L — one diagonal entry, no
         stencil, no geometry. `_apply_loading` adds it directly.
 
-        **The closed form is lane-independent, deliberately.**
-        `nec5_quadrature` swaps the path rule for NEC-5's identified
-        two-point centroid trapezoid (momwire#316), but that is a
-        quadrature choice about a KERNEL integrand; this integrand is a
-        product of two linear ramps, so there is no accuracy to trade and
-        the closed form above IS the path integral in both lanes. Measured
-        against the binary before it was decided: applying the trapezoid to
-        the loading integral too moves the `LD 5` copper increment by
-        ~0.002 Ω (0.8180 → 0.8162 + …j at N=24), which is below the
-        printed resolution the twin lane is gated at — so the binary cannot
-        discriminate, and the exact integral is chosen on principle rather
-        than on a fit.
+        **The closed form is exact in both lanes; the lanes differ only in
+        WHICH integral.** `nec5_quadrature` swaps the path rule for NEC-5's
+        identified two-point centroid trapezoid (momwire#316), but that is a
+        quadrature choice about a KERNEL integrand; the loading integrand is
+        a product of two linear ramps, so each weighting is integrated
+        exactly, never by the trapezoid. (Applying the trapezoid to the
+        loading integral moves the `LD 5` copper increment by ~0.002 Ω,
+        0.8180 → 0.8162 + …j at N=24, which the binary cannot see.) The
+        copper rows could not tell the path weights from the Gram either;
+        the heavy-load rows could, and chose the Gram for the twin lane.
 
         Returns ``(rows, cols, seg, vals)`` arrays for the distributed term;
         `vals` is the real geometric weight above, so the per-solve work is
@@ -4527,14 +4566,28 @@ class RazorSolver(
         seg = seg_of_entry[left]
         h = np.asarray(geom["seg_h"], dtype=np.float64)[seg]
         same_end = ent_rise[left] == ent_rise[right]
-        vals = np.where(same_end, 0.375, 0.125) * h
+        a, b = _LOAD_WEIGHTS_GRAM if self.nec5_quadrature else _LOAD_WEIGHTS_PATH
+        vals = np.where(same_end, a, b) * h
         vals *= ent_sigma[left] * ent_sigma[right]
+        if self._grounded_row_half_load():
+            # momwire#2440: the grounded tents' rows take half (docstring).
+            vals[np.isin(ent_basis[left], geom["grounded_bases"])] *= 0.5
         return {
             "rows": ent_basis[left],
             "cols": ent_basis[right],
             "seg": seg,
             "vals": vals,
         }
+
+    def _grounded_row_half_load(self):
+        """Whether a grounded tent's row takes half its series load
+        (momwire#2440, `_loading_stencil`): razor2p over the PEC plane.
+        `Front::loading_stencil` asks the same, `has_ground && !compose`."""
+        return (
+            self.nec5_quadrature
+            and self.ground_z is not None
+            and self.ground_eps is None
+        )
 
     def _load_in_place(self, Z, prepared, geom, omega, *, restrict=None):
         """Add the wire loading and its charge term to `Z` in place, from the
@@ -5068,7 +5121,7 @@ class RazorSolver(
             "image": None,
             # Wire loading's k-independent half (momwire#427). The stencil
             # is pure geometry — which path half meets which tent ramp on
-            # which segment, and the 3h/8 / h/8 that is — so it belongs
+            # which segment, and the two weights that is — so it belongs
             # here; the Z_s(ω) it is scaled by does NOT, because the
             # skin-effect internal impedance and the insulation reactance
             # both move with ω, so they are built per solved wavenumber in
@@ -6455,6 +6508,7 @@ class RazorSolver(
                 self._crossing_node_members(),
                 worth=_RAZOR_NODE_WORTH,
                 levers=_RAZOR_NODE_LEVERS,
+                wire_labels=self._wire_labels,
             )
 
         n = geom["n_basis_total"]

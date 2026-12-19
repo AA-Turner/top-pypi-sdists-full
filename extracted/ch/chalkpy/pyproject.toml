@@ -153,7 +153,9 @@ sql = [
 ]
 
 athena = [
-    "PyAthena>=3.0.0",
+    # PyAthena 4 compiles queries with a SQLAlchemy dialect that needs SQLAlchemy 2, while Chalk SQL
+    # integrations use SQLAlchemy 1. Lift this cap together with the SQLAlchemy cap.
+    "PyAthena>=3.0.0,<4",
     # And the sql dependencies
     # [[[cog
     # import pathlib, tomli
@@ -482,7 +484,7 @@ all = [
     # for dep in sorted(final_deps):
     #     print(f'    "{dep}",')
     # ]]]
-    "PyAthena>=3.0.0",
+    "PyAthena>=3.0.0,<4",
     "adlfs>=2023.12.0",
     "aiomysql>=0.3.0,<0.4",
     "aiosqlite>=0.19.0,<0.21",

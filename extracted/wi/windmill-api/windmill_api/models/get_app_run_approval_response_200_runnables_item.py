@@ -17,6 +17,7 @@ class GetAppRunApprovalResponse200RunnablesItem:
         path (Union[Unset, str]):
         language (Union[Unset, str]):
         content (Union[Unset, str]):
+        hash_ (Union[Unset, str]): The version a script runnable is locked to.
         deployed_by (Union[Unset, str]): Who deployed the version of a runnable named by path that would run.
     """
 
@@ -25,6 +26,7 @@ class GetAppRunApprovalResponse200RunnablesItem:
     path: Union[Unset, str] = UNSET
     language: Union[Unset, str] = UNSET
     content: Union[Unset, str] = UNSET
+    hash_: Union[Unset, str] = UNSET
     deployed_by: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -34,6 +36,7 @@ class GetAppRunApprovalResponse200RunnablesItem:
         path = self.path
         language = self.language
         content = self.content
+        hash_ = self.hash_
         deployed_by = self.deployed_by
 
         field_dict: Dict[str, Any] = {}
@@ -50,6 +53,8 @@ class GetAppRunApprovalResponse200RunnablesItem:
             field_dict["language"] = language
         if content is not UNSET:
             field_dict["content"] = content
+        if hash_ is not UNSET:
+            field_dict["hash"] = hash_
         if deployed_by is not UNSET:
             field_dict["deployed_by"] = deployed_by
 
@@ -68,6 +73,8 @@ class GetAppRunApprovalResponse200RunnablesItem:
 
         content = d.pop("content", UNSET)
 
+        hash_ = d.pop("hash", UNSET)
+
         deployed_by = d.pop("deployed_by", UNSET)
 
         get_app_run_approval_response_200_runnables_item = cls(
@@ -76,6 +83,7 @@ class GetAppRunApprovalResponse200RunnablesItem:
             path=path,
             language=language,
             content=content,
+            hash_=hash_,
             deployed_by=deployed_by,
         )
 

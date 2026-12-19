@@ -11,12 +11,17 @@ from typing import Callable, Literal, Union, cast
 import numpy as np
 import pandas as pd
 
+from pycytominer.cyto_utils.deprecation import deprecate_renamed_parameter
 from pycytominer.cyto_utils.features import convert_compartment_format_to_list
-from pycytominer.cyto_utils.output import output
+from pycytominer.cyto_utils.output import check_gz_compression, output
 
 default_metadata_file = os.path.join(
     os.path.dirname(__file__), "..", "data", "metadata_feature_dictionary.txt"
 )
+
+# profiles (rows) summed at a time by _pearson_with_missing_values, so that
+# single-cell profiles need little extra memory
+_CORRELATION_BLOCK_ROWS = 10_000
 
 
 def get_default_compartments() -> list[str]:
@@ -203,8 +208,14 @@ def write_to_file_if_user_specifies_output_details(
         # extract output-related arguments
         output_file = bound_arguments.arguments.pop("output_file", None)
         output_type = bound_arguments.arguments.pop("output_type", None)
-        compression_options = bound_arguments.arguments.pop("compression_options", None)
+        compression_options = bound_arguments.arguments.pop(
+            "compression_options", "infer"
+        )
         float_format = bound_arguments.arguments.pop("float_format", None)
+
+        # fail before the compute, not after it
+        if output_file is not None:
+            check_gz_compression(output_file, output_type, compression_options)
 
         # call the original function with the remaining arguments
         result = func(**bound_arguments.arguments)
@@ -377,14 +388,101 @@ def extract_image_features(
     return image_features_df
 
 
+def _pearson_with_missing_values(values: np.ndarray) -> np.ndarray:
+    """Compute the Pearson correlation of each pair of morphological features
+    that contains missing values.
+
+    Each pair uses only the profiles where both features have a value. Matrix
+    products compute all pairs at once, over blocks of
+    ``_CORRELATION_BLOCK_ROWS`` profiles to limit memory.
+
+    Parameters
+    ----------
+    values : np.ndarray
+        Profiles (rows) by morphological features (columns), with NaN for a
+        missing value. Remove metadata columns first. modz passes the transpose,
+        so its columns are replicate profiles.
+
+    Returns
+    -------
+    np.ndarray
+        Symmetric features x features matrix, equal to
+        ``DataFrame.corr(method="pearson")``. An entry is NaN when the two
+        features share fewer than two profiles, or when one feature is constant
+        over the shared profiles.
+    """
+    # Centering each feature keeps the sums small, and so the rounding errors.
+    # A feature with the same value in every profile has that value as its
+    # median, so it becomes exactly 0.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # a feature with no values
+        feature_medians = np.nanmedian(values, axis=0)
+
+    # Entry [a, b] of each matrix below is over the profiles where feature a
+    # and feature b both have a value
+    n_features = values.shape[1]
+    shared_counts, sums, sums_of_squares, sums_of_products = (
+        np.zeros((n_features, n_features)) for _ in range(4)
+    )
+    for start in range(0, len(values), _CORRELATION_BLOCK_ROWS):
+        # a block of profiles at a time, to limit memory usage
+        block = values[start : start + _CORRELATION_BLOCK_ROWS]
+
+        # center the block on the medians; a missing value becomes 0, so it
+        # adds nothing to the sums, and is not counted in shared_counts
+        present = ~np.isnan(block)
+        centered = np.where(present, block - feature_medians, 0.0)
+
+        # float, so that the matrix products below are float, not bool
+        present = present.astype(float)
+
+        # profiles shared by features a and b
+        shared_counts += present.T @ present
+
+        # sum of feature a over the shared profiles
+        sums += centered.T @ present
+
+        # sum of squares of feature a over the shared profiles
+        sums_of_squares += (centered * centered).T @ present
+
+        # sum of products of features a and b over the shared profiles
+        sums_of_products += centered.T @ centered
+
+    # Compute the correlation matrix from the sums. A matrix's transpose gives
+    # the same value for feature b.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        covariance = sums_of_products - sums * sums.T / shared_counts
+        variance = sums_of_squares - sums**2 / shared_counts
+        correlation = covariance / np.sqrt(variance * variance.T)
+
+    # The sums are imprecise when a feature is constant, or varies little far
+    # from its median, on the shared profiles. Recompute these rare pairs
+    # directly. A feature equal to its median there is constant and stays NaN.
+    imprecise = (variance <= 1e-9 * sums_of_squares) & (sums_of_squares > 0)
+    imprecise_pairs = np.nonzero(np.triu(imprecise | imprecise.T))
+    for feature_a, feature_b in zip(*imprecise_pairs):
+        # select the profiles where both features have a value, and compute the correlation
+        profiles_a, profiles_b = values[:, feature_a], values[:, feature_b]
+        shared = ~np.isnan(profiles_a) & ~np.isnan(profiles_b)
+        shared_a, shared_b = profiles_a[shared], profiles_b[shared]
+
+        # constant features do not have a correlation, so return NaN. Otherwise, compute the correlation.
+        constant = shared_a.min() == shared_a.max() or shared_b.min() == shared_b.max()
+        correlation[feature_a, feature_b] = correlation[feature_b, feature_a] = (
+            np.nan if constant else np.corrcoef(shared_a, shared_b)[0, 1]
+        )
+    return correlation
+
+
+@deprecate_renamed_parameter(old_name="population_df", new_name="profiles")
 def get_pairwise_correlation(
-    population_df: pd.DataFrame, method: str = "pearson"
+    profiles: pd.DataFrame, method: str = "pearson"
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Given a population dataframe, calculate all pairwise correlations.
 
     Parameters
     ----------
-    population_df : pd.DataFrame
+    profiles : pd.DataFrame
         Includes metadata and observation features.
     method : str, default "pearson"
         Which correlation matrix to use to test cutoff.
@@ -392,7 +490,10 @@ def get_pairwise_correlation(
     -------
     tuple of (pd.DataFrame, pd.DataFrame)
         A tuple of two DataFrames. The first is a symmetrical correlation matrix.
-        The second is a long format DataFrame of pairwise correlations.
+        The second is a long format DataFrame of pairwise correlations, with the
+        columns "pair_a", "pair_b" and "correlation". It holds each pair of
+        columns once (the lower triangle of the matrix) and leaves out pairs
+        whose correlation is NaN.
     """
 
     # Check that the input method is supported
@@ -400,28 +501,44 @@ def get_pairwise_correlation(
         check_correlation_method(method)
     )
 
-    # Get a symmetrical correlation matrix. Use numpy for non NaN/Inf matrices.
-    has_nan = np.any(np.isnan(population_df.values))
-    has_inf = np.any(np.isinf(population_df.values))
-    if corrected_method == "pearson" and not (has_nan or has_inf):
-        pop_names = population_df.columns
+    # Get a symmetrical correlation matrix. Use numpy for non NaN/Inf matrices:
+    # it is much faster than DataFrame.corr and gives the same values to rounding.
+    has_nan = np.any(np.isnan(profiles.values))
+    has_inf = np.any(np.isinf(profiles.values))
+    if corrected_method in ("pearson", "spearman") and not (has_nan or has_inf):
+        pop_names = profiles.columns
+        # Spearman is Pearson on ranks. Ties get their average rank, as in pandas.
+        values = profiles.rank() if corrected_method == "spearman" else profiles
+
+        # create correlation matrix using numpy corrcoef. A constant feature
+        # divides by zero: keep the NaN result (as pandas does) without a warning.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            data_cor_df = pd.DataFrame(
+                np.corrcoef(values.transpose()), index=pop_names, columns=pop_names
+            )
+    elif corrected_method == "pearson" and not has_inf:
+        # Missing values: the same values as pandas, but much faster
         data_cor_df = pd.DataFrame(
-            np.corrcoef(population_df.transpose()), index=pop_names, columns=pop_names
+            _pearson_with_missing_values(profiles.to_numpy(dtype=float)),
+            index=profiles.columns,
+            columns=profiles.columns,
         )
     else:
-        data_cor_df = population_df.corr(method=corrected_method)
+        # Use pandas for Inf matrices, Kendall, and Spearman with NaN
+        data_cor_df = profiles.corr(method=corrected_method)
 
-    # Create a copy of the dataframe to generate upper triangle of zeros
-    data_cor_natri_df = data_cor_df.copy()
-
-    # Replace upper triangle in correlation matrix with NaN
-    data_cor_natri_df = data_cor_natri_df.where(
-        np.tril(np.ones(data_cor_natri_df.shape), k=-1).astype(bool)
+    # Acquire pairwise correlations in a long format from the lower triangle:
+    # each pair once, and no feature paired with itself. A pair without a
+    # correlation (e.g. with a constant feature) is left out.
+    correlation = data_cor_df.to_numpy()
+    row, col = np.nonzero(np.tril(~np.isnan(correlation), k=-1))
+    pairwise_df = pd.DataFrame(
+        {
+            "pair_a": data_cor_df.index[row],
+            "pair_b": data_cor_df.columns[col],
+            "correlation": correlation[row, col],
+        },
+        copy=False,  # the columns are new arrays: a copy only doubles the memory
     )
-
-    # Acquire pairwise correlations in a long format
-    # Note that we are using the NaN upper triangle DataFrame
-    pairwise_df = data_cor_natri_df.stack().reset_index()
-    pairwise_df.columns = pd.Index(["pair_a", "pair_b", "correlation"])
 
     return data_cor_df, pairwise_df

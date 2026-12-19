@@ -2319,7 +2319,6 @@ class PaneCheckErrorKind(StrEnum):
     promise = 'promise'
     resource = 'resource'
     navigation = 'navigation'
-    text_small = 'text_small'
 
 
 class PaneCheckOnData(StrEnum):
@@ -2359,7 +2358,6 @@ class PaneCheckState(StrEnum):
     live = 'live'
     controls = 'controls'
     step = 'step'
-    preview = 'preview'
 
 
 class PaneCheckStatus(StrEnum):
@@ -2375,7 +2373,7 @@ class PaneCheckStatus(StrEnum):
 
 class PaneErrorCode(StrEnum):
     """
-    The `code` of a pane refusal (`PaneRefusal`); the preview's own are `PanePreviewErrorCode`.
+    The `code` of a pane refusal (`PaneRefusal`); the two kept from retired previews are `PanePreviewErrorCode`.
     """
 
     pane_not_found = 'pane_not_found'
@@ -2401,20 +2399,10 @@ class PanePartialReason(StrEnum):
 
 class PanePreviewMode(StrEnum):
     """
-    What a push does to its project's canvas preview (`preview/`).
+    A retired push option: project previews were removed, and any value is refused (`PanePut.preview`).
     """
 
     auto = 'auto'
-
-
-class PanePreviewState(StrEnum):
-    """
-    A project's canvas preview choice.
-    """
-
-    none = 'none'
-    selected = 'selected'
-    cleared = 'cleared'
 
 
 class PaneRule(StrEnum):
@@ -2440,14 +2428,6 @@ class PaneRule(StrEnum):
     each_run_on_run = 'each_run_on_run'
     daemon_preview_only = 'daemon_preview_only'
     project_previews_off = 'project_previews_off'
-    not_a_project = 'not_a_project'
-    preview_opted_out = 'preview_opted_out'
-    preview_chosen = 'preview_chosen'
-    pane_taken = 'pane_taken'
-    preview_slug = 'preview_slug'
-    preview_each_run = 'preview_each_run'
-    preview_shape = 'preview_shape'
-    text_small = 'text_small'
 
 
 class PaneShowsOn(StrEnum):
@@ -2480,7 +2460,7 @@ class PaneWidth(StrEnum):
 
 class PaneWriterKind(StrEnum):
     """
-    Who last wrote a pane or a preview choice, from the credential.
+    Who last wrote a pane, from the credential.
     """
 
     human = 'human'
@@ -4016,6 +3996,7 @@ class WriterRoleModel(StrEnum):
     rank = 'rank'
     owner = 'owner'
     observer = 'observer'
+    uploader = 'uploader'
 
 
 class AppBranchesScopeScopeType(StrEnum):

@@ -61,6 +61,9 @@ class SenderClients:
 
             # Set up from home files: on the home's helper inside the pass's bounded reads (S6).
             client = build_off_home(lambda: client_class(settings=settings, async_writes=False), _accounts_path().parent)
+            slots = getattr(client, "_uploader_slots", None)
+            if slots is not None:
+                slots.is_enabled = False  # it sends other processes' writes, under their slots (D19b)
             self._clients[key] = client
             return client
 

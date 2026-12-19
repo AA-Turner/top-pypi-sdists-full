@@ -21,6 +21,11 @@ Templating: "{{tenant}}", "{{session_id}}", "{{rand8}}", "{{vars.X}}", "{{adapte
 A value that is exactly one placeholder keeps the placeholder's type (ints stay ints); a placeholder that resolves to
 null removes that key (e.g. no window: the activity's own default).
 
+Declared DNA: a pipeline's optional "dna" block says what kind of mission its signals are (plan, expected context,
+result view, gates). It is validated here, rendered with the run's context into the mission's
+metadata.declared_dna and "{{dna}}" (for the steps that hand it on, e.g. to Dhruv), and rendered per record by
+guardianhub.sentinels.dna.for_record. "{{record.X}}" is left for that second stage.
+
 Triggers: a pipeline runs on its schedule ("schedule": {"every_min"|"cron"}), or, with "trigger": "webhook", only
 when something pushes to it (build_pipeline(..., inputs={...}) and start the workflow). Webhook pipelines need no
 schedule and are not registered with Temporal.
@@ -35,6 +40,8 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from guardianhub.sentinels.dna import validate_dna
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +131,8 @@ def validate(spec: Dict[str, Any]) -> List[str]:
         if "template_id" not in (p.get("mission") or {}):
             errors.append(f"{where}.mission needs template_id")
         errors += _check_steps(adapter.get("steps", []) + (p.get("stages") or []), where)
+        if "dna" in p:
+            errors += validate_dna(p["dna"], f"{where}.dna")
     return errors
 
 
@@ -162,6 +171,11 @@ def _lookup(expr: str, ctx: Dict[str, Any]) -> Any:
     return value
 
 
+def _deferred(expr: str, ctx: Dict[str, Any]) -> bool:
+    """{{record.X}} belongs to one record (guardianhub.sentinels.dna.for_record), not to the run: kept as written."""
+    return expr.strip().startswith("record.") and "record" not in ctx
+
+
 def render(value: Any, ctx: Dict[str, Any]) -> Any:
     if isinstance(value, dict):
         out = {}
@@ -175,13 +189,15 @@ def render(value: Any, ctx: Dict[str, Any]) -> Any:
     if not isinstance(value, str) or "{{" not in value:
         return value
     whole = _TOKEN.fullmatch(value.strip())
+    if whole and _deferred(whole.group(1), ctx):
+        return value
     if whole:
         resolved = _lookup(whole.group(1), ctx)
         resolved = render(resolved, ctx) if isinstance(resolved, str) and "{{" in resolved else resolved
         if resolved is None:
             return _DROP
         return _coerce(resolved)
-    return _TOKEN.sub(lambda m: "" if _lookup(m.group(1), ctx) is None else str(render(_lookup(m.group(1), ctx), ctx)), value)
+    return _TOKEN.sub(lambda m: m.group(0) if _deferred(m.group(1), ctx) else "" if _lookup(m.group(1), ctx) is None else str(render(_lookup(m.group(1), ctx), ctx)), value)
 
 
 def _coerce(v: Any) -> Any:
@@ -207,13 +223,17 @@ def build_pipeline(spec: Dict[str, Any], pipeline: str, tenant_id: str,
     ctx["adapter"] = render(p.get("adapter") or {}, ctx)
     # "{{privacy}}": the sentinel's privacy block (guardianhub.privacy), passed whole to the steps that store text
     ctx["privacy"] = render(spec.get("privacy") or {}, ctx)
+    # "{{dna}}": the pipeline's declared DNA with the run's values ({{record.X}} still to fill, per record)
+    if p.get("dna"):
+        ctx["dna"] = render(copy.deepcopy(p["dna"]), ctx)
 
     steps = [_step(s, ctx, session_id) for s in copy.deepcopy(spec["adapter"]["steps"]) + copy.deepcopy(p.get("stages") or [])]
     mission = render(copy.deepcopy(p["mission"]), ctx)
     reflection = mission.pop("reflection", f"Sentinel {spec['sentinel_id']} {pipeline} pipeline.")
     mission["metadata"] = {**(mission.get("metadata") or {}), "tenant_id": tenant_id,
                            "sentinel_id": spec["sentinel_id"], "sentinel_domain": spec["domain"],
-                           "sentinel_pipeline": pipeline}
+                           "sentinel_pipeline": pipeline,
+                           **({"declared_dna": ctx["dna"]} if ctx.get("dna") else {})}
     mission.update({"agent_name": spec.get("owner_agent") or owner or "akshi-agent-service",
                     "macro_plan": {"steps": steps, "reflection": reflection, "confidence_score": 1.0}})
     mission.setdefault("session_id", "")
@@ -226,6 +246,7 @@ def build_pipeline(spec: Dict[str, Any], pipeline: str, tenant_id: str,
         "schedule": render(p.get("schedule") or {}, ctx),
         "policy": render(p.get("policy") or {}, ctx),
         "mission": mission,
+        "dna": ctx.get("dna"),
     }
 
 

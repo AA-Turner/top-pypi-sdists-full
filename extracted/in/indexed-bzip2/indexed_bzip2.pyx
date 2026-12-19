@@ -6,14 +6,14 @@ Cython wrapper for the BZ2Reader and ParallelBZ2Reader C++ classes.
 """
 
 from libc.stdlib cimport malloc, free
-from libc.stdint cimport uint64_t
+from libc.stdint cimport uint64_t, uintmax_t
 from libc.stdio cimport SEEK_SET
 from libcpp.string cimport string
 from libcpp.map cimport map
 from libcpp.optional cimport optional
-from libcpp.vector cimport vector
 from libcpp cimport bool
-from cpython.buffer cimport PyObject_GetBuffer, PyBuffer_Release, PyBUF_ANY_CONTIGUOUS, PyBUF_SIMPLE, PyBUF_WRITABLE, PyBUF_C_CONTIGUOUS
+from cpython.buffer cimport PyObject_GetBuffer, PyBuffer_Release, PyBUF_WRITABLE, PyBUF_C_CONTIGUOUS
+from cpython.bytes cimport PyBytes_AsStringAndSize
 from cpython.ref cimport PyObject
 
 import builtins
@@ -22,7 +22,6 @@ import os
 import sys
 from typing import Any, Dict, IO, Optional, Union
 
-ctypedef (unsigned long long int) size_t
 ctypedef (long long int) lli
 
 # File arguments accept file names, file descriptors, and binary file objects.
@@ -46,12 +45,12 @@ cdef extern from "indexed_bzip2/BZ2Reader.hpp":
         bool seekable() except +
         void close() except +
         bool closed() except +
-        size_t seek(lli, int) except +
-        size_t tell() except +
-        optional[size_t] size() except +
+        uintmax_t seek(lli, int) except +
+        uintmax_t tell() except +
+        optional[uintmax_t] size() except +
 
-        size_t tellCompressed() except +
-        size_t read(int, char*, size_t) except +
+        uintmax_t tellCompressed() except +
+        uintmax_t read(int, char*, uintmax_t) except +
         bool blockOffsetsComplete() except +
         map[uint64_t, uint64_t] blockOffsets() except +
         map[uint64_t, uint64_t] availableBlockOffsets() except +
@@ -69,12 +68,12 @@ cdef extern from "indexed_bzip2/ParallelBZ2Reader.hpp":
         bool seekable() except +
         void close() except +
         bool closed() except +
-        size_t seek(lli, int) except +
-        size_t tell() except +
-        optional[size_t] size() except +
+        uintmax_t seek(lli, int) except +
+        uintmax_t tell() except +
+        optional[uintmax_t] size() except +
 
-        size_t tellCompressed() except +
-        size_t read(int, char*, size_t) except +
+        uintmax_t tellCompressed() except +
+        uintmax_t read(int, char*, uintmax_t) except +
         bool blockOffsetsComplete() except +
         map[uint64_t, uint64_t] blockOffsets() except +
         map[uint64_t, uint64_t] availableBlockOffsets() except +
@@ -101,6 +100,14 @@ def _hasValidFileno(file: Any) -> bool:
     except Exception:
         return False
 
+
+def _fsencodePath(file: FileOrPath) -> bytes:
+    path = os.fsencode(os.fspath(file))
+    if b'\0' in path:
+        raise ValueError("embedded null byte in path")
+    return path
+
+
 cdef class _IndexedBzip2File():
     cdef BZ2Reader* bz2reader
 
@@ -120,12 +127,12 @@ cdef class _IndexedBzip2File():
         elif _isFileObject(file):
             self.bz2reader = new BZ2Reader(<PyObject*>file)
         elif isinstance(file, bytes):
-            self.bz2reader = new BZ2Reader(<string>file)
+            self.bz2reader = new BZ2Reader(<string>_fsencodePath(file))
         elif isinstance(file, basestring) and hasattr(file, 'encode'):
             # Note that BytesIO also is an instance of basestring but fortunately has no encode method!
-            self.bz2reader = new BZ2Reader(<string>file.encode())
+            self.bz2reader = new BZ2Reader(<string>_fsencodePath(file))
         elif isinstance(file, os.PathLike):
-            self.bz2reader = new BZ2Reader(<string>bytes(file))
+            self.bz2reader = new BZ2Reader(<string>_fsencodePath(file))
         else:
             raise Exception("Expected file name string, file descriptor integer, or file-like object for BZ2Reader!")
 
@@ -231,6 +238,9 @@ cdef class _IndexedBzip2FileParallel():
         file : can be a file path, a file descriptor, or a file object
                with suitable read, seekable, seek, tell methods.
         """
+        # This should be done before any error handling because we cannot initialize members in-place in Cython!
+        # nullptr exists but does not work: https://github.com/cython/cython/issues/3314
+        self.bz2reader = NULL
 
         if not isinstance(parallelization, int):
             raise TypeError(f"Parallelization argument must be an integer not '{parallelization}'!")
@@ -244,12 +254,12 @@ cdef class _IndexedBzip2FileParallel():
         elif _isFileObject(file):
             self.bz2reader = new ParallelBZ2Reader(<PyObject*>file, <int>parallelization)
         elif isinstance(file, bytes):
-            self.bz2reader = new ParallelBZ2Reader(<string>file, <int>parallelization)
+            self.bz2reader = new ParallelBZ2Reader(<string>_fsencodePath(file), <int>parallelization)
         elif isinstance(file, basestring) and hasattr(file, 'encode'):
             # Note that BytesIO also is an instance of basestring but fortunately has no encode method!
-            self.bz2reader = new ParallelBZ2Reader(<string>file.encode(), <int>parallelization)
+            self.bz2reader = new ParallelBZ2Reader(<string>_fsencodePath(file), <int>parallelization)
         elif isinstance(file, os.PathLike):
-            self.bz2reader = new ParallelBZ2Reader(<string>bytes(file), <int>parallelization)
+            self.bz2reader = new ParallelBZ2Reader(<string>_fsencodePath(file), <int>parallelization)
         else:
             raise Exception("Expected file name string, file descriptor integer, "
                             "or file-like object for ParallelBZ2Reader!")
@@ -432,22 +442,25 @@ def open(filename: FileOrPath, parallelization: int = 1) -> IndexedBzip2File:
 
 
 def cli() -> None:
-    args = sys.argv
-    cdef char** cargs = <char**> malloc(len(args) * sizeof(char*))
-    cdef vector[Py_buffer] buffers
-    buffers.resize(len(args))
+    args = [os.fsencode(arg) for arg in sys.argv]
+    cdef char** cargs = NULL
+    cdef char* argBuffer = NULL
+    cdef Py_ssize_t argLength
 
     try:
-        for i, arg in enumerate(args):
-            if PyObject_GetBuffer(arg.encode(), &buffers[i], PyBUF_SIMPLE | PyBUF_ANY_CONTIGUOUS) < 0:
-                raise
-            cargs[i] = <char*>buffers[i].buf
+        cargs = <char**> malloc(len(args) * sizeof(char*))
+        if cargs == NULL:
+            raise MemoryError()
 
-        return ibzip2CLI(len(args), cargs)
+        # Keep the encoded bytes objects alive in args while C++ receives their buffers.
+        for i, arg in enumerate(args):
+            if PyBytes_AsStringAndSize(arg, &argBuffer, &argLength) != 0:
+                raise
+            cargs[i] = argBuffer
+
+        return ibzip2CLI(<int>len(args), cargs)
     finally:
         free(cargs)
-        for buffer in buffers:
-            PyBuffer_Release(&buffer)
 
 
-__version__ = '2.0.1'
+__version__ = '2.1.0'

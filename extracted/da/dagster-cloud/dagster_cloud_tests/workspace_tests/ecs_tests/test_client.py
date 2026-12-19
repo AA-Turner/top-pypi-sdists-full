@@ -918,7 +918,12 @@ def test_list_services(aws_mock, monkeypatch, caplog):
         execution_role_arn="test",
     )
 
-    assert len(client.list_services()) == 2
+    services = {service.name: service for service in client.list_services()}
+    assert set(services) == {"tagged", "untagged"}
+    # Tags come back on the listing's DescribeServices response. (Moto omits createdAt.)
+    with mock.patch.object(client.ecs, "describe_services") as describe_services:
+        assert services["tagged"].tags == {"foo": "bar"}
+    describe_services.assert_not_called()
 
     # Backcompat: If we can't use the Resource Groups Tagging API
     # warn once and flip to legacy mode
@@ -985,9 +990,10 @@ def test_list_services_validates_tagged_arns_with_describe_services(client):
     ]
     describe_calls = []
 
-    def _describe_services(cluster, services):
+    def _describe_services(cluster, services, include):
         describe_calls.append(services)
         assert cluster == "test"
+        assert include == ["TAGS"]
         return {
             "services": [
                 {
@@ -1020,6 +1026,80 @@ def test_list_services_validates_tagged_arns_with_describe_services(client):
     assert result[0].arn == f"{account}/test/svc-0"
     # A short ARN is expanded to this cluster, matching how Service normalizes it.
     assert result[-1].arn == f"{account}/test/short-arn"
+
+
+def test_list_services_reads_tags_and_create_time_from_batched_describe(client):
+    """Services without dagster ECS tags (short-ARN accounts) fall back to Cloud Map tags."""
+    account = "arn:aws:ecs:us-east-1:123456789012:service"
+    names = [f"svc-{i}" for i in range(12)] + ["untagged", "deleted"]
+    created_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    describe_calls = []
+
+    def _description(name):
+        description = {
+            "serviceName": name,
+            "serviceArn": f"{account}/test/{name}",
+            "status": "ACTIVE",
+            "createdAt": created_at,
+            "serviceRegistries": [{"registryArn": f"arn:sd:{name}"}],
+            "events": [{"message": "steady state"}] * 100,
+        }
+        if name == "untagged":
+            # A tag added outside the agent doesn't count as the agent's tags.
+            description["tags"] = [{"key": "cost-center", "value": "eng"}]
+        else:
+            description["tags"] = [
+                {"key": "dagster/location_name", "value": name},
+                {"key": "dagster/agent_id", "value": "agent-1"},
+            ]
+        return description
+
+    def _describe_services(cluster, services, include):
+        describe_calls.append(services)
+        assert include == ["TAGS"]
+        # "deleted" went away between ListServices and DescribeServices.
+        return {
+            "services": [
+                _description(arn.split("/")[-1]) for arn in services if not arn.endswith("deleted")
+            ],
+            "failures": [{"arn": f"{account}/test/deleted", "reason": "MISSING"}],
+        }
+
+    with (
+        mock.patch.object(client.ecs, "get_paginator") as mock_ecs_paginator,
+        mock.patch.object(
+            client.ecs, "describe_services", side_effect=_describe_services
+        ) as describe_services,
+        mock.patch.object(
+            client.service_discovery,
+            "list_tags_for_resource",
+            return_value={"Tags": [{"Key": "dagster/agent_id", "Value": "agent-2"}]},
+        ) as list_tags,
+    ):
+        mock_ecs_paginator.return_value.paginate.return_value = [
+            {"serviceArns": [f"{account}/test/{name}" for name in names[:12]]},
+            {"serviceArns": [f"{account}/test/{name}" for name in names[12:]]},
+        ]
+        services = client.list_services()
+
+        assert [len(batch) for batch in describe_calls] == [10, 2, 2]
+        assert [service.name for service in services] == names[:-1]
+
+        tagged = services[0]
+        assert tagged.tags == {"dagster/location_name": "svc-0", "dagster/agent_id": "agent-1"}
+        assert tagged.create_timestamp == created_at.timestamp()
+        assert tagged.service_discovery_arn == "arn:sd:svc-0"
+        list_tags.assert_not_called()
+        # Handles keep only the fields they read, not the service events.
+        assert all("events" not in service._description for service in services)
+
+        untagged = services[-1]
+        assert untagged.tags == {"dagster/agent_id": "agent-2"}
+        # Read again: tags are cached, so Cloud Map is only called once.
+        assert untagged.tags == {"dagster/agent_id": "agent-2"}
+        list_tags.assert_called_once_with(ResourceARN="arn:sd:untagged")
+
+        assert describe_services.call_count == 3
 
 
 def test_delete_service_golden_path(aws_mock):
@@ -1275,3 +1355,94 @@ def test_service_discovery_no_refresh_without_role_arn():
     sd_client = client.service_discovery
     # Accessing multiple times returns the same client, no refresh logic involved
     assert client.service_discovery is sd_client
+
+
+def test_wait_for_new_service_retries_throttled_polls():
+    client = Client(
+        cluster_name="test",
+        service_discovery_namespace_id="fake-namespace",
+        log_group="fake-log-group",
+        grace_period=0,
+    )
+    client._check_for_stopped_tasks = mock.MagicMock(return_value=[])  # ty: ignore[invalid-assignment]
+    client._check_all_essential_containers_are_running = mock.MagicMock(  # ty: ignore[invalid-assignment]
+        return_value=True
+    )
+    service = Service(client=client, arn="arn:aws:ecs:us-east-1:1234567890:service/my_service")
+
+    real_sleep = asyncio.sleep
+
+    async def no_sleep(_):
+        await real_sleep(0)
+
+    with (
+        mock.patch("dagster_cloud.workspace.ecs.client.asyncio.sleep", side_effect=no_sleep),
+        Stubber(client.ecs) as stubber,
+    ):
+        # Throttled in wait_for_new_service's own poll...
+        for _ in range(3):
+            stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        stubber.add_response(
+            "describe_services", {"services": [{"desiredCount": 1, "runningCount": 0}]}
+        )
+        # ...and in every call check_service_has_running_tasks makes.
+        stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        stubber.add_response(
+            "describe_services", {"services": [{"desiredCount": 1, "runningCount": 1}]}
+        )
+        stubber.add_client_error("list_tasks", service_error_code="ThrottlingException")
+        stubber.add_response(
+            "describe_services", {"services": [{"desiredCount": 1, "runningCount": 1}]}
+        )
+        stubber.add_response("list_tasks", {"taskArns": ["my_task"]})
+        # A throttled describe_tasks keeps the tasks found earlier in the same poll.
+        stubber.add_client_error("describe_tasks", service_error_code="ThrottlingException")
+        stubber.add_response("describe_tasks", {"tasks": [{"lastStatus": "RUNNING"}]})
+
+        assert asyncio.run(client.wait_for_new_service(service, "my_container")) == "my_task"
+        stubber.assert_no_pending_responses()
+
+        # Non-throttling errors still fail the wait immediately.
+        stubber.add_client_error("describe_services", service_error_code="AccessDeniedException")
+        with pytest.raises(botocore.exceptions.ClientError, match="AccessDeniedException"):
+            asyncio.run(client.wait_for_new_service(service, "my_container"))
+
+    # Throttling past the timeout fails instead of polling forever.
+    with (
+        mock.patch("dagster_cloud.workspace.ecs.client.asyncio.sleep", side_effect=no_sleep),
+        mock.patch("dagster_cloud.workspace.ecs.client.time") as mock_time,
+        Stubber(client.ecs) as stubber,
+    ):
+        mock_time.time.side_effect = chain([0, 1], cycle([client.timeout + 1]))
+        stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        with pytest.raises(Exception, match="Timed out waiting for service my_service"):
+            asyncio.run(client.wait_for_new_service(service, "my_container"))
+
+
+def test_describe_services_retries_throttling(client, stubber):
+    response = {"services": [{"serviceName": "my_service", "status": "ACTIVE"}]}
+    with mock.patch("dagster_cloud.workspace.ecs.client.time.sleep") as mock_sleep:
+        stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        stubber.add_response("describe_services", response)
+        assert client.describe_services(cluster="test", services=["my_service"]) == response
+        assert mock_sleep.call_count == 2
+
+        # Gives up after the max attempts.
+        mock_sleep.reset_mock()
+        for _ in range(8):
+            stubber.add_client_error("describe_services", service_error_code="ThrottlingException")
+        with pytest.raises(botocore.exceptions.ClientError, match="ThrottlingException"):
+            client.describe_services(cluster="test", services=["my_service"])
+        assert mock_sleep.call_count == 7
+
+        # Doesn't retry other errors.
+        mock_sleep.reset_mock()
+        stubber.add_client_error(
+            "describe_services", service_error_code="InvalidParameterException"
+        )
+        with pytest.raises(botocore.exceptions.ClientError, match="InvalidParameterException"):
+            client.describe_services(cluster="test", services=["my_service"])
+        assert mock_sleep.call_count == 0
+        stubber.assert_no_pending_responses()

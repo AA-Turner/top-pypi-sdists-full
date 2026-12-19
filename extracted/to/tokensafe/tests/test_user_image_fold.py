@@ -3,7 +3,10 @@
 import base64
 import io
 import os
+import struct
+import sys
 import unittest
+import zlib
 from unittest.mock import patch
 
 try:
@@ -16,13 +19,20 @@ except ImportError:  # pragma: no cover
 from tokensafe.result_ledger import FOLD_MARKER, fold_user_images
 
 
+def _minimal_png(w: int, h: int, rgb=(10, 20, 30)) -> bytes:
+    """A valid solid-colour PNG built with stdlib only (no Pillow needed)."""
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        return (struct.pack(">I", len(payload)) + tag + payload
+                + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9))
+            + chunk(b"IEND", b""))
+
+
 def _anthropic_image(w: int = 64, h: int = 64) -> dict:
-    if HAS_PIL:
-        buf = io.BytesIO()
-        Image.new("RGB", (w, h), color=(10, 20, 30)).save(buf, format="PNG")
-        data = base64.b64encode(buf.getvalue()).decode("ascii")
-    else:
-        data = base64.b64encode(b"\x89PNG" + b"0" * 2048).decode("ascii")
+    data = base64.b64encode(_minimal_png(w, h)).decode("ascii")
     return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
 
 
@@ -119,6 +129,14 @@ class FoldUserImagesTest(unittest.TestCase):
         )
         self.assertEqual(stats["folded"], 0)
         self.assertTrue(stats["deferred_roi"])
+
+    def test_dims_are_read_without_pillow(self):
+        # The anchor must still carry 64x64 on installs without Pillow
+        # (the CI 3.10 job has none).
+        data = _anthropic_image()["source"]["data"]
+        from tokensafe.result_ledger import _user_image_dims
+        with patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
+            self.assertEqual(_user_image_dims("data:image/png;base64," + data), "64x64")
 
 
 if __name__ == "__main__":

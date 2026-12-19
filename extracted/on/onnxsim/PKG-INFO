@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: onnxsim
-Version: 0.8.1
+Version: 0.9.0
 Summary: Simplify your ONNX model
 Author-email: ONNX Simplifier Authors <daquexian566@gmail.com>
 License-Expression: MIT AND (Apache-2.0 OR BSD-2-Clause)
@@ -24,6 +24,8 @@ Provides-Extra: onnxruntime
 Requires-Dist: onnxruntime>=1.6.0; extra == "onnxruntime"
 Provides-Extra: symbolic
 Requires-Dist: sympy; extra == "symbolic"
+Provides-Extra: einsum
+Requires-Dist: opt-einsum>=3.3.0; extra == "einsum"
 Provides-Extra: shape-inference
 Requires-Dist: onnx-shape-inference; extra == "shape-inference"
 Provides-Extra: plot
@@ -93,11 +95,11 @@ torch.onnx.export(net, dummy_input, model_name, input_names=['input'], output_na
 
 The input shape in this model is static, so what I expected is
 
-![simple_reshape](imgs/simple_reshape.png)
+![simple_reshape](docs/imgs/simple_reshape.png)
 
 However, I got the following complicated model instead:
 
-![complicated_reshape](imgs/complicated_reshape.png)
+![complicated_reshape](docs/imgs/complicated_reshape.png)
 
 ## Our solution
 
@@ -278,7 +280,7 @@ An overall comparison between
 [a complicated model](https://github.com/JDAI-CV/DNNLibrary/issues/17#issuecomment-455934190)
 and its simplified version:
 
-![Comparison between old model and new model](imgs/comparison.png)
+![Comparison between old model and new model](docs/imgs/comparison.png)
 
 ## In-script workflow
 
@@ -671,8 +673,15 @@ which is by construction the einsum's own output order, so no output-side
 reshape or transpose is ever needed and an operand already in matmul order
 contributes no `Transpose`.
 
+Three-or-more-operand chains (e.g. `ij,jk,kl->il`) go through the same rewrite
+one pairwise step at a time: when the optional `opt-einsum` dependency (the
+`einsum` extra: `pip install onnxsim[einsum]`) is installed, its contraction
+path splits the chain into binary steps and each step is lowered as above.
+Without it, with unknown input shapes, or when any step is not a batched
+matmul (an outer product, a double contraction), the node is left as `Einsum`.
+
 Deliberately *not* rewritten: a diagonal, a trace, an outer product, a
-reduction to a scalar, or a batch axis only one operand carries. Those are left
+reduction to a scalar, or a double contraction. Those are left
 exactly as they were, so the exporter still raises its usual "unsupported op"
 error naming the op -- never a silently wrong model. `backend="onnx2tf"` and
 the MLIR path, which delegate, cover those without this caveat.

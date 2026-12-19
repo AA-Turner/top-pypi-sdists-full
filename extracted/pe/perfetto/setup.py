@@ -71,6 +71,7 @@ setup(
         'perfetto.trace_uri_resolver',
     ],
     package_data={
+        'perfetto': ['py.typed'],
         'perfetto.trace_processor': ['*.descriptor'],
     },
     include_package_data=True,
@@ -80,7 +81,7 @@ setup(
     author='Perfetto',
     author_email='perfetto-pypi@google.com',
     url='https://perfetto.dev/',
-    download_url='https://github.com/google/perfetto/archive/refs/tags/v59.1.zip',
+    download_url='https://github.com/google/perfetto/archive/refs/tags/v60.0.zip',
     keywords=['trace processor', 'tracing', 'perfetto'],
     install_requires=[
         'protobuf',
@@ -89,6 +90,7 @@ setup(
         'numpy': ['numpy'],
         'pandas': ['pandas'],
         'polars': ['polars'],
+        'pyarrow': ['pyarrow'],
     },
     classifiers=[
         'Development Status :: 3 - Alpha',
@@ -97,5 +99,6 @@ setup(
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
+        "Typing :: Typed",
     ],
 )

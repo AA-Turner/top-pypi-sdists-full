@@ -2,6 +2,7 @@
 
 * No text file has more than 300 lines.
 * A Python module defines at most one class, enums and exceptions included.
+* Every file sorts its imports: no file is exempt from ruff's rule I001.
 
 Files which broke the rules before they were enforced are listed below with
 their present size. The lists only shrink: such a file may not grow, its
@@ -23,19 +24,19 @@ MAX_LINES = 300
 MAX_CLASSES = 1
 
 #: Files which are generated, and so not written by hand.
-EXEMPT = frozenset({"uv.lock"})
+EXEMPT = frozenset({"uv.lock", "tests/public_names.json"})
 
 # BEGIN GRANDFATHERED LINES
 GRANDFATHERED_LINES: Dict[str, int] = {
     "pyproject.toml": 358,
-    "src/pyreadline3/console/console.py": 906,
-    "src/pyreadline3/console/ironpython_console.py": 469,
-    "src/pyreadline3/lineeditor/lineobj.py": 866,
-    "src/pyreadline3/modes/basemode.py": 582,
-    "src/pyreadline3/modes/emacs.py": 716,
-    "src/pyreadline3/modes/notemacs.py": 612,
-    "src/pyreadline3/modes/vi.py": 1279,
-    "src/pyreadline3/rlmain.py": 632,
+    "src/pyreadline3/console/console.py": 905,
+    "src/pyreadline3/console/ironpython_console.py": 468,
+    "src/pyreadline3/lineeditor/lineobj.py": 865,
+    "src/pyreadline3/modes/basemode.py": 581,
+    "src/pyreadline3/modes/emacs.py": 715,
+    "src/pyreadline3/modes/notemacs.py": 610,
+    "src/pyreadline3/modes/vi.py": 1278,
+    "src/pyreadline3/rlmain.py": 627,
     "tests/test_emacs.py": 412,
     "tests/test_vi.py": 2207,
 }
@@ -43,11 +44,8 @@ GRANDFATHERED_LINES: Dict[str, int] = {
 
 # BEGIN GRANDFATHERED CLASSES
 GRANDFATHERED_CLASSES: Dict[str, int] = {
-    "src/pyreadline3/console/ansi.py": 2,
     "src/pyreadline3/console/console.py": 15,
     "src/pyreadline3/console/ironpython_console.py": 2,
-    "src/pyreadline3/error.py": 2,
-    "src/pyreadline3/lineeditor/history.py": 2,
     "src/pyreadline3/lineeditor/lineobj.py": 22,
     "src/pyreadline3/modes/emacs.py": 5,
     "src/pyreadline3/modes/vi.py": 5,
@@ -179,6 +177,20 @@ def test_no_module_defines_more_than_one_class() -> None:
         class_counts(), GRANDFATHERED_CLASSES, f"more than {MAX_CLASSES} class"
     )
     assert not problems, "\n".join(problems)
+
+
+def test_no_file_is_exempt_from_sorting_its_imports() -> None:
+    exempt = [
+        relative(path)
+        for path in repository_files()
+        if path.suffix in (".py", ".toml")
+        and any(
+            marker in path.read_text(encoding="utf-8")
+            for marker in ('"I001"', "noqa: I001", "isort: skip", "isort: off")
+        )
+        and path.name != "test_repository_rules.py"
+    ]
+    assert exempt == []
 
 
 def test_this_file_follows_its_own_rules() -> None:

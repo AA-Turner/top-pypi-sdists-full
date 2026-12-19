@@ -391,6 +391,47 @@ def test_source_platform_and_format_enums_roundtrip(registry_dir: str):
     assert loaded.target.format == TargetFormat.snowflakeSQL
 
 
+def test_bi_kind_power_bi_report_roundtrips(registry_dir: str):
+    """kind=bi with powerBI/report/pbit survives the round-trip with its canonical names."""
+    registry = CodeUnitRegistry.init(registry_dir)
+
+    registry.create(
+        CodeUnit(
+            id="bi-001",
+            kind=Kind.bi,
+            source=SourceMetadata(
+                platform=SourcePlatform.powerBI,
+                objectType=ObjectType.report,
+                format=SourceFormat.pbit,
+                name="WWIDW-Sales",
+            ),
+            target=TargetMetadata(
+                objectType=ObjectType.report,
+                format=TargetFormat.pbit,
+                name="WWIDW-Sales",
+            ),
+            files=Files(
+                source=FileEntry(path="source/BI/PowerBI/WWIDW-Sales.pbit"),
+                converted=FileEntry(path="converted/BI/PowerBI/WWIDW-Sales.pbit"),
+            ),
+        )
+    )
+    loaded = registry.get_by_id("bi-001")
+
+    assert loaded.kind == Kind.bi
+    assert loaded.source.platform == SourcePlatform.powerBI
+    assert loaded.source.objectType == ObjectType.report
+    assert loaded.source.format == SourceFormat.pbit
+    assert loaded.target.format == TargetFormat.pbit
+    assert (
+        loaded.source.canonicalName == "powerBI:pbit:source/BI/PowerBI/WWIDW-Sales.pbit"
+    )
+    assert (
+        loaded.target.canonicalName
+        == "powerBI:pbit:converted/BI/PowerBI/WWIDW-Sales.pbit"
+    )
+
+
 def test_loads_legacy_json_without_optional_signature_fields(registry_dir: str):
     """CUR files from older tooling may omit signature and newer optional columns fields."""
     registry = CodeUnitRegistry.init(registry_dir)

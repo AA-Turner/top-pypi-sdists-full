@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from probe.mcp.server.episodes_args import _SampleText, _SampleTexts
+from probe.mcp.server.samples_args import _SampleText, _SampleTexts
 from probe.mcp.server.limits import TokenBudget
 from probe.mcp.server.tool_runner import _tool
 from probe.mcp.server.tool_text import (

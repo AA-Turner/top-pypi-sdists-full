@@ -29,28 +29,6 @@ class Team(APIResource):
     def attrs_repr(self):
         return self.print_attrs(forbid_list=["id"])
 
-    def update(self, name=None, description=None, api_key: str = None):
-        '''
-        Update an existing team
-
-        Arguments:
-            name (str): Name of the team.
-            description (str): Team description.
-        
-        Returns:
-            team: new Team object
-        '''
-
-        params = {}
-        if name is not None and len(name) > 0:
-            params["name"] = name
-        if description is not None:
-            params["description"] = description
-
-        endpoint = f"{TEAMS_ENDPOINT}/{self.id}"
-        response_json = self.put(endpoint, params, api_key=api_key)
-        return Team(**response_json)
-
     def add_surgers(self, surger_ids, api_key: str = None):
         '''
         Add Surgers to the team
@@ -131,18 +109,3 @@ class Team(APIResource):
         endpoint = f"{TEAMS_ENDPOINT}/{team_id}"
         response_json = cls.get(endpoint, api_key=api_key)
         return cls(**response_json)
-
-    @classmethod
-    def delete(cls, team_id: str, api_key: str = None):
-        '''
-        Delete the team with the given ID. This is an irreversible operation.
-        
-        Arguments:
-            team_id (str): ID of team to be deleted.
-
-        Returns:
-            { "success": boolean }
-        '''
-        endpoint = f"{TEAMS_ENDPOINT}/{team_id}"
-        response_json = cls.delete_request(endpoint, api_key=api_key)
-        return response_json

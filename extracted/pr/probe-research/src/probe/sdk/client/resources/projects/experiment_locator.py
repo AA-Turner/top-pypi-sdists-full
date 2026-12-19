@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from collections.abc import Callable, Iterable
@@ -77,12 +79,25 @@ def _experiment_pages(transport: Any, project_id: str, *, missing_ok: bool = Tru
         offset = next_offset
 
 
-def _offset_cursor(cursor: str | None) -> int:
-    """The experiment list's page token: an offset, as this client hands it out."""
+#: A list cursor sent with other filters than its own (the server's words, `app/core/http/pagination.py`).
+OTHER_FILTERS = "this cursor belongs to a list with other filters; repeat the command that returned it"
+
+
+def _get_list_filters(**filters: Any) -> str:
+    """8 hex naming the experiment list's filters, which its cursors carry (plan I/D14)."""
+    return hashlib.sha256(json.dumps(filters, sort_keys=True, default=str).encode()).hexdigest()[:8]
+
+
+def _offset_cursor(cursor: str | None, filters: str | None = None) -> int:
+    """The experiment list's page token: an offset, as this client hands it out (`<offset>.<filters>`; a bare
+    offset from before plan I/D14 pages as ever). A cursor of other `filters` is refused."""
     if cursor in (None, ""):
         return 0
+    text, dot, bound = str(cursor).partition(".")
+    if dot and filters is not None and bound != filters:
+        raise errors.ValidationError(OTHER_FILTERS, status=400)
     try:
-        offset = int(str(cursor))
+        offset = int(text)
     except ValueError:
         raise ValueError(
             f"cursor {cursor!r} is not an experiment-list cursor (an older client's "

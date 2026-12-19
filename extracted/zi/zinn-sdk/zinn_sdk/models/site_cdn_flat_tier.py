@@ -16,7 +16,8 @@ class SiteCdnFlatTier:
     Attributes:
         code (str):
         label (str):
-        price_minor (int): Monthly price in integer minor units of the account currency.
+        price_minor (int): Monthly price in integer minor units of `currency`, exactly what the tier's checkout charges.
+        currency (str): ISO currency of `price_minor`, the organisation's billing currency.
         allowance_gb (int): Included traffic, in **base-region-equivalent** gigabytes. Traffic to a dearer region spends
             more than its own size — see `region_weights`.
     """
@@ -24,6 +25,7 @@ class SiteCdnFlatTier:
     code: str
     label: str
     price_minor: int
+    currency: str
     allowance_gb: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -34,6 +36,8 @@ class SiteCdnFlatTier:
 
         price_minor = self.price_minor
 
+        currency = self.currency
+
         allowance_gb = self.allowance_gb
 
         field_dict: dict[str, Any] = {}
@@ -43,6 +47,7 @@ class SiteCdnFlatTier:
                 "code": code,
                 "label": label,
                 "price_minor": price_minor,
+                "currency": currency,
                 "allowance_gb": allowance_gb,
             }
         )
@@ -58,12 +63,15 @@ class SiteCdnFlatTier:
 
         price_minor = d.pop("price_minor")
 
+        currency = d.pop("currency")
+
         allowance_gb = d.pop("allowance_gb")
 
         site_cdn_flat_tier = cls(
             code=code,
             label=label,
             price_minor=price_minor,
+            currency=currency,
             allowance_gb=allowance_gb,
         )
 

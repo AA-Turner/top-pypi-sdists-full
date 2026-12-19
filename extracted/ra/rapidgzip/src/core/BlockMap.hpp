@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -31,7 +32,7 @@ public:
     {
     public:
         [[nodiscard]] bool
-        contains( size_t dataOffset ) const
+        contains( uint64_t dataOffset ) const
         {
             return ( decodedOffsetInBytes <= dataOffset ) && ( dataOffset < decodedOffsetInBytes + decodedSizeInBytes );
         }
@@ -51,15 +52,28 @@ public:
 
     public:
         /** Each block in the stream will be given an increasing index number. */
-        size_t blockIndex{ 0 };
-        size_t encodedOffsetInBits{ 0 };
-        size_t encodedSizeInBits{ 0 };
-        size_t decodedOffsetInBytes{ 0 };
-        size_t decodedSizeInBytes{ 0 };
+        uint64_t blockIndex{ 0 };
+        uint64_t encodedOffsetInBits{ 0 };
+        uint64_t encodedSizeInBits{ 0 };
+        uint64_t decodedOffsetInBytes{ 0 };
+        uint64_t decodedSizeInBytes{ 0 };
     };
 
-    using BlockOffsets = std::vector<std::pair</* encoded offset in bits */ size_t,
-                                               /* decoded offset in bytes */ size_t> >;
+    using BlockOffsets = std::vector<std::pair</* encoded offset in bits */ uint64_t,
+                                               /* decoded offset in bytes */ uint64_t> >;
+    using BlockOffsetCallback = std::function<void ( uint64_t encodedOffset, uint64_t decodedOffset )>;
+
+    /**
+     * A consistent snapshot of the block start offsets plus the size of the last block, which has no
+     * successor offset yet. The lock must be kept alive while the offsets reference is used.
+     */
+    struct BlockOffsetsView
+    {
+        std::unique_lock<std::mutex> lock;
+        const BlockOffsets& offsets;
+        uint64_t lastBlockEncodedSizeInBits{ 0 };
+        uint64_t lastBlockDecodedSizeInBytes{ 0 };
+    };
 
 public:
     BlockMap() = default;
@@ -67,56 +81,66 @@ public:
     /**
      * @return decoded offset in bytes, i.e., the sum of all previously decoded block data.
      */
-    size_t
-    push( size_t encodedBlockOffset,
-          size_t encodedSize,
-          size_t decodedSize )
+    uint64_t
+    push( uint64_t encodedBlockOffset,
+          uint64_t encodedSize,
+          uint64_t decodedSize )
     {
-        const std::scoped_lock lock( m_mutex );
+        std::optional<std::pair<uint64_t, uint64_t> > inserted;
+        BlockOffsetCallback callback;
+        {
+            const std::scoped_lock lock( m_mutex );
 
-        if ( m_finalized ) {
-            throw std::invalid_argument( "May not insert into finalized block map!" );
-        }
-
-        std::optional<size_t> decodedOffset;
-        if ( m_blockToDataOffsets.empty() ) {
-            decodedOffset = 0;
-        } else if ( encodedBlockOffset > m_blockToDataOffsets.back().first ) {
-            decodedOffset = m_blockToDataOffsets.back().second + m_lastBlockDecodedSize;
-        }
-
-        /* If successive value or empty, then simply append */
-        if ( decodedOffset ) {
-            m_blockToDataOffsets.emplace_back( encodedBlockOffset, *decodedOffset );
-            if ( decodedSize == 0 ) {
-                m_eosBlocks.emplace_back( encodedBlockOffset );
+            if ( m_finalized ) {
+                throw std::invalid_argument( "May not insert into finalized block map!" );
             }
-            m_lastBlockDecodedSize = decodedSize;
-            m_lastBlockEncodedSize = encodedSize;
-            return *decodedOffset;
+
+            std::optional<uint64_t> decodedOffset;
+            if ( m_blockToDataOffsets.empty() ) {
+                decodedOffset = 0;
+            } else if ( encodedBlockOffset > m_blockToDataOffsets.back().first ) {
+                decodedOffset = m_blockToDataOffsets.back().second + m_lastBlockDecodedSize;
+            }
+
+            /* If successive value or empty, then simply append */
+            if ( decodedOffset ) {
+                m_blockToDataOffsets.emplace_back( encodedBlockOffset, *decodedOffset );
+                if ( decodedSize == 0 ) {
+                    m_eosBlocks.emplace_back( encodedBlockOffset );
+                }
+                m_lastBlockDecodedSize = decodedSize;
+                m_lastBlockEncodedSize = encodedSize;
+                inserted = std::make_pair( encodedBlockOffset, *decodedOffset );
+                callback = m_blockOffsetCallback;
+            } else {
+                /* Generally, block inserted offsets should always be increasing!
+                 * But do ignore duplicates after confirming that there is no data inconsistency. */
+                const auto match = std::lower_bound(
+                    m_blockToDataOffsets.begin(), m_blockToDataOffsets.end(), std::make_pair( encodedBlockOffset, 0 ),
+                    [] ( const auto& a, const auto& b ) { return a.first < b.first; } );
+
+                if ( ( match == m_blockToDataOffsets.end() ) || ( match->first != encodedBlockOffset ) ) {
+                    throw std::invalid_argument( "Inserted block offsets should be strictly increasing!" );
+                }
+
+                if ( std::next( match ) == m_blockToDataOffsets.end() ) {
+                    throw std::logic_error( "In this case, the new block should already have been appended above!" );
+                }
+
+                const auto impliedDecodedSize = std::next( match )->second - match->second;
+                if ( impliedDecodedSize != decodedSize ) {
+                    throw std::invalid_argument( "Got duplicate block offset with inconsistent size!" );
+                }
+
+                /* Quietly ignore duplicate insertions. Note that match->first == encodedBlockOffset. */
+                return match->second;
+            }
         }
 
-        /* Generally, block inserted offsets should always be increasing!
-         * But do ignore duplicates after confirming that there is no data inconsistency. */
-        const auto match = std::lower_bound(
-            m_blockToDataOffsets.begin(), m_blockToDataOffsets.end(), std::make_pair( encodedBlockOffset, 0 ),
-            [] ( const auto& a, const auto& b ) { return a.first < b.first; } );
-
-        if ( ( match == m_blockToDataOffsets.end() ) || ( match->first != encodedBlockOffset ) ) {
-            throw std::invalid_argument( "Inserted block offsets should be strictly increasing!" );
+        if ( inserted && callback ) {
+            callback( inserted->first, inserted->second );
         }
-
-        if ( std::next( match ) == m_blockToDataOffsets.end() ) {
-            throw std::logic_error( "In this case, the new block should already have been appended above!" );
-        }
-
-        const auto impliedDecodedSize = std::next( match )->second - match->second;
-        if ( impliedDecodedSize != decodedSize ) {
-            throw std::invalid_argument( "Got duplicate block offset with inconsistent size!" );
-        }
-
-        /* Quietly ignore duplicate insertions. Note that match->first == encodedBlockOffset. */
-        return match->second;
+        return inserted->second;
     }
 
     /**
@@ -124,14 +148,14 @@ public:
      * offset. In that case it will be the last block.
      */
     [[nodiscard]] BlockInfo
-    findDataOffset( size_t dataOffset ) const
+    findDataOffset( uint64_t dataOffset ) const
     {
         const std::scoped_lock lock( m_mutex );
 
         /* find offset from map (key and values should be sorted in ascending order, so we can bisect!) */
         const auto blockOffset = std::lower_bound(
             m_blockToDataOffsets.rbegin(), m_blockToDataOffsets.rend(), std::make_pair( 0, dataOffset ),
-            [] ( std::pair<size_t, size_t> a, std::pair<size_t, size_t> b ) { return a.second > b.second; } );
+            [] ( std::pair<uint64_t, uint64_t> a, std::pair<uint64_t, uint64_t> b ) { return a.second > b.second; } );
 
         if ( blockOffset == m_blockToDataOffsets.rend() ) {
             return {};
@@ -145,14 +169,14 @@ public:
     }
 
     [[nodiscard]] std::optional<BlockInfo>
-    getEncodedOffset( size_t encodedOffsetInBits ) const
+    getEncodedOffset( uint64_t encodedOffsetInBits ) const
     {
         const std::scoped_lock lock( m_mutex );
 
         /* find offset from map (key and values should be sorted in ascending order, so we can bisect!) */
         const auto blockOffset = std::lower_bound(
             m_blockToDataOffsets.rbegin(), m_blockToDataOffsets.rend(), std::make_pair( encodedOffsetInBits, 0 ),
-            [] ( std::pair<size_t, size_t> a, std::pair<size_t, size_t> b ) { return a.first > b.first; } );
+            [] ( std::pair<uint64_t, uint64_t> a, std::pair<uint64_t, uint64_t> b ) { return a.first > b.first; } );
 
         if ( ( blockOffset == m_blockToDataOffsets.rend() ) || ( blockOffset->first != encodedOffsetInBits ) ) {
             return std::nullopt;
@@ -162,10 +186,31 @@ public:
     }
 
     /**
+     * @return The encoded and decoded start offsets of all pushed blocks, oldest first, plus the size of
+     *         the last block, which has no successor offset yet. The returned lock makes reading all of it
+     *         safe and has to stay alive while the reference is used. The vector stores no sizes because
+     *         an interior block's size is derivable from the next start offset.
+     */
+    [[nodiscard]] BlockOffsetsView
+    blockToDataOffsets() const
+    {
+        std::unique_lock lock( m_mutex );
+        return BlockOffsetsView{ std::move( lock ), m_blockToDataOffsets,
+                                 m_lastBlockEncodedSize, m_lastBlockDecodedSize };
+    }
+
+    void
+    setBlockOffsetCallback( BlockOffsetCallback callback )
+    {
+        const std::scoped_lock lock( m_mutex );
+        m_blockOffsetCallback = std::move( callback );
+    }
+
+    /**
      * Returns number of non-EOS blocks. This is necessary to have a number in sync with BlockFinder,
      * which does not find EOS blocks!
      */
-    [[nodiscard]] size_t
+    [[nodiscard]] uint64_t
     dataBlockCount() const
     {
         const std::scoped_lock lock( m_mutex );
@@ -175,27 +220,43 @@ public:
     void
     finalize()
     {
-        const std::scoped_lock lock( m_mutex );
+        std::optional<std::pair<uint64_t, uint64_t> > added;
+        BlockOffsetCallback callback;
+        {
+            const std::scoped_lock lock( m_mutex );
 
-        if ( m_finalized ) {
-            return;
+            if ( m_finalized ) {
+                return;
+            }
+
+            /* Add last empty block if it does not already exist in order to imply the size of the last real block. */
+            if ( m_blockToDataOffsets.empty() ) {
+                assert( m_lastBlockEncodedSize == 0 );
+                assert( m_lastBlockDecodedSize == 0 );
+                m_blockToDataOffsets.emplace_back( m_lastBlockEncodedSize, m_lastBlockDecodedSize );
+                /* The sole entry is an implied end sentinel, not a data block. Without this, dataBlockCount()
+                 * would report one data block for an empty stream. */
+                m_eosBlocks.push_back( m_blockToDataOffsets.back().first );
+                added = m_blockToDataOffsets.back();
+            } else if ( ( m_lastBlockEncodedSize != 0 ) || ( m_lastBlockDecodedSize != 0 ) ) {
+                const auto& [lastEncodedOffset, lastDecodedOffset] = m_blockToDataOffsets.back();
+                m_blockToDataOffsets.emplace_back( lastEncodedOffset + m_lastBlockEncodedSize,
+                                                   lastDecodedOffset + m_lastBlockDecodedSize );
+                /* The sentinel implies the last real block's size but is not found by the block finder. */
+                m_eosBlocks.push_back( m_blockToDataOffsets.back().first );
+                added = m_blockToDataOffsets.back();
+            }
+
+            m_lastBlockEncodedSize = 0;
+            m_lastBlockDecodedSize = 0;
+
+            m_finalized = true;
+            callback = m_blockOffsetCallback;
         }
 
-        /* Add last empty block if it does not already exist in order to imply the size of the last real block. */
-        if ( m_blockToDataOffsets.empty() ) {
-            assert( m_lastBlockEncodedSize == 0 );
-            assert( m_lastBlockDecodedSize == 0 );
-            m_blockToDataOffsets.emplace_back( m_lastBlockEncodedSize, m_lastBlockDecodedSize );
-        } else if ( ( m_lastBlockEncodedSize != 0 ) || ( m_lastBlockDecodedSize != 0 ) ) {
-            const auto& [lastEncodedOffset, lastDecodedOffset] = m_blockToDataOffsets.back();
-            m_blockToDataOffsets.emplace_back( lastEncodedOffset + m_lastBlockEncodedSize,
-                                               lastDecodedOffset + m_lastBlockDecodedSize );
+        if ( added && callback ) {
+            callback( added->first, added->second );
         }
-
-        m_lastBlockEncodedSize = 0;
-        m_lastBlockDecodedSize = 0;
-
-        m_finalized = true;
     }
 
     void
@@ -217,8 +278,12 @@ public:
     }
 
     void
-    setBlockOffsets( std::map<size_t, size_t> const& blockOffsets )
+    setBlockOffsets( std::map<uint64_t, uint64_t> const& blockOffsets )
     {
+        if ( blockOffsets.empty() ) {
+            throw std::invalid_argument( "Block offset map must not be empty!" );
+        }
+
         const std::scoped_lock lock( m_mutex );
 
         m_blockToDataOffsets.assign( blockOffsets.begin(), blockOffsets.end() );
@@ -241,7 +306,7 @@ public:
         m_finalized = true;
     }
 
-    [[nodiscard]] std::map<size_t, size_t>
+    [[nodiscard]] std::map<uint64_t, uint64_t>
     blockOffsets() const
     {
         const std::scoped_lock lock( m_mutex );
@@ -249,7 +314,7 @@ public:
         return { m_blockToDataOffsets.begin(), m_blockToDataOffsets.end() };
     }
 
-    [[nodiscard]] std::pair<size_t, size_t>
+    [[nodiscard]] std::pair<uint64_t, uint64_t>
     back() const
     {
         const std::scoped_lock lock( m_mutex );
@@ -299,10 +364,11 @@ private:
 
     /** If complete, the last block will be of size 0 and indicate the end of stream! */
     BlockOffsets m_blockToDataOffsets;
-    std::vector<size_t> m_eosBlocks;
+    std::vector<uint64_t> m_eosBlocks;
+    BlockOffsetCallback m_blockOffsetCallback;
     bool m_finalized{ false };
 
-    size_t m_lastBlockEncodedSize{ 0 };  /**< Encoded block size of m_blockToDataOffsets.rbegin() */
-    size_t m_lastBlockDecodedSize{ 0 };  /**< Decoded block size of m_blockToDataOffsets.rbegin() */
+    uint64_t m_lastBlockEncodedSize{ 0 };  /**< Encoded block size of m_blockToDataOffsets.rbegin() */
+    uint64_t m_lastBlockDecodedSize{ 0 };  /**< Decoded block size of m_blockToDataOffsets.rbegin() */
 };
 }  // namespace rapidgzip

@@ -51,6 +51,16 @@ using nec5::Int;
 
 enum class Dialect { nec2, nec4 };
 
+// The volts an `EX 0` card drives (`deck._nec2.ex0_volts`, momwire#1041 and
+// momwire#2412): its fifth and sixth fields, zero read as 1 V, as nec2c,
+// NEC-4.2 and NEC-5 read it. One rule for the deck read and for the portal
+// walk of the same cards (`_nec4_seam_core.cpp`).
+inline std::complex<double> ex0_volts(const nec5::Card &card) {
+    std::complex<double> voltage(card.f(4), card.f(5));
+    if (voltage.real() == 0 && voltage.imag() == 0) return std::complex<double>(1.0, 0.0);
+    return voltage;
+}
+
 struct Declined : std::runtime_error {
     explicit Declined(const std::string &why) : std::runtime_error(why) {}
 };
@@ -69,8 +79,9 @@ struct LoadSpec {  // model.LoadSpec
 struct DistributedRLC {  // _wire_loading.DistributedRLC
     std::string kind;  // "series" (LD 2), "parallel" (LD 3)
     double r = 0, l = 0, c = 0;
+    double skin = 0;  // the nec2 dialect's LD 5 (momwire#2400)
     bool operator==(const DistributedRLC &o) const {
-        return kind == o.kind && r == o.r && l == o.l && c == o.c;
+        return kind == o.kind && r == o.r && l == o.l && c == o.c && skin == o.skin;
     }
     bool operator!=(const DistributedRLC &o) const { return !(*this == o); }
 };

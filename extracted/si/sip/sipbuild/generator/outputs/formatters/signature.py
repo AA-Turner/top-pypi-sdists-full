@@ -42,7 +42,7 @@ def fmt_signature_as_cpp_definition(spec, cpp_signature, scope=None,
 
 
 def fmt_signature_as_type_hint(spec, py_signature, kw_args, need_self=True,
-        exclude_result=False, scope=None, pep484=False):
+        exclude_result=False, py_slot=None, scope=None, pep484=False):
     """ Return a signature as a type hint. """
 
     # Handle the input values.
@@ -118,8 +118,8 @@ def fmt_signature_as_type_hint(spec, py_signature, kw_args, need_self=True,
         out_args = []
 
         if is_result:
-            type_hint = fmt_argument_as_type_hint(spec, result,
-                    is_result=True, scope=scope, pep484=pep484)
+            type_hint = fmt_argument_as_type_hint(spec, result, is_result=True,
+                    py_slot=py_slot, scope=scope, pep484=pep484)
             if type_hint:
                 out_args.append(type_hint)
 

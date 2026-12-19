@@ -1,7 +1,9 @@
 //! The loads a project compiles, one per sources file that declares one.
 
+use sqlbuild_core::full_compile::constants::LOAD_READS_PROJECT;
 use std::collections::HashSet;
 
+use dagnet_selector_syntax::selector::errors::SelectorError;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyErr, PyResult, Python};
 use pyo3::types::{PyDict, PyDictMethods, PyString, PyTuple};
@@ -24,7 +26,6 @@ use sqlbuild_python_front::compile_driver::main::discovered_loads::discovered_lo
 use sqlbuild_python_front::compile_driver::main::project_load_warehouse::project_load_warehouse;
 use sqlbuild_python_front::compile_driver::models::ProjectConfiguration;
 use sqlbuild_python_project::graph::main::python_nodes::resolve_load_sets::resolve_load_sets;
-use sqlbuild_selector_syntax::selector::errors::SelectorError;
 use sqlload::column_types::models::Warehouse;
 
 /// The `depends_on` kind naming a source, whose existence a compile with filtered sources can't check.
@@ -187,9 +188,7 @@ pub(crate) fn compiled_loads<'py>(
         .collect();
     let mut set_ends = if set_loads.iter().any(|(_, sets)| !sets.is_empty()) {
         if injection().is_some() {
-            return Err(delta_unsupported(
-                "a load's job: or tag: depends_on needs the whole project's nodes",
-            ));
+            return Err(delta_unsupported(LOAD_READS_PROJECT));
         }
         resolve_load_sets((discovered, fields), &set_loads)?
     } else {

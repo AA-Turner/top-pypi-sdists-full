@@ -80,11 +80,12 @@ def sync_detailed(
 
      The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
-    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
-    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
-    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
-    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
+    annual; a yearly plan is never moved back to monthly mid-term; it moves to monthly at the end of its
+    paid year through `/v1/subscriptions/{subscriptionId}/term/schedule`), `free` (comped, free or $0),
+    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
+    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement and
+    PayPal cannot be reached to end it). A PayPal-billed plan is otherwise switched like a card one,
+    with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -126,11 +127,12 @@ def sync(
 
      The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
-    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
-    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
-    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
-    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
+    annual; a yearly plan is never moved back to monthly mid-term; it moves to monthly at the end of its
+    paid year through `/v1/subscriptions/{subscriptionId}/term/schedule`), `free` (comped, free or $0),
+    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
+    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement and
+    PayPal cannot be reached to end it). A PayPal-billed plan is otherwise switched like a card one,
+    with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -167,11 +169,12 @@ async def asyncio_detailed(
 
      The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
-    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
-    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
-    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
-    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
+    annual; a yearly plan is never moved back to monthly mid-term; it moves to monthly at the end of its
+    paid year through `/v1/subscriptions/{subscriptionId}/term/schedule`), `free` (comped, free or $0),
+    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
+    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement and
+    PayPal cannot be reached to end it). A PayPal-billed plan is otherwise switched like a card one,
+    with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is
@@ -211,11 +214,12 @@ async def asyncio(
 
      The quote behind every "Pay yearly and save" prompt. **Takes no money and writes no row.**
     `available` is `false` with ONE `reason` code when the switch is not sold: `not_monthly` (already
-    annual; a yearly plan is never moved back to monthly mid-term, and no path moves it to monthly at
-    renewal yet: it renews yearly), `free` (comped, free or $0), `no_price` (the plan is not sold
-    annually in the subscription's currency), `subscription_not_live`, `renewal_unpaid` (pay the renewal
-    first) or `billing_rail` (billed through a PayPal agreement and PayPal cannot be reached to end it).
-    A PayPal-billed plan is otherwise switched like a card one, with `paypal_rejoin` true: see the POST.
+    annual; a yearly plan is never moved back to monthly mid-term; it moves to monthly at the end of its
+    paid year through `/v1/subscriptions/{subscriptionId}/term/schedule`), `free` (comped, free or $0),
+    `no_price` (the plan is not sold annually in the subscription's currency), `subscription_not_live`,
+    `renewal_unpaid` (pay the renewal first) or `billing_rail` (billed through a PayPal agreement and
+    PayPal cannot be reached to end it). A PayPal-billed plan is otherwise switched like a card one,
+    with `paypal_rejoin` true: see the POST.
 
     When available, `quote.total_minor` is what the switch takes today: the annual price less the unused
     part of the current paid window (rounded in the customer's favour), plus tax. `saving_minor` is

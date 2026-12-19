@@ -418,13 +418,12 @@ def _get_page_rule_codes() -> tuple[tuple[re.Pattern, frozenset[str]], ...]:
     """Per page write route (PUT), the 422 codes that refuse its text alone, so the same text is refused again. Not
     the ones that read Probe's data (`_get_page_data_codes`), nor a pane that failed in the browser (its draw reads
     data). Lazy: the generated enums stay off the service's start path."""
-    from ....generated.enums import PaneErrorCode, PaneRule, SummaryRefusalCode as Summary, VisualsRefusalCode
+    from ....generated.enums import PaneErrorCode, SummaryRefusalCode as Summary, VisualsRefusalCode
 
     # `series_refused` and `no_chart`: a page written wrong (T21); data still on its way is `series_not_known_yet`.
     summary = (Summary.kept_block_missing, Summary.kept_block_reordered, Summary.too_long, Summary.credential_shape,
                Summary.empty, Summary.page_refused, Summary.script_refused, Summary.series_refused, Summary.no_chart)
-    # `preview_shape`: a `--preview` page that is not one outer <svg viewBox> (static, judged on the HTML alone).
-    pane = (PaneErrorCode.pane_refused, PaneRule.preview_shape)
+    pane = (PaneErrorCode.pane_refused,)
     return ((_SUMMARY_PATH, frozenset(code.value for code in summary)),
             (_PANE_PATH, frozenset(code.value for code in pane)),
             (_VISUALS_PATH, frozenset({VisualsRefusalCode.visuals_refused.value})))

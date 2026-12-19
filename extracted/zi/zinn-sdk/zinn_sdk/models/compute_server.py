@@ -142,6 +142,9 @@ class ComputeServer:
                 `panel_state` is `enrolling`; null otherwise. The server page shows how long it has run.
             panel_setup_typical_minutes (int | Unset): How long a panel set-up usually takes, in minutes (measured: median
                 42 from the order; the box builds the web server and every PHP). The server page says it up front.
+            panel_setup_overdue_minutes (int | Unset): Past this many minutes of set-up (above the measured p95 of 72) the
+                server page says the set-up is taking longer than usual and that we have been alerted and are checking it; the
+                staff alert on a slow set-up fires by the same age.
             panel_lsws_offered (bool | Unset): TESTSERVER r3: LiteSpeed Enterprise IS offered on this machine although its
                 Zinn® panel serves sites with OpenLiteSpeed — the panel is built (`panel_state: managed`) and the OpenLiteSpeed
                 -> LiteSpeed Enterprise switch is on for this organisation. False otherwise; the dashboard hides the LiteSpeed
@@ -217,6 +220,7 @@ class ComputeServer:
     panel_message_refusal: ComputePanelMessageRefusal | None | Unset = UNSET
     panel_setup_started_at: datetime.datetime | None | Unset = UNSET
     panel_setup_typical_minutes: int | Unset = UNSET
+    panel_setup_overdue_minutes: int | Unset = UNSET
     panel_lsws_offered: bool | Unset = UNSET
     panel_lsws_price: ComputePanelLswsPrice | None | Unset = UNSET
     panel_sites_unseparated: bool | Unset = UNSET
@@ -356,6 +360,8 @@ class ComputeServer:
 
         panel_setup_typical_minutes = self.panel_setup_typical_minutes
 
+        panel_setup_overdue_minutes = self.panel_setup_overdue_minutes
+
         panel_lsws_offered = self.panel_lsws_offered
 
         panel_lsws_price: dict[str, Any] | None | Unset
@@ -427,6 +433,8 @@ class ComputeServer:
             field_dict["panel_setup_started_at"] = panel_setup_started_at
         if panel_setup_typical_minutes is not UNSET:
             field_dict["panel_setup_typical_minutes"] = panel_setup_typical_minutes
+        if panel_setup_overdue_minutes is not UNSET:
+            field_dict["panel_setup_overdue_minutes"] = panel_setup_overdue_minutes
         if panel_lsws_offered is not UNSET:
             field_dict["panel_lsws_offered"] = panel_lsws_offered
         if panel_lsws_price is not UNSET:
@@ -698,6 +706,8 @@ class ComputeServer:
 
         panel_setup_typical_minutes = d.pop("panel_setup_typical_minutes", UNSET)
 
+        panel_setup_overdue_minutes = d.pop("panel_setup_overdue_minutes", UNSET)
+
         panel_lsws_offered = d.pop("panel_lsws_offered", UNSET)
 
         def _parse_panel_lsws_price(data: object) -> ComputePanelLswsPrice | None | Unset:
@@ -762,6 +772,7 @@ class ComputeServer:
             panel_message_refusal=panel_message_refusal,
             panel_setup_started_at=panel_setup_started_at,
             panel_setup_typical_minutes=panel_setup_typical_minutes,
+            panel_setup_overdue_minutes=panel_setup_overdue_minutes,
             panel_lsws_offered=panel_lsws_offered,
             panel_lsws_price=panel_lsws_price,
             panel_sites_unseparated=panel_sites_unseparated,

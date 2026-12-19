@@ -18,7 +18,8 @@ class SiteSlowRequestBreakdown:
     """A traced request together with what it spent its time on.
 
     Attributes:
-        request (SiteSlowRequest): One real request this site served, as measured on the machine by CloudLinux X-Ray.
+        request (SiteSlowRequest): One real request this site served, as measured on the machine by CloudLinux X-Ray
+            (or, on a customer's own panel server, by its timed access log).
 
             ⛔ There is deliberately no visitor IP address here. The vendor's payload carries one; it is dropped at the parse
             boundary and no field for it exists at any layer beneath this schema.

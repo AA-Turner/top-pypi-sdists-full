@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -27,7 +28,6 @@ from aiperf.common.models import (
     ProfileMetricDurationCoverage,
     TimesliceResult,
 )
-from aiperf.common.scenario.inferencex_agentx_mvp import AGENTX
 from aiperf.common.types import MetricTagT
 from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.accumulator_sweeps import compute_sweep_curves
@@ -65,6 +65,9 @@ if TYPE_CHECKING:
 
 FloatArray: TypeAlias = NDArray[np.float64]
 BoolArray: TypeAlias = NDArray[np.bool_]
+# Record selector: a boolean mask or ascending record indices (equivalent under
+# numpy fancy indexing; timeslices pass indices to avoid full-length masks).
+RecordSelector: TypeAlias = NDArray[np.bool_] | NDArray[np.integer]
 # (value positions sorted by slice, slice b at order[bounds[b] : bounds[b + 1]])
 SliceIndex: TypeAlias = tuple[NDArray[np.integer], NDArray[np.int64]]
 
@@ -344,11 +347,11 @@ class MetricsAccumulator(BaseMetricsProcessor):
         if ctx.phase is not None:
             phase_value = str(ctx.phase)
             mask &= self._column_store.mask_for_categorical(
-                "benchmark_phase", phase_value
+                "benchmark_phase", phase_value, count=n
             )
             if ctx.phase_index is not None:
                 mask &= self._column_store.mask_for_categorical(
-                    "phase_index", str(ctx.phase_index)
+                    "phase_index", str(ctx.phase_index), count=n
                 )
             return mask
         if ctx.start_ns is not None:
@@ -410,7 +413,7 @@ class MetricsAccumulator(BaseMetricsProcessor):
 
     def _compute_results(
         self,
-        mask: BoolArray | None = None,
+        mask: RecordSelector | None = None,
         *,
         window_start_ns: int | None = None,
         window_end_ns: int | None = None,
@@ -447,10 +450,15 @@ class MetricsAccumulator(BaseMetricsProcessor):
         output = self._build_metric_results(scalar_dict, record_arrays, sketch_results)
 
         n = self._column_store.count
+        if mask is not None and mask.dtype == np.bool_:
+            # Cap to mask length: mask was snapshotted before this call and
+            # concurrent ingestion (asyncio.to_thread race) may have grown count.
+            # Index selectors only name records that existed at the snapshot.
+            n = min(n, len(mask))
         if n > 0:
             is_error = self._column_store.metadata_bool("has_error")[:n] == 1
             if mask is not None:
-                is_error = is_error & mask
+                is_error = is_error[mask]
             error_count = int(is_error.sum())
             inject_adjusted_latency_metrics(
                 output, record_arrays, error_count, self._metric_classes
@@ -489,7 +497,7 @@ class MetricsAccumulator(BaseMetricsProcessor):
 
     def _collect_scalars_and_arrays(
         self,
-        mask: BoolArray | None,
+        mask: RecordSelector | None,
         scalar_dict: MetricResultsDict,
         record_arrays: dict[MetricTagT, tuple[FloatArray, float]],
         sketch_results: dict[MetricTagT, MetricResult],
@@ -505,7 +513,12 @@ class MetricsAccumulator(BaseMetricsProcessor):
                 col = store.numeric(tag)
                 clean = col[~np.isnan(col)]
             else:
-                values = store.numeric(tag)[mask]
+                # Cap to mask length before boolean indexing — concurrent ingestion
+                # (asyncio.to_thread race) may have grown the column beyond the mask snapshot.
+                col = store.numeric(tag)
+                if mask.dtype == np.bool_:
+                    col = col[: len(mask)]
+                values = col[mask]
                 clean = values[~np.isnan(values)]
             if len(clean) == 0:
                 continue
@@ -536,7 +549,7 @@ class MetricsAccumulator(BaseMetricsProcessor):
         self,
         tag: MetricTagT,
         *,
-        mask: BoolArray | None,
+        mask: RecordSelector | None,
         full_dataset: bool,
         scalar_dict: MetricResultsDict,
         record_arrays: dict[MetricTagT, tuple[FloatArray, float]],
@@ -694,13 +707,18 @@ class MetricsAccumulator(BaseMetricsProcessor):
                 phase=ctx.phase,
                 phase_index=ctx.phase_index,
             )
+        # Deliberately NOT asyncio.to_thread: this is the realtime path, which
+        # runs while records are still being ingested. Off-loading it would let
+        # a worker thread read the column arrays while the event loop mutates
+        # (and reallocates on grow) them, with no lock between the two. The
+        # final export path can safely use a thread because ingestion has
+        # stopped by then; see export_results.
         return self._summarize_for_export_context(
             export_ctx,
             include_timeslices=False,
-            include_sweeps=(
-                self.run.cfg.scenario != AGENTX.name
-                or self.run.cfg.ui_type == UIType.DASHBOARD
-            ),
+            # Only the dashboard renders live sweep metrics; the log block and
+            # final exports do not depend on this path.
+            include_sweeps=self.run.cfg.ui_type == UIType.DASHBOARD,
         )
 
     def _summarize_for_export_context(
@@ -727,7 +745,6 @@ class MetricsAccumulator(BaseMetricsProcessor):
             mask is None or bool(mask.any())
         )
         if has_records:
-            # AgentX's non-dashboard log block does not consume sweep metrics.
             if include_sweeps or include_timeslices:
                 sweeps = compute_sweep_curves(self._column_store, mask=mask)
                 self._inject_sweep_metrics(
@@ -797,7 +814,18 @@ class MetricsAccumulator(BaseMetricsProcessor):
 
     async def export_results(self, ctx: ExportContext) -> AccumulatorMetricsSummary:
         """Export final metrics results for the requested phase/window."""
-        return self._summarize_for_export_context(ctx, include_timeslices=True)
+        # Ctrl+C finalizes before late record processors necessarily stop
+        # publishing. Keep that path on the event loop so column-store mutation
+        # cannot race a worker thread traversing its arrays.
+        if ctx.cancelled:
+            return self._summarize_for_export_context(
+                ctx, include_timeslices=ctx.include_timeslices
+            )
+        return await asyncio.to_thread(
+            self._summarize_for_export_context,
+            ctx,
+            include_timeslices=ctx.include_timeslices,
+        )
 
     def _inject_sweep_metrics(
         self,
@@ -834,8 +862,9 @@ class MetricsAccumulator(BaseMetricsProcessor):
     ) -> list[TimesliceResult]:
         """Compute per-timeslice results by partitioning the time range.
 
-        Sweeps are pre-computed once in ``summarize()`` and windowed per
-        timeslice via ``compute_time_weighted_stats`` — O(T log M) total.
+        Sweeps are pre-computed once in ``_summarize_for_export_context()`` and
+        windowed per timeslice via ``compute_time_weighted_stats`` — O(T log M)
+        total.
 
         Slice grid is sized to span [min(start_ns), max(end_ns)], the actual
         wall-clock span of activity. The last slice's window_end is clipped
@@ -889,14 +918,20 @@ class MetricsAccumulator(BaseMetricsProcessor):
         record_bin = np.full(n, -1, dtype=np.int32)
         record_bin[filled_indices] = bins
         ragged_index = self._build_slice_ragged_index(record_bin, len(edges) - 1)
+        # Group the selected records by slice once: a stable sort keeps storage
+        # order inside each slice, so ``filled_indices[order[lo:hi]]`` is the
+        # ascending index set of slice ``b`` (identical to ``np.where`` of its
+        # boolean mask) at O(records in the slice) per slice instead of O(n).
+        order = np.argsort(bins, kind="stable")
+        bounds = np.concatenate(
+            ([0], np.cumsum(np.bincount(bins, minlength=len(edges) - 1)))
+        )
 
         for bin_idx in range(len(edges) - 1):
-            bin_mask_local = bins == bin_idx
-            if not bin_mask_local.any():
+            lo, hi = bounds[bin_idx], bounds[bin_idx + 1]
+            if lo == hi:
                 continue
-            # Expand local mask to full-array mask
-            full_mask = np.zeros(n, dtype=bool)
-            full_mask[filled_indices[bin_mask_local]] = True
+            slice_indices = filled_indices[order[lo:hi]]
 
             raw_window_end = float(edges[bin_idx + 1])
             window_start = float(edges[bin_idx])
@@ -907,13 +942,13 @@ class MetricsAccumulator(BaseMetricsProcessor):
             window_end = raw_window_end if is_complete else max_ts
 
             results = self._compute_results(
-                full_mask,
+                slice_indices,
                 window_start_ns=int(window_start),
                 window_end_ns=int(window_end),
                 is_timeslice=True,
                 ragged_positions={
-                    tag: order[bounds[bin_idx] : bounds[bin_idx + 1]]
-                    for tag, (order, bounds) in ragged_index.items()
+                    tag: r_order[r_bounds[bin_idx] : r_bounds[bin_idx + 1]]
+                    for tag, (r_order, r_bounds) in ragged_index.items()
                 },
             )
             if len(results) == 0:
@@ -921,14 +956,15 @@ class MetricsAccumulator(BaseMetricsProcessor):
             results.update(sweeps.compute_metrics(window_start, window_end))
             results = self._convert_display_units(results)
             # Network-RTT-adjusted latency metrics per window, aggregated from the
-            # arrays precomputed once in summarize() — this window just slices its
-            # records out via full_mask. None unless a run-level RTT was delivered.
+            # arrays precomputed once in _summarize_for_export_context() — this
+            # window just slices its records out via full_mask. None unless a
+            # run-level RTT was delivered.
             if adjusted_arrays is not None:
                 inject_network_adjusted_from_arrays(
                     adjusted_arrays,
                     results,
                     self._network_rtt_ns,
-                    mask=full_mask,
+                    mask=slice_indices,
                 )
             results = self._filter_hidden_metrics(results)
             timeslices.append(
@@ -963,7 +999,10 @@ class MetricsAccumulator(BaseMetricsProcessor):
             # Records ingested after ``record_bin`` was sized fall in no slice,
             # as in get_values_for_mask.
             in_bounds = rec_idx < len(record_bin)
-            value_bin = np.full(len(rec_idx), -1, dtype=np.int32)
+            # numpy stable-sorts 16-bit keys with a radix sort instead of a
+            # comparison sort, so narrow the slice keys whenever the grid fits.
+            key_dtype = np.int16 if n_bins < np.iinfo(np.int16).max else np.int32
+            value_bin = np.full(len(rec_idx), -1, dtype=key_dtype)
             value_bin[in_bounds] = record_bin[rec_idx[in_bounds]]
             order = np.argsort(value_bin, kind="stable")
             if len(order) <= np.iinfo(np.int32).max:

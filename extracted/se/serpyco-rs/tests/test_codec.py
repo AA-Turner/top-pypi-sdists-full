@@ -1279,6 +1279,40 @@ def test_parity_dump_json_oracle(typ, value):
     assert json.loads(sc.dump(value)) == s.dump(value)
 
 
+@dataclass
+class _JsonSkipping:
+    y: int = 0
+
+
+@dataclass
+class _JsonUnionStr:
+    x: str
+
+
+@pytest.mark.parametrize('skipped', [b'"\xff"', b'["\xff"]', b'{"\xff": 1}'])
+def test_json_skipped_value_is_not_validated(skipped):
+    # jiter skips strings structurally; the msgpack codec follows the same policy.
+    raw = b'{"x": ' + skipped + b', "y": 5}'
+    assert Serializer(_JsonSkipping, codec=JSON).load(raw) == _JsonSkipping(y=5)
+
+
+def test_json_known_str_field_rejects_invalid_utf8():
+    with pytest.raises(serpyco_rs.DecodeError):
+        Serializer(_JsonUnionStr, codec=JSON).load(b'{"x": "\xff"}')
+
+
+@pytest.mark.parametrize('pad', [1, 2042, 2043, 5000])
+def test_json_union_result_does_not_depend_on_length(pad):
+    raw = b'{"x": ["' + b'x' * pad + b'", "\xff"]}'
+    assert Serializer(_JsonUnionStr | _JsonSkipping, codec=JSON).load(raw) == _JsonSkipping()
+
+
+def test_json_schema_error_renders_invalid_utf8():
+    with pytest.raises(SchemaValidationError) as exc:
+        Serializer(int, codec=JSON).load(b'"a\xffb"')
+    assert '"a\ufffdb"' in str(exc.value)
+
+
 def test_malformed_json_raises_decode_error():
     s = Serializer(Inner, codec=JSON)
     for bad in (b'{', b'', b'{"name": "x", "score": }', b'[1,]'):
@@ -1387,22 +1421,23 @@ def test_number_list_load_matches_stdlib_json(raw):
 
 
 @pytest.mark.parametrize(
-    ('token', 'ok'),
+    ('token', 'error_pos'),
     [
-        ('1' * 4300 + '.5', True),
-        ('1' * 4301 + '.5', False),
-        ('-' + '1' * 4300 + 'e1', False),
-        ('1' * 4300, True),
-        ('1' * 4301, False),
+        ('1' * 4300 + '.5', None),
+        ('1' * 4301 + '.5', 4301),
+        ('-' + '1' * 4300 + 'e1', None),
+        ('-' + '1' * 4301 + 'e1', 4302),
+        ('1' * 4300, None),
+        ('1' * 4301, 4301),
     ],
 )
-def test_float_load_integer_part_length_limit(token, ok):
-    # Same 4300-byte integer-part cap as jiter's int and range scans, including before a `.`/exponent.
+def test_float_load_integer_part_length_limit(token, error_pos):
+    # Same 4300-digit integer-part cap as jiter's int and range scans, including before a `.`/exponent.
     s = Serializer(float, codec=JSON)
-    if ok:
+    if error_pos is None:
         assert s.load(token.encode()) == json.loads(token)
     else:
-        with pytest.raises(serpyco_rs.DecodeError, match='position 4301'):
+        with pytest.raises(serpyco_rs.DecodeError, match=f'position {error_pos}'):
             s.load(token.encode())
 
 
@@ -1413,6 +1448,7 @@ def test_float_load_integer_part_length_limit(token, ok):
         '1' * 4301 + 'e-4300',
         '1' * 4301 + 'e-5000',
         '-' + '1' * 4300 + 'e-4300',
+        '-' + '1' * 4301 + 'e-4300',
         '0.' + '0' * 5000 + '1',
         '1e' + '0' * 5000,
         '1' + '0' * 4300 + 'e-4301',
@@ -1479,6 +1515,95 @@ def test_scalar_edges_json_specific():
     # Unquoted JSON number token: precision comes from raw source text, not a lossy
     # float64 round-trip. A binary codec has no raw text to preserve for a number.
     assert s_dec.load(b'1.1') == Decimal('1.1')
+
+
+CYRILLIC = 'квартира светлая просторная, ремонт; вид на парк'
+NON_ASCII_STRINGS = [
+    'é',
+    'ÿ',  # U+00FF: the widest char of a 1-byte str
+    'Ā',  # U+0100: the narrowest char of a 2-byte str
+    '\uffff',
+    '\U00010000',
+    'ж',
+    'Ж — «ёлка» € 1',  # 1-, 2- and 3-byte sequences in a 2-byte str
+    'café crème ÿ' * 8,
+    'ascii, é, ж and 😀',
+    CYRILLIC,
+    CYRILLIC * 4,  # several SIMD chunks
+    'a' * 70 + 'ж',
+    'ж' + 'a' * 70,
+    # Char counting sums per 128-byte block: a char split across, and a block of only ASCII.
+    'a' * 127 + 'ж',
+    'a' + 'ж' * 64,
+    'a' * 128 + 'ж\x00é',
+    'ж' * 64 + '😀',
+]
+
+
+@parametrize_codec
+@pytest.mark.parametrize('value', NON_ASCII_STRINGS)
+def test_non_ascii_str_load(codec, value):
+    # `==` also checks the str kind: CPython compares kinds before data, so a str
+    # built wider than its widest char would not equal the literal.
+    for typ, wire in [(str, value), (list[str], [value]), (Any, [value]), (dict[str, str], {value: value})]:
+        loaded = Serializer(typ, codec=codec).load(dump_any(codec, wire))
+        assert loaded == wire
+    loaded = Serializer(str, codec=codec).load(dump_any(codec, value))
+    assert loaded.isascii() is False
+    assert hash(loaded) == hash(value)
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [
+        r'"\u0436"',
+        r'"\u00e9 and \u00ff"',
+        r'"\u0100"',
+        r'"\ud83d\ude00"',
+        r'"\uD83D\uDE00 upper-case hex"',
+        r'"\"q\" \\ \/ \b\f\n\r\t"',
+        r'"\n"',
+        r'"\\"',
+        r'"\u0041\u0042"',  # escapes that decode to ASCII
+        r'"\u0000"',
+        r'"Привет\nмир"',
+        r'"ascii ж é 😀 \u0436 \ud83d\ude00"',
+        r'"\nквартира светлая просторная ремонт вид на парк метро рядом\t"',
+        '"' + 'квартира светлая просторная, ремонт\\n' * 4 + '"',
+        '"' + 'x' * 70 + '\\u0436"',
+    ],
+)
+def test_json_str_load_escapes(raw):
+    expected = json.loads(raw)
+    data = raw.encode()
+    assert Serializer(str, codec=JSON).load(data) == expected
+    assert Serializer(list[str], codec=JSON).load(b'[' + data + b',' + data + b']') == [expected, expected]
+    assert Serializer(Any, codec=JSON).load(b'[' + data + b']') == [expected]
+    assert Serializer(str, codec=JSON).load(data).isascii() is expected.isascii()
+
+
+@pytest.mark.parametrize(
+    ('raw', 'position'),
+    [
+        (b'["ab\xffc"]', 4),
+        (b'["\xd0"]', 2),
+        (b'["\\n\xd0\xb6\xd0"]', 6),
+        (b'["\xd0\\n"]', 2),
+        (b'["' + 'ж'.encode() * 40 + b'\xff"]', 82),
+    ],
+)
+def test_json_str_load_invalid_utf8(raw, position):
+    for typ in (list[str], Any):
+        with pytest.raises(serpyco_rs.DecodeError, match='invalid unicode code point') as e:
+            Serializer(typ, codec=JSON).load(raw)
+        assert e.value.position == position
+
+
+@pytest.mark.parametrize('raw', [rb'"\ud83d"', rb'"\ude00"', rb'"\ud83d x"', rb'"\ud83d\u0041"'])
+def test_json_str_load_rejects_lone_surrogates(raw):
+    for typ in (str, Any):
+        with pytest.raises(serpyco_rs.DecodeError):
+            Serializer(typ, codec=JSON).load(raw)
 
 
 def test_recursion_depth_codec():

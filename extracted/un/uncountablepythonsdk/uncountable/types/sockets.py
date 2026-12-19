@@ -6,11 +6,14 @@
 from .sockets_t import SocketRequestBase as SocketRequestBase
 from .sockets_t import SocketRequestType as SocketRequestType
 from .sockets_t import SocketRequestIntegrationSession as SocketRequestIntegrationSession
+from .sockets_t import SocketRequestSandboxSession as SocketRequestSandboxSession
 from .sockets_t import SocketTokenRequest as SocketTokenRequest
 from .sockets_t import SocketTokenResponse as SocketTokenResponse
 from .sockets_t import SocketEventType as SocketEventType
 from .sockets_t import BaseSocketEventData as BaseSocketEventData
 from .sockets_t import UsersInRoomUpdatedEventData as UsersInRoomUpdatedEventData
+from .sockets_t import SandboxCommandOutcomeReadyEventData as SandboxCommandOutcomeReadyEventData
+from .sockets_t import SandboxSessionEndedEventData as SandboxSessionEndedEventData
 from .sockets_t import SocketEventData as SocketEventData
 from .sockets_t import SocketResponse as SocketResponse
 from .sockets_t import SocketClientMessageType as SocketClientMessageType

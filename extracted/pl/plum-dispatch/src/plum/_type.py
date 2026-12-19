@@ -4,17 +4,21 @@ __all__ = (
     "type_mapping",
     "resolve_type_hint",
     "is_faithful",
+    "is_cacheable",
+    "cache_key",
 )
 
 import abc
+import enum
 import sys
 import typing
 import warnings
 from collections.abc import Callable, Hashable
 from functools import lru_cache, reduce
 from operator import or_
-from types import UnionType
+from types import GenericAlias, UnionType
 from typing import (
+    Annotated,
     Any,
     Literal,
     TypeGuard,
@@ -26,7 +30,6 @@ from typing import (
 )
 
 from beartype.door import TypeHint as TypeHintWrapper
-from beartype.vale._core._valecore import BeartypeValidator
 
 from ._mypyc import mypyc_attr
 
@@ -190,13 +193,15 @@ def _is_hint(x: object) -> bool:
     Returns:
         bool: `True` if `x` is a type hint and `False` otherwise.
     """
+    # On Python 3.10 and 3.11, `Annotated[t, ...]` has the module of `t`.
+    if get_origin(x) is Annotated:
+        return True
     try:
-        if x.__module__ == "builtins":
-            # Check if `x` is a subscripted built-in. We do this by checking the module
-            # of the type of `x`.
-            x = type(x)
+        if x.__module__ == "builtins" and type(x) is GenericAlias:
+            # `x` is a subscripted built-in, e.g. `list[int]`.
+            return True
         return x.__module__ in {
-            "types",  # E.g., `tuple[int]`
+            "types",  # E.g., `int | float`
             "typing",
             "collections.abc",  # E.g., `Callable`
             "typing_extensions",
@@ -229,6 +234,8 @@ values."""
 def resolve_type_hint(x: object, /) -> object:
     """Resolve all :class:`ResolvableType` in a type or type hint.
 
+    The metadata of `Annotated` are left as they are.
+
     Args:
         x (type or type hint): Type hint.
 
@@ -248,8 +255,11 @@ def resolve_type_hint(x: object, /) -> object:
         if origin is UnionType:  # The new union syntax was used.
             return reduce(or_, (resolve_type_hint(arg) for arg in args))
         else:
+            # Only resolve the first argument of `Annotated`: metadata are not hints.
+            if origin is Annotated:
+                args = (resolve_type_hint(args[0]), *args[1:])
             # Do not resolve the arguments for `Literal`s.
-            if origin is not Literal:
+            elif origin is not Literal:
                 resolved_args = resolve_type_hint(args)
                 assert isinstance(resolved_args, tuple)
                 args = resolved_args
@@ -276,11 +286,6 @@ def resolve_type_hint(x: object, /) -> object:
             return x
 
         return resolve_type_hint(x.resolve())
-
-    # For example, `Is[lambda x: x > 0]` is an example of a `BeartypeValidator`.
-    # We shouldn't resolve those.
-    elif isinstance(x, BeartypeValidator):
-        return x
 
     else:
         warnings.warn(
@@ -329,14 +334,50 @@ def _substitute_any(hint: object, /) -> object:
         return hint
 
 
-def _wrap_type_hint_uncached(hint: object, /) -> TypeHintWrapper:
-    return TypeHintWrapper(_substitute_any(hint))
+class _OpaqueHint:
+    """Fallback for a hint `beartype.door.TypeHint` refuses to wrap, e.g. a Sphinx
+    `autodoc_mock_imports` placeholder. Compares equal only to another opaque
+    wrapper around an equal hint, and is a subhint of nothing else. See GitHub
+    discussion #298.
+
+    Args:
+        hint (object): Hint that `beartype.door.TypeHint` cannot wrap.
+    """
+
+    def __init__(self, hint: object, /) -> None:
+        self._hint = hint
+
+    def __eq__(self, other: object, /) -> bool:
+        return isinstance(other, _OpaqueHint) and self._hint == other._hint
+
+    def __le__(self, other: object, /) -> bool:
+        return self == other
+
+    # `beartype.door.TypeHint.__le__` returns `NotImplemented` for a non-`TypeHint`
+    # operand rather than raising, so `TypeHintWrapper(...) <= _OpaqueHint(...)` falls
+    # back to this reflected method; without it, Python raises `TypeError`.
+    def __ge__(self, other: object, /) -> bool:
+        return self == other
+
+
+def _wrap_type_hint_uncached(hint: object, /) -> TypeHintWrapper | _OpaqueHint:
+    try:
+        return TypeHintWrapper(_substitute_any(hint))
+    except Exception:
+        warnings.warn(
+            f"Could not wrap the type hint `{hint}` for comparison. "
+            f"I have fallen back to comparing it for equality only, so methods with "
+            f"this type hint might not be ordered correctly. "
+            f"Please open an issue at https://github.com/beartype/plum.",
+            stacklevel=2,
+        )
+        return _OpaqueHint(hint)
 
 
 _wrap_type_hint_cached = lru_cache(maxsize=4096)(_wrap_type_hint_uncached)
 
 
-def _wrap_type_hint(hint: object, /) -> TypeHintWrapper:
+def _wrap_type_hint(hint: object, /) -> TypeHintWrapper | _OpaqueHint:
     """Wrap `hint` for comparison, replacing every `Any` by `object`.
 
     `Signature` comparison wraps the same fixed hints on every uncached dispatch, so
@@ -346,7 +387,8 @@ def _wrap_type_hint(hint: object, /) -> TypeHintWrapper:
         hint (object): Already-resolved type hint.
 
     Returns:
-        TypeHintWrapper: Wrapped hint.
+        TypeHintWrapper | _OpaqueHint: Wrapped hint, or an `_OpaqueHint` if `beartype`
+            cannot wrap `hint`.
     """
     # The same hints are compared over and over, so cache the wrapper. Not every hint
     # is hashable, e.g. `Annotated[int, {"a": 1}]`, so only cache when possible.
@@ -361,12 +403,15 @@ def _type_hint_le(x: object, y: object, /) -> bool:
     """Check whether `x` is a subhint of `y`, where `Any` is only a subhint of itself.
 
     Since `beartype` 0.23, `is_subhint(Any, T)` is `True` for every `T`, which would
-    make an unannotated (`Any`-typed) parameter compare equal to, and as specific as,
-    any concrete type. See https://github.com/beartype/plum/issues/295. For Plum's
-    signature bookkeeping, `Any` must instead be the unique least specific type. This
-    check therefore differs from `beartype.door.TypeHint(x) <= TypeHint(y)` in exactly
-    one respect: a root `Any` is only a subhint of `Any`, and a nested `Any` is
-    rewritten to `object` by `_substitute_any`, which reproduces `beartype<0.23`.
+    make an unannotated (`Any`-typed) parameter as specific as any concrete type. See
+    https://github.com/beartype/plum/issues/295. For Plum's signature bookkeeping, `Any`
+    must instead be the unique least specific type. This check therefore differs from
+    `beartype.door.TypeHint(x) <= TypeHint(y)` in exactly one respect: a root `Any` is
+    only a subhint of `Any`, and a nested `Any` is rewritten to `object` by
+    `_substitute_any`, which reproduces `beartype<0.23`.
+
+    The difference is permanent: `beartype` made `Any` a subhint of everything by
+    design, see https://github.com/beartype/beartype/pull/616.
 
     Args:
         x (object): First, already-resolved type hint.
@@ -394,11 +439,19 @@ def _type_hint_eq(x: object, y: object, /) -> bool:
     Returns:
         bool: Whether `x` and `y` denote the same type.
     """
+    # `_substitute_any` maps a root `Any` to `object`, so `Any` must be compared here.
     if x is Any or y is Any:
         return x is y
-    # Do not derive this from `_type_hint_le`: `TypeHintWrapper.__eq__` already checks
-    # both directions in one pass.
-    return bool(_wrap_type_hint(x) == _wrap_type_hint(y))
+    # Equal hints share one cached wrapper, unless they are unhashable.
+    wx, wy = _wrap_type_hint(x), _wrap_type_hint(y)
+    if wx is wy:
+        return True
+    # In `beartype` 0.23.0 and 0.23.1, `TypeHintWrapper.__eq__` ignores the origin of
+    # subscripted generics, so `B[int] == Sub[int]`, also when nested, as in
+    # `list[B[int]] == list[Sub[int]]`. Confirm with `<=` both ways, which does compare
+    # origins. Remove this once those versions are no longer supported. See
+    # https://github.com/beartype/beartype/issues/745.
+    return bool(wx == wy and wx <= wy and wy <= wx)
 
 
 def is_faithful(x: object, /) -> bool:
@@ -407,13 +460,15 @@ def is_faithful(x: object, /) -> bool:
     A type or type hint `t` is defined _faithful_ if, for all `x`, the following holds
     true::
 
-        isinstance(x, x) == issubclass(type(x), t)
+        isinstance(x, t) == issubclass(type(x), t)
 
     You can control whether types are faithful or not by setting the attribute
     `__faithful__`::
 
         class UnfaithfulType:
             __faithful__ = False
+
+    Every faithful type is cacheable. See :func:`is_cacheable`.
 
     Args:
         x (type or type hint): Type hint.
@@ -444,14 +499,18 @@ def _is_faithful(x: object, /) -> bool:
             # Unsubscripted type hints tend to be faithful. For example, `Any`,
             # `List`, `Tuple`, `Dict`, `Callable`, and `Generator` are. When we
             # come across a counter-example, we will refine this logic.
-            return True
+            #
+            # The exception is `tuple[()]`, which matches only the empty tuple, but
+            # from Python 3.11 `get_args` returns `()` for it. Unlike `typing.Tuple`,
+            # it has `__args__`.
+            return not (origin is tuple and hasattr(x, "__args__"))
 
         if origin in UNION_TYPES:
             return all(is_faithful(arg) for arg in args)
 
         return False
 
-    elif x is None or x == Ellipsis:
+    elif x is None or x is Ellipsis:
         return True
 
     elif isinstance(x, (tuple, list)):
@@ -475,3 +534,151 @@ def _is_faithful(x: object, /) -> bool:
             stacklevel=2,
         )
     return False
+
+
+def is_cacheable(x: object, /) -> bool:
+    """Check whether a type hint is cacheable.
+
+    A type or type hint `t` is defined _cacheable_ if, for all `x`, whether `x` matches
+    `t` depends only on `cache_key(x, literals)`, where `literals` holds all `Literal`
+    values in `t`. Every faithful type is cacheable.
+
+    Args:
+        x (type or type hint): Type hint.
+
+    Returns:
+        bool: Whether `x` is cacheable or not.
+    """
+    return _is_cacheable(resolve_type_hint(x))
+
+
+def _is_cacheable(x: object, /) -> bool:
+    if _is_hint(x) and get_args(x) != ():
+        origin = get_origin(x)
+        if origin is type:
+            # `is_bearable(x, type[t2])` requires `isinstance(x, type)`: only a class
+            # can match, so e.g. `list[int]` does not match `type[list]`. A class `t1`
+            # matches if `issubclass(t1, t2)`. Only a faithful `t2` is accepted, e.g. a
+            # class or a union of classes. Whether `t1` matches then depends only on
+            # `t1` itself, which `cache_key` keys by identity.
+            return all(_is_faithful(arg) for arg in get_args(x))
+        if origin is Literal:
+            # `x` can only match a `Literal` that holds a value equal to `x`. For such
+            # an `x`, `cache_key` holds `x` itself and not only `type(x)`.
+            return True
+        if origin in UNION_TYPES:
+            return all(_is_cacheable(arg) for arg in get_args(x))
+    if isinstance(x, (tuple, list)):
+        return all(_is_cacheable(arg) for arg in x)
+    return _is_faithful(x)
+
+
+class _Identity:
+    """Wrapper that hashes by `id` and compares by identity.
+
+    Args:
+        obj (object): Object to wrap.
+    """
+
+    __slots__ = ("obj",)
+
+    def __init__(self, obj: object, /) -> None:
+        # Hold `obj` itself, so that its `id` is not reused while the wrapper exists.
+        self.obj = obj
+
+    def __hash__(self) -> int:
+        return id(self.obj)
+
+    def __eq__(self, other: object, /) -> bool:
+        return type(other) is _Identity and self.obj is other.obj
+
+
+def _literals(x: object, /) -> frozenset[object]:
+    """Collect all `Literal` values in a resolved type hint.
+
+    Args:
+        x (type or type hint): Resolved type hint.
+
+    Returns:
+        frozenset: All `Literal` values in `x`.
+    """
+    if _is_hint(x):
+        if get_origin(x) is Literal:
+            return frozenset(get_args(x))
+        return frozenset().union(*map(_literals, get_args(x)))
+    if isinstance(x, (tuple, list)):
+        return frozenset().union(*map(_literals, x))
+    return frozenset()
+
+
+_LITERAL_TYPES: frozenset[type] = frozenset({bool, int, str, bytes, type(None)})
+"""frozenset: Exact types whose values a `Literal` can hold."""
+
+_LITERAL_BASES: tuple[type, ...] = (int, str, bytes, enum.Enum)
+"""tuple: Bases whose instances can match a `Literal`. `bool` and `NoneType` cannot be
+subclassed."""
+
+
+def cache_key(
+    x: object, /, literals: frozenset[object] = frozenset()
+) -> tuple[object, ...]:
+    """Get a cache key for `x`.
+
+    If `is_cacheable(t)` and `literals` contains all `Literal` values in `t`, then
+    whether `x` matches `t` depends only on `cache_key(x, literals)`.
+
+    Args:
+        x (object): Object.
+        literals (frozenset, optional): All `Literal` values to account for. Defaults to
+            `frozenset()`.
+
+    Returns:
+        tuple: Cache key.
+    """
+    return _literal_key(literals)(x)
+
+
+def _literal_key(
+    literals: frozenset[object], /
+) -> Callable[[object], tuple[object, ...]]:
+    """Get `cache_key` with `literals` bound.
+
+    Args:
+        literals (frozenset): All `Literal` values to account for.
+
+    Returns:
+        Callable[[object], tuple]: Function that computes `cache_key(x, literals)`.
+    """
+
+    def key(x: object, /) -> tuple[object, ...]:
+        tx = type(x)
+
+        # `Literal`, where `x` is of a built-in type that a `Literal` can hold: `x` can
+        # only match a `Literal` that holds a value equal to `x`. For these types, equal
+        # values have equal hashes, so `x in literals` tells whether `x` can match any
+        # `Literal`. Key `x` by its value only if it can, so that all other values of
+        # `type(x)` share one entry.
+        if tx in _LITERAL_TYPES:
+            return tx, (x if x in literals else None)
+
+        # `type[t]`: `x` can only match `type[t]` if it is a class, i.e.
+        # `isinstance(x, type)`, see `_is_cacheable`. Key a class by identity, since
+        # matching `type[t]` depends on the class itself. A class whose metaclass is
+        # `type` already hashes by `id` and compares by identity. Any other metaclass
+        # can make distinct classes compare equal or make a class unhashable, so wrap
+        # such a class in `_Identity`.
+        if isinstance(x, type):
+            return tx, (x if tx is type else _Identity(x))
+
+        # `Literal`, where `x` is an enum member or an instance of a subclass of `int`,
+        # `str` or `bytes`: such an `x` can match a `Literal` too, but its `__eq__` and
+        # `__hash__` are user code, so `x in literals` cannot be trusted. Key it by
+        # identity.
+        if literals and isinstance(x, _LITERAL_BASES):
+            return tx, _Identity(x)
+
+        # Faithful types: any other `x` can only match a faithful type `t`, which it
+        # does if `issubclass(tx, t)`, so `tx` suffices.
+        return tx, None
+
+    return key

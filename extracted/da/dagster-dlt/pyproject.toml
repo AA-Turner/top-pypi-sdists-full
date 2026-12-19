@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dagster-dlt"
-version = "0.29.34"
+version = "0.29.35"
 description = "Package for performing ETL/ELT tasks with dlt in Dagster."
 authors = [{name = "Dagster Labs", email = "hello@dagsterlabs.com"}]
 license = "Apache-2.0"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "dagster==1.13.34",
+    "dagster==1.13.35",
     "dlt>=0.4",
 ]
 
@@ -35,6 +35,7 @@ test = [
     "dagster-graphql",
     "dagster-shared",
     "duckdb",
+    "dlt[snowflake]",
 ]
 
 [tool.uv]

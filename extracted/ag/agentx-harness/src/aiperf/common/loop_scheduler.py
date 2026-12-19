@@ -60,6 +60,10 @@ class LoopScheduler:
         """
         self._loop: asyncio.AbstractEventLoop = loop or asyncio.get_running_loop()
         self._tasks: set[asyncio.Task] = set()
+        # Logical group of each running task started for a grouped timer (or a
+        # grouped zero-delay schedule). Lets callers ask whether a group still
+        # has a coroutine in progress after its timers have all fired.
+        self._task_groups: dict[asyncio.Task, str] = {}
         # Maps handle ID → (handle, coroutine) so we can close() coroutines when handles are cancelled.
         # Use id(handle) as key to avoid recursion when handles contain circular refs (handle_container).
         self._handles: dict[
@@ -69,17 +73,14 @@ class LoopScheduler:
         # parallel map so the long-standing ``_handles`` tuple contract remains
         # stable for tests and diagnostics.
         self._handle_groups: dict[HandleId, str] = {}
-        # Inverted index over ``_handle_groups``: group → live handle ids in
-        # insertion order. ``_handle_groups`` stays the single source of truth
-        # for membership; this only removes the O(all handles) scan from the
-        # per-group queries. Ordering is preserved (rather than a set) because
-        # ``cap_pending_delay_for_group`` re-schedules in iteration order and
-        # must produce the same order the ``_handles`` scan it replaces did.
-        self._pending_ids_by_group: dict[str, dict[HandleId, None]] = {}
+        # group_id -> its pending handle IDs in registration order (dict used as
+        # an ordered set), so per-group lookups touch only that group's timers.
+        self._group_handles: dict[str, dict[HandleId, None]] = {}
         self._exception_handler: Callable[[asyncio.Task], None] | None = (
             exception_handler
         )
         self._drain_observer: Callable[[], None] | None = None
+        self._group_task_observer: Callable[[str], None] | None = None
 
     def set_exception_handler(self, handler: Callable[[asyncio.Task], None]) -> None:
         """Set callback for unhandled task exceptions."""
@@ -89,10 +90,34 @@ class LoopScheduler:
         """Observe transitions from running work to no running work."""
         self._drain_observer = observer
 
+    def set_group_task_observer(self, observer: Callable[[str], None] | None) -> None:
+        """Observe each grouped timer's coroutine finishing (not when cancelled).
+
+        The observer receives the timer's ``group_id``. It runs after the
+        coroutine has returned, so anything the coroutine issued is already
+        visible to the observer.
+        """
+        self._group_task_observer = observer
+
+    def _notify_group_task_done(self, group_id: str, task: asyncio.Task) -> None:
+        if task.cancelled() or self._group_task_observer is None:
+            return
+        try:
+            self._group_task_observer(group_id)
+        except Exception as exc:  # noqa: BLE001
+            self._loop.call_exception_handler(
+                {
+                    "message": "LoopScheduler group task observer failed",
+                    "exception": exc,
+                    "task": task,
+                }
+            )
+
     def _done_callback(self, task: asyncio.Task) -> None:
         """Remove completed task from tracking; invoke exception handler if failed."""
         was_tracked = task in self._tasks
         self._tasks.discard(task)  # discard() is safe if already removed by cancel_all
+        self._task_groups.pop(task, None)
         # Must check cancelled() first - calling exception() on a cancelled task raises CancelledError
         if (
             not task.cancelled()
@@ -125,37 +150,10 @@ class LoopScheduler:
         but the handle doesn't exist until call_later() returns. We pass a
         mutable list, then populate it after call_later() returns.
         """
+        group_id = None
         if handle_container[0] is not None:
-            handle_id = id(handle_container[0])
-            self._handles.pop(handle_id, None)
-            self._untrack_group_membership(handle_id)
-        task = self._loop.create_task(coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._done_callback)
-
-    def _index_pending_handle(self, handle_id: HandleId, group_id: str) -> None:
-        """Record ``handle_id`` as pending under ``group_id``."""
-        self._pending_ids_by_group.setdefault(group_id, {})[handle_id] = None
-
-    def _unindex_pending_handle(self, handle_id: HandleId, group_id: str) -> None:
-        """Drop ``handle_id`` from ``group_id``, pruning the group when empty."""
-        ids = self._pending_ids_by_group.get(group_id)
-        if ids is None:
-            return
-        ids.pop(handle_id, None)
-        if not ids:
-            del self._pending_ids_by_group[group_id]
-
-    def _untrack_group_membership(self, handle_id: HandleId) -> str | None:
-        """Remove ``handle_id`` from both group maps; return its former group.
-
-        Every site that stops tracking a pending timer goes through here so the
-        inverted index cannot drift from ``_handle_groups``.
-        """
-        group_id = self._handle_groups.pop(handle_id, None)
-        if group_id is not None:
-            self._unindex_pending_handle(handle_id, group_id)
-        return group_id
+            group_id = self._untrack_handle(id(handle_container[0]))
+        self.execute_async(coro, group_id=group_id)
 
     def _track_handle_and_return_id(
         self,
@@ -175,10 +173,24 @@ class LoopScheduler:
         self._handles[handle_id] = (handle, coro)
         if group_id is not None:
             self._handle_groups[handle_id] = group_id
-            self._index_pending_handle(handle_id, group_id)
+            self._group_handles.setdefault(group_id, {})[handle_id] = None
         return handle_id
 
-    def execute_async(self, coro: Coroutine) -> asyncio.Task:
+    def _untrack_handle(self, handle_id: HandleId) -> str | None:
+        """Forget a pending handle; returns its group id, if any."""
+        self._handles.pop(handle_id, None)
+        group_id = self._handle_groups.pop(handle_id, None)
+        if group_id is not None:
+            members = self._group_handles.get(group_id)
+            if members is not None:
+                members.pop(handle_id, None)
+                if not members:
+                    del self._group_handles[group_id]
+        return group_id
+
+    def execute_async(
+        self, coro: Coroutine, *, group_id: str | None = None
+    ) -> asyncio.Task:
         """Execute coroutine asynchronously (creates a task and returns it immediately).
 
         Returns:
@@ -188,6 +200,14 @@ class LoopScheduler:
         task = self._loop.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._done_callback)
+        if group_id is not None:
+            self._task_groups[task] = group_id
+        if group_id is not None and self._group_task_observer is not None:
+            task.add_done_callback(
+                lambda done, group_id=group_id: self._notify_group_task_done(
+                    group_id, done
+                )
+            )
         return task
 
     def schedule_later(
@@ -210,7 +230,7 @@ class LoopScheduler:
             Handle for cancellation. Cancelled coroutines are properly closed.
         """
         if delay_sec <= 0:
-            return self.execute_async(coro)
+            return self.execute_async(coro, group_id=group_id)
 
         handle_container = [None]
         handle = self._loop.call_later(
@@ -275,7 +295,7 @@ class LoopScheduler:
         offset_sec = perf_sec - cur_perf_sec
 
         if offset_sec <= 0:
-            return self.execute_async(coro)
+            return self.execute_async(coro, group_id=group_id)
         return self.schedule_at(cur_loop_time + offset_sec, coro, group_id=group_id)
 
     def schedule_at_perf_ns(
@@ -308,7 +328,7 @@ class LoopScheduler:
         offset_sec = (perf_time_ns - cur_perf_ns) / NANOS_PER_SECOND
 
         if offset_sec <= 0:
-            return self.execute_async(coro)
+            return self.execute_async(coro, group_id=group_id)
         return self.schedule_at(cur_loop_time + offset_sec, coro, group_id=group_id)
 
     def cancel_handle_id(self, handle_id: HandleId) -> bool:
@@ -320,10 +340,10 @@ class LoopScheduler:
         Returns:
             True if the coroutine was cancelled, False if it was not found.
         """
-        handle_data = self._handles.pop(handle_id, None)
+        handle_data = self._handles.get(handle_id)
         if handle_data is None:
             return False
-        self._untrack_group_membership(handle_id)
+        self._untrack_handle(handle_id)
         handle, coro = handle_data
         handle.cancel()
         coro.close()
@@ -339,7 +359,7 @@ class LoopScheduler:
         items = list(self._handles.values())
         self._handles.clear()
         self._handle_groups.clear()
-        self._pending_ids_by_group.clear()
+        self._group_handles.clear()
 
         # Cancel handles first, then close coroutines
         for handle, coro in items:
@@ -357,6 +377,7 @@ class LoopScheduler:
         """
         tasks = list(self._tasks)
         self._tasks.clear()
+        self._task_groups.clear()
         for task in tasks:
             task.cancel()
         return tasks
@@ -389,26 +410,28 @@ class LoopScheduler:
         # event loop's ready queue with ``call_soon``.  A second cap may run
         # before that callback gets a turn.  Such an asyncio.Handle has no
         # ``when()`` and already represents the minimum possible delay, so
-        # there is nothing left to advance.
+        # it is excluded from the shift computation rather than aborting
+        # the whole batch -- the other pending timers still need capping.
         # Use the timer protocol rather than ``isinstance(TimerHandle)``:
         # uvloop supplies its own compatible timer-handle implementation.
-        if any(
-            not callable(getattr(handle, "when", None))
-            for handle, _ in self._handles.values()
-        ):
+        timed = [
+            (handle_id, handle, coro)
+            for handle_id, (handle, coro) in self._handles.items()
+            if callable(getattr(handle, "when", None))
+        ]
+        if not timed:
             return 0.0
-        earliest = min(handle.when() for handle, _ in self._handles.values())
+        earliest = min(handle.when() for _, handle, _ in timed)
         shift_sec = earliest - now - max_delay_sec
         if shift_sec <= 0:
             return 0.0
 
         items = [
             (handle, coro, self._handle_groups.get(handle_id))
-            for handle_id, (handle, coro) in self._handles.items()
+            for handle_id, handle, coro in timed
         ]
-        self._handles.clear()
-        self._handle_groups.clear()
-        self._pending_ids_by_group.clear()
+        for handle_id, _, _ in timed:
+            self._untrack_handle(handle_id)
         for handle, coro, group_id in items:
             target = max(now, handle.when() - shift_sec)
             handle.cancel()
@@ -429,6 +452,24 @@ class LoopScheduler:
             self._track_handle_and_return_id(replacement, coro, group_id=group_id)
         return shift_sec
 
+    def pending_count_for_group(self, group_id: str) -> int:
+        """Count ``group_id`` timers still waiting to fire.
+
+        An entry is dropped when its timer fires or is cancelled, so a timer
+        whose coroutine is already running is not counted.
+        """
+        return len(self._group_handles.get(group_id, ()))
+
+    def running_count_for_group(self, group_id: str) -> int:
+        """Count ``group_id`` coroutines that have started and not finished.
+
+        The counterpart of ``pending_count_for_group``: a grouped timer moves
+        from that count to this one when it fires. A task is removed in the
+        scheduler's first done callback, so by the time a group task observer
+        runs for it, the finished task is no longer counted.
+        """
+        return sum(1 for group in self._task_groups.values() if group == group_id)
+
     def cap_pending_delay_for_group(self, group_id: str, max_delay_sec: float) -> float:
         """Uniformly advance one logical group's pending replay timers.
 
@@ -439,25 +480,28 @@ class LoopScheduler:
             raise ValueError("max_delay_sec must be non-negative")
         selected = [
             (handle_id, *self._handles[handle_id])
-            for handle_id in self._pending_ids_by_group.get(group_id, ())
-            if handle_id in self._handles
+            for handle_id in self._group_handles.get(group_id, ())
         ]
         if not selected:
             return 0.0
 
         now = self._loop.time()
-        if any(
-            not callable(getattr(handle, "when", None)) for _, handle, _ in selected
-        ):
+        # Exclude handles mid-transition (no ``when()``, see cap_pending_delay)
+        # from the shift computation rather than aborting the whole group.
+        timed = [
+            (handle_id, handle, coro)
+            for handle_id, handle, coro in selected
+            if callable(getattr(handle, "when", None))
+        ]
+        if not timed:
             return 0.0
-        earliest = min(handle.when() for _, handle, _ in selected)
+        earliest = min(handle.when() for _, handle, _ in timed)
         shift_sec = earliest - now - max_delay_sec
         if shift_sec <= 0:
             return 0.0
 
-        for handle_id, handle, coro in selected:
-            self._handles.pop(handle_id, None)
-            self._untrack_group_membership(handle_id)
+        for handle_id, handle, coro in timed:
+            self._untrack_handle(handle_id)
             target = max(now, handle.when() - shift_sec)
             handle.cancel()
             handle_container = [None]

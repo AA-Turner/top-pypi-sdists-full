@@ -17,6 +17,7 @@ from probe.foundation.machine_slot.machine_slot import (
 from probe.foundation.machine_slot.writes import (
     SignInPlace,
     choose_sign_in_place,
+    remove_owned_key,
     remove_sign_in,
     update_context,
     write_sign_in,
@@ -37,6 +38,7 @@ __all__ = [
     "is_machine_marked",
     "is_shared_home",
     "pick_machine_credentials",
+    "remove_owned_key",
     "remove_sign_in",
     "update_context",
     "write_sign_in",

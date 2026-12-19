@@ -866,6 +866,7 @@ struct Parser {
     bool has_ge = false;
     Int ge_flag;
     Int ge_second = -1;
+    double join_fraction = 1e-4;  // `_JOIN_FRACTION`, or a geometry TL's TNODE (momwire#2426)
     bool geometry_file = false;
     Ground ground;
     std::vector<Source> sources;
@@ -924,13 +925,15 @@ struct Parser {
 
     std::pair<Node, Int> end_coded_address(const Card &card, std::size_t k,
                                            const std::string &field_name,
-                                           const std::string &range_note) {
+                                           const std::string &range_note,
+                                           bool any_end_code = false) {
         const std::string &mn = card.mnemonic;
         Int end_code = card.i(k + 2);
         if (end_code.is_zero()) {
             Node at = address(card, k);
             return {at, card.i(k + 1).abs()};
         }
+        if (any_end_code) return any_end_code_address(card, k, end_code, field_name);
         if (end_code != Int(1) && end_code != Int(2))
             deck_error(mn + " carries " + S(end_code) + " in its " + field_name +
                        " field; this dialect serves 0 (EZNEC's own sign-of-the-"
@@ -959,10 +962,36 @@ struct Parser {
         return {Node{tag, node}, segment};
     }
 
+    // `_nec5._Nec5Parser._any_end_code_address` (momwire#1891): LD's nonzero
+    // end code as licensed NEC-5 reads it -- 1 is end 1 of segment |LDTAGF|,
+    // any other nonzero value end 2, the middle field's sign ignored
+    std::pair<Node, Int> any_end_code_address(const Card &card, std::size_t k,
+                                              const Int &end_code,
+                                              const std::string &field_name) {
+        const std::string &mn = card.mnemonic;
+        Int tag = card.i(k);
+        Int written = card.i(k + 1);
+        if (written.is_zero())
+            deck_error(mn + " names segment 0 with " + S(end_code) + " in its " + field_name +
+                       " field; once " + field_name +
+                       " is nonzero the middle field is an element number, and NEC-5 "
+                       "refuses 0 there");
+        Int segment = written.abs();
+        const Wire *wire = find(tag);
+        if (!wire)
+            deck_error(mn + " names tag " + S(tag) + ", which no GW card in this deck declares");
+        if (segment > wire->segment_count)
+            deck_error(mn + " addresses segment " + S(segment) + " of tag " + S(tag) +
+                       ", which has " + S(wire->segment_count) + " segments");
+        Int node = end_code == Int(1) ? segment - Int(1) : segment;
+        return {Node{tag, node}, segment};
+    }
+
     std::pair<Node, Int> load_address(const Card &card, std::size_t k) {
         return end_coded_address(card, k, "LDTAGT",
                                  ", and a discrete load is one point, never a range "
-                                 "(a range is one LD card per element)");
+                                 "(a range is one LD card per element)",
+                                 true);
     }
 
     // -- geometry --
@@ -1586,6 +1615,25 @@ struct Parser {
         load_cards.push_back({LoadCardRef::conductivity, conductivities.size() - 1});
     }
 
+    // `_Nec5Parser._geometry_tl` (momwire#2426)
+    void geometry_tl(const Card &card) {
+        card.i(0);
+        card.i(1);
+        const double tnode = card.f(2);
+        if (!std::isfinite(tnode))
+            deck_error("geometry tolerance card TL needs a finite TNODE (field 3, the connection "
+                       "tolerance as a fraction of the segment length at a node), got " +
+                       py_g(tnode) + "; before GE, TL is the tolerance card, not a transmission line");
+        if (tnode > 1.0)  // `_MAX_TNODE`
+            deck_error("geometry tolerance card TL asks for a tolerance of " + py_g(tnode) +
+                       " times the segment length, which leaves an element with no edge length: "
+                       "NEC-5 stops on it, reporting that the edge length of an element is zero "
+                       "after applying the tolerance");
+        geometry_cards.push_back(card);
+        // a missing, zero or negative TNODE is NEC-5's default (`_JOIN_FRACTION`)
+        join_fraction = tnode > 0.0 ? tnode : 1e-4;
+    }
+
     void tl(const Card &card) {
         Node a = address(card, 0);
         Node b = address(card, 2);
@@ -1796,6 +1844,8 @@ struct Parser {
             const std::string why = gw_field_refusal(c);
             if (!why.empty()) deck_error(why);
         }
+        // `_Nec5Parser._geometry_tl`: before GE, TL is the connection-tolerance card
+        if (mn == "TL" && !has_ge) return geometry_tl(c);
         // `_ECHOED_INTEGERS`: the fields the printout echoes as integers,
         // read here first so a NaN or an infinity refuses by card and field
         const bool geometry = mn == "GW" || mn == "GA" || mn == "GH" || mn == "CW" ||
@@ -1870,8 +1920,7 @@ struct Parser {
     }
 
     // `_nec5._joined`: every end NEC-5 joins to an earlier end, moved onto it.
-    static std::vector<Wire> joined(const std::vector<Wire> &in) {
-        const double kJoinFraction = 1e-4;  // `_JOIN_FRACTION`
+    static std::vector<Wire> joined(const std::vector<Wire> &in, double kJoinFraction) {
         std::vector<std::pair<Point3, double>> nodes;
         std::vector<Wire> out;
         out.reserve(in.size());
@@ -1948,7 +1997,7 @@ struct Parser {
         d.comments = comments;
         d.ce_text = ce_text;
         d.source_text = utf8(latin1_source);
-        d.wires = joined(wires);
+        d.wires = joined(wires, join_fraction);
         d.geometry_cards = geometry_cards;
         d.has_symmetry = symmetry(d.symmetry);
         d.geometry_too_large = geometry_too_large;
@@ -2663,6 +2712,7 @@ void dump_rlc(Out &o, const std::string &p, const DistributedRLC &r) {
     o.f(p + ".r", r.r);
     o.f(p + ".l", r.l);
     o.f(p + ".c", r.c);
+    o.f(p + ".skin", r.skin);
 }
 
 void dump_load(Out &o, const std::string &p, const Load &l) {

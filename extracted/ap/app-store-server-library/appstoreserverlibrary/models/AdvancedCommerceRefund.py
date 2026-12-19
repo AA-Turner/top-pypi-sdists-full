@@ -15,17 +15,17 @@ class AdvancedCommerceRefund(AttrsRawValueAware):
     https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerefund
     """
 
-    refundAmount: Optional[int] = attr.ib(default=None)
+    refundAmount: Optional[int] = attr.ib(default=None, kw_only=True)
     """
     https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerefundamount
     """
 
-    refundDate: Optional[int] = attr.ib(default=None)
+    refundDate: Optional[int] = attr.ib(default=None, kw_only=True)
     """
     https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerefunddate
     """
 
-    refundReason: Optional[AdvancedCommerceRefundReason] = AdvancedCommerceRefundReason.create_main_attr('rawRefundReason')
+    refundReason: Optional[AdvancedCommerceRefundReason] = AdvancedCommerceRefundReason.create_main_attr('rawRefundReason', kw_only=True)
     """
     https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerefundreason
     """
@@ -35,7 +35,7 @@ class AdvancedCommerceRefund(AttrsRawValueAware):
     See refundReason
     """
 
-    refundType: Optional[AdvancedCommerceRefundType] = AdvancedCommerceRefundType.create_main_attr('rawRefundType')
+    refundType: Optional[AdvancedCommerceRefundType] = AdvancedCommerceRefundType.create_main_attr('rawRefundType', kw_only=True)
     """
     https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerefundtype
     """
@@ -43,4 +43,11 @@ class AdvancedCommerceRefund(AttrsRawValueAware):
     rawRefundType: Optional[str] = AdvancedCommerceRefundType.create_raw_attr('refundType')
     """
     See refundType
+    """
+
+    revokedSeatQuantity: Optional[int] = attr.ib(default=None, kw_only=True)
+    """
+    The number of seats that a refund revoked from an Advanced Commerce subscription.
+
+    https://developer.apple.com/documentation/appstoreserverapi/advancedcommercerevokedseatquantity
     """

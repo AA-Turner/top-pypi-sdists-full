@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ... import errors
-from ....foundation.durable.durable import file_lock, now_iso, write_text_atomic
+from ....foundation.durable.durable import file_lock, now_iso, read_plain_file, write_text_atomic
 from ..journal.journal import Journal
 from ....foundation.outbox_root import get_shared_outbox_root
 from ..journal.paths import default_root  # noqa: F401 -- the front door's name for it
@@ -30,10 +30,34 @@ def read_manifest(directory: str | os.PathLike) -> dict | None:
 
 def read_mapping(directory: str | os.PathLike) -> dict:
     try:
-        data = json.loads((Path(directory) / MAPPING_NAME).read_text())
+        data = json.loads(read_plain_file(Path(directory) / MAPPING_NAME))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def read_local_run(queue_dir: str | os.PathLike, outbox_root: str | os.PathLike, key: str, *,
+                   own_run: str | None = None) -> dict | None:
+    """What this machine knows of the deferred run `local:<key>` the queue at ``queue_dir`` holds writes of, without
+    asking Probe: the queue's own mapping entry; with ``own_run`` (a run token's run), only an entry for that run,
+    falling back to the one recorded beside the outbox's credential queues. None, or an entry with no ``id``, when
+    nothing here says (the drain then asks the server: `create_run.bind_local_refs`)."""
+    from probe.sdk.routes import is_foreign_run
+    from ..journal.paths import credential_queue_dirs
+
+    entry = read_mapping(queue_dir).get(key)
+    if own_run and entry and entry.get("id") and is_foreign_run(own_run, entry["id"]):
+        entry = None  # root's id for another launch's run (a login drain wrote it): those writes wait for its holder
+    if (not entry or not entry.get("id")) and own_run and read_manifest(queue_dir) is None:
+        # A Ray worker's (E9): `take_run_token` recorded the id beside its token's queue, never root's (that
+        # would re-bind tokenless workers' handles, #6859 R5-M3); the creation-key route 404s a run token. Only
+        # this token's own run: another launch's id is refused as a foreign run and dead-lettered (R6-H1), so
+        # that launch's writes wait in root for its own token holder.
+        entry = next((found for queue in credential_queue_dirs(Path(outbox_root))
+                      if (found := read_mapping(queue).get(key)) and found.get("id")
+                      and not is_foreign_run(own_run, found["id"])),
+                     None)
+    return entry
 
 
 def _write_mapping(directory: Path, key: str, run_id: str, **extra: Any) -> None:

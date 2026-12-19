@@ -7,6 +7,7 @@ import typing
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from io import BytesIO
 from typing import override
@@ -34,7 +35,10 @@ from uncountable.types.request_headers_t import (
 )
 
 from .file_upload import FileUpload, FileUploader, UploadedFile
-from .transient_retries import send_with_transient_retries
+from .transient_retries import (
+    TRANSIENT_BACKOFF_BASE_SECONDS,
+    send_with_transient_retries,
+)
 from .types import (
     AuthDetailsAll,
     AuthDetailsApiKey,
@@ -80,6 +84,8 @@ class ClientConfig(ClientConfigOptions, kw_only=True):
     logger: Logger | None = None
     request_context: RequestContext | None = None
     read_attempt_timeout_secs: int | None = None
+    transient_retry_backoff_base_secs: int = TRANSIENT_BACKOFF_BASE_SECONDS
+    parse_floats_as_decimal: bool = False
 
 
 OAUTH_REFRESH_WINDOW_SECONDS = 60 * 5
@@ -283,7 +289,10 @@ class Client(ClientMethods):
     ) -> dict[str, JsonValue]:
         self._validate_response_status(response, request_id)
         try:
-            return typing.cast(dict[str, JsonValue], response.json())
+            parse_float = Decimal if self._cfg.parse_floats_as_decimal else float
+            return typing.cast(
+                dict[str, JsonValue], response.json(parse_float=parse_float)
+            )
         except JSONDecodeError as e:
             raise SDKError("unable to process response", request_id=request_id) from e
 
@@ -302,7 +311,11 @@ class Client(ClientMethods):
             prepared_request,
             timeout=self._cfg.read_attempt_timeout_secs if timeout is None else timeout,
         )
-        return send_with_transient_retries(send=send, logger=self._cfg.logger)
+        return send_with_transient_retries(
+            send=send,
+            logger=self._cfg.logger,
+            backoff_base_secs=self._cfg.transient_retry_backoff_base_secs,
+        )
 
     @override
     def do_request(self, *, api_request: APIRequest, return_type: type[DT]) -> DT:

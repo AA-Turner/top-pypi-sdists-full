@@ -274,6 +274,9 @@ quality:
     # Prepare release's `cargo package`, on a repo that releases a crate.
     # Blocking from the start: a failure here is a release that would fail.
     package: blocking
+    # `hyperi-ci run kani`: Kani proofs, for a repo with harnesses, on main
+    # and release runs. A failed proof blocks the release.
+    kani: blocking
     test_ignore:
       - clippy::unwrap_used
       - clippy::expect_used
@@ -452,12 +455,14 @@ build:
     # CARGO_TARGET_<TRIPLE>_RUSTFLAGS after the runner's own flags. maturin
     # wheels stay baseline. A cargo config setting another target-cpu for the
     # triple keeps it. An app needs scalo::require_cpu_floor!() in main, or an
-    # older CPU dies on SIGILL instead of a clear exit. `check` runs each
-    # packaged floor binary under qemu-x86_64: blocking, warn or disabled.
-    # A binary for any x86_64 host sets enabled: false.
+    # older CPU dies on SIGILL instead of a clear exit. `enabled: auto` floors
+    # only a repo whose Cargo.lock links scalo. `true` floors every repo, and
+    # then a crate without scalo prints the refusal line itself. `false` builds
+    # for any x86_64 host. `check` runs each packaged floor binary under
+    # qemu-x86_64: blocking, warn or disabled.
     # docs/languages/rust.md#cpu-floor
     cpu_floor:
-      enabled: true
+      enabled: auto
       rustflags: ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+pclmulqdq"]
       targets: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
       check: blocking
@@ -629,11 +634,12 @@ release:
 # PyPI, crates.io, npm, the OCI image label, GHCR's package page, the GitHub
 # repo blurb.
 #
-# Leave empty. The manifest is the source -- pyproject [project], Cargo.toml
-# [package] (or [workspace.package] for a workspace), package.json -- because
-# cargo publish refuses without it and PyPI and npm render theirs from it, so
-# those files must be correct anyway. Set this only where no manifest field
-# exists (Go) or the registries should differ from the manifest.
+# Empty: the manifest is the source -- pyproject [project], Cargo.toml
+# [package] (or [workspace.package] for a workspace), package.json.
+#
+# Set: the committed hero text, a string or `headline` + optional `subline`.
+# One-line fields take them joined by a space, and `describe --check` fails
+# when the manifest, README or GitHub About differ. docs/description.md.
 description: ""
 
 # Release notifications

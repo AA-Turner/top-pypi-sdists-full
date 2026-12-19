@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xdsl
-Version: 0.79.0
+Version: 0.80.0
 Summary: xDSL
 Author-email: Mathieu Fehr <mathieu.fehr@ed.ac.uk>
 License-Expression: Apache-2.0 WITH LLVM-exception
@@ -32,7 +32,7 @@ Requires-Dist: prek~=0.5.5; extra == "dev"
 Requires-Dist: pytest<9.3; extra == "dev"
 Requires-Dist: pytest-asyncio; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
-Requires-Dist: ruff==0.17.6; extra == "dev"
+Requires-Dist: ruff==0.17.7; extra == "dev"
 Requires-Dist: sympy==1.14; extra == "dev"
 Requires-Dist: textual-dev==1.8; extra == "dev"
 Requires-Dist: toml<0.11; extra == "dev"
@@ -40,7 +40,7 @@ Provides-Extra: gui
 Requires-Dist: pyclip==0.7; extra == "gui"
 Requires-Dist: textual<9,>=8; extra == "gui"
 Provides-Extra: heir
-Requires-Dist: heir-py==2026.11.1; extra == "heir"
+Requires-Dist: heir-py==2026.12.1; extra == "heir"
 Provides-Extra: llvm
 Requires-Dist: cffi>=2; extra == "llvm"
 Requires-Dist: llvmlite~=0.50.0; extra == "llvm"

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agentx-harness
-Version: 1.0.14
+Version: 1.1.1
 Summary: SemiAnalysis AgentX inference benchmark harness, built on AIPerf
 Project-URL: Homepage, https://github.com/SemiAnalysisAI/agentx-harness
 Project-URL: Source, https://github.com/SemiAnalysisAI/agentx-harness
@@ -11,27 +11,30 @@ License-File: ATTRIBUTIONS.md
 License-File: LICENSE
 Requires-Python: <3.14,>=3.11
 Requires-Dist: aiofiles~=24.1.0
-Requires-Dist: aiohttp~=3.13.3
-Requires-Dist: crick~=0.0.8
+Requires-Dist: aiohttp<4,>=3.14.4
+Requires-Dist: aiosqlite>=0.19.0
 Requires-Dist: cyclopts<5,>=4
 Requires-Dist: dash-bootstrap-components~=2.0.0
 Requires-Dist: dash~=3.1.0
 Requires-Dist: datasets>=3.0,>=4.7.0; platform_system != 'Windows' or platform_machine != 'ARM64'
-Requires-Dist: fastapi<1,>=0.115
+Requires-Dist: fastapi<0.142,>=0.115
 Requires-Dist: ffmpeg-python~=0.2.0
-Requires-Dist: filelock>=3.13
+Requires-Dist: filelock>=4.2.1
 Requires-Dist: huggingface-hub<2.0,>=0.34.0
 Requires-Dist: jinja2~=3.1.5
 Requires-Dist: jmespath~=1.0.1
 Requires-Dist: kaleido~=1.2.0
+Requires-Dist: kopf>=1.42.0
+Requires-Dist: kubernetes-asyncio<33.0,>=32.0
 Requires-Dist: matplotlib>=3.10.0
 Requires-Dist: msgspec<1.0.0,>=0.19.0
 Requires-Dist: numpy<3,>=1.26.4
 Requires-Dist: nvidia-ml-py
 Requires-Dist: optuna>=3.6
 Requires-Dist: orjson~=3.11.7
+Requires-Dist: packaging>=23.0
 Requires-Dist: pandas~=2.3.3
-Requires-Dist: pillow~=12.3.0
+Requires-Dist: pillow~=13.0.0
 Requires-Dist: plotly~=6.4.0
 Requires-Dist: prometheus-client~=0.23.1
 Requires-Dist: protobuf>=4
@@ -39,6 +42,7 @@ Requires-Dist: psutil~=7.0.0
 Requires-Dist: pyarrow>=18.0.0; platform_system != 'Windows' or platform_machine != 'ARM64'
 Requires-Dist: pydantic-settings<3.0.0,>=2.10.0
 Requires-Dist: pydantic<3.0.0,>=2.10.0
+Requires-Dist: python-multipart>=0.0.22
 Requires-Dist: pyzmq~=26.4.0
 Requires-Dist: rich~=14.1.0
 Requires-Dist: ruamel-yaml~=0.18.12
@@ -48,7 +52,7 @@ Requires-Dist: sentencepiece>=0.2.0
 Requires-Dist: setproctitle~=1.3.6
 Requires-Dist: soundfile~=0.13.1
 Requires-Dist: starlette-compress>=1.0.1
-Requires-Dist: textual~=5.3.0
+Requires-Dist: textual~=6.2.0
 Requires-Dist: tiktoken<1,>=0.7.0
 Requires-Dist: tqdm>=4.67.1
 Requires-Dist: transformers>=4.56.0
@@ -59,24 +63,31 @@ Provides-Extra: accuracy
 Requires-Dist: deepeval<5.0.0,>=2.9.0; extra == 'accuracy'
 Requires-Dist: latex2sympy2-extended>=1.0.6; extra == 'accuracy'
 Requires-Dist: lighteval>=0.13.0; extra == 'accuracy'
+Requires-Dist: opentelemetry-api<1.46.0,>=1.24.0; extra == 'accuracy'
+Requires-Dist: soupsieve>=4.0.0; extra == 'accuracy'
 Requires-Dist: sympy>=1.14.0; extra == 'accuracy'
+Provides-Extra: aws
+Requires-Dist: botocore>=1.34.0; extra == 'aws'
 Provides-Extra: botorch
 Requires-Dist: botorch>=0.10; extra == 'botorch'
 Requires-Dist: gpytorch>=1.11; extra == 'botorch'
 Requires-Dist: optuna-integration>=3.6; extra == 'botorch'
-Requires-Dist: torch>=2.0; extra == 'botorch'
+Requires-Dist: torch<2.16,>=2.0; extra == 'botorch'
 Provides-Extra: dev
 Requires-Dist: black>=25.1.0; extra == 'dev'
+Requires-Dist: botocore>=1.34.0; extra == 'dev'
+Requires-Dist: crick~=0.0.8; extra == 'dev'
 Requires-Dist: httpx>=0.27.0; extra == 'dev'
 Requires-Dist: hypothesis<6.156,>=6.0.0; (platform_system == 'Windows' and platform_machine == 'ARM64') and extra == 'dev'
 Requires-Dist: hypothesis>=6.0.0; (platform_system != 'Windows' or platform_machine != 'ARM64') and extra == 'dev'
 Requires-Dist: jsonschema>=4.0.0; extra == 'dev'
 Requires-Dist: looptime>=0.5; extra == 'dev'
-Requires-Dist: mlflow<4.0.0,>=3.10.0; extra == 'dev'
+Requires-Dist: mlflow<4.0.0,>=3.17.2; extra == 'dev'
+Requires-Dist: opentelemetry-api<1.46.0,>=1.24.0; extra == 'dev'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http<2.0.0,>=1.24.0; extra == 'dev'
 Requires-Dist: opentelemetry-sdk<2.0.0,>=1.24.0; extra == 'dev'
 Requires-Dist: pre-commit>=4.2.0; extra == 'dev'
-Requires-Dist: pytest-asyncio; extra == 'dev'
+Requires-Dist: pytest-asyncio>=1.4.0; extra == 'dev'
 Requires-Dist: pytest-cov; extra == 'dev'
 Requires-Dist: pytest-rerunfailures>=15.0; extra == 'dev'
 Requires-Dist: pytest-timeout>=2.0.0; extra == 'dev'
@@ -86,22 +97,28 @@ Requires-Dist: ruff<0.15.0,>=0.14.0; extra == 'dev'
 Requires-Dist: trustme>=1.0.0; (platform_system != 'Windows' or platform_machine != 'ARM64') and extra == 'dev'
 Requires-Dist: wandb<1.0.0,>=0.19.0; extra == 'dev'
 Provides-Extra: mlflow
-Requires-Dist: mlflow<4.0.0,>=3.10.0; extra == 'mlflow'
+Requires-Dist: mlflow<4.0.0,>=3.17.2; extra == 'mlflow'
+Requires-Dist: opentelemetry-api<1.46.0,>=1.24.0; extra == 'mlflow'
 Provides-Extra: optuna
 Requires-Dist: botorch>=0.10; extra == 'optuna'
 Requires-Dist: gpytorch>=1.11; extra == 'optuna'
 Requires-Dist: optuna-integration>=3.6; extra == 'optuna'
-Requires-Dist: torch>=2.0; extra == 'optuna'
+Requires-Dist: torch<2.16,>=2.0; extra == 'optuna'
 Provides-Extra: otel
+Requires-Dist: opentelemetry-api<1.46.0,>=1.24.0; extra == 'otel'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http<2.0.0,>=1.24.0; extra == 'otel'
 Requires-Dist: opentelemetry-sdk<2.0.0,>=1.24.0; extra == 'otel'
+Provides-Extra: tdigest
+Requires-Dist: crick~=0.0.8; extra == 'tdigest'
 Provides-Extra: test
+Requires-Dist: botocore>=1.34.0; extra == 'test'
+Requires-Dist: crick~=0.0.8; extra == 'test'
 Requires-Dist: httpx>=0.27.0; extra == 'test'
 Requires-Dist: hypothesis<6.156,>=6.0.0; (platform_system == 'Windows' and platform_machine == 'ARM64') and extra == 'test'
 Requires-Dist: hypothesis>=6.0.0; (platform_system != 'Windows' or platform_machine != 'ARM64') and extra == 'test'
 Requires-Dist: jsonschema>=4.0.0; extra == 'test'
 Requires-Dist: looptime>=0.5; extra == 'test'
-Requires-Dist: pytest-asyncio; extra == 'test'
+Requires-Dist: pytest-asyncio>=1.4.0; extra == 'test'
 Requires-Dist: pytest-cov; extra == 'test'
 Requires-Dist: pytest-rerunfailures>=15.0; extra == 'test'
 Requires-Dist: pytest-timeout>=2.0.0; extra == 'test'
@@ -109,6 +126,7 @@ Requires-Dist: pytest-xdist>=3.8.0; extra == 'test'
 Requires-Dist: pytest>=7.0.0; extra == 'test'
 Requires-Dist: trustme>=1.0.0; (platform_system != 'Windows' or platform_machine != 'ARM64') and extra == 'test'
 Provides-Extra: wandb
+Requires-Dist: opentelemetry-api<1.46.0,>=1.24.0; extra == 'wandb'
 Requires-Dist: wandb<1.0.0,>=0.19.0; extra == 'wandb'
 Description-Content-Type: text/markdown
 
@@ -198,15 +216,23 @@ pip install aiperf
 ```
 
 > [!NOTE]
-> On Linux **aarch64** (`arm64`), one of AIPerf's dependencies (`crick`)
-> ships only an sdist and needs a C compiler at install time. Install
-> the system build toolchain before `pip install aiperf` —
-> `sudo apt install build-essential` (Debian/Ubuntu),
-> `sudo yum groupinstall "Development Tools"` (RHEL/CentOS), or
-> equivalent. Linux x86_64, macOS, and Windows install from pre-built
-> wheels and need no toolchain.
+> The optional `crick` dependency has no prebuilt wheel for some platforms,
+> including Linux **aarch64** (`arm64`), and falls back to an sdist that needs
+> a C compiler at install time. `crick` backs the non-default `tdigest`
+> list-metric backend, so a plain `pip install aiperf` does not pull it and
+> needs no toolchain. If you want that backend
+> (`AIPERF_METRICS_LIST_BACKEND=tdigest`) on a platform that builds it from
+> source, install the system build tools first: `sudo apt install
+> build-essential` (Debian/Ubuntu), `sudo yum groupinstall "Development Tools"`
+> (RHEL/CentOS), or equivalent. Everywhere a wheel exists, `pip install
+> "aiperf[tdigest]"` is all you need.
+>
+> `crick` 0.0.8 publishes wheels for Linux `x86_64` and `i686`, macOS
+> `arm64`, and Windows `win32` and `win_amd64`. Everything else builds from
+> source, which includes Linux `aarch64`, Intel macOS, and Windows on Arm.
 
 Optional integrations:
+- `pip install "aiperf[tdigest]"` enables the bounded-memory t-digest list-metric backend
 - `pip install "aiperf[mlflow]"` enables MLflow uploads and live telemetry streaming
 - `pip install "aiperf[otel]"` enables OpenTelemetry metric streaming
 - `pip install "aiperf[wandb]"` enables Weights & Biases result uploads
@@ -293,6 +319,8 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 - [User Interface](docs/tutorials/ui-types.md) - Dashboard, simple, or headless
 - [Hugging Face TGI](docs/tutorials/huggingface-tgi.md) - Profile Hugging Face TGI models
 - [OpenAI Text Endpoints](docs/tutorials/openai-text-endpoints.md) - Profile OpenAI-compatible text APIs
+- [AWS SigV4 Authentication](docs/tutorials/aws-sigv4-auth.md) - Benchmark AWS endpoints (API Gateway, SageMaker, Bedrock) protected by IAM auth
+- [AWS SageMaker](docs/tutorials/aws-sagemaker.md) - Benchmark a model hosted behind a SageMaker Runtime endpoint, with no translation shim
 
 ### Load Control and Timing
 - [Request Rate with Max Concurrency](docs/tutorials/request-rate-concurrency.md) - Dual request control
@@ -301,6 +329,8 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 - [Adaptive Scale](docs/tutorials/adaptive-scale.md) - Single-run SLA boundary discovery and sustain
 - [Gradual Ramping](docs/tutorials/ramping.md) - Smooth ramp-up of concurrency and request rate
 - [Warmup Phase](docs/tutorials/warmup.md) - Eliminate cold-start effects
+- [Benchmark Control Hooks](docs/tutorials/benchmark-control-hooks.md) - KV-cache reset and server profiler around profiling phases
+- [Control Hooks by Server](docs/tutorials/control-hooks-by-server.md) - vLLM, SGLang, and TensorRT-LLM path mappings
 - [User-Centric Timing](docs/tutorials/user-centric-timing.md) - Per-user rate limiting for KV cache benchmarking
 - [Request Cancellation](docs/tutorials/request-cancellation.md) - Timeout and resilience testing
 - [Multi-URL Load Balancing](docs/tutorials/multi-url-load-balancing.md) - Distribute across servers
@@ -329,8 +359,11 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 - [Synthetic Dataset Generation](docs/tutorials/synthetic-dataset.md) - Generate synthetic datasets
 - [Agentic Code Generator](docs/tutorials/agentic-code-generator.md) - Generate multi-turn coding-agent traces for KV cache benchmarking
 - [Weka Traces](docs/tutorials/weka-trace.md) - Replay real agentic coding sessions with KV-cache-aware Weka traces
+- [Finite Agentic Replay](docs/tutorials/weka-trace.md#finite-agentic-replay) - Replay each eligible root once and finish after all descendants drain
 - [TraceLab Traces](docs/tutorials/tracelab-trace.md) - Replay the public TraceLab corpus of real agentic coding sessions
 - [H CUA Perf Traces](docs/tutorials/h-cua-perf.md) - Replay H Company's computer-use agent traces (tool calling, screenshots, recorded think time) from HuggingFace
+- [Run a Published Trace](docs/tutorials/remote-datasets.md) - Replay a trace straight from `hf://`, `s3://`, or `https://` with `--input-file`
+- [Publishing Traces](docs/tutorials/publishing-traces.md) - Publish an AIPerf-runnable trace with an `aiperf.json` manifest
 - [AgentX scenarios](docs/tutorials/agentx-mvp.md) - InferenceX defaults (`--scenario agentx`) and the original MVP benchmark (`--scenario inferencex-agentx-mvp`)
 - [Fixed Schedule](docs/tutorials/fixed-schedule.md) - Precise timestamp-based execution
 - [Time-based Benchmarking](docs/tutorials/time-based-benchmarking.md) - Duration-based testing
@@ -354,6 +387,15 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 - [SGLang Image Edit](docs/tutorials/sglang-image-edit.md) - Benchmark OpenAI-compatible image-to-image (image edit) endpoints
 - [SGLang Video Generation](docs/tutorials/sglang-video-generation.md) - Video generation benchmarking
 - [Synthetic Video](docs/tutorials/synthetic-video.md) - Synthetic video generation
+
+### Kubernetes
+- [Getting Started on Kubernetes](docs/kubernetes/getting-started.md) - Install operator, run first benchmark, retrieve results
+- [Deploy from Source Checkout](docs/kubernetes/source-checkout-deploy.md) - Build and push AIPerf, Helm install, run on a real cluster
+- [Kubernetes Configuration](docs/kubernetes/configuration.md) - CRD fields, CLI flags, Helm chart, config patterns
+- [Monitoring and Troubleshooting](docs/kubernetes/monitoring.md) - Watch, debug, logs, and common issues
+- [Production Deployments](docs/kubernetes/production.md) - CI/CD, Kueue, secrets, GitOps, multi-tenant
+- [AI Agent Debugging Guide](docs/kubernetes/ai-debugging-guide.md) - Machine-parseable diagnostics and decision trees for AI agents
+- [Parameter Sweeps on Kubernetes](docs/tutorials/sweeps.md#running-sweeps-on-kubernetes) - grid/scenarios sweeps, multi-run trials, adaptive convergence on cluster
 
 ### Analysis and Monitoring
 - [Timeslice Metrics](docs/tutorials/timeslices.md) - Per-timeslice performance analysis
@@ -395,6 +437,10 @@ Log File: /home/user/Code/aiperf/artifacts/granite4:350m-openai-chat-concurrency
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding conventions, and contribution guidelines.
+
+## License
+
+AIPerf is licensed under the [Apache License 2.0](LICENSE). Because `helm package` only includes files beneath the chart directory, the [aiperf-operator Helm chart](deploy/helm/aiperf-operator) contains a [symlink to the repository's top-level license](deploy/helm/aiperf-operator/LICENSE) solely so the license is included in the packaged chart archive. Helm dereferences the symlink at packaging time, so the archive contains a regular `LICENSE` file with the top-level license contents.
 
 ## Known Issues
 

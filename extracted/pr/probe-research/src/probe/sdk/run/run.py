@@ -59,7 +59,9 @@ from probe.sdk.run.metrics.pending import PendingRowsMixin, _PendingRow
 from probe.sdk.run.metrics.resume import ResumeGuardMixin
 from probe.sdk.run.metrics.spans import SpansMixin
 from probe.sdk.run.samples.mixin import SamplesMixin
-from probe.sdk.run.losses import RunLosses, count_superseded_write
+from probe.sdk.run.losses import LossKind, RunLosses, count_superseded_write
+from probe.sdk.run.launch.open_runs import find_open
+from probe.sdk.delivery.uploader_slot import listen_ended_token, set_run_handle_check
 from probe.sdk.delivery.outbox.drain.settle import listen_superseded
 
 
@@ -491,4 +493,18 @@ def guard_run(cls: type) -> type:
 guard_run(Run)
 # B-2: a write the outbox sets aside because a newer attempt owns its run is counted on the open run's `losses`.
 listen_superseded(count_superseded_write)
+#: The `writes` line of a queued write refused because its run's token ended (plan O, D19b).
+TOKEN_ENDED_DETAIL = "refused: the run's token ended before it was sent (`probe run token <run>` mints a new one)"
+
+
+def count_token_ended_write(run_ref: str) -> None:
+    """Count a write refused for an ended token on its run's handle, when one is open in this process."""
+    losses = getattr(find_open(run_ref), "losses", None)
+    if isinstance(losses, RunLosses):
+        losses.add(LossKind.WRITES, detail=TOKEN_ENDED_DETAIL)
+
+
+listen_ended_token(count_token_ended_write)
+# D19b: a process with this run's handle open writes under its lease, never an uploader slot.
+set_run_handle_check(lambda run_id: find_open(run_id) is not None)
 from probe.sdk.run.handle import _UNSET  # noqa: E402 -- pieces need each other; the front door loads this one first

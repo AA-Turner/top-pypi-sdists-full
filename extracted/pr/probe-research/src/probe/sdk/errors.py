@@ -60,6 +60,9 @@ class RosError(Exception):
     #: Set by the transport when the server refused the key as another computer's (401
     #: `credential_wrong_machine`, F1 D19): that computer as it named it. None otherwise.
     other_machine_key: OtherMachineKey | None = None
+    #: Set by the transport on a 401 whose run token's generation ended (`X-Probe-Run-Token: ended`, plan O D19b): a
+    #: sign-in cannot fix it, and a queued write pinned to that token is never sent again by itself.
+    is_run_token_ended: bool = False
 
     def __init__(self, message: str, *, status: int | None = None, detail: Any = None):
         super().__init__(message)

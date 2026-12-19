@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aiohttp-client-cache
-Version: 0.15.1
+Version: 0.15.2
 Summary: Persistent cache for aiohttp requests
 Project-URL: Homepage, https://github.com/requests-cache/aiohttp-client-cache
 Project-URL: Repository, https://github.com/requests-cache/aiohttp-client-cache

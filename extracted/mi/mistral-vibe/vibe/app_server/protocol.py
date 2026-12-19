@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     JsonValue,
     PrivateAttr,
+    StrictBool,
     StrictInt,
     StrictStr,
     StringConstraints,
@@ -238,6 +239,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "session/approvalPolicy/update",
     "session/backgroundProcess/output",
     "session/backgroundProcess/stop",
+    "session/clientLoss/update",
     "session/compact",
     "session/continue",
     "session/context/inject",
@@ -271,6 +273,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "session/rewind",
     "session/rewind/read",
     "session/rewind/summarize",
+    "session/scratchpad/read",
     "session/settings/update",
     "session/shellCommand",
     "session/sideQuestion",
@@ -817,6 +820,18 @@ class SessionStopParams(ProtocolModel):
 
 class SessionStopResponse(ProtocolModel):
     closed: bool = True
+
+
+class SessionClientLossUpdateParams(ProtocolModel):
+    """The connection's keep-running switch, for the shared server: whether
+    the session it holds runs on with no client, as a background session, if
+    the connection ends without ``session/stop`` (a quit, a crash, a closed
+    terminal), or stops as ``session/stop`` would (the default). It stays set
+    when the connection opens another session. Other app servers ignore it.
+    """
+
+    session_id: str
+    keep_running: StrictBool
 
 
 class SessionSubagentsWaitParams(ProtocolModel):
@@ -1956,6 +1971,10 @@ class SessionReadyWaitParams(ProtocolModel):
     # timeout: for a client that sends one message and never a second, which
     # would otherwise run without tools found after it started.
     integrations: bool = False
+    # Also wait for the model catalog fetch the session opened with, within its
+    # cap, even when the session's model does not depend on it: for a client
+    # that lists the models once, when the session opens.
+    model_catalog: bool = False
 
 
 class SessionReadyReadResponse(ProtocolModel):
@@ -3531,6 +3550,32 @@ class SessionContextReadParams(ProtocolModel):
 
 class SessionContextReadResponse(ProtocolModel):
     breakdown: ContextBreakdown
+
+
+class SessionScratchpadReadParams(ProtocolModel):
+    session_id: str
+
+
+class ScratchpadFile(ProtocolModel):
+    """One note in a session's scratchpad, by its path relative to the scratchpad.
+
+    ``truncated`` is true when ``content`` stops before the end of the file.
+    """
+
+    path: str
+    content: str = ""
+    truncated: bool = False
+
+
+class SessionScratchpadReadResponse(ProtocolModel):
+    """The notes the agent saved in its scratchpad, read without a model call.
+
+    Files are sorted by path. Past the response's size budget, the remaining
+    files are left out and counted in ``omitted_files``.
+    """
+
+    files: list[ScratchpadFile] = Field(default_factory=list)
+    omitted_files: int = Field(default=0, ge=0)
 
 
 class SessionSuggestPromptParams(ProtocolModel):

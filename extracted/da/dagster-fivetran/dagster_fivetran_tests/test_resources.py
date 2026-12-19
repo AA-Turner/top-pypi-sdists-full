@@ -1,6 +1,6 @@
 import re
 import warnings
-from typing import cast
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -312,6 +312,57 @@ def test_sync_and_poll_client_methods_with_paused_connector(method, connector_id
             return test_method(connector_id, poll_interval=0.1)
 
     assert _mock_interaction() is None
+
+
+def test_start_sync_connector_setup_states(connector_id: str) -> None:
+    client = FivetranWorkspace(
+        account_id=TEST_ACCOUNT_ID,
+        api_key=TEST_API_KEY,
+        api_secret=TEST_API_SECRET,
+        disable_schedule_on_trigger=False,
+    ).get_client()
+    test_connector_api_url = get_fivetran_connector_api_url(connector_id)
+
+    def _connection_details(setup_state: str, paused: bool = False) -> dict[str, Any]:
+        details = dict(
+            get_sample_connection_details(
+                succeeded_at=MIN_TIME_STR, failed_at=MIN_TIME_STR, paused=paused
+            )
+        )
+        data = details["data"]
+        details["data"] = {**data, "status": {**data["status"], "setup_state": setup_state}}
+        return details
+
+    # A broken connector is force-synced, since a successful sync is what clears the broken state
+    with responses.RequestsMock() as response:
+        response.add(
+            responses.GET,
+            test_connector_api_url,
+            json=_connection_details(FivetranConnectorSetupStateType.BROKEN.value),
+        )
+        response.add(responses.POST, f"{test_connector_api_url}/force", json=SAMPLE_SUCCESS_MESSAGE)
+        client.start_sync(connector_id)
+        assert response.calls[-1].request.method == "POST"
+        assert response.calls[-1].request.url == f"{test_connector_api_url}/force"
+
+    # Paused connectors and any setup state other than connected or broken are refused,
+    # and the error reports the actual state
+    for details, match in [
+        (
+            _connection_details(FivetranConnectorSetupStateType.INCOMPLETE.value),
+            "setup_state=incomplete, sync_state=scheduled",
+        ),
+        (_connection_details("some_unknown_state"), "setup_state=some_unknown_state"),
+        (
+            _connection_details(FivetranConnectorSetupStateType.CONNECTED.value, paused=True),
+            "paused=True, setup_state=connected",
+        ),
+    ]:
+        with responses.RequestsMock() as response:
+            response.add(responses.GET, test_connector_api_url, json=details)
+            with pytest.raises(Failure, match=match):
+                client.start_sync(connector_id)
+            assert len(response.calls) == 1
 
 
 def test_fivetran_sync_and_poll_materialization_method(
@@ -727,8 +778,21 @@ def test_poll_sync_rescheduled_for_in_past_is_ignored(connector_id: str) -> None
     assert result["id"] == connector_id
 
 
-def test_poll_sync_rescheduled_no_retry(connector_id: str) -> None:
-    """Test that poll_sync continues polling (no RetryRequested) when retry_on_reschedule=False."""
+@pytest.mark.parametrize(
+    "schedule_type, sync_state",
+    [
+        ("auto", "rescheduled"),
+        (None, "rescheduled"),
+        # A stale rescheduled_for while the triggered sync is running.
+        ("manual", "syncing"),
+        # A first poll that still shows the reschedule from before the sync request.
+        ("manual", "rescheduled"),
+    ],
+)
+def test_poll_sync_rescheduled_no_retry(
+    connector_id: str, schedule_type: str | None, sync_state: str
+) -> None:
+    """With retry_on_reschedule=False, poll_sync keeps polling unless Fivetran will never run the sync."""
     resource = FivetranWorkspace(
         account_id=TEST_ACCOUNT_ID,
         api_key=TEST_API_KEY,
@@ -751,6 +815,8 @@ def test_poll_sync_rescheduled_no_retry(connector_id: str) -> None:
                     succeeded_at=MIN_TIME_STR,
                     failed_at=MIN_TIME_STR,
                     rescheduled_for=rescheduled_time,
+                    schedule_type=schedule_type,
+                    sync_state=sync_state,
                 ),
             )
             # Second poll: sync completed successfully
@@ -772,6 +838,51 @@ def test_poll_sync_rescheduled_no_retry(connector_id: str) -> None:
     result = _mock_interaction()
     assert result is not None
     assert result["id"] == connector_id
+
+
+def test_poll_sync_rescheduled_no_retry_manual_connector_fails(connector_id: str) -> None:
+    """Fivetran never runs a rescheduled sync on a manual connector, so poll_sync fails on the
+    second poll in a row that shows the reschedule.
+    """
+    resource = FivetranWorkspace(
+        account_id=TEST_ACCOUNT_ID,
+        api_key=TEST_API_KEY,
+        api_secret=TEST_API_SECRET,
+        retry_on_reschedule=False,
+    )
+    client = resource.get_client()
+
+    test_connector_api_url = get_fivetran_connector_api_url(connector_id)
+    rescheduled_time = "2099-06-01T12:00:00.000000Z"
+
+    # Uppercase is what this package writes in managed reconciliation.
+    for schedule_type, sync_state in [("manual", "rescheduled"), ("MANUAL", "RESCHEDULED")]:
+        with responses.RequestsMock() as response:
+            response.add(
+                responses.GET,
+                test_connector_api_url,
+                json=get_sample_connection_details(
+                    succeeded_at=MIN_TIME_STR,
+                    failed_at=MIN_TIME_STR,
+                    rescheduled_for=rescheduled_time,
+                    schedule_type=schedule_type,
+                    sync_state=sync_state,
+                ),
+            )
+            with pytest.raises(Failure) as exc_info:
+                client.poll_sync(
+                    connector_id=connector_id,
+                    previous_sync_completed_at=parser.parse(MIN_TIME_STR),
+                    poll_interval=0.1,
+                )
+            assert len(response.calls) == 2
+
+        message = str(exc_info.value)
+        assert connector_id in message
+        assert rescheduled_time in message
+        assert "manual" in message
+        assert f"https://fivetran.com/dashboard/connections/{connector_id}" in message
+        assert "disable_schedule_on_trigger=False" in message
 
 
 def test_poll_sync_rescheduled_retry_default(connector_id: str) -> None:

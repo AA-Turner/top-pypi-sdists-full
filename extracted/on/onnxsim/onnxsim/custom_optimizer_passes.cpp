@@ -34,6 +34,7 @@
 #include "passes/eliminate_optional_has_element.h"
 #include "passes/eliminate_reshape_around_elementwise.h"
 #include "passes/eliminate_reshape_family_on_constant.h"
+#include "passes/eliminate_sdpa_nan_guard.h"
 #include "passes/eliminate_sequence_at_construct.h"
 #include "passes/eliminate_sequence_length_construct.h"
 #include "passes/eliminate_shape_op.h"
@@ -60,12 +61,14 @@
 #include "passes/fuse_mul_into_conv.h"
 #include "passes/fuse_pad_into_conv.h"
 #include "passes/fuse_pad_into_pool.h"
+#include "passes/fuse_parallel_matmuls.h"
 #include "passes/fuse_preceding_mul_into_conv.h"
 #include "passes/fuse_qkv.h"
 #include "passes/fuse_reduce_sum_into_conv.h"
 #include "passes/fuse_reshape_family.h"
 #include "passes/fuse_rms_norm.h"
 #include "passes/fuse_rope.h"
+#include "passes/fuse_skip_layer_norm.h"
 #include "passes/fuse_split_gather_concat.h"
 #include "passes/gemm_transa_to_transpose.h"
 #include "passes/gguf_legacy_quant.h"
@@ -127,6 +130,7 @@
 #include "passes/rewrite_trt_batched_nms.h"
 #include "passes/rewrite_trt_batched_rotated_nms.h"
 #include "passes/split_large_gather.h"
+#include "passes/stable_rms_norm.h"
 #include "passes/static_quantize_conv.h"
 #include "passes/static_quantize_int16_conv.h"
 #include "passes/static_quantize_int16_matmul.h"
@@ -205,6 +209,7 @@ void RegisterCustomOptimizerPasses() {
     RegisterOrReplace<p::EliminateNopSoftmax>(registry);
     RegisterOrReplace<p::EliminateReshapeAroundElementwise>(registry);
     RegisterOrReplace<p::EliminateReshapeFamilyOnConstant>(registry);
+    RegisterOrReplace<p::EliminateSdpaNanGuard>(registry);
     RegisterOrReplace<p::EliminateSequenceAtConstruct>(registry);
     RegisterOrReplace<p::EliminateSequenceLengthConstruct>(registry);
     RegisterOrReplace<p::ExplicitAutoPad>(registry);
@@ -227,6 +232,7 @@ void RegisterCustomOptimizerPasses() {
     RegisterOrReplace<p::FuseLpNormalization>(registry);
     RegisterOrReplace<p::FuseRMSNorm>(registry);
     RegisterOrReplace<p::FuseRope>(registry);
+    RegisterOrReplace<p::FuseSkipLayerNorm>(registry);
     RegisterOrReplace<p::FuseSplitGatherConcat>(registry);
     RegisterOrReplace<p::GemmTransAToTranspose>(registry);
     RegisterOrReplace<p::GgufQ2K>(registry);
@@ -258,6 +264,8 @@ void RegisterCustomOptimizerPasses() {
     RegisterOrReplace<p::NVFP4Quantization>(registry);
     RegisterOrReplace<p::Olive>(registry);
     RegisterOrReplace<p::Pow2ToMul>(registry);
+    RegisterOrReplace<p::StableRMSNorm>(registry);
+    RegisterOrReplace<p::FuseParallelMatMuls>(registry);
     RegisterOrReplace<p::QOperatorQuantizeActivation>(registry);
     RegisterOrReplace<p::QOperatorQuantizeConcat>(registry);
     RegisterOrReplace<p::QOperatorQuantizeConv>(registry);

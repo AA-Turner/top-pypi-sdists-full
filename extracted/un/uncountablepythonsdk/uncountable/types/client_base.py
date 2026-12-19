@@ -461,7 +461,7 @@ class ClientMethods(ABC):
         file_id: base_t.ObjectId | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> complete_async_parse_t.Data:
-        """Completes the asynchronous parsing step of a file upload workflow. Accepts either inline parsed_file_data or a file_id referencing a JSON file containing the parsed data (exactly one must be provided). Resolves the async job by its identifier key and applies the parsed data to the upload destination. Updates the async job status to COMPLETED upon success. Supports async batch execution.
+        """Completes the asynchronous parsing step of a file upload workflow. When the uploader uses custom mapping, or when its settings.review_async_parser_uploads is enabled and the job started from the uploader window, stages the parsed data for review, notifies the job creator, and keeps the async job status QUEUED. Otherwise writes the parsed data to the upload destination and sets the async job status to COMPLETED or ERROR. Jobs that edit an uploader update that uploader with the parsed data. Accepts either inline parsed_file_data or a file_id referencing a JSON file containing the parsed data (exactly one must be provided). Supports async batch execution.
 
         :param parsed_file_data: Inline parsed data. Provide either parsed_file_data or file_id, not both.
         :param file_id: File ID containing parsed data. Provide either file_id or parsed_file_data, not both.
@@ -663,6 +663,7 @@ class ClientMethods(ABC):
     ) -> create_or_update_entity_t.Data:
         """Creates a new entity or updates an existing one. If the entity already exists, updates its field values. Otherwise, creates a new entity under the specified definition. Returns the entity ID and whether a modification was made.
 
+        :param entity_key: Optional entity lookup key. An id or ref_name key must resolve to an existing entity. A ref_name key requires an entity type that supports ref_name lookups. An unresolved batch_reference in an async request uses the create path, and the key is not written to the new entity.
         :param on_create_init_field_values: Field values set only when the entity is created (will be ignored if entity already exists)
         """
         args = create_or_update_entity_t.Arguments(
@@ -1985,7 +1986,7 @@ class ClientMethods(ABC):
         socket_request: sockets_t.SocketTokenRequest,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> register_sockets_token_t.Data:
-        """Register a connection token for an integration session. Currently supports instrument integration sessions targeting equipment entities. Enforces a per-user token limit. Returns a token UUID and room key for connecting to the realtime server.
+        """Register a connection token for an integration session or for a sandbox session of the caller. Instrument integration sessions target equipment entities. Enforces a per-user token limit. Registering again for the same room replaces the earlier token. Returns a token UUID and room key for connecting to the realtime server.
 
         """
         args = register_sockets_token_t.Arguments(

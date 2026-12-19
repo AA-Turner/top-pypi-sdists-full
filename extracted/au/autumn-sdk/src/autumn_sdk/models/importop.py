@@ -450,12 +450,12 @@ class FlashedTypedDict(TypedDict):
     r"""The plan that was imaged."""
     processor: str
     r"""The processor that owns the imaged plan."""
-    customer_product_id: Nullable[str]
-    r"""The created (or existing) customer product id, if any."""
     status: str
     r"""The resulting status of the imaged plan."""
     skipped: bool
     r"""True if an active plan already existed and this one was left untouched."""
+    customer_product_id: NotRequired[Nullable[str]]
+    r"""The created (or existing) customer product id, if any."""
     expired: NotRequired[bool]
     r"""True if this was an existing active plan expired because it was absent from the imaged desired state."""
     mismatch: NotRequired[bool]
@@ -471,14 +471,14 @@ class Flashed(BaseModel):
     processor: str
     r"""The processor that owns the imaged plan."""
 
-    customer_product_id: Nullable[str]
-    r"""The created (or existing) customer product id, if any."""
-
     status: str
     r"""The resulting status of the imaged plan."""
 
     skipped: bool
     r"""True if an active plan already existed and this one was left untouched."""
+
+    customer_product_id: OptionalNullable[str] = None
+    r"""The created (or existing) customer product id, if any."""
 
     expired: Optional[bool] = None
     r"""True if this was an existing active plan expired because it was absent from the imaged desired state."""
@@ -491,8 +491,9 @@ class Flashed(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["expired", "mismatch", "reason"])
+        optional_fields = set(["customer_product_id", "expired", "mismatch", "reason"])
         nullable_fields = set(["customer_product_id"])
+        null_default_fields = set(["customer_product_id"])
         serialized = handler(self)
         m = {}
 
@@ -501,7 +502,10 @@ class Flashed(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

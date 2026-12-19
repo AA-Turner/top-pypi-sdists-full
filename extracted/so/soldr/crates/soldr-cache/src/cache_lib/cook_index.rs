@@ -30,7 +30,7 @@
 //! their zero defaults deliberately mean "observation unavailable" to the
 //! cook cost gate.
 
-use crate::cache_lib::state_store::{open_cook_db, StateDbHandle};
+use crate::cache_lib::state_store::{open_cook_db, CookDomain, StateDbHandle};
 use crate::cache_lib::target_registry::RegistryError;
 use crate::core::wire::{prost_tagged_bytes, proto, WireDecodeError, REDB_TAG_PROST};
 use prost::Message;
@@ -87,13 +87,13 @@ fn wire_err(e: WireDecodeError) -> RegistryError {
 /// other table in the store) is created by the open itself, so there is
 /// no per-module init and no legacy-table migration: a legacy redb file
 /// is deleted whole by `state_store` on first open.
-fn open_db(path: &Path) -> Result<StateDbHandle, RegistryError> {
+fn open_db(path: &Path) -> Result<StateDbHandle<CookDomain>, RegistryError> {
     Ok(open_cook_db(path)?)
 }
 
 /// Public handle opener for callers performing multiple cook lookups on one
 /// connection (e.g. `Request::CookLookup`: exact -> origin fallback -> drift).
-pub fn open_handle(db_path: &Path) -> Result<StateDbHandle, RegistryError> {
+pub fn open_handle(db_path: &Path) -> Result<StateDbHandle<CookDomain>, RegistryError> {
     open_db(db_path)
 }
 
@@ -204,7 +204,7 @@ type RawRow = (Vec<u8>, Vec<u8>);
 
 /// Every `(key, value)` row in `cook_index_v2`, raw. The shared scan
 /// loop for the fallback/drift/eviction passes below.
-fn raw_rows(db: &StateDbHandle) -> Result<Vec<RawRow>, RegistryError> {
+fn raw_rows(db: &StateDbHandle<CookDomain>) -> Result<Vec<RawRow>, RegistryError> {
     let mut statement = db.prepare("SELECT key, value FROM cook_index_v2")?;
     let rows = statement
         .query_map([], |row| {
@@ -231,7 +231,10 @@ pub fn upsert(db_path: &Path, key: &CookKey, entry: &CookEntry) -> Result<(), Re
 }
 
 /// Look up a single entry by the full key tuple on an existing handle.
-pub fn lookup_in(db: &StateDbHandle, key: &CookKey) -> Result<Option<CookEntry>, RegistryError> {
+pub fn lookup_in(
+    db: &StateDbHandle<CookDomain>,
+    key: &CookKey,
+) -> Result<Option<CookEntry>, RegistryError> {
     let key_bytes = encode_key(key);
     let row: Option<Vec<u8>> = db
         .query_row(
@@ -254,7 +257,7 @@ pub fn lookup(db_path: &Path, key: &CookKey) -> Result<Option<CookEntry>, Regist
 
 /// Best-effort same-origin fallback on an existing handle.
 pub fn lookup_origin_fallback_in(
-    db: &StateDbHandle,
+    db: &StateDbHandle<CookDomain>,
     miss_key: &CookKey,
     origin_url_normalized: Option<&str>,
     branch_lineage: &[String],
@@ -324,7 +327,7 @@ fn fallback_branch_rank(branch_name: Option<&str>, branch_lineage: &[String]) ->
 
 /// Drift diagnostic on an existing handle.
 pub fn drift_recipe_hashes_in(
-    db: &StateDbHandle,
+    db: &StateDbHandle<CookDomain>,
     miss_key: &CookKey,
     origin_url_normalized: Option<&str>,
     limit: usize,
@@ -381,11 +384,19 @@ fn key_matches_origin_matrix(stored: &CookKey, miss: &CookKey) -> bool {
 }
 
 /// Bump the `last_used_unix_ms` field for the entry whose `sha256`
-/// matches.
+/// matches. Opens a connection per call; see [`touch_in`].
 pub fn touch(db_path: &Path, sha256: &[u8; 32], now_unix_ms: u64) -> Result<bool, RegistryError> {
-    let db = open_db(db_path)?;
+    touch_in(&open_db(db_path)?, sha256, now_unix_ms)
+}
+
+/// [`touch`] on a caller-owned handle (soldr#5148).
+pub fn touch_in(
+    db: &StateDbHandle<CookDomain>,
+    sha256: &[u8; 32],
+    now_unix_ms: u64,
+) -> Result<bool, RegistryError> {
     let mut updates: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    for (k_bytes, v_bytes) in raw_rows(&db)? {
+    for (k_bytes, v_bytes) in raw_rows(db)? {
         let Ok(mut value) = decode_entry(&v_bytes) else {
             continue;
         };
@@ -398,7 +409,7 @@ pub fn touch(db_path: &Path, sha256: &[u8; 32], now_unix_ms: u64) -> Result<bool
     if updates.is_empty() {
         return Ok(false);
     }
-    super::sqlite_open::retry_write_txn(&db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
+    super::sqlite_open::retry_write_txn(db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
         for (k, v) in &updates {
             tx.execute(
                 "UPDATE cook_index_v2 SET value = ?2 WHERE key = ?1",
@@ -415,9 +426,15 @@ pub fn touch(db_path: &Path, sha256: &[u8; 32], now_unix_ms: u64) -> Result<bool
 /// silently skipped — eviction is best-effort and we never want a
 /// single corrupt row to wedge the pass.
 pub fn iter_entries(db_path: &Path) -> Result<Vec<(CookKey, CookEntry)>, RegistryError> {
-    let db = open_db(db_path)?;
+    iter_entries_in(&open_db(db_path)?)
+}
+
+/// [`iter_entries`] on a caller-owned handle (soldr#5148).
+pub fn iter_entries_in(
+    db: &StateDbHandle<CookDomain>,
+) -> Result<Vec<(CookKey, CookEntry)>, RegistryError> {
     let mut out: Vec<(CookKey, CookEntry)> = Vec::new();
-    for (k_bytes, v_bytes) in raw_rows(&db)? {
+    for (k_bytes, v_bytes) in raw_rows(db)? {
         let Ok(key) = decode_key(&k_bytes) else {
             continue;
         };
@@ -433,11 +450,16 @@ pub fn iter_entries(db_path: &Path) -> Result<Vec<(CookKey, CookEntry)>, Registr
 /// supplied `sha256`. Returns `true` when at least one row was
 /// removed. Does NOT touch the on-disk `<sha256>.tar.zst` artifact —
 /// the eviction pass is responsible for unlinking that file
-/// separately.
+/// separately. Opens a connection per call; an eviction pass removing
+/// several artifacts uses [`evict_in`] on one handle (soldr#5148).
 pub fn evict(db_path: &Path, sha256: &[u8; 32]) -> Result<bool, RegistryError> {
-    let db = open_db(db_path)?;
+    evict_in(&open_db(db_path)?, sha256)
+}
+
+/// [`evict`] on a caller-owned handle (soldr#5148).
+pub fn evict_in(db: &StateDbHandle<CookDomain>, sha256: &[u8; 32]) -> Result<bool, RegistryError> {
     let mut victims: Vec<Vec<u8>> = Vec::new();
-    for (k_bytes, v_bytes) in raw_rows(&db)? {
+    for (k_bytes, v_bytes) in raw_rows(db)? {
         let Ok(value) = decode_entry(&v_bytes) else {
             continue;
         };
@@ -448,7 +470,7 @@ pub fn evict(db_path: &Path, sha256: &[u8; 32]) -> Result<bool, RegistryError> {
     if victims.is_empty() {
         return Ok(false);
     }
-    super::sqlite_open::retry_write_txn(&db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
+    super::sqlite_open::retry_write_txn(db, super::sqlite_open::DEFAULT_BUSY_TIMEOUT, |tx| {
         for k in &victims {
             tx.execute("DELETE FROM cook_index_v2 WHERE key = ?1", params![k])?;
         }

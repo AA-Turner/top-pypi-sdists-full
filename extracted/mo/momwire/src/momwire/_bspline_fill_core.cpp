@@ -169,7 +169,11 @@ using Block = CArray;  // (nd, nd, Ni, Nj) C order
 // the kernel calls took 230 ms with the steps and 230 ms without them.
 //
 // Now the outermost split allocates the block once, unfilled, and every
-// leaf scatters its kernel output straight to its final place, in parallel.
+// leaf's kernel call writes its moments straight to their final place
+// (`MomentOut`, inside the kernel's own parallel loop): no per-leaf tensor
+// and no scatter after it (the scatter, `place`, was 24-30 ms a frequency
+// of the stepped-taper Yagi's fill on four threads, and serial below its
+// size floor).
 // `rows` / `cols` map this call's row i / column j to the outermost block's;
 // a nested split composes them (`sub`), so a leaf element lands where the
 // two copies used to put it: out[R[ri[a]]][C[cj[b]]].
@@ -206,7 +210,7 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
 // source-tube radius (or none), on the ladder `lad` already trimmed for it.
 template <class K>
 Block offedge_leaf(const Segs &si, const Segs &sj, double a, K k, int d, int64_t n_qp, const EK &ek,
-                   const Ladder &lad);
+                   const Ladder &lad, const Dst *dst = nullptr);
 
 // `abs(k)`: a real k's magnitude, or CPython's complex abs (hypot) of the
 // lower medium's
@@ -364,17 +368,26 @@ Block offedge(const Segs &si, const Segs &sj, const std::vector<double> &a_rows,
         }
         return out;
     }
-    Block J = offedge_leaf(si, sj, a, k, d, n_qp, ek, lad);
-    if (dst == nullptr) return J;
-    place(*dst->out, dst->Ni, dst->Nj, J, dst->rows, dst->cols, nd);
-    return Block();
+    // a split's leaf: the kernel stores straight into dst->out (`MomentOut`)
+    return offedge_leaf(si, sj, a, k, d, n_qp, ek, lad, dst);
 }
 
 template <class K>
 Block offedge_leaf(const Segs &si, const Segs &sj, double a, K k, int d, int64_t n_qp, const EK &ek,
-                   const Ladder &lad) {
+                   const Ladder &lad, const Dst *dst) {
     constexpr bool CPLX = std::is_same<K, cdouble>::value;
     const size_t Ni = si.n(), Nj = sj.n();
+    // with `dst`, the kernel writes each moment straight to its place in
+    // the outermost block (`MomentOut`), the scatter `place` did after it
+    MomentOut mo;
+    if (dst != nullptr) {
+        mo.base = dst->out->data();
+        mo.Ni = dst->Ni;
+        mo.Nj = dst->Nj;
+        mo.rows = dst->rows.data();
+        mo.cols = dst->cols.data();
+    }
+    const MomentOut *const out = dst != nullptr ? &mo : nullptr;
     const CF li = borrow(si.l, {static_cast<nd::ssize_t>(Ni), 3}),
              ri = borrow(si.r, {static_cast<nd::ssize_t>(Ni), 3}),
              lj = borrow(sj.l, {static_cast<nd::ssize_t>(Nj), 3}),
@@ -402,25 +415,25 @@ Block offedge_leaf(const Segs &si, const Segs &sj, double a, K k, int d, int64_t
                  ra = borrow(ratios, {static_cast<nd::ssize_t>(ratios.size())});
         const CI oa = borrow(orders, {static_cast<nd::ssize_t>(orders.size())});
         if constexpr (CPLX) {
-            return from_nd(seg_seg_full_moments_bspline_cplx_tiered(li, ri, lj, rj, a2, k, d, ta, wa, oa, ra, false));
+            return from_nd(seg_seg_full_moments_bspline_cplx_tiered(li, ri, lj, rj, a2, k, d, ta, wa, oa, ra, false, out));
         } else {
         if (!ek.on)
-            return from_nd(seg_seg_full_moments_bspline_tiered(li, ri, lj, rj, a2, k, d, ta, wa, oa, ra, false));
+            return from_nd(seg_seg_full_moments_bspline_tiered(li, ri, lj, rj, a2, k, d, ta, wa, oa, ra, false, out));
         const CI gi = borrow(ek.group_i, {static_cast<nd::ssize_t>(Ni)}),
                  gj = borrow(ek.group_j, {static_cast<nd::ssize_t>(Nj)});
         return from_nd(seg_seg_full_moments_bspline_ek_tiered(li, ri, lj, rj, a2, k, d, ta, wa, oa, ra, gi,
-                                                               gj, a, false, a_src));
+                                                               gj, a, false, a_src, out));
         }
     }
     const CF ta = borrow(t01, {static_cast<nd::ssize_t>(t01.size())}),
              wa = borrow(w01, {static_cast<nd::ssize_t>(w01.size())});
     if constexpr (CPLX) {
-        return from_nd(seg_seg_full_moments_bspline_cplx(li, ri, lj, rj, a2, k, d, ta, wa, false));
+        return from_nd(seg_seg_full_moments_bspline_cplx(li, ri, lj, rj, a2, k, d, ta, wa, false, out));
     } else {
-        if (!ek.on) return from_nd(seg_seg_full_moments_bspline(li, ri, lj, rj, a2, k, d, ta, wa, false));
+        if (!ek.on) return from_nd(seg_seg_full_moments_bspline(li, ri, lj, rj, a2, k, d, ta, wa, false, out));
         const CI gi = borrow(ek.group_i, {static_cast<nd::ssize_t>(Ni)}),
                  gj = borrow(ek.group_j, {static_cast<nd::ssize_t>(Nj)});
-        return from_nd(seg_seg_full_moments_bspline_ek(li, ri, lj, rj, a2, k, d, ta, wa, gi, gj, a, false, a_src));
+        return from_nd(seg_seg_full_moments_bspline_ek(li, ri, lj, rj, a2, k, d, ta, wa, gi, gj, a, false, a_src, out));
     }
 }
 
@@ -672,6 +685,27 @@ std::vector<SameEdgeArc> same_edge_arcs(const Geometry &g, const std::vector<dou
         }
     }
     return edges;
+}
+
+// The tiled window assembled from the class values (momwire#2166): the
+// split tile and its split kernel where this build compiles that kernel
+// (`WINDOWED_TILES_SPLIT`), else the packed tile. Either is the gathered
+// window's sum to the bit.
+template <class... Args>
+void window_tiles(const reuse::Window &win, Args &&...args) {
+    if (WINDOWED_TILES_SPLIT) {
+        assemble_Z_bspline_windowed_tiles_split(
+            [&win](const int64_t *rows, size_t nr, const int64_t *cols, size_t nc, double *out) {
+                reuse::window_tile_split(win, rows, nr, cols, nc, out);
+            },
+            std::forward<Args>(args)...);
+    } else {
+        assemble_Z_bspline_windowed_tiles(
+            [&win](const int64_t *rows, size_t nr, const int64_t *cols, size_t nc, cdouble *out) {
+                reuse::window_tile(win, rows, nr, cols, nc, out);
+            },
+            std::forward<Args>(args)...);
+    }
 }
 
 // `_reuse_values(plan, geom, k, ladder, ek)`: each class's (d+1, d+1)
@@ -1517,11 +1551,7 @@ std::vector<cdouble> compute_Z_chunked(const Geometry &g, const Basis &b,
             }
             reuse::check_window(win);
             const std::vector<int64_t> m_idx = touching(w0, w1);
-            assemble_Z_bspline_windowed_tiles(
-                [&win](const int64_t *rows, size_t nr, const int64_t *cols, size_t nc, cdouble *out) {
-                    reuse::window_tile(win, rows, nr, cols, nc, out);
-                },
-                sa, pa, ta, borrow(m_idx, {static_cast<nd::ssize_t>(m_idx.size())}),
+            window_tiles(win, sa, pa, ta, borrow(m_idx, {static_cast<nd::ssize_t>(m_idx.size())}),
                 borrow(all_n, {static_cast<nd::ssize_t>(all_n.size())}), w0, w1, 0, N, omega, eps, mu, Za, 0);
             continue;
         }
@@ -1784,11 +1814,7 @@ std::vector<cdouble> compute_Z_tensor_reuse(const Geometry &g, const Basis &b,
     win.values = values->data();
     win.d1 = nd;
     reuse::check_window(win);
-    assemble_Z_bspline_windowed_tiles(
-        [&win](const int64_t *rows, size_t nr, const int64_t *cols, size_t nc, cdouble *out) {
-            reuse::window_tile(win, rows, nr, cols, nc, out);
-        },
-        sa, pa, ta, na, na, 0, N, 0, N, omega, eps, mu, Za, 0);
+    window_tiles(win, sa, pa, ta, na, na, 0, N, 0, N, omega, eps, mu, Za, 0);
     return Z;
 }
 
@@ -2124,17 +2150,28 @@ std::vector<cdouble> spline_eval_wire(const Basis &b, const Geometry &g, const s
     if (!derivative)
         for (double v : s_eval)
             if (std::isnan(v)) throw FrontNotPorted("a NaN current sample position");
-    // `_wire_span_polynomials`: band[s, b] the polynomial of basis s + b
+    // `_wire_span_polynomials`: band[s, b] the polynomial of basis s + b,
+    // or on a wire with feed breaks (momwire#2407) of basis seg_first[s] + b,
+    // its wings by support
     const size_t n_seg = arc.size() - 1;
+    const std::vector<int64_t> *seg_first =
+        w < b.seg_first.size() && !b.seg_first[w].empty() ? &b.seg_first[w] : nullptr;
     std::vector<double> band(n_seg * nd * nd, 0.0);
     std::vector<cdouble> band_c(n_seg * nd, cdouble(0.0, 0.0));
     for (const auto &jm : b.wire_globals[w]) {
         const int64_t j = jm.first, m = jm.second;
-        const int64_t seg_lo = std::max<int64_t>(0, j - d), seg_hi = std::min<int64_t>(static_cast<int64_t>(n_seg), j + 1);
-        for (int wi = 0; wi < nd; wi++) {
-            const int64_t span = seg_lo + wi;
-            if (!(span < seg_hi)) continue;
-            const int64_t bb = j - span;
+        std::vector<int64_t> wings;
+        if (seg_first != nullptr) {
+            for (size_t s2 = 0; s2 < n_seg; s2++)
+                if ((*seg_first)[s2] <= j && j <= (*seg_first)[s2] + d) wings.push_back(static_cast<int64_t>(s2));
+        } else {
+            const int64_t seg_lo = std::max<int64_t>(0, j - d);
+            const int64_t seg_hi = std::min<int64_t>(static_cast<int64_t>(n_seg), j + 1);
+            for (int64_t s2 = seg_lo; s2 < seg_hi; s2++) wings.push_back(s2);
+        }
+        for (size_t wi = 0; wi < wings.size(); wi++) {
+            const int64_t span = wings[wi];
+            const int64_t bb = j - (seg_first != nullptr ? (*seg_first)[static_cast<size_t>(span)] : span);
             for (int p = 0; p < nd; p++)
                 band[(static_cast<size_t>(span) * nd + bb) * nd + p] =
                     b.polys[(static_cast<size_t>(m) * nd + wi) * nd + p];
@@ -2175,6 +2212,31 @@ std::vector<cdouble> spline_eval_wire(const Basis &b, const Geometry &g, const s
             out[q] = val;
         }
     }
+    if (derivative && w < b.breaks.size() && !b.breaks[w].empty()) {
+        // momwire#2407: at a break knot the slope jumps (the gap's charge of
+        // each sign); read there, it is the mean of its two sides, the left
+        // one at the knot's float below (`np.nextafter(arc[kb], -inf)`)
+        const double tol = 1e-9 * std::max(arc.back(), 1.0);
+        for (int64_t kb : b.breaks[w]) {
+            const double at = arc[static_cast<size_t>(kb)];
+            const double sl = std::nextafter(at, -std::numeric_limits<double>::infinity());
+            int64_t span = static_cast<int64_t>(std::upper_bound(arc.begin(), arc.end(), sl) - arc.begin()) - 1;
+            span = std::min<int64_t>(std::max<int64_t>(span, 0), static_cast<int64_t>(n_seg) - 1);
+            const double u = sl - arc[static_cast<size_t>(span)];
+            const cdouble *coef = &sp[static_cast<size_t>(span) * nd];
+            cdouble left = np_cmul(cdouble(static_cast<double>(d), 0.0), coef[d]);
+            for (int p = d - 1; p >= 1; p--) {
+                const cdouble t = np_cmul(left, cdouble(u, 0.0));
+                const cdouble pc = np_cmul(cdouble(static_cast<double>(p), 0.0), coef[p]);
+                left = cdouble(t.real() + pc.real(), t.imag() + pc.imag());
+            }
+            for (size_t q = 0; q < n; q++)
+                if (std::fabs(s_eval[q] - at) <= tol) {
+                    const cdouble sum(out[q].real() + left.real(), out[q].imag() + left.imag());
+                    out[q] = np_cmul(cdouble(0.5, 0.0), sum);
+                }
+        }
+    }
     return out;
 }
 
@@ -2194,9 +2256,21 @@ std::vector<std::vector<cdouble>> spline_readout(const Basis &b, const Geometry 
         }
     }
     std::vector<std::vector<cdouble>> solved(n_solved);
-    for (size_t w = 0; w < n_solved; w++)
-        solved[w] = spline_eval_wire(b, g, coeffs, w, s_array == nullptr ? g.per_wire[w].arc_at_knot : s_solved[w],
-                                     derivative);
+    for (size_t w = 0; w < n_solved; w++) {
+        std::vector<double> s_w;
+        if (s_array != nullptr) {
+            s_w = s_solved[w];
+        } else {
+            // the mesh knots, less the ones `feed_break` inserted
+            // (momwire#2407): the caller's mesh
+            const WireGeometry &pw = g.per_wire[w];
+            for (size_t i = 0; i < pw.arc_at_knot.size(); i++)
+                if (std::find(pw.inserted_knots.begin(), pw.inserted_knots.end(), static_cast<int64_t>(i)) ==
+                    pw.inserted_knots.end())
+                    s_w.push_back(pw.arc_at_knot[i]);
+        }
+        solved[w] = spline_eval_wire(b, g, coeffs, w, std::move(s_w), derivative);
+    }
     if (!dd.active) return solved;
     // `dedup.to_input`: a dropped copy reads zeros
     std::vector<std::vector<cdouble>> input(static_cast<size_t>(dd.n_input));
@@ -3163,9 +3237,64 @@ bool exact_kernel_auto(const Geometry &g, const std::vector<double> &radius_per_
     return false;
 }
 
+double gap_excess(double h_over_a) {
+    static const double t[8][2] = {{0.78125, 185.4}, {1.5625, 20.92}, {3.125, 4.96}, {6.25, 1.62},
+                                   {12.5, 0.754},    {25.0, 0.377},   {50.0, 0.231}, {100.0, 0.151}};
+    const double x = h_over_a;
+    int i = 0;
+    while (i < 8 - 2 && x > t[i + 1][0]) i++;
+    const double x0 = t[i][0], y0 = t[i][1], x1 = t[i + 1][0], y1 = t[i + 1][1];
+    const double slope = std::log(y1 / y0) / std::log(x1 / x0);
+    return y0 * std::exp(slope * std::log(x / x0));
+}
+
+double gap_error_estimate(double k_abs, double a, double h) { return 10.0 * k_abs * a * gap_excess(h / a); }
+
+double exact_kernel_gap_estimate(const Geometry &g, const std::vector<double> &radius_per_wire,
+                                 const std::vector<std::pair<int64_t, bool>> &node_gaps,
+                                 const std::vector<std::vector<std::pair<int64_t, bool>>> &junctions,
+                                 const std::vector<uint8_t> *below_wire, const std::vector<uint8_t> *skip,
+                                 bool extended_kernel, double k, double k_below_abs) {
+    double est = 0.0;
+    for (const auto &gap : node_gaps) {
+        std::vector<std::pair<int64_t, bool>> group{gap};
+        for (const auto &j : junctions) {
+            bool hit = false;
+            for (const auto &m : j) hit = hit || m == gap;
+            if (hit) {
+                group = j;
+                break;
+            }
+        }
+        for (const auto &m : group) {
+            const size_t w = static_cast<size_t>(m.first);
+            if (skip != nullptr && w < skip->size() && (*skip)[w]) continue;
+            const bool below = below_wire != nullptr && (*below_wire)[w];
+            if (!below && extended_kernel) continue;
+            const size_t s = static_cast<size_t>(m.second ? g.seg_offsets[w]
+                                                          : g.seg_offsets[w] + g.per_wire[w].n_total - 1);
+            double d[3];
+            for (int c = 0; c < 3; c++) d[c] = g.seg_r[3 * s + c] - g.seg_l[3 * s + c];
+            const double k_abs = below ? k_below_abs : std::fabs(k);
+            est = std::max(est, gap_error_estimate(k_abs, radius_per_wire[w], nnorm3(d)));
+        }
+    }
+    return est;
+}
+
 void add_exact_correction(std::vector<cdouble> &Z, const Geometry &g, const Basis &b,
-                          const std::vector<double> &radius_per_wire, const FillParams &fp, double omega,
-                          double eps, double mu, double swept_mem_mb, const std::vector<uint8_t> *below_wire) {
+                          const std::vector<double> &radius_per_wire, const FillParams &fp_in, double omega,
+                          double eps, double mu, double swept_mem_mb, const std::vector<uint8_t> *below_wire,
+                          bool below_medium, double k_below, cdouble eps_below) {
+    // momwire#2418: the buried pass runs at Re(k_m) with the below/below
+    // block's reduced kernel, same-edge moments included
+    FillParams fp_below;
+    if (below_medium) {
+        fp_below = fp_in;
+        fp_below.k = k_below;
+        fp_below.extended_kernel = false;
+    }
+    const FillParams &fp = below_medium ? fp_below : fp_in;
     const int d = fp.degree, nd = d + 1;
     const int64_t n_total = g.n_segs_total, n_basis = b.n_basis;
     std::vector<double> seg_a;
@@ -3244,13 +3373,15 @@ void add_exact_correction(std::vector<cdouble> &Z, const Geometry &g, const Basi
         }
     }
     if (below_wire != nullptr) {
-        // `_exact_kernel_jobs(above_only=True)`: each job cut to its
-        // above-ground segments; an edge lies on one wire, so it goes whole
+        // `_exact_kernel_jobs(medium="above")`: each job cut to its
+        // above-ground segments ("below", momwire#2418: its buried ones); an
+        // edge lies on one wire, so it goes whole
+        const uint8_t mine = below_medium ? 1 : 0;
         std::vector<Job> kept;
         for (Job &j : jobs) {
             Job k;
             for (size_t i = 0; i < j.S.size(); i++)
-                if (!below[static_cast<size_t>(j.S[i])]) {
+                if ((below[static_cast<size_t>(j.S[i])] != 0 ? 1 : 0) == mine) {
                     k.S.push_back(j.S[i]);
                     if (!j.lab.empty()) k.lab.push_back(j.lab[i]);
                 }
@@ -3260,7 +3391,7 @@ void add_exact_correction(std::vector<cdouble> &Z, const Geometry &g, const Basi
                 if (labs.size() < 2) continue;
             }
             for (const GEdge &e : j.edges)
-                if (!below[static_cast<size_t>(e.start)]) k.edges.push_back(e);
+                if ((below[static_cast<size_t>(e.start)] != 0 ? 1 : 0) == mine) k.edges.push_back(e);
             kept.push_back(std::move(k));
         }
         jobs = std::move(kept);
@@ -3367,8 +3498,12 @@ void add_exact_correction(std::vector<cdouble> &Z, const Geometry &g, const Basi
             const nd::array_t<std::complex<double>, nd::array::c_style | nd::array::forcecast> Jw =
                 borrow(dJ, {nd, nd, static_cast<nd::ssize_t>(r1 - r0), static_cast<nd::ssize_t>(n)});
             const CI Ma = borrow(M, {static_cast<nd::ssize_t>(M.size())});
-            assemble_Z_bspline_windowed(Jw, sa, pa, ta, Ma, Ba, r0, r1, 0, n, omega, eps, mu, Za, 0, nd::none(),
-                                        false);
+            if (below_medium)
+                assemble_Z_bspline_windowed_cplx_eps(Jw, sa, pa, ta, Ma, Ba, r0, r1, 0, n, omega, eps_below, mu, Za,
+                                                     0, nd::none(), false);
+            else
+                assemble_Z_bspline_windowed(Jw, sa, pa, ta, Ma, Ba, r0, r1, 0, n, omega, eps, mu, Za, 0, nd::none(),
+                                            false);
         }
     }
 }
@@ -5329,7 +5464,9 @@ void add_close_pairs_buried(std::vector<cdouble> &Z, const Geometry &g, const Ba
     }
     std::vector<int64_t> I, J, Ii, Ji;
     std::vector<uint8_t> owned(static_cast<size_t>(n));
-    for (int64_t s = 0; s < n; s++) owned[static_cast<size_t>(s)] = below[static_cast<size_t>(s)] ? 0 : 1;
+    // momwire#2418: the exact kernel owns the near-coaxial pairs of both
+    // media now (`_close_pair_census`), the buried ones included
+    for (int64_t s = 0; s < n; s++) owned[static_cast<size_t>(s)] = 1;
     cp::census(g.seg_l.data(), g.seg_r.data(), edge_of.data(), a_row.data(), n, I, J,
                fp.close_pairs_exact ? owned.data() : nullptr);
     const std::vector<int64_t> none(static_cast<size_t>(n), -1);

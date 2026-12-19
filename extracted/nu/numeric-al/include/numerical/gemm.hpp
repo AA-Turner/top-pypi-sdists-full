@@ -1925,6 +1925,23 @@ namespace numerical::detail {
   //!        order 128 on AVX-512.
   inline constexpr std::size_t gemm_rows_share {std::size_t {1} << 19U};
 
+#if !defined(NUMERICAL_X86_COMPILED) && defined(__clang__) // by_rows' rule for Clang on arm64 (GCC's is x86-64's)
+  /*!
+   * \brief The most columns, past \ref gemm_rows_columns, for which \ref gemm runs a product by rows where its blocks of
+   *        rows take \ref rows_threaded_least threads or more: narrower than the AMX's tile, the packed products of 9 to
+   *        15 columns shared out little of their work (200 × 526 by 526 × 10, eight threads: 41 µs packed, 35 on one
+   *        thread). On 270 drawn products of 9 to 15 columns on eight threads (M1 Pro), those it moves took 0.85 times as
+   *        long on the AMX path and 0.75 on NEON's (geometric means), none longer; on one thread none moves, where the
+   *        packed tiles kept the larger ones ahead (472 × 690 by 690 × 14: 118 µs, 215 by rows).
+   */
+  inline constexpr std::size_t rows_threaded_columns {15};
+
+  //! \brief The threads \ref gemm_rows' blocks must take for \ref rows_threaded_columns' products to run by rows: on
+  //!        fewer, the packed tiles kept them ahead (64 × 196 by 196 × 15 on eight threads, one block's worth of
+  //!        threads: 4.2 µs packed, 8.4 by rows).
+  inline constexpr std::size_t rows_threaded_least {3};
+#endif
+
 #if defined(NUMERICAL_AMX_COMPILED) && defined(__clang__) // by_rows' rule for Clang on arm64 (GCC's is x86-64's)
   /*!
    * \brief The deepest product the AMX path leaves to \ref gemm_rows where its rows take \ref amx_shallow_threads
@@ -1965,6 +1982,9 @@ namespace numerical::detail {
 #else
     if (n <= gemm_rows_columns) {
       return true;
+    }
+    if (n <= rows_threaded_columns && m >= narrow_group) { // gemm_rows' blocks, as it shares them out
+      return parallel_threads((m + narrow_group - 1) / narrow_group, narrow_group * k * n / gemm_rows_weight) >= rows_threaded_least;
     }
 #  if defined(NUMERICAL_AMX_COMPILED)
     if (k <= amx_shallow_depth && gemm_path_current() == gemm_path::amx) { // gemm_rows' blocks, as it shares them out
@@ -3607,6 +3627,16 @@ namespace numerical::detail {
     const gemm_path path {gemm_path_current()};
 #ifdef NUMERICAL_AMX_COMPILED
     if (path == gemm_path::amx && amx_suits(m, n, k)) { // else the NEON tile
+      if constexpr (std::is_same_v<std::pair<B, A>, std::pair<b_rows, a_rows>>) { // one condition: a && is a region of its own
+        // Shallower than amx_edge_depth, the last n % 8 columns by rows (gemm_rows, the same bits), the AMX's tiles
+        // then each cut at a multiple of eight columns, in C itself.
+        const std::size_t edge {n % 8};
+        if (edge != 0 && n > 8 && k < amx_edge_depth) {
+          gemm_packed<amx_tile_kernel, double, B, A>(m, n - edge, k, a, lda, b, ldb, c, ldc, nullptr, start);
+          gemm_rows(m, edge, k, a, lda, b + (n - edge), ldb, c + (n - edge), ldc, start);
+          return true;
+        }
+      }
       gemm_packed<amx_tile_kernel, double, B, A>(m, n, k, a, lda, b, ldb, c, ldc, nullptr, start);
       return true;
     }

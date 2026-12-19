@@ -72,6 +72,8 @@ class Qwen21Transformer(nn.Module):
         self.proj_out = nn.Linear(self.inner_dim, out_channels, bias=False)
         self._geometry_cache: dict[tuple[int, int, int], tuple[mx.array, mx.array, mx.array | None]] = {}
         self.use_packed_projections = True
+        # Off for --ssd-stream: a streamed block evaluates its output before it drops its weights.
+        self.compile_steps = True
 
     def __call__(
         self,
@@ -95,7 +97,7 @@ class Qwen21Transformer(nn.Module):
             if self._step_fn is None:
                 # compile after the shapes of one denoise step are known; mx.compile retraces
                 # per shape, so prompt-length and resolution changes just compile again
-                self._step_fn = mx.compile(self._forward)
+                self._step_fn = mx.compile(self._forward) if self.compile_steps else self._forward
             return self._step_fn(hidden_states, encoder_hidden_states, timestep_rows, rope_cos, rope_sin, attn_mask)
 
         geometry = (text_len, config.height // 16, config.width // 16)
@@ -110,7 +112,7 @@ class Qwen21Transformer(nn.Module):
             self._text_caches[id(encoder_hidden_states)] = cache
         if self._image_step_fn is None:
             # like _step_fn: retraces per (image-token-count, text-length) shape change
-            self._image_step_fn = mx.compile(self._image_forward)
+            self._image_step_fn = mx.compile(self._image_forward) if self.compile_steps else self._image_forward
         return self._image_step_fn(
             hidden_states,
             timestep,
@@ -118,6 +120,27 @@ class Qwen21Transformer(nn.Module):
             rope_cos[text_len:],
             rope_sin[text_len:],
         )
+
+    def forward_training(
+        self,
+        hidden_states: mx.array,
+        encoder_hidden_states: mx.array,
+        sigma: mx.array,
+        height: int,
+        width: int,
+        encoder_hidden_states_mask: mx.array | None = None,
+    ) -> mx.array:
+        # The joint pass of _forward with sigma, a float32 array of one value, as the timestep. Not compiled and
+        # without the text K/V cache, so the LoRA on the text tokens trains too. Set use_fused_prologue to False on the
+        # attention layers first: the fused Q/K norm + RoPE kernel has no gradient.
+        rope_cos, rope_sin, attn_mask = self._geometry(
+            text_len=encoder_hidden_states.shape[1],
+            latent_height=height // 16,
+            latent_width=width // 16,
+            encoder_hidden_states_mask=encoder_hidden_states_mask,
+        )
+        timestep_rows = mx.concatenate([sigma.astype(mx.float32).reshape(1), mx.zeros((1,), dtype=mx.float32)])
+        return self._forward(hidden_states, encoder_hidden_states, timestep_rows, rope_cos, rope_sin, attn_mask)
 
     def clear_text_cache(self) -> None:
         """Release the cached text-prefix K/V and the prompt embeddings they reference."""
@@ -250,7 +273,8 @@ class Qwen21Transformer(nn.Module):
             if len(cache) != len(self.transformer_blocks):
                 raise ValueError("Incomplete Qwen-Image-2.1 prefix cache.")
             x = self.img_in(hidden_states[:, -layout.target_tokens :])
-            target_mask = target_mask[layout.prefix_length :]
+            # the prefix is cached, so only target tokens remain: select_rows(None) broadcasts one row
+            target_mask = None
             rope = tuple(v[layout.prefix_length :] for v in rope)
         else:
             images = self.img_in(hidden_states)
@@ -288,7 +312,9 @@ class Qwen21Transformer(nn.Module):
             )
             if stored is not None:
                 cache.append(stored)
-            mx.eval(x)
+            # The stored prefix K/V does not depend on x: evaluate it now, or it stays lazy until the next
+            # step and keeps every layer's full K/V alive until then (#1003).
+            mx.eval(x, *(stored or ()))
             if step_cache is not None and index == 0:
                 signal = x[:, -layout.target_tokens :]
                 # only a cached pass can skip: the extract pass must fill every layer's cache
@@ -322,11 +348,18 @@ class Qwen21Transformer(nn.Module):
 
         hidden_states = mx.concatenate([self.txt_in(encoder_hidden_states), self.img_in(hidden_states)], axis=1)
 
+        segment = text_len if attn_mask is None else None
+        # Training can recompute each block's activations in the backward pass instead of keeping them
+        gradient_checkpointing = getattr(self, "gradient_checkpointing", False)
         for block in self.transformer_blocks:
             # mask None means padding-free: the segmented attention path (faster, same math)
-            hidden_states = block(
-                hidden_states, mod1, mod2, rope_cos, rope_sin, attn_mask, text_len if attn_mask is None else None
-            )
+            if gradient_checkpointing:
+                run = nn.utils.checkpoint(
+                    block, lambda h, m1, m2, c, s, b=block: b(h, m1, m2, c, s, attn_mask, segment)
+                )
+                hidden_states = run(hidden_states, mod1, mod2, rope_cos, rope_sin)
+            else:
+                hidden_states = block(hidden_states, mod1, mod2, rope_cos, rope_sin, attn_mask, segment)
 
         scale = self.norm_out.linear(nn.silu(temb))
         scale = Qwen21Transformer._select_modulation_rows(scale, text_len, num_image_tokens)

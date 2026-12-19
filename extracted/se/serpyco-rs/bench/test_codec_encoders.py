@@ -9,7 +9,7 @@ import pytest
 from typing_extensions import TypedDict
 
 from serpyco_rs import JSON, MSGPACK, Codec, Serializer
-from serpyco_rs.metadata import MaxLength, MinLength
+from serpyco_rs.metadata import Discriminator, MaxLength, MinLength
 
 from .utils import repeat
 
@@ -124,6 +124,23 @@ def test_load_list_str(bench_or_check_refcount, codec):
     serializer = Serializer(list[str], codec=codec)
     bench_or_check_refcount.group = 'list_str (codec)'
     data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+_WORDS_RU = 'квартира светлая просторная ремонт вид на парк метро рядом школа парковка балкон'.split()
+
+
+@parametrize_codec
+def test_load_list_str_non_ascii(bench_or_check_refcount, codec):
+    # Short titles and longer multi-line descriptions: non-ASCII text takes its own
+    # validation and str-building path (#319).
+    serializer = Serializer(list[str], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [
+        ' '.join(_WORDS_RU[(i + j) % len(_WORDS_RU)] for j in range(2 if i % 2 else 12)).replace(' вид', '\nвид')
+        for i in range(1000)
+    ]
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
@@ -496,6 +513,30 @@ def test_dump_union(bench_or_check_refcount, codec):
     data = Foo(foo=1)
     bench_or_check_refcount.group = 'union (codec)'
     bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
+
+
+@parametrize_codec
+def test_dump_discriminated_union(bench_or_check_refcount, codec):
+    @dataclass
+    class Text:
+        type: Literal['text']
+        text: str
+
+    @dataclass
+    class Image:
+        type: Literal['image']
+        url: str
+
+    serializer = Serializer(Annotated[Union[Text, Image], Discriminator('type')], codec=codec)
+    text = Text(type='text', text='hello')
+    image = Image(type='image', url='https://x/1.png')
+    bench_or_check_refcount.group = 'union (codec)'
+
+    def inner():
+        serializer.dump(text)
+        serializer.dump(image)
+
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec

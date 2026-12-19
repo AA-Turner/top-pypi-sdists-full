@@ -4,7 +4,10 @@ BOOLEAN_RETURN_TYPE: str = "BIT"
 DBNAME_KEY: str = "dbname"
 LOGIN_TIMEOUT_KEY: str = "login_timeout"
 DEFAULT_LOGIN_TIMEOUT_SECONDS: int = 30
-LOCAL_SERVER_NAMES: frozenset[str] = frozenset({".", "(local)"})
+LOCAL_SERVER_NAMES: frozenset[str] = frozenset({".", "(local)", "localhost"})
+LOOPBACK_ADDRESS: str = "127.0.0.1"
+INSTANCE_SEPARATOR: str = "\\"
+LOCALHOST: str = "localhost"
 CERTIFICATE_ERROR: str = "certificate"
 DRIVER_BOOLEANS: dict[str, str] = {"true": "yes", "false": "no"}
 ENCRYPTION_MODES: dict[str, str] = {**DRIVER_BOOLEANS, "on": "yes", "off": "no", "required": "yes"}
@@ -52,3 +55,9 @@ COLUMNSTORE_INDEX_NAME: str = "sqb_columnstore"
 COLUMNSTORE_REFUSAL_CODE: str = "A720"
 COLUMNSTORE_REFUSAL_ERRORS: frozenset[int] = frozenset({35315, 35338, 35343, 35464, 40536})
 SCHEMA_AND_NAME_PARTS: int = 2
+
+SQLSERVER_DATETIME_FORMS: dict[str, str] = {
+    "date": "CAST(N{} AS DATE)",
+    "timestamp": "CAST(N{} AS DATETIME2(6))",
+    "timestamptz": "CAST(N{} AS DATETIMEOFFSET(6))",
+}

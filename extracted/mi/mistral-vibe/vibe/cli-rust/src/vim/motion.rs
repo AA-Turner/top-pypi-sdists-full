@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_width::UnicodeWidthChar;
 
 use super::edit::past_mention;
+use super::find;
 use super::operator::Pending;
 use super::{Mode, Plan, Vim};
 use crate::app::ChatInput;
@@ -149,6 +150,22 @@ pub(super) fn line_start(input: &str, n: usize) -> usize {
     down(input, 0, n.saturating_sub(1)).unwrap_or(0)
 }
 
+/// `n` graphemes right of `cursor`, stopping at its line's end.
+pub(super) fn right_on_line(input: &str, cursor: usize, n: usize) -> usize {
+    let end = line_bounds(input, cursor).1;
+    repeat(n, cursor, |at| if at < end { right(input, at) } else { at })
+}
+
+/// `n` graphemes left of `cursor`, stopping at its line's start.
+pub(super) fn left_on_line(input: &str, cursor: usize, n: usize) -> usize {
+    let start = line_bounds(input, cursor).0;
+    repeat(
+        n,
+        cursor,
+        |at| if at > start { left(input, at) } else { at },
+    )
+}
+
 /// `step` applied `n` times from `at`.
 pub(super) fn repeat(n: usize, at: usize, step: impl Fn(usize) -> usize) -> usize {
     (0..n).fold(at, |at, _| step(at))
@@ -164,8 +181,9 @@ pub(super) fn plan(vim: &mut Vim, chat: &ChatInput, c: char, count: Option<usize
         false => last_char(input, at),
     };
     let n = count.unwrap_or(1);
+    // Visual mode never recalls history, so its `j` and `k` stop at the draft's edges like counted ones.
     let vertical = |code| Plan {
-        counted: count.is_some(),
+        counted: count.is_some() || visual,
         ..Plan::keys(vec![KeyEvent::new(code, KeyModifiers::NONE); n])
     };
     Some(match c {
@@ -205,6 +223,15 @@ pub(super) fn plan(vim: &mut Vim, chat: &ChatInput, c: char, count: Option<usize
             vim.op_count = count;
             Plan::default()
         }
+        'f' | 'F' | 't' | 'T' => {
+            vim.pending = Some(Pending::Find(None, c));
+            vim.op_count = count;
+            Plan::default()
+        }
+        ';' | ',' => match vim.find {
+            Some(last) => find::motion(chat, last.again(c == ','), n, true),
+            None => Plan::default(),
+        },
         _ => return None,
     })
 }

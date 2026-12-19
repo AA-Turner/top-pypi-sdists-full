@@ -209,6 +209,21 @@ def test_resolve_operand_conflicting_type(
     assert exc.value.span == second.span
 
 
+@pytest.mark.parametrize(
+    "name_spelling, expected",
+    [("0", "previous"), ("_0", "previous"), ("x_1", "x"), ("x_1_1", "x")],
+)
+def test_register_ssa_definition_name_hint(name_spelling: str, expected: str):
+    parser = Parser(Context(), f"%{name_spelling}")
+    operand = parser.parse_unresolved_operand()
+    value = TestOp.create(result_types=[i32]).results[0]
+    value.name_hint = "previous"
+
+    parser._register_ssa_definition(name_spelling, (value,), operand.span)
+
+    assert value.name_hint == expected
+
+
 @pytest.mark.parametrize("block_argument", [False, True])
 def test_resolve_operand_forward_definition(block_argument: bool):
     parser = Parser(Context(), "%x#0 %x#1 %x#0")
@@ -760,26 +775,17 @@ def test_parse_multi_region_mlir():
     assert len(op.regions) == 2
 
 
-def test_is_default_block_name():
-    assert Block.is_default_block_name("bb0")
-    assert Block.is_default_block_name("bb1")
-    assert not Block.is_default_block_name("bb1a")
-    assert not Block.is_default_block_name("bb")
-    assert not Block.is_default_block_name("bbb0")
-    assert not Block.is_default_block_name("")
+@pytest.mark.parametrize(
+    "name_spelling, name_hint",
+    [("100", ""), ("bb4", "bb4"), ("arg_1", "arg"), ("arg_1_2", "arg"), ("_1", "")],
+)
+def test_parse_block_argument_name_hint(name_spelling: str, name_hint: str):
+    parser = Parser(Context(), f"{{ ^bb0(%name: i32, %{name_spelling}: i32): }}")
+    block = parser.parse_region().block
 
-
-def test_parse_block_name():
-    block_str = """
-    ^bb0(%name: i32, %100: i32):
-    """
-
-    ctx = Context()
-    parser = Parser(ctx, block_str)
-    block = parser._parse_block()
-
+    assert block.name_hint == ""
     assert block.args[0].name_hint == "name"
-    assert block.args[1].name_hint == ""
+    assert block.args[1].name_hint == name_hint
 
 
 @pytest.mark.parametrize("separator", [",", "|"])

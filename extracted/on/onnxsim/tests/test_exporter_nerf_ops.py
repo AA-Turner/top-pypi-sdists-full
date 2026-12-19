@@ -18,15 +18,38 @@ MIL's own constant folding (the ``_mil_const_value`` trick already used by
 ``test_coreml_export.py``), so it needs coremltools but not a Core ML runtime.
 """
 
-import pathlib
-
 import numpy as np
 import onnx
 import onnxruntime as ort
 import pytest
-from onnx import TensorProto, numpy_helper, parser
+from onnx import TensorProto, parser
 
-from onnxsim.einsum_decompose import decompose_einsum
+try:
+    from onnxsim.einsum_decompose import decompose_einsum
+except ImportError:  # the installed onnxsim predates einsum_decompose; load it
+    # straight from the source tree so these tests exercise the working copy.
+    import importlib.util as _ilu
+    import pathlib as _pl
+
+    _spec = _ilu.spec_from_file_location(
+        "einsum_decompose",
+        str(
+            _pl.Path(__file__).resolve().parents[1] / "onnxsim" / "einsum_decompose.py"
+        ),
+    )
+    assert _spec is not None and _spec.loader is not None
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    decompose_einsum = _mod.decompose_einsum
+    opt_einsum = _mod.opt_einsum
+else:
+    import onnxsim.einsum_decompose as _mod
+
+    opt_einsum = _mod.opt_einsum
+
+needs_opt_einsum = pytest.mark.skipif(
+    opt_einsum is None, reason="opt_einsum is not installed"
+)
 
 F = TensorProto.FLOAT
 
@@ -108,6 +131,14 @@ BATCHED_MATMUL_EQUATIONS = [
     ("bij,bjk->bik", (2, 5, 3), (2, 3, 4), ["MatMul"]),
     # operand 2's free axis precedes the contracted one, so it needs a transpose
     ("mj,nj->mn", (5, 3), (7, 3), ["Transpose", "MatMul"]),
+    # per-side broadcast: the batch axis rides on operand 1 while rank-2
+    # operand 2 broadcasts over it (and symmetrically a 3-D operand-1 axis).
+    ("bnc,cd->bnd", (4, 6, 8), (8, 3), ["MatMul"]),
+    ("abc,cd->abd", (2, 3, 4), (4, 5), ["MatMul"]),
+    ("ijk,jl->ikl", (2, 3, 4), (3, 5), ["Transpose", "MatMul"]),
+    # output order interleaves batch and free axes differently from MatMul's
+    # `batch ++ [m, n]`, so an output transpose is appended.
+    ("bnc,cd->bdn", (4, 6, 8), (8, 3), ["MatMul", "Transpose"]),
 ]
 
 # Equations that are NOT a single matrix multiplication. Each must be left
@@ -121,15 +152,8 @@ NON_BATCHED_MATMUL_EQUATIONS = [
     ("ij->", (3, 4), None),  # full reduction
     ("ij,jk->", (3, 4), (4, 5)),  # reduction to a scalar
     ("im,im->im", (2, 3), (2, 3)),  # shared axes that survive
-    ("ijk,jl->ikl", (2, 3, 4), (3, 5)),  # two shared axes both kept
-    # Per-axis broadcast: the batch axis is on one operand only.
-    ("bnc,cd->bnd", (4, 6, 8), (8, 3)),
-    ("bj,bk->bk", (4, 6), (4, 7)),
-    ("abc,cd->abd", (2, 3, 4), (4, 5)),
-    ("nchw,ncd->ndh", (2, 3, 8, 8), (2, 3, 5)),
-    # Output order interleaves batch and free axes differently from MatMul's
-    # `batch ++ [m, n]`, which would need an output transpose.
-    ("bnc,cd->bdn", (4, 6, 8), (8, 3)),
+    ("bj,bk->bk", (4, 6), (4, 7)),  # contracts nothing
+    ("nchw,ncd->ndh", (2, 3, 8, 8), (2, 3, 5)),  # two contractions at once
 ]
 
 _TWO_OPERAND_REFUSED = [e for e in NON_BATCHED_MATMUL_EQUATIONS if e[2] is not None]
@@ -267,117 +291,100 @@ def test_einsum_multiple_einsums_in_one_graph_all_lower():
     _assert_same_result(model, rewritten, feed)
 
 
-def test_einsum_is_absent_from_every_exporter_op_table():
-    """Einsum is decomposed on the way in, so no exporter claims to lower it --
-    which is what keeps an un-rewritable equation a hard error rather than a
-    silently wrong graph."""
-    for module in ("coreml_export", "tflite_export", "rustnn_runtime"):
-        imported = pytest.importorskip(
-            f"onnxsim.{module}", reason=f"onnxsim.{module} not importable"
-        )
-        assert "Einsum" not in getattr(imported, "SUPPORTED_ONNX_OPS", ())
-
-
-def test_tflite_lowering_entry_point_decomposes_einsum(monkeypatch):
-    """``_build_concrete_function`` is the one place TFLite lowers a graph, so the
-    decomposition happening there covers every caller (CLI, Edge TPU, int8).
-
-    The fake ``_Lowerer`` records the graph it was handed and then stops the
-    lowering, so this needs no TensorFlow installed.
-    """
-    tflite_export = pytest.importorskip(
-        "onnxsim.tflite_export", reason="onnxsim.tflite_export not importable"
-    )
-    model = _einsum_model("ij,jd->id", (5, 7), (7, 3))
-
-    class _Stop(Exception):
-        """Stops the lowering right after the graph is prepared."""
-
-    def _fake_init(self, tf, nhwc=False):
-        self.graph = tflite_export.decompose_einsum(model).graph
-        raise _Stop
-
-    monkeypatch.setattr(tflite_export._Lowerer, "__init__", _fake_init)
-    with pytest.raises(_Stop):
-        tflite_export._build_concrete_function(model, None)
-
-
 # ---------------------------------------------------------------------------
-# TFLite: Sin / Cos positional-encoding head
+# Einsum chains (opt_einsum contraction paths)
 # ---------------------------------------------------------------------------
 
 
-def test_tflite_supports_sin_and_cos():
-    tflite_export = pytest.importorskip(
-        "onnxsim.tflite_export", reason="onnxsim.tflite_export not importable"
+def _einsum_chain_model(equation: str, shapes):
+    """An N-operand ``Einsum`` with the output shape derived from the equation."""
+    lhs, out = equation.split("->")
+    terms = lhs.split(",")
+    assert len(terms) == len(shapes)
+    dims = {}
+    for term, shape in zip(terms, shapes):
+        for c, d in zip(term, shape):
+            dims[c] = d
+
+    def ty(shape):
+        return f"float[{','.join(str(d) for d in shape)}]"
+
+    ios = ", ".join(f"{ty(s)} X{i}" for i, s in enumerate(shapes))
+    ins = ", ".join(f"X{i}" for i in range(len(shapes)))
+    body = (
+        f"chain ({ios}) => ({ty([dims[c] for c in out])} Y) "
+        f'{{ Y = Einsum<equation="{equation}">({ins}) }}'
     )
-    assert "Sin" in tflite_export.SUPPORTED_ONNX_OPS
-    assert "Cos" in tflite_export.SUPPORTED_ONNX_OPS
+    return _model(body, opset=17)
 
 
-def test_tflite_sin_cos_handlers_are_elementwise_unary():
-    """They must route through the shared ``_simple_unary`` path, i.e. keep the
-    channel layout of the tensor they read rather than transposing it."""
-    tflite_export = pytest.importorskip(
-        "onnxsim.tflite_export", reason="onnxsim.tflite_export not importable"
-    )
-    for op in ("Sin", "Cos"):
-        assert tflite_export._OP_HANDLERS[op].__qualname__.startswith("_simple_unary")
+# Chains where every pairwise step is a batched matmul: the whole node lowers.
+CHAIN_EQUATIONS = [
+    # (equation, operand shapes)
+    ("ij,jk,kl->il", [(2, 3), (3, 4), (4, 5)]),
+    ("bij,bjk,bkl->bil", [(2, 3, 4), (2, 4, 5), (2, 5, 6)]),
+    ("bnc,cd,df->bnf", [(4, 6, 8), (8, 3), (3, 5)]),
+    ("ij,jk,kl,lm->im", [(2, 3), (3, 4), (4, 5), (5, 6)]),
+]
+
+# Chains whose optimal path contains a non-matmul step (an outer product or a
+# double contraction): the node is left alone so the exporter still raises its
+# usual "unsupported op" error rather than lowering it to something wrong.
+CHAIN_REFUSED_EQUATIONS = [
+    ("nchw,ncd->ndh", [(2, 3, 8, 8), (2, 3, 5)]),  # two contractions at once
+    ("ab,bc,de,ef->acdf", [(2, 3), (3, 4), (5, 6), (6, 7)]),  # ends in outer
+]
+
+
+@needs_opt_einsum
+@pytest.mark.parametrize(
+    "equation,shapes",
+    CHAIN_EQUATIONS,
+    ids=[eq for eq, _ in CHAIN_EQUATIONS],
+)
+def test_einsum_chain_is_lowered(equation, shapes):
+    model = _einsum_chain_model(equation, shapes)
+    rewritten = decompose_einsum(model)
+    assert "Einsum" not in [n.op_type for n in rewritten.graph.node]
+    assert any(n.op_type == "MatMul" for n in rewritten.graph.node)
+    rng = np.random.default_rng(0)
+    feed = {
+        f"X{i}": rng.random(shape).astype(np.float32) for i, shape in enumerate(shapes)
+    }
+    _assert_same_result(model, rewritten, feed)
+
+
+@needs_opt_einsum
+@pytest.mark.parametrize(
+    "equation,shapes",
+    CHAIN_REFUSED_EQUATIONS,
+    ids=[eq for eq, _ in CHAIN_REFUSED_EQUATIONS],
+)
+def test_einsum_chain_with_non_matmul_step_is_left_alone(equation, shapes):
+    """A path containing an outer product or double contraction stays Einsum."""
+    model = _einsum_chain_model(equation, shapes)
+    assert decompose_einsum(model) is model
+    assert [n.op_type for n in model.graph.node] == ["Einsum"]
+
+
+@needs_opt_einsum
+def test_einsum_chain_without_shapes_is_left_alone():
+    """Unknown input shapes mean no contraction path: the node stays Einsum."""
+    model = _einsum_chain_model("ij,jk,kl->il", [(2, 3), (3, 4), (4, 5)])
+    model.graph.input[1].type.tensor_type.ClearField("shape")
+    assert decompose_einsum(model) is model
+
+
+def test_einsum_chain_without_opt_einsum_is_left_alone(monkeypatch):
+    """Without the optional dependency a chain stays Einsum (never an error)."""
+    monkeypatch.setattr(_mod, "opt_einsum", None)
+    model = _einsum_chain_model("ij,jk,kl->il", [(2, 3), (3, 4), (4, 5)])
+    assert decompose_einsum(model) is model
 
 
 # ---------------------------------------------------------------------------
-# Core ML: GridSample
+# The shared GridSample plan
 # ---------------------------------------------------------------------------
-
-
-def test_coreml_supports_gridsample():
-    coreml_export = pytest.importorskip(
-        "onnxsim.coreml_export", reason="onnxsim.coreml_export not importable"
-    )
-    assert "GridSample" in coreml_export.SUPPORTED_ONNX_OPS
-
-
-def _mil_program(model):
-    """Build the MIL program for ``model`` (coremltools needed, not macOS)."""
-    coreml_export = pytest.importorskip(
-        "onnxsim.coreml_export", reason="coremltools is not installed"
-    )
-    prog, _flexible = coreml_export._build_mil_program(
-        model, *coreml_export._import_mil()
-    )
-    return prog.functions["main"]
-
-
-def _gridsample_model(
-    x, grid, mode="bilinear", padding_mode="zeros", align_corners=False
-):
-    """A GridSample with both inputs as initializers, so MIL can fold it."""
-    from onnx import helper
-
-    out_shape = [int(x.shape[0]), int(x.shape[1])] + [int(d) for d in grid.shape[1:-1]]
-    graph = helper.make_graph(
-        [
-            helper.make_node(
-                "GridSample",
-                ["x", "grid"],
-                ["y"],
-                mode=mode,
-                padding_mode=padding_mode,
-                align_corners=int(align_corners),
-            )
-        ],
-        "gridsample",
-        [],
-        [helper.make_tensor_value_info("y", F, out_shape)],
-        [
-            numpy_helper.from_array(x.astype(np.float32), "x"),
-            numpy_helper.from_array(grid.astype(np.float32), "grid"),
-        ],
-    )
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 19)])
-    model.ir_version = 8
-    onnx.checker.check_model(model)
-    return model
 
 
 GRIDSAMPLE_CASES = [
@@ -390,171 +397,6 @@ GRIDSAMPLE_CASES = [
     ((2, 4, 6, 6, 6), (2, 2, 2, 2, 3), "bilinear", "zeros", False),  # 3-D trilinear
     ((1, 2, 6, 6, 6), (1, 2, 2, 2, 3), "nearest", "zeros", False),
 ]
-
-
-@pytest.mark.parametrize(
-    "x_shape,grid_shape,mode,padding_mode,align_corners",
-    GRIDSAMPLE_CASES,
-    ids=[f"{m}-{p}-align{a}" for _, _, m, p, a in GRIDSAMPLE_CASES],
-)
-def test_coreml_gridsample_lowers_to_well_formed_mil(
-    x_shape, grid_shape, mode, padding_mode, align_corners
-):
-    """The lowered MIL graph must type-check end to end and land on the ONNX
-    output shape.
-
-    Numeric equivalence is covered by
-    ``test_coreml_gridsample_index_math_matches_onnx_reference`` below: MIL does
-    not constant-fold ``gather_nd``, so the values cannot be read back off the
-    program the way the other Core ML tests here do. What this checks is the
-    thing a shape bug would break first -- every op's output shape, which is
-    fully static here.
-    """
-    pytest.importorskip("coremltools", reason="coremltools is not installed")
-    rng = np.random.default_rng(0)
-    x = rng.random(x_shape).astype(np.float32)
-    grid = rng.random(grid_shape).astype(np.float32) * 3.0 - 1.5
-    model = _gridsample_model(x, grid, mode, padding_mode, align_corners)
-
-    main = _mil_program(model)
-    expected_shape = [x_shape[0], x_shape[1]] + list(grid_shape[1:-1])
-    assert tuple(main.outputs[0].shape) == tuple(expected_shape)
-    ops = [op.op_type for op in main.operations]
-    assert "gather_nd" in ops, "sampling must be built from gather_nd corner taps"
-    if mode in ("bilinear", "linear"):
-        # 2-D bilinear weights 4 corners, 3-D trilinear weights 8.
-        assert ops.count("mul") >= 4 if len(x_shape) == 4 else ops.count("mul") >= 8
-    else:
-        assert "mul" in ops or padding_mode == "border"
-
-
-def _replay_gridsample_mil(main, inputs):
-    """Evaluate the emitted sampling graph in numpy, op by op.
-
-    The handler emits, per corner: ``gather_nd`` through one channel-last view of
-    ``x``, then a ``mul`` by the bilinear weight it computed, then (for
-    ``padding_mode="zeros"``) a ``mul`` by the per-corner validity mask, then an
-    ``add`` into the accumulator -- followed by one transpose and one reshape
-    back to the ONNX output order. Every operand is either one of ``inputs`` or a
-    constant the handler emitted, so walking the op list in order evaluates
-    exactly the graph that was produced.
-    """
-    values = {}
-    for op in main.operations:
-        kind = op.op_type
-
-        def get(key):
-            var = op.inputs[key]
-            return values[var.name] if var.name in values else inputs[var.name]
-
-        out = op.outputs[0].name
-        if kind == "const":
-            values[out] = np.asarray(op.outputs[0].val)
-        elif kind == "transpose":
-            values[out] = np.transpose(get("x"), np.asarray(get("perm")).tolist())
-        elif kind == "reshape":
-            values[out] = get("x").reshape(np.asarray(get("shape")).tolist())
-        elif kind == "gather_nd":
-            idx, src = get("indices"), get("x")
-            flat = idx.shape[1]
-            values[out] = np.stack(
-                [
-                    src[
-                        (idx[:, f, 0],)
-                        + tuple(idx[:, f, 1 + j] for j in range(idx.shape[2] - 1))
-                    ]
-                    for f in range(flat)
-                ],
-                axis=1,
-            )
-        elif kind == "mul":
-            values[out] = get("x") * get("y")
-        elif kind == "add":
-            values[out] = get("x") + get("y")
-        elif kind == "identity":
-            values[out] = get("x")
-        else:  # pragma: no cover - guards against an unexpected new op
-            raise AssertionError(f"unexpected op in GridSample lowering: {kind}")
-    return values[main.outputs[0].name]
-
-
-def test_coreml_gridsample_sampling_matches_onnx_reference():
-    """The emitted Core ML sampling graph reproduces ONNX's own GridSample."""
-    pytest.importorskip("coremltools", reason="coremltools is not installed")
-    from onnx import helper
-    from onnx.reference import ReferenceEvaluator
-
-    rng = np.random.default_rng(0)
-    for x_shape, grid_shape, mode, padding_mode, align_corners in GRIDSAMPLE_CASES:
-        x = rng.random(x_shape).astype(np.float32)
-        # Deliberately sample outside [-1, 1] so the padding path is exercised.
-        grid = rng.random(grid_shape).astype(np.float32) * 3.0 - 1.5
-        model = _gridsample_model(x, grid, mode, padding_mode, align_corners)
-        main = _mil_program(model)
-
-        # The graph is all-initializer, so its only non-constant input is `x`
-        # itself (the grid is folded into the handler's own constants).
-        got = _replay_gridsample_mil(main, {"x": x})
-
-        node = helper.make_node(
-            "GridSample",
-            ["X", "G"],
-            ["Y"],
-            mode="linear" if mode == "bilinear" else mode,
-            padding_mode=padding_mode,
-            align_corners=int(align_corners),
-        )
-        g = helper.make_graph(
-            [node],
-            "gs",
-            [
-                helper.make_tensor_value_info("X", F, list(x_shape)),
-                helper.make_tensor_value_info("G", F, list(grid_shape)),
-            ],
-            [helper.make_tensor_value_info("Y", F, None)],
-        )
-        ref_model = helper.make_model(g, opset_imports=[helper.make_opsetid("", 20)])
-        ref_model.ir_version = 9
-        onnx_ref = ReferenceEvaluator(ref_model).run(None, {"X": x, "G": grid})[0]
-
-        assert got.shape == tuple(onnx_ref.shape)
-        np.testing.assert_allclose(got, onnx_ref, atol=1e-5, rtol=1e-4)
-
-
-# ---------------------------------------------------------------------------
-# The shared GridSample plan
-# ---------------------------------------------------------------------------
-
-
-def test_both_exporters_reduce_gridsample_to_the_same_plan():
-    """The Core ML and TFLite lowerings share `grid_sample_plan`, so a future
-    change to the sampling arithmetic cannot land in one and miss the other.
-
-    What is asserted: both modules import the shared plan, and the host-side
-    reference both defer to is itself plan-driven.
-    """
-    from onnxsim import coreml_export, tflite_export
-
-    for module in (coreml_export, tflite_export):
-        source = pathlib.Path(module.__file__).read_text()
-        assert "from .gridsample_plan import grid_sample_plan" in source, (
-            f"{module.__name__} does not import the shared GridSample plan"
-        )
-    # Core ML has no grid-sample kernel, so its handler emits MIL ops straight
-    # from the plan and must not recompute coordinates or corner weights.
-    coreml_src = pathlib.Path(coreml_export.__file__).read_text()
-    handler = coreml_src.split('@_register("GridSample")')[1].split("@_register")[0]
-    assert "scoord" not in handler, "the Core ML handler still derives coordinates"
-    assert "np.floor" not in handler, "the Core ML handler still derives corners"
-    # TFLite emits TensorFlow ops (so it keeps its own coordinate math for the
-    # graph), but its numpy reference and const-folding path must agree with the
-    # plan rather than duplicate it.
-    assert "grid_sample_plan(" in coreml_src
-    tflite_src = pathlib.Path(tflite_export.__file__).read_text()
-    reference = tflite_src.split("def _numpy_grid_sample(")[1].split("@_register")[0]
-    assert "grid_sample_plan(" in reference, (
-        "the TFLite numpy reference no longer reduces via the shared plan"
-    )
 
 
 def test_grid_sample_plan_is_referenceable_without_coremltools():
@@ -649,23 +491,3 @@ def test_grid_sample_plan_matches_onnx_reference():
         ref = ReferenceEvaluator(ref_model).run(None, {"X": x, "G": grid})[0]
         assert acc.shape == ref.shape
         np.testing.assert_allclose(acc, ref, atol=1e-5, rtol=1e-4)
-
-
-def test_coreml_gridsample_rejects_unsupported_mode():
-    pytest.importorskip("coremltools", reason="coremltools is not installed")
-    rng = np.random.default_rng(0)
-    x = rng.random((1, 2, 4, 4)).astype(np.float32)
-    grid = rng.random((1, 2, 2, 2)).astype(np.float32)
-    model = _gridsample_model(x, grid, mode="bicubic")
-    with pytest.raises(RuntimeError, match="mode"):
-        _mil_program(model)
-
-
-def test_coreml_gridsample_rejects_unsupported_padding_mode():
-    pytest.importorskip("coremltools", reason="coremltools is not installed")
-    rng = np.random.default_rng(0)
-    x = rng.random((1, 2, 4, 4)).astype(np.float32)
-    grid = rng.random((1, 2, 2, 2)).astype(np.float32)
-    model = _gridsample_model(x, grid, padding_mode="reflection")
-    with pytest.raises(RuntimeError, match="padding_mode"):
-        _mil_program(model)

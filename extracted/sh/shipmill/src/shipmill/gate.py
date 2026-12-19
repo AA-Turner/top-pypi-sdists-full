@@ -16,7 +16,6 @@ the local default branch where that can't lose work, and a failed catch-up never
 tick either (#886, D-66).
 """
 
-import ast
 import contextlib
 import datetime as dt
 import enum
@@ -2105,20 +2104,13 @@ def watch_command(
     tier: int | None = None,
     sweep: bool = False,
     known: Path | None = None,
-    item: int | str | None = None,
-    open_items: bool = False,
     patch: Path | None = None,
-    triage_out: Path | None = None,
 ) -> list[str]:
     """The gate reads JSON lines; `shipmill status` prints the table unless asked (S-008-7).
     Without host the host's sessions and shipmill rows are left out, for status's picture to
     read each on its own (#745). The gate's walk reads one tier, given what its change check
     read as known, or the sweep (spec 046), and tier 6 patched by snapshot.json (patch, spec
-    103); status passes neither and reads every section,
-    and `status --item` its item, the rows it can be named in alone (#1469): a number, or a
-    goal id (S-106-25); `status --summary` the sections every open item's rows come from,
-    open_items (#1855); with either, triage_out names the file its triage_state.py read is
-    written to, which status then reads its issues from (#2789)"""
+    103); status passes neither and reads every section"""
     script = skills_dir() / "github-ship-watch" / "scripts" / "watch_state.py"
     return [
         sys.executable,
@@ -2132,9 +2124,6 @@ def watch_command(
         *(["--known", str(known)] if known is not None else []),
         *(["--patch", str(patch)] if patch is not None else []),
         *(["--sweep"] if sweep else []),
-        *([] if item is None else ["--item", str(item)]),
-        *(["--open-items"] if open_items else []),
-        *([] if triage_out is None else ["--triage-out", str(triage_out)]),
         *read.flags(),
         *([] if read.fetched is None else ["--fetched", read.fetched]),
         *([] if read.config is None else ["--config", str(read.config)]),
@@ -3117,8 +3106,6 @@ OUTSIDE_WHY = {
 AUTH_WHY = ", its log shows an authentication failure"
 REFUSED_WHY = ", Claude's API refused its account (403)"  # #2493
 LAST_LINE_SAID = "its log's last line: "
-# #1672: the last line Dead.summary writes with !r, ended by the reason's next part or its end
-SAID_LINE = re.compile("; " + re.escape(LAST_LINE_SAID) + r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?:; |$)""")
 
 
 def no_github_fix(log: Path) -> str:
@@ -3195,30 +3182,6 @@ class Dead:
             "since": self.deaths.since.isoformat(),
             "state": self.state,
         }
-
-
-def dead_cause(reason: str) -> str | None:
-    """#1672: why the session a SESSION_DEAD reason names died, read back from what
-    Dead.summary wrote: the outside cause its log shows (a usage limit, an authentication
-    failure, GitHub's rate limit, a full disk), else its log's last line; None when it
-    recorded neither (an empty log, or an interactive session, which leaves none). Its
-    characters that don't print (a C1 control, a bidi override), which last_line keeps and the
-    reason holds escaped, read as spaces. A quoted line that isn't a string literal is a
-    ReleaseError"""
-    lead = reason.partition("; ")[0]  # the session, its end, and its run: no log text
-    for why in (AUTH_WHY, REFUSED_WHY, *OUTSIDE_WHY.values()):
-        if why in lead:
-            return why.removeprefix(", ")
-    found = SAID_LINE.search(reason)
-    if found is None:
-        return None
-    try:
-        said = ast.literal_eval(found.group(1))
-    except (SyntaxError, ValueError) as exc:
-        raise ReleaseError(f"a SESSION_DEAD reason's last line is no quoted text: {found.group(1)[:100]}") from exc
-    if not isinstance(said, str):  # a quoted literal is always a str: a check for mypy
-        raise ReleaseError(f"a SESSION_DEAD reason's last line must be text, got {said!r}")
-    return "".join(c if c.isprintable() else " " for c in said) or None
 
 
 def log_tail(log: Path) -> str:

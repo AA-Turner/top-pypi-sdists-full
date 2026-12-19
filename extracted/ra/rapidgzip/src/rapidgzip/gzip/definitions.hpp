@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 #include <filereader/BitReader.hpp>
@@ -40,7 +41,7 @@ constexpr uint32_t MAX_PRECODE_COUNT = 19;  // The maximum precode count
 constexpr uint32_t PRECODE_BITS = 3;        // The number of bits per precode (code length)
 constexpr uint32_t MAX_PRECODE_LENGTH = ( 1U << PRECODE_BITS ) - 1U;
 static_assert( MAX_PRECODE_LENGTH == 7 );
-alignas( 8 ) static constexpr std::array<uint8_t, MAX_PRECODE_COUNT> PRECODE_ALPHABET = {
+alignas( 64 ) static constexpr std::array<uint8_t, MAX_PRECODE_COUNT> PRECODE_ALPHABET = {
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
 };
 
@@ -120,7 +121,7 @@ toString( StoppingPoint stoppingPoint )
 
 struct BlockBoundary
 {
-    size_t encodedOffset{ 0 };
+    uint64_t encodedOffset{ 0 };
     size_t decodedOffset{ 0 };
 
     [[nodiscard]] bool
@@ -129,4 +130,64 @@ struct BlockBoundary
         return ( encodedOffset == other.encodedOffset ) && ( decodedOffset == other.decodedOffset );
     }
 };
+
+
+/**
+ * Selects the decompressor used for a chunk. The selection is scoped to the reader or chunk configuration,
+ * so tests and benchmarks can compare backends without rebuilding or changing global state.
+ *
+ * CUSTOM is the only backend that can emit markers for back-references that reach before a chunk with an
+ * unresolved window. ISAL and ZLIB therefore fall back to CUSTOM for such chunks, and ZLIB also falls back
+ * for inexact chunk ends because its wrapper does not implement the required stopping points.
+ */
+enum class InflateBackend : uint8_t
+{
+    AUTOMATIC,
+    CUSTOM,
+    ISAL,
+    ZLIB,
+};
+
+
+[[nodiscard]] constexpr const char*
+toString( const InflateBackend backend ) noexcept
+{
+    switch ( backend )
+    {
+    case InflateBackend::AUTOMATIC:
+        return "automatic";
+    case InflateBackend::CUSTOM:
+        return "custom";
+    case InflateBackend::ISAL:
+        return "isa-l";
+    case InflateBackend::ZLIB:
+        return "zlib";
+    }
+    return "unknown";
+}
+
+
+[[nodiscard]] constexpr bool
+isIsalAvailable() noexcept
+{
+#ifdef LIBRAPIDARCHIVE_WITH_ISAL
+    return true;
+#else
+    return false;
+#endif
+}
+
+
+/**
+ * Throws for a backend that was explicitly requested but is not compiled in. Marker-producing and
+ * inexact-end chunks fall back to CUSTOM where only it can be correct, but an explicit ISAL build request
+ * is rejected on an ISA-L-less build so a benchmark cannot silently measure the wrong backend.
+ */
+inline void
+validateInflateBackend( const InflateBackend backend )
+{
+    if ( ( backend == InflateBackend::ISAL ) && !isIsalAvailable() ) {
+        throw std::invalid_argument( "The ISA-L inflate backend was requested, but this build has ISA-L disabled!" );
+    }
+}
 }  // namespace rapidgzip

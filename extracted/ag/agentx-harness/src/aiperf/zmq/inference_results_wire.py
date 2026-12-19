@@ -17,8 +17,9 @@ that wire step, mirroring the typed msgpack clients
   dataclasses, which msgspec encodes and decodes natively in C. The decoded
   objects are the same types the JSON path produced, so the record processor,
   its parsers and the raw-record exporter see identical inputs.
-- Non-SSE responses (text, binary, or a mixed list) travel as tagged structs
-  in their original order and are rebuilt into their original types.
+- Non-SSE responses (text, binary, AWS eventstream, or a mixed list) travel as
+  tagged structs in their original order and are rebuilt into their original
+  types.
 - The per-record remainder (request context, error, trace data, ...) is still
   dumped with ``mode="json"`` exactly as ``Message.to_json_bytes`` does and is
   re-validated by pydantic, so its semantics are unchanged.
@@ -38,8 +39,11 @@ import msgspec
 from msgspec import Struct
 
 from aiperf.common.enums import CommAddress
+from aiperf.common.finite import scrub_non_finite
 from aiperf.common.messages import InferenceResultsMessage, Message
+from aiperf.common.models.base_models import msgspec_enc_hook
 from aiperf.common.models.record_models import (
+    AwsEventStreamMessage,
     BinaryResponse,
     RequestRecord,
     SSEField,
@@ -75,7 +79,13 @@ class _BinaryWire(Struct, tag="binary", array_like=True, frozen=True):
     content_type: str | None
 
 
-_ResponseWire = _SSEWire | _TextWire | _BinaryWire
+class _AwsEventStreamWire(Struct, tag="aws_eventstream", array_like=True, frozen=True):
+    perf_ns: int
+    line: str
+    raw_line: bytes
+
+
+_ResponseWire = _SSEWire | _TextWire | _BinaryWire | _AwsEventStreamWire
 
 
 class InferenceResultsFrame(
@@ -98,10 +108,7 @@ class InferenceResultsFrame(
     """Fallback: any other response list, order preserved."""
 
 
-# No enc_hook: the frame holds only builtins (the record remainder is already
-# dumped with mode="json") and the SSE/text/binary slots types msgspec encodes
-# natively, matching the other msgpack clients in this package.
-_encoder: Final = msgspec.msgpack.Encoder()
+_encoder: Final = msgspec.msgpack.Encoder(enc_hook=msgspec_enc_hook)
 _decoder: Final = msgspec.msgpack.Decoder(InferenceResultsFrame)
 
 _RECORD_DUMP_EXCLUDE: Final[set[str]] = {"responses"}
@@ -116,6 +123,8 @@ def _to_wire(response: Any) -> _ResponseWire:
         return _TextWire(response.perf_ns, response.text, response.content_type)
     if response_type is BinaryResponse:
         return _BinaryWire(response.perf_ns, response.raw_bytes, response.content_type)
+    if response_type is AwsEventStreamMessage:
+        return _AwsEventStreamWire(response.perf_ns, response.line, response.raw_line)
     raise TypeError(
         f"Cannot encode response of type {response_type.__name__} on the "
         "raw-inference channel"
@@ -124,13 +133,17 @@ def _to_wire(response: Any) -> _ResponseWire:
 
 def _from_wire(
     wire: _ResponseWire,
-) -> SSEMessage | TextResponse | BinaryResponse:
+) -> SSEMessage | TextResponse | BinaryResponse | AwsEventStreamMessage:
     wire_type = type(wire)
     if wire_type is _SSEWire:
         return SSEMessage(perf_ns=wire.perf_ns, packets=wire.packets)
     if wire_type is _TextWire:
         return TextResponse(
             perf_ns=wire.perf_ns, text=wire.text, content_type=wire.content_type
+        )
+    if wire_type is _AwsEventStreamWire:
+        return AwsEventStreamMessage(
+            perf_ns=wire.perf_ns, line=wire.line, raw_line=wire.raw_line
         )
     return BinaryResponse(
         perf_ns=wire.perf_ns,
@@ -166,6 +179,13 @@ def encode_inference_results(message: Message) -> bytes:
         exclude=_RECORD_DUMP_EXCLUDE,
         context=_RECORD_DUMP_CONTEXT,
     )
+    # orjson turned inf/nan into null on the JSON path; msgpack would carry
+    # them. trace_data holds only integer chunk timings and is the bulk of the
+    # dict, so it is left out of the walk.
+    trace_data = record_fields.pop("trace_data", None)
+    record_fields = scrub_non_finite(record_fields)
+    if trace_data is not None:
+        record_fields["trace_data"] = trace_data
     if all(type(response) is SSEMessage for response in responses):
         frame = InferenceResultsFrame(
             service_id=message.service_id,

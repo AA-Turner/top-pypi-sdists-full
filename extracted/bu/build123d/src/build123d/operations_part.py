@@ -27,6 +27,8 @@ license:
 """
 
 from __future__ import annotations
+
+import warnings
 from typing import Any, cast
 
 from collections.abc import Callable, Iterable
@@ -34,9 +36,17 @@ from itertools import cycle, permutations, starmap
 
 from typing_extensions import deprecated
 
-from build123d.build_enums import GeomType, Hit, Mode, Until, Kind, Side
+from build123d.build_enums import (
+    ContinuityLevel,
+    GeomType,
+    Hit,
+    Mode,
+    Until,
+    Kind,
+    Side,
+)
 from build123d.build_part import BuildPart
-from build123d.geometry import Axis, Plane, Vector, VectorLike
+from build123d.geometry import TOLERANCE, Axis, Plane, Vector, VectorLike
 from build123d.sheet_utils import SheetMetalParameters, material_offsets
 from build123d.topology import (
     ShapeHistory,
@@ -138,7 +148,12 @@ def extrude(
         to_extrude (Union[Face, Sketch], optional): object to extrude. Defaults to None.
         amount (float, optional): distance to extrude, sign controls direction. Defaults to None.
         dir (VectorLike, optional): direction. Defaults to None.
-        until (Until, optional): extrude limit. Defaults to None.
+        until (Until, optional): extrude limit. NEXT, LAST, PREVIOUS and FIRST stop
+            at a surface of the target. THROUGH_ALL extrudes to the far end of the
+            target in the extrude direction, which is the normal of the face unless
+            dir is given. When the target doesn't extend that way, as with a
+            sketch on a face looking out of the part, nothing is extruded and a
+            warning is given. Defaults to None.
         target (Shape, optional): extrude until target. Defaults to None.
         both (bool, optional): extrude in both directions. Defaults to False.
         taper (float, optional): taper angle in degrees. A positive angle narrows
@@ -209,25 +224,10 @@ def extrude(
     )
 
     for face, plane in zip(to_extrude_faces, face_planes):
+        solid_count = len(new_solids)
         for direction in [1, -1] if both else [1]:
-            if amount is not None:
-                if taper == 0:
-                    new_solids.append(
-                        Solid.extrude(
-                            face,
-                            direction=plane.z_dir * amount * direction,
-                        )
-                    )
-                else:
-                    new_solids.append(
-                        Solid.extrude_taper(
-                            face,
-                            direction=plane.z_dir * amount * direction,
-                            taper=taper,
-                        )
-                    )
-
-            else:
+            distance = amount
+            if distance is None:
                 if until is None:
                     raise ValueError("Either amount or until must be provided")
                 if target is None:
@@ -239,15 +239,48 @@ def extrude(
                 if not target_object:
                     raise ValueError("No target object provided")
 
+                if until != Until.THROUGH_ALL:
+                    new_solids.append(
+                        Solid.extrude_until(
+                            face,
+                            target=target_object,
+                            direction=plane.z_dir * direction,
+                            until=until,
+                            taper=taper,
+                        )
+                    )
+                    continue
+
+                # From the back of the face to the far end of the target
+                ahead = Plane(face.center(), z_dir=plane.z_dir * direction)
+                distance = (
+                    ahead.to_local_coords(target_object).bounding_box().max.Z
+                    - ahead.to_local_coords(face).bounding_box().min.Z
+                )
+                if distance <= TOLERANCE:
+                    continue
+
+            if taper == 0:
                 new_solids.append(
-                    Solid.extrude_until(
+                    Solid.extrude(
                         face,
-                        target=target_object,
-                        direction=plane.z_dir * direction,
-                        until=until,
+                        direction=plane.z_dir * distance * direction,
+                    )
+                )
+            else:
+                new_solids.append(
+                    Solid.extrude_taper(
+                        face,
+                        direction=plane.z_dir * distance * direction,
                         taper=taper,
                     )
                 )
+        if len(new_solids) == solid_count:
+            warnings.warn(
+                "Nothing extruded: the target doesn't extend past the face in the "
+                "extrude direction, set dir to extrude the other way",
+                stacklevel=2,
+            )
 
     if both and len(new_solids) > 1:
         fused_solids = new_solids.pop().fuse(*new_solids)
@@ -391,6 +424,66 @@ def loft(
     return Part(Compound([new_solid]).wrapped)._made_by(ShapeHistory.of(new_solid))
 
 
+def make_solid(
+    faces: Face | Iterable[Face] | None = None,
+    clean: bool = True,
+    mode: Mode = Mode.ADD,
+) -> Part:
+    """Part Operation: make_solid
+
+    Create a solid from faces that form a single closed shell.
+
+    Args:
+        faces (Face | Iterable[Face], optional): Faces defining the boundary of
+            the solid. If not provided, pending faces from the active BuildPart
+            context are used.
+        clean (bool, optional): Remove extraneous internal structure. Defaults
+            to True.
+        mode (Mode, optional): Combination mode. Defaults to Mode.ADD.
+
+    Raises:
+        ValueError: No faces were provided or the faces don't form a closed shell.
+
+    Returns:
+        Part: A part containing the new solid.
+    """
+    context: BuildPart | None = BuildPart._get_context("make_solid")
+
+    if faces is not None:
+        input_faces = list(flatten_sequence(faces))
+    elif context is not None:
+        input_faces = context.pending_faces
+    else:
+        input_faces = []
+
+    if not input_faces:
+        raise ValueError("No faces provided")
+    if not all(isinstance(face, Face) for face in input_faces):
+        raise ValueError("All objects must be faces")
+    validate_inputs(context, "make_solid", input_faces)
+
+    try:
+        shell = Shell(input_faces)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Faces do not form a single closed shell") from error
+    if not shell.is_manifold:
+        raise ValueError("Faces do not form a closed shell")
+
+    new_solid = Solid(shell)
+    if not new_solid.is_valid:
+        raise ValueError("Faces do not form a valid solid")
+
+    if context is not None:
+        context._add_to_context(new_solid, clean=clean, mode=mode)
+        if faces is None:
+            context.pending_faces = []
+            context.pending_face_planes = []
+    elif clean:
+        new_solid = new_solid.clean()
+
+    return Part(Compound([new_solid]).wrapped)
+
+
 @deprecated("make_brake_formed() is deprecated; use BuildSheet instead.")
 def make_brake_formed(
     thickness: float,
@@ -507,6 +600,99 @@ def make_brake_formed(
     return Part(Compound([new_solid]).wrapped)._made_by(ShapeHistory.of(new_solid))
 
 
+def patch_surface(
+    hole: Wire | ShapeList[Edge],
+    continuity: ContinuityLevel,
+    *,
+    surface_points: Iterable[VectorLike] | None = None,
+    support: Face | Iterable[Face] | None = None,
+    mode: Mode = Mode.ADD,
+) -> Face:
+    """Part Operation: patch_surface
+
+    Create a surface patch across a hole, meeting one support face along each
+    edge of the hole at the given continuity. In Builder mode, the resulting face
+    is added to the pending faces unless ``mode`` is ``Mode.PRIVATE``.
+
+    The faces to match are those given as ``support``. Without it they are the
+    builder's pending faces, or outside a builder the faces of the object the
+    hole's edges were selected from. Each edge of the hole must be on exactly one
+    of them. An edge selected from a Solid is between two of its faces, so there
+    the faces to match must be given.
+
+    Args:
+        hole (Wire | ShapeList[Edge]): Edges defining the hole boundary.
+        continuity (ContinuityLevel): Continuity level between the patch and support
+            faces.
+        surface_points (Iterable[VectorLike], optional): Points used to refine the
+            patch surface. Defaults to None.
+        support (Face | Iterable[Face], optional): Faces the patch is to match, one
+            for each edge of the hole. Defaults to None.
+        mode (Mode, optional): combination mode. Defaults to Mode.ADD.
+
+    Raises:
+        ValueError: An edge of the hole is on none of the faces to match.
+        ValueError: An edge of the hole is on more than one of the faces to match.
+
+    Returns:
+        Face: Surface patch spanning the hole.
+    """
+    context: BuildPart | None = BuildPart._get_context("patch_surface")
+    validate_inputs(context, "patch_surface", hole)
+
+    hole_edges = hole.edges()
+    if support is not None:
+        faces = [support] if isinstance(support, Face) else list(support)
+    elif context is not None and context.pending_faces:
+        faces = list(context.pending_faces)
+    else:
+        parents = {
+            id(edge.topo_parent): edge.topo_parent
+            for edge in hole_edges
+            if edge.topo_parent is not None
+        }
+        faces = [face for parent in parents.values() for face in parent.faces()]
+
+    # Each face's own copy of its edges, found by the shape they share. A
+    # builder's pending faces are relocated copies of the faces they came from,
+    # so an edge of the hole and its face's copy can differ as objects though
+    # they are one edge in one place.
+    on_faces: dict[object, list[tuple[Edge, Face]]] = {}
+    for face in faces:
+        for edge in face.edges():
+            on_faces.setdefault(edge.wrapped.TShape(), []).append((edge, face))
+
+    constraints: list[tuple[Edge, Face, ContinuityLevel]] = []
+    for hole_edge in hole_edges:
+        matches = [
+            (edge, face)
+            for edge, face in on_faces.get(hole_edge.wrapped.TShape(), [])
+            if edge.location == hole_edge.location
+        ]
+        if not matches:
+            raise ValueError(
+                "An edge of the hole is on none of the faces to match: select the "
+                "hole's edges from those faces or give the faces as support"
+            )
+        if len(matches) > 1:
+            raise ValueError(
+                f"An edge of the hole is on {len(matches)} of the faces to match: "
+                "give the ones to match as support"
+            )
+        # The face is paired with its own copy of the edge: the kernel cannot
+        # build a patch from an edge the face does not hold
+        constraints.append((*matches[0], continuity))
+
+    patch = Face.make_surface_patch(
+        constraints,
+        point_constraints=surface_points,
+    )
+    if context is not None:
+        context._add_to_context(patch, mode=mode)
+
+    return patch
+
+
 @deprecated(
     "project_workplane is deprecated; use "
     "Plane(origin + direction * distance, x_dir=x_dir, z_dir=direction) instead."
@@ -560,12 +746,12 @@ def project_workplane(
     # Project a point off the origin to find the projected x direction
     screen = Face.make_rect(1e9, 1e9, plane=workplane)
     x_dir_point_axis = Axis(origin + x_dir, projection_dir)
-    projection = screen.find_intersection_points(x_dir_point_axis)
+    projection = screen.intersect(x_dir_point_axis).vertices()
     if not projection:
         raise ValueError("x_dir perpendicular to projection_dir")
 
     # Set the workplane's x direction
-    workplane_x_dir = projection[0][0] - workplane_origin
+    workplane_x_dir = Vector(projection[0]) - workplane_origin
     workplane.x_dir = workplane_x_dir
 
     return workplane
@@ -886,6 +1072,12 @@ def thicken(
 
     Create a solid(s) from a potentially non planar face(s) by thickening along the normals.
 
+    Faces that share edges, such as those of a Shell, are thickened together,
+    which fills the corners where they meet. Each face is thickened on its own,
+    and the pieces joined, when that does not give one valid solid, when the
+    faces do not all face the same way across the edges they share, or when
+    ``normal_override`` or ``both`` is used.
+
     Args:
         to_thicken: Face, Sketch, or sheet Shell to thicken. Defaults to pending
             sheets or faces in Builder mode.
@@ -974,18 +1166,54 @@ def thicken(
     else:
         assert amount is not None
         logger.info("%d face(s) to thicken", len(to_thicken_faces))
-        for face in to_thicken_faces:
-            face_normal = (
-                normal_override if normal_override is not None else face.normal_at()
-            )
-            for direction in [1, -1] if both else [1]:
-                new_solids.append(
-                    Solid.thicken(
-                        face,
-                        depth=amount,
-                        normal_override=Vector(face_normal) * direction,
-                    )
+        # Faces that share edges are thickened as one shell. Sewing them turns
+        # over a face that does not face the way its neighbours do, which would
+        # move its material to the other side, so the faces are only joined
+        # when every one of them comes back facing as it did. normal_override
+        # and both apply to one face at a time.
+        groups = [ShapeList([face]) for face in to_thicken_faces]
+        sewn = (
+            Face.sew_faces(to_thicken_faces)
+            if normal_override is None and not both and len(to_thicken_faces) > 1
+            else []
+        )
+        if any(len(group) > 1 for group in sewn):
+            facing = {}
+            for face in to_thicken_faces:
+                point = face.interior_point()
+                facing[tuple(round(v, 6) for v in point)] = face.normal_at(point)
+            sewn_faces = [face for group in sewn for face in group]
+            unturned = len(sewn_faces) == len(facing) == len(to_thicken_faces)
+            for face in sewn_faces:
+                point = face.interior_point()
+                normal = facing.get(tuple(round(v, 6) for v in point))
+                if normal is None or face.normal_at(point).dot(normal) <= 0:
+                    unturned = False
+            if unturned:
+                groups = sewn
+
+        for group in groups:
+            whole = None
+            if len(group) > 1:
+                try:
+                    whole = Solid.thicken(Shell(group), depth=amount)
+                except RuntimeError:
+                    pass
+            if whole is not None and whole.is_valid:
+                new_solids.append(whole)
+                continue
+            for face in group:
+                face_normal = (
+                    normal_override if normal_override is not None else face.normal_at()
                 )
+                for direction in [1, -1] if both else [1]:
+                    new_solids.append(
+                        Solid.thicken(
+                            face,
+                            depth=amount,
+                            normal_override=Vector(face_normal) * direction,
+                        )
+                    )
 
     if context is not None:
         context._add_to_context(

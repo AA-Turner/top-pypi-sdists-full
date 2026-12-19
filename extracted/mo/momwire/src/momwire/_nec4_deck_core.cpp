@@ -55,6 +55,7 @@ const ll kMaxCount = 1000000;       // frequencies, address ranges
 
 const double kPi = 3.141592653589793;  // math.pi
 const double kDeg = kPi / 180.0;       // _nec2_geometry._DEG
+const double kNec2cMu0 = 120.0 * kPi / 2.998e8;  // _wire_loading.NEC2C_MU0
 const double kSmin = 1e-3;             // _SMIN
 const double kNodeEps = 1e-9;          // _NODE_EPS
 const double kDefaultFrequencyMHz = 299.8;
@@ -1032,6 +1033,18 @@ const char *const kNetworkTransparent[] = {"PT", "PQ", "MP"};
 // `_LD_RUN_TRANSPARENT` (momwire#1812): the cards an LD run survives; the nec4
 // dialect adds EK
 const char *const kLdRunTransparent[] = {"PT", "PQ", "MP", "CM", "CE"};
+// `REFUSE_LD_CLEAR_IN_RUN` / `refuse_second_material` (momwire#1814)
+const char *const kRefuseLdClearInRun =
+    "LD -1 directly after another LD card is not served by this engine (momwire#1814): NEC does not "
+    "clear the loads there, and answers with an extra load its loading table does not show; put LD "
+    "-1 before the run of LD cards it is meant to clear, or drop it";
+std::string refuse_second_material(ll ldtyp, const std::string &where) {
+    const std::string what = ldtyp == 5 ? "conductivity" : "per-unit-length RLC";
+    return "LD " + std::to_string(ldtyp) + " gives " + where + " a second " + what +
+           " in one run of LD cards, which this engine does not serve (momwire#1814): NEC adds the "
+           "two, and this engine carries one " +
+           what + " per wire; write one card per wire";
+}
 
 template <std::size_t N>
 bool in(const std::string &m, const char *const (&set)[N]) {
@@ -1233,6 +1246,7 @@ class Parser {
     std::set<Pair> loaded_;
     std::map<Pair, LoadSpec> load_spec_at_;
     bool ld_run_open_ = false;  // `_ld_run_open` (momwire#1812)
+    bool ld_opens_run_ = false;  // `_ld_opens_run` (momwire#1814)
     MaterialState materials_;
     std::map<ll, std::pair<double, double>> wire_insulation_;  // (radius, eps_r)
 
@@ -1381,9 +1395,7 @@ class Parser {
             sources_stale_ = false;
         }
         Int tag = card.i(1), seg = card.i(2);
-        std::complex<double> voltage(card.f(4), card.f(5));
-        if (voltage.real() == 0 && voltage.imag() == 0) voltage = std::complex<double>(1.0, 0.0);
-        sources_.push_back(Source{tag, seg, voltage});
+        sources_.push_back(Source{tag, seg, ex0_volts(card)});
     }
 
     void ex(const Card &card) {
@@ -1496,6 +1508,7 @@ class Parser {
         }
         Int ldtyp_i = card.i(0);
         if (ldtyp_i == Int(-1)) {
+            if (!ld_opens_run_) deck_error(kRefuseLdClearInRun);
             discard_loads();
             return;
         }
@@ -1577,6 +1590,8 @@ class Parser {
         if (r == 0.0 && l == 0.0 && c == 0.0) return;
         DistributedRLC spec{ldtyp == 2 ? "series" : "parallel", r, l, c};
         if (tag.is_zero() && first.is_zero()) {
+            if (materials_.has_global_distributed || !materials_.wire_distributed.empty())
+                deck_error(refuse_second_material(ldtyp, "every wire"));
             materials_.has_global_distributed = true;
             materials_.global_distributed = spec;
             return;
@@ -1588,7 +1603,12 @@ class Parser {
                        " per-unit-length loading on a partial-wire segment range is not supported by "
                        "this engine — a distributed RLC is a wire property and covers whole wires "
                        "only");
-        for (const auto &kv : bw) materials_.wire_distributed[kv.first] = spec;
+        for (const auto &kv : bw) {
+            if (materials_.has_global_distributed || materials_.wire_distributed.count(kv.first))
+                deck_error(refuse_second_material(
+                    ldtyp, "wire " + S(structure().wires[static_cast<std::size_t>(kv.first)].tag)));
+            materials_.wire_distributed[kv.first] = spec;
+        }
     }
 
     void ld5(const Int &tag, const Int &first, const Int &last, double sigma, double mu) {
@@ -1598,6 +1618,8 @@ class Parser {
                        "(`wire_internal_impedance` hard-codes vacuum permeability) and refuses a "
                        "non-unity value rather than silently modelling it as copper");
         if (tag.is_zero() && first.is_zero()) {
+            if (materials_.has_global_conductivity || !materials_.wire_conductivity.empty())
+                deck_error(refuse_second_material(5, "every wire"));
             materials_.has_global_conductivity = true;
             materials_.global_conductivity = sigma;
             return;
@@ -1608,7 +1630,12 @@ class Parser {
             deck_error(
                 "LD 5 conductivity on a partial-wire segment range is not supported by this engine — "
                 "per-wire conductivity covers whole wires only");
-        for (const auto &kv : bw) materials_.wire_conductivity[kv.first] = sigma;
+        for (const auto &kv : bw) {
+            if (materials_.has_global_conductivity || materials_.wire_conductivity.count(kv.first))
+                deck_error(refuse_second_material(
+                    5, "wire " + S(structure().wires[static_cast<std::size_t>(kv.first)].tag)));
+            materials_.wire_conductivity[kv.first] = sigma;
+        }
     }
 
     // -- IS
@@ -1828,7 +1855,8 @@ class Parser {
         // `_ld_run_open` (momwire#1812): the first LD of a new run discards
         // every earlier load; any card but the transparent ones ends a run
         if (m == "LD") {
-            if (!ld_run_open_) discard_loads();
+            ld_opens_run_ = !ld_run_open_;
+            if (ld_opens_run_) discard_loads();
             ld_run_open_ = true;
         } else if (!in(m, kLdRunTransparent) && !(m == "EK" && dialect_ == Dialect::nec4)) {
             ld_run_open_ = false;
@@ -1847,6 +1875,12 @@ class Parser {
         }
         auto hit = refused_by_name(dialect_).find(m);
         if (hit != refused_by_name(dialect_).end()) deck_error(hit->second);
+        // `_Nec4Parser.card`: a TL before GE is NEC-5's tolerance card (momwire#2426)
+        if (dialect_ == Dialect::nec4 && m == "TL") {
+            bool saw_ge = false;
+            for (const Card &g : geometry_cards_) saw_ge = saw_ge || g.mnemonic == "GE";
+            if (!saw_ge) deck_error("TL arrives before GE; before GE a TL card is NEC-5's connection-tolerance card, which NEC-4.2 does not read (it stops on the card with a structure geometry data error), and a transmission line comes after GE");
+        }
         if (in(m, kArmingCards)) {
             armed_ = true;
             if (in(m, kOperatorCards) && executed_) operator_dirty_ = true;
@@ -1908,6 +1942,21 @@ class Parser {
             const FlatWire &piece = structure().wires[static_cast<std::size_t>(wire)];
             double d = piece.length() / static_cast<double>(piece.n_seg);
             distributed.c = distributed.c * d * d;
+        }
+        if (has_c && dialect_ == Dialect::nec2) {
+            // `_material_for`: nec2c's LD 5 is the surface impedance
+            // (momwire#2400, `_wire_loading.nec2c_skin`), carried beside any
+            // LD 2 / LD 3 as the distributed entry's `skin`
+            const double radius = structure().wires[static_cast<std::size_t>(wire)].radius;
+            const double skin = std::sqrt(kNec2cMu0 / (2.0 * conductivity)) / (2.0 * kPi * radius);
+            if (!has_d) {
+                has_d = true;
+                distributed = DistributedRLC();
+                distributed.kind = "series";
+            }
+            distributed.skin = skin;
+            has_c = false;
+            conductivity = 0;
         }
         if (!has_c && ii == wire_insulation_.end() && !has_d) return false;
         out = WireMaterial();
@@ -2042,17 +2091,20 @@ Model Parser::model() {
         m.groups.push_back(g);
     }
 
-    // momwire#489: GE -1 with a wire end standing in the plane under a ground
-    if (st.ground_plane_flag && !st.ground_plane_interpolates) {
+    // momwire#489: GE -1 with a wire end standing in the plane under a ground;
+    // momwire#1457: GE 0 too, which NEC reads as GE -1 there (a GE 0 deck with
+    // buried wires is left to the momwire#2210 refusal below)
+    if (!st.ground_plane_interpolates) {
+        const bool ge_zero = !st.ground_plane_flag;
         bool grounded = false;
         for (std::size_t k = 0; k < ran_.size(); k++)
             if (ran_[k] && groups_[k].environment.ground.kind != Ground::none) grounded = true;
         if (ran_.empty() && ground_.kind != Ground::none) grounded = true;
-        if (grounded) {
-            bool buried = false;
-            for (const FlatWire &w : st.wires)
-                if (std::min(w.p1[2], w.p2[2]) < -(kSmin * (w.length() / static_cast<double>(w.n_seg))))
-                    buried = true;
+        bool buried = false;
+        for (const FlatWire &w : st.wires)
+            if (std::min(w.p1[2], w.p2[2]) < -(kSmin * (w.length() / static_cast<double>(w.n_seg))))
+                buried = true;
+        if (grounded && !(ge_zero && buried)) {
             for (const FlatWire &w : st.wires) {
                 double tol = kSmin * (w.length() / static_cast<double>(w.n_seg));
                 for (int e = 0; e < 2; e++) {
@@ -2061,6 +2113,12 @@ Model Parser::model() {
                     if (std::fabs(p[2]) > tol || crossing_junction_at(st.wires, p, tol)) continue;
                     // momwire#2222: the end of a BURIED wire, not a contact
                     if (other[2] < -tol) continue;
+                    if (ge_zero)
+                        deck_error("GE 0 declares no ground plane, and wire " + S(w.tag) +
+                                   "'s end stands in the plane (z = " + g(p[2]) +
+                                   ") over a ground: NEC leaves that end unconnected there, as it does "
+                                   "under GE -1 (momwire#1457), and this engine serves the interpolated "
+                                   "(GE 1) contact only — write GE 1, or lift the wire clear of the plane");
                     if (buried)
                         deck_error("wire " + S(w.tag) + "'s end stands in the ground plane (z = " + g(p[2]) +
                                    ") on a deck with buried wires, and nothing below continues it: a "
@@ -2250,6 +2308,7 @@ std::string dump_model(const Model &m, const std::string &p) {
                 o.f(d + ".r", mt.distributed.r);
                 o.f(d + ".l", mt.distributed.l);
                 o.f(d + ".c", mt.distributed.c);
+                o.f(d + ".skin", mt.distributed.skin);
             } else {
                 o.none(r + ".distributed_rlc");
             }

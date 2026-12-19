@@ -18,6 +18,8 @@ const { isDeepStrictEqual } = require("node:util");
 const BASE_CONFIG_PATH = path.join(__dirname, "config.json");
 const PROCESS_EXIT_SKIPPED = 10;
 const configCache = new Map();
+const contextKeys = ["ACTIVE_PERSONA", "PERSONAS_DIR", "DATA_DIR", "CRAWL_DIR", "SNAP_DIR"];
+let configContext;
 
 function writeFdFully(fd, text) {
   const buffer = Buffer.from(text, "utf8");
@@ -249,9 +251,31 @@ function replaceChromeUserAgentVersion(userAgent, browserVersionOutput) {
   );
 }
 
-function getChromeUserAgentCachePath(config, libDir = config.ABXPKG_LIB_DIR) {
+function chromeRuntimeRoot(tmpDir = process.env.TMP_DIR, create = true) {
+  tmpDir ||= os.tmpdir();
+  // Match Path.expanduser() in the Python HTTP hooks for user-provided TMP_DIR.
+  if (tmpDir === "~" || tmpDir.startsWith("~/")) {
+    tmpDir = path.join(os.homedir(), tmpDir.slice(1));
+  }
+  const runtimeUser =
+    typeof process.getuid === "function" ? process.getuid() : "user";
+  const lockRoot = path.join(tmpDir, `abx-chrome-${runtimeUser}`);
+  if (create) fs.mkdirSync(lockRoot, { mode: 0o700, recursive: true });
+  const lockRootStat = fs.lstatSync(lockRoot);
   if (
-    !libDir ||
+    !lockRootStat.isDirectory() ||
+    lockRootStat.isSymbolicLink() ||
+    (typeof process.getuid === "function" &&
+      lockRootStat.uid !== process.getuid())
+  ) {
+    throw new Error(`Unsafe Chrome runtime directory: ${lockRoot}`);
+  }
+  if (create) fs.chmodSync(lockRoot, 0o700);
+  return lockRoot;
+}
+
+function getChromeUserAgentCachePath(config, tmpDir = config.TMP_DIR, create = false) {
+  if (
     !path.isAbsolute(config.CHROME_BINARY || "") ||
     String(config.CHROME_CDP_URL || "").trim() ||
     config.CHROME_IS_LOCAL === false ||
@@ -269,7 +293,14 @@ function getChromeUserAgentCachePath(config, libDir = config.ABXPKG_LIB_DIR) {
   const key = crypto.createHash("sha256").update(JSON.stringify([
     binary, config.CHROME_HEADLESS, config.CHROME_ARGS, config.CHROME_ARGS_EXTRA,
   ])).digest("hex");
-  return path.join(libDir, `chrome-user-agent-${key}.json`);
+  try {
+    // HTTP hooks may run before the browser or with a shared system TMPDIR.
+    return path.join(chromeRuntimeRoot(tmpDir, create), `chrome-user-agent-${key}.json`);
+  } catch (error) {
+    if (!create && error.code === "ENOENT") return null;
+    console.error(`Could not open Chrome user-agent cache: ${error.message}`);
+    return null;
+  }
 }
 
 function* userAgentMetadataPaths(config) {
@@ -278,7 +309,7 @@ function* userAgentMetadataPaths(config) {
   }
   // Most HTTP hooks don't declare Chrome's schema. Read its configured args
   // only if no snapshot/crawl metadata supplies the identity.
-  if (!config.ABXPKG_LIB_DIR || !path.isAbsolute(process.env.CHROME_BINARY || "")) return;
+  if (!path.isAbsolute(process.env.CHROME_BINARY || "")) return;
   const { properties } = JSON.parse(fs.readFileSync(path.join(__dirname, "../chrome/config.json"), "utf8"));
   const chrome = {};
   for (const key of ["CHROME_BINARY", "CHROME_CDP_URL", "CHROME_IS_LOCAL", "CHROME_HEADLESS", "CHROME_ARGS", "CHROME_ARGS_EXTRA"]) {
@@ -286,7 +317,7 @@ function* userAgentMetadataPaths(config) {
     const name = [key, ...(prop["x-aliases"] || [])].find(name => Object.hasOwn(process.env, name));
     chrome[key] = parseConfigValue(process.env[name], prop);
   }
-  const cache = getChromeUserAgentCachePath(chrome, config.ABXPKG_LIB_DIR);
+  const cache = getChromeUserAgentCachePath(chrome, config.TMP_DIR);
   if (cache) yield cache;
 }
 
@@ -323,6 +354,13 @@ function loadConfig(configPath = null, { hydrateUserAgent: hydrateIdentity = tru
   const pluginConfigPath = resolveConfigPath(configPath);
   const pluginMtime = fs.statSync(pluginConfigPath).mtimeMs;
   const baseMtime = fs.statSync(BASE_CONFIG_PATH).mtimeMs;
+  // Long-lived callers can switch profiles without changing either schema.
+  // Drop all resolved values together so helper and plugin lookups cannot
+  // disagree about the current persona, even after switching back.
+  if (!configContext || contextKeys.some(key => process.env[key] !== configContext[key])) {
+    configCache.clear();
+    configContext = Object.fromEntries(contextKeys.map(key => [key, process.env[key]]));
+  }
   const cacheKey = pluginConfigPath;
   const cached = configCache.get(cacheKey);
   if (
@@ -849,6 +887,7 @@ function iterStaticfileTextInputs(snapDir = null) {
 module.exports = {
   PROCESS_EXIT_SKIPPED,
   isAutomaticUserAgent,
+  chromeRuntimeRoot,
   getChromeUserAgentCachePath,
   parseChromiumUserAgentVersion,
   replaceChromeUserAgentVersion,

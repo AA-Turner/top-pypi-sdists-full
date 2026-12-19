@@ -1,11 +1,11 @@
 //! Typed reads of configuration fields with the Python loader's defaults and type checks.
 
-use crate::models::ConfigValue;
 use crate::project::_helpers::keys::{Place, validate_allowed_keys};
 use crate::project::_helpers::values::{int_below, is_int};
 use crate::project::errors::ConfigFailure;
 use crate::project::models::{Built, ConfigFile};
 use crate::project::types::{Entries, Loaded};
+use dagnet_discovery::models::ConfigValue;
 
 /// The keys a `[vars.<name>]` declaration may hold.
 const DECLARATION_KEYS: [&str; 3] = ["default", "description", "allowed"];
@@ -339,7 +339,7 @@ pub(crate) struct ProjectVariables {
     pub(crate) declarations: Built,
 }
 
-/// A table declares the variable, and its `default` sets the value; any other value sets it directly.
+/// A plain value is shorthand for a declaration with only a `default`.
 pub(crate) fn project_variables(
     payload: Option<&ConfigValue>,
     file: ConfigFile,
@@ -355,16 +355,11 @@ pub(crate) fn project_variables(
     let mut declarations: Vec<(String, Built)> = Vec::new();
     for (key, value) in mapping {
         let name: &str = key_name(key);
-        if let ConfigValue::Map(fields) = value {
-            let (default, declaration) = declaration(name, fields, file)?;
-            if let Some(default) = default {
-                values.push((name.to_owned(), Built::Value(default)));
-            }
-            declarations.push((name.to_owned(), declaration));
-            continue;
+        let (default, declaration) = declaration(name, value, file)?;
+        if let Some(default) = default {
+            values.push((name.to_owned(), Built::Value(default)));
         }
-        undated(name, value, file)?;
-        values.push((name.to_owned(), Built::Value(value.clone())));
+        declarations.push((name.to_owned(), declaration));
     }
     Ok(ProjectVariables {
         values: Built::Dict(values),
@@ -423,9 +418,14 @@ fn allowed_values(
 /// The declared default, and the declaration's default, description and allowed values.
 fn declaration(
     name: &str,
-    fields: &Entries,
+    value: &ConfigValue,
     file: ConfigFile,
 ) -> Loaded<(Option<ConfigValue>, Built)> {
+    let ConfigValue::Map(fields) = value else {
+        undated(name, value, file)?;
+        let declared = Built::Dict(vec![("default".to_owned(), Built::Value(value.clone()))]);
+        return Ok((Some(value.clone()), declared));
+    };
     let label: String = format!("[vars.{name}]");
     validate_allowed_keys(
         fields,

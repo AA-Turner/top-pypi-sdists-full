@@ -125,6 +125,9 @@ class BaseBatteryModel(pybamm.BaseModel):
         # Reduce the default points for 2D current collectors
         if self.options["dimensionality"] == 2:
             base_var_pts.update({"x_n": 10, "x_s": 10, "x_p": 10})
+        # Through-thickness cells of the 3D pouch "cell" domain
+        elif self.options["dimensionality"] == 3:
+            base_var_pts["x"] = 3
         return base_var_pts
 
     @property
@@ -159,9 +162,7 @@ class BaseBatteryModel(pybamm.BaseModel):
             base_submeshes["current collector"] = pybamm.SubMesh0D
             geom_type = self.options.get("cell geometry", "pouch")
             if geom_type == "pouch":
-                base_submeshes["cell"] = pybamm.ScikitFemGenerator3D(
-                    geom_type="pouch", h="0.1"
-                )
+                base_submeshes["cell"] = pybamm.UnstructuredMeshGenerator()
             elif geom_type == "cylindrical":
                 base_submeshes["cell"] = pybamm.ScikitFemGenerator3D(
                     geom_type="cylinder", h="0.1"
@@ -200,7 +201,11 @@ class BaseBatteryModel(pybamm.BaseModel):
             base_spatial_methods["current collector"] = (
                 pybamm.ZeroDimensionalSpatialMethod()
             )
-            base_spatial_methods["cell"] = pybamm.ScikitFiniteElement3D()
+            # FiniteVolumeUnstructured meshes boxes only, so cylinders stay on FEM
+            if self.options.get("cell geometry", "pouch") == "pouch":
+                base_spatial_methods["cell"] = pybamm.FiniteVolumeUnstructured()
+            else:
+                base_spatial_methods["cell"] = pybamm.ScikitFiniteElement3D()
         return base_spatial_methods
 
     #: Option values the model needs; a supplied value must match.
@@ -369,33 +374,6 @@ class BaseBatteryModel(pybamm.BaseModel):
             self.variables.update({"z [m]": var.z})
         elif self.options["dimensionality"] == 2:
             self.variables.update({"y [m]": var.y, "z [m]": var.z})
-
-    def build_model_equations(self):
-        # Set model equations
-        for submodel_name, submodel in self.submodels.items():
-            pybamm.logger.verbose(
-                f"Setting rhs for {submodel_name} submodel ({self.name})"
-            )
-
-            submodel.set_rhs(self.variables)
-            pybamm.logger.verbose(
-                f"Setting algebraic for {submodel_name} submodel ({self.name})"
-            )
-
-            submodel.set_algebraic(self.variables)
-            pybamm.logger.verbose(
-                f"Setting boundary conditions for {submodel_name} submodel ({self.name})"
-            )
-
-            submodel.set_boundary_conditions(self.variables)
-            pybamm.logger.verbose(
-                f"Setting initial conditions for {submodel_name} submodel ({self.name})"
-            )
-            submodel.set_initial_conditions(self.variables)
-            submodel.add_events_from(self.variables)
-            pybamm.logger.verbose(f"Updating {submodel_name} submodel ({self.name})")
-            self.update(submodel)
-            self.check_no_repeated_keys()
 
     def _build_model(self):
         if self._built:

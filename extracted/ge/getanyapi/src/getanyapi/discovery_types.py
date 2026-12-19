@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class RateOffer(BaseModel):
@@ -110,12 +110,93 @@ class LaneHealth(BaseModel):
     served_requests: int = Field(alias="servedRequests", ge=0)
 
 
+class FieldFill(BaseModel):
+    """One field's count: records served while it was in the schema, and how many filled it."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    field: str
+    records: int = Field(ge=0)
+    filled: int = Field(ge=0)
+
+
+class SourceFills(BaseModel):
+    """What one source returned to customers over a trailing window, per field.
+
+    Detail only (``describe``). A field is filled when present and not null, "", [] or {};
+    0 and false fill. ``since`` is the observation start, a UTC day as YYYY-MM-DD.
+    """
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    window: str
+    since: str
+    unit: str
+    records: int = Field(ge=0)
+    fields: list[FieldFill]
+
+
+ObservedCapabilityName = Literal["redirect_links", "page_depth"]
+_KNOWN_CAPABILITIES = frozenset(("redirect_links", "page_depth"))
+
+
+class ObservedCapability(BaseModel):
+    """One capability's count on a source: ``attempts`` answers seen, ``matched`` showing it.
+
+    ``redirect_links``: matched answers held a Google redirect link in place of the
+    destination (only answers with at least one result count). ``page_depth``: ``bucket``
+    is the page asked for ("1", "2-5", "6-10", "11-30", "31+"), matched answers were found
+    with at least one record, and ``condition`` names input conditions that held, such as
+    "has_site_operator" for a query with a ``site:`` operator.
+    """
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    capability: ObservedCapabilityName
+    condition: str | None = None
+    bucket: str | None = None
+    attempts: int = Field(ge=0)
+    matched: int = Field(ge=0)
+
+
+def _is_known_or_invalid(item: object) -> bool:
+    """Keep known capabilities, and malformed entries so validation rejects them."""
+    if not isinstance(item, dict):
+        return True
+    name = cast("dict[str, object]", item).get("capability")
+    return not isinstance(name, str) or name in _KNOWN_CAPABILITIES
+
+
+class SourceObserved(BaseModel):
+    """Measured capabilities of one source over a trailing window. Detail only (``describe``).
+
+    Capability names this SDK does not know are dropped, so new measurements need no release.
+    """
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    window: str
+    since: str
+    capabilities: list[ObservedCapability]
+
+    @field_validator("capabilities", mode="before")
+    @classmethod
+    def _drop_unknown(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        return [item for item in cast("list[object]", value) if _is_known_or_invalid(item)]
+
+
 class DiscoveryLane(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True, populate_by_name=True)
 
     pricing: PricingOffer
     source: DiscoverySource
     health: LaneHealth | None = None
+    #: Detail-only measured per-field fill counts; None when absent.
+    fills: SourceFills | None = None
+    #: Detail-only measured capabilities; None when absent.
+    observed: SourceObserved | None = None
 
 
 class DiscoveryLatency(BaseModel):

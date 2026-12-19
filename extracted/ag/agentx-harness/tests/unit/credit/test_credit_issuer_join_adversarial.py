@@ -13,6 +13,7 @@ import pytest
 
 from aiperf.common.enums import ConversationBranchMode, CreditPhase
 from aiperf.credit import issuer as issuer_module
+from aiperf.credit.dispatch import ChildDispatchResult
 from aiperf.credit.issuer import CreditIssuer
 from aiperf.credit.structs import TurnToSend
 from aiperf.timing.branch_orchestrator import PendingBranchJoin
@@ -24,9 +25,11 @@ def _make_issuer() -> CreditIssuer:
     issuer._phase = CreditPhase.PROFILING
     issuer._phase_index = 0
     issuer._issuing_stopped = False
+    issuer._turn_admission = None
     issuer._concurrency_manager = MagicMock()
     issuer._concurrency_manager.acquire_session_slot = AsyncMock(return_value=True)
     issuer._concurrency_manager.acquire_prefill_slot = AsyncMock(return_value=True)
+    issuer._concurrency_manager.acquire_request_slot = AsyncMock(return_value=True)
     issuer._concurrency_manager.release_session_slot = MagicMock()
     issuer._stop_checker = MagicMock()
     issuer._stop_checker.can_send_any_turn.return_value = True
@@ -51,10 +54,14 @@ async def test_dispatch_join_turn_asserts_gated_turn_index_not_none():
 
 
 @pytest.mark.asyncio
-async def test_dispatch_join_turn_returns_false_when_issue_credit_returns_false():
-    """If issue_credit returns False (suppressed), dispatch_join_turn returns False."""
+async def test_dispatch_join_turn_reports_true_for_issued_but_final_credit():
+    """Regression (#5): a join that IS issued but happens to be the phase's
+    final credit must report True (resumed), not False. ``_issue_credit_internal``
+    returning False signals "was the final credit" (still issued); dispatch must
+    not surface that as suppression -- previously the orchestrator miscounted it
+    as ``joins_suppressed``."""
     issuer = _make_issuer()
-    issuer.issue_credit = AsyncMock(return_value=False)
+    issuer._issue_credit_internal = AsyncMock(return_value=False)
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-parent",
         parent_conversation_id="conv-parent",
@@ -62,7 +69,8 @@ async def test_dispatch_join_turn_returns_false_when_issue_credit_returns_false(
         gated_turn_index=2,
     )
     result = await issuer.dispatch_join_turn(pending)
-    assert result is False
+    assert result is ChildDispatchResult.ISSUED
+    issuer._issue_credit_internal.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -71,11 +79,11 @@ async def test_dispatch_join_turn_returns_true_when_issue_credit_returns_true_an
     issuer = _make_issuer()
     captured: dict[str, TurnToSend] = {}
 
-    async def fake_issue_credit(turn: TurnToSend):
+    async def fake_issue(turn: TurnToSend):
         captured["turn"] = turn
         return True
 
-    issuer.issue_credit = fake_issue_credit
+    issuer._issue_credit_internal = fake_issue
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-parent",
         parent_conversation_id="conv-parent",
@@ -86,7 +94,7 @@ async def test_dispatch_join_turn_returns_true_when_issue_credit_returns_true_an
     )
 
     result = await issuer.dispatch_join_turn(pending)
-    assert result is True
+    assert result is ChildDispatchResult.ISSUED
 
     turn = captured["turn"]
     assert turn.turn_index == pending.gated_turn_index
@@ -107,11 +115,11 @@ async def test_dispatch_join_turn_hardcodes_branch_mode_fork_even_for_spawn_pare
     issuer = _make_issuer()
     captured: dict[str, TurnToSend] = {}
 
-    async def fake_issue_credit(turn: TurnToSend):
+    async def fake_issue(turn: TurnToSend):
         captured["turn"] = turn
         return True
 
-    issuer.issue_credit = fake_issue_credit
+    issuer._issue_credit_internal = fake_issue
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-spawn-parent",
         parent_conversation_id="conv-spawn-parent",
@@ -129,11 +137,11 @@ async def test_dispatch_join_turn_with_gated_turn_index_zero_edge_behavior():
     issuer = _make_issuer()
     captured: dict[str, TurnToSend] = {}
 
-    async def fake_issue_credit(turn: TurnToSend):
+    async def fake_issue(turn: TurnToSend):
         captured["turn"] = turn
         return True
 
-    issuer.issue_credit = fake_issue_credit
+    issuer._issue_credit_internal = fake_issue
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-parent",
         parent_conversation_id="conv-parent",
@@ -142,7 +150,7 @@ async def test_dispatch_join_turn_with_gated_turn_index_zero_edge_behavior():
     )
 
     result = await issuer.dispatch_join_turn(pending)
-    assert result is True
+    assert result is ChildDispatchResult.ISSUED
     assert captured["turn"].turn_index == 0
 
 
@@ -152,11 +160,11 @@ async def test_multiple_parents_dispatch_join_turn_isolated_state():
     issuer = _make_issuer()
     captured: list[TurnToSend] = []
 
-    async def fake_issue_credit(turn: TurnToSend):
+    async def fake_issue(turn: TurnToSend):
         captured.append(turn)
         return True
 
-    issuer.issue_credit = fake_issue_credit
+    issuer._issue_credit_internal = fake_issue
 
     pending_a = PendingBranchJoin(
         parent_x_correlation_id="corr-A",
@@ -175,8 +183,8 @@ async def test_multiple_parents_dispatch_join_turn_isolated_state():
         gated_turn_index=3,
     )
 
-    assert await issuer.dispatch_join_turn(pending_a) is True
-    assert await issuer.dispatch_join_turn(pending_b) is True
+    assert await issuer.dispatch_join_turn(pending_a) is ChildDispatchResult.ISSUED
+    assert await issuer.dispatch_join_turn(pending_b) is ChildDispatchResult.ISSUED
 
     assert len(captured) == 2
     turn_a, turn_b = captured
@@ -208,7 +216,7 @@ async def test_dispatch_join_turn_graceful_when_issuer_stopped():
         gated_turn_index=2,
     )
     result = await issuer.dispatch_join_turn(pending)
-    assert result is False
+    assert result is ChildDispatchResult.REJECTED
     issuer._issue_credit_internal.assert_not_called()
 
 
@@ -267,7 +275,7 @@ async def test_dispatch_join_turn_does_not_acquire_session_slot():
         gated_turn_index=2,
     )
     result = await issuer.dispatch_join_turn(pending)
-    assert result is True
+    assert result is ChildDispatchResult.ISSUED
     issuer._concurrency_manager.acquire_session_slot.assert_not_called()
     issuer._concurrency_manager.acquire_prefill_slot.assert_called_once()
 
@@ -283,11 +291,11 @@ async def test_dispatch_join_turn_has_forks_false():
     issuer = _make_issuer()
     captured: dict[str, TurnToSend] = {}
 
-    async def fake_issue_credit(turn: TurnToSend):
+    async def fake_issue(turn: TurnToSend):
         captured["turn"] = turn
         return True
 
-    issuer.issue_credit = fake_issue_credit
+    issuer._issue_credit_internal = fake_issue
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-parent",
         parent_conversation_id="conv-parent",
@@ -299,11 +307,13 @@ async def test_dispatch_join_turn_has_forks_false():
 
 
 @pytest.mark.asyncio
-async def test_dispatch_join_turn_uses_blocking_issue_credit_not_try():
-    """Joins must not route through non-blocking try_issue_credit."""
+async def test_dispatch_join_turn_uses_blocking_issuance_not_try():
+    """Joins issue via the blocking prefill-slot path, never non-blocking
+    try_issue_credit. An issued join returns True (resumed) -- it must NOT leak
+    issue_credit's overloaded False (which also fires for an issued-but-final
+    credit and would be miscounted as suppressed)."""
     issuer = _make_issuer()
     issuer.try_issue_credit = AsyncMock(return_value=None)
-    issuer.issue_credit = AsyncMock(return_value=True)
     pending = PendingBranchJoin(
         parent_x_correlation_id="corr-parent",
         parent_conversation_id="conv-parent",
@@ -311,6 +321,7 @@ async def test_dispatch_join_turn_uses_blocking_issue_credit_not_try():
         gated_turn_index=2,
     )
     result = await issuer.dispatch_join_turn(pending)
-    assert result is True
-    issuer.issue_credit.assert_awaited_once()
+    assert result is ChildDispatchResult.ISSUED
+    issuer._concurrency_manager.acquire_prefill_slot.assert_awaited_once()
+    issuer._issue_credit_internal.assert_awaited_once()
     issuer.try_issue_credit.assert_not_called()

@@ -176,13 +176,16 @@ async function setupListener(url) {
     fs.unlinkSync(outputPath);
   } catch (error) {}
   const connection = await connectToPage({
+    networkEnabled: false,
     chromeSessionDir: CHROME_SESSION_DIR,
     timeoutMs: timeout,
     puppeteer,
   });
   const { browser, page, cdpSession } = connection;
 
-  await cdpSession.send("Network.enable");
+  // This session consumes metadata only. Opt out of Chrome's per-session
+  // response body cache while responses records the bytes independently.
+  await cdpSession.send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
 
   cdpSession.on("Network.requestWillBeSent", (params) => {
     try {

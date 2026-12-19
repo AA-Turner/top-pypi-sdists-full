@@ -40,6 +40,10 @@ class HttpException(Exception):
         return HttpException(error_code=400, message="body parse error")
 
     @staticmethod
+    def payload_too_large() -> "HttpException":
+        return HttpException(error_code=413, message="request body too large")
+
+    @staticmethod
     def bad_request(message: str = "bad request") -> "HttpException":
         return HttpException(error_code=400, message=message)
 

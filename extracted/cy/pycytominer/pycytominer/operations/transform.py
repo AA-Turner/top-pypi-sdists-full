@@ -9,12 +9,61 @@ from typing import Optional, TypeVar
 
 import numpy as np
 import pandas as pd
-from scipy.stats import median_abs_deviation
+from scipy.stats import median_abs_deviation, norm
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.preprocessing import QuantileTransformer, StandardScaler
+from sklearn.utils import check_random_state
 
 Spherize_type = TypeVar("Spherize_type", bound="Spherize")
 RobustMAD_type = TypeVar("RobustMAD_type", bound="RobustMAD")
+
+
+def _set_feature_names(estimator: BaseEstimator, X: pd.DataFrame) -> None:
+    """Record the column names/order seen at fit time, mirroring the
+    ``feature_names_in_``/``n_features_in_`` convention sklearn's own
+    estimators populate automatically for DataFrame input.
+
+    Parameters
+    ----------
+    estimator : BaseEstimator
+        The estimator to record feature names for.
+    X : pd.DataFrame
+        The DataFrame used to fit the estimator, which will be used
+        to record the feature names at fit time.
+
+    Returns
+    -------
+    None
+    """
+    if hasattr(X, "columns"):
+        estimator.feature_names_in_ = np.asarray(X.columns, dtype=object)
+    estimator.n_features_in_ = X.shape[1]
+
+
+def _check_feature_names_match(estimator: BaseEstimator, X: pd.DataFrame) -> None:
+    """Ensure a DataFrame passed to transform() has the same column names, in
+    the same order, as the DataFrame the estimator was fit on.
+
+    Parameters
+    ----------
+    estimator : BaseEstimator
+        The estimator to check feature names for.
+    X : pd.DataFrame
+        The DataFrame to check against the estimator's feature names.
+
+    Returns
+    -------
+    None
+    """
+    if not hasattr(estimator, "feature_names_in_") or not hasattr(X, "columns"):
+        return
+    incoming = np.asarray(X.columns, dtype=object)
+    if not np.array_equal(incoming, estimator.feature_names_in_):
+        raise ValueError(
+            "The feature names should match those that were passed during fit. "
+            f"Features seen at fit time: {list(estimator.feature_names_in_)}. "
+            f"Features seen now: {list(incoming)}."
+        )
 
 
 class Spherize(BaseEstimator, TransformerMixin):
@@ -92,6 +141,8 @@ class Spherize(BaseEstimator, TransformerMixin):
         self
             With computed weights attribute
         """
+        _set_feature_names(self, X)
+
         # Get Numpy representation of the DataFrame
         X_vals = X.values
 
@@ -265,6 +316,8 @@ class Spherize(BaseEstimator, TransformerMixin):
             Spherized dataframe
         """
 
+        _check_feature_names_match(self, X)
+
         columns = X.columns
 
         # Get Numpy representation of the DataFrame
@@ -324,6 +377,8 @@ class RobustMAD(BaseEstimator, TransformerMixin):
         self
             With computed median and mad attributes
         """
+        _set_feature_names(self, X)
+
         # Get the mean of the features (columns) and center if specified
         self.median = X.median()
         # The scale param is required to preserve previous behavior. More info at:
@@ -347,7 +402,20 @@ class RobustMAD(BaseEstimator, TransformerMixin):
         pd.DataFrame
             RobustMAD transformed dataframe
         """
+        _check_feature_names_match(self, X)
         return (X - self.median) / (self.mad + self.epsilon)
+
+
+# Plotting-position constants for the general rankit formula
+# norm.ppf((rank - a) / (n - 2a + 1)). Published rank-based normal-score
+# methods differ only in this constant, and are all available via
+# `InverseNormalTransform(method=...)`.
+_RANKIT_CONSTANTS = {
+    "blom": 3.0 / 8,  # Blom, G. (1958)
+    "tukey": 1.0 / 3,  # Tukey, J. W. (1962)
+    "van_der_waerden": 0.0,  # Van der Waerden, B. L. (1952)
+    "hazen": 1.0 / 2,  # Hazen, A. (1914); also called "rankit"
+}
 
 
 class InverseNormalTransform(BaseEstimator, TransformerMixin):
@@ -360,8 +428,16 @@ class InverseNormalTransform(BaseEstimator, TransformerMixin):
     2) Map the ranks to quantiles of a normal distribution.
     3) Return the transformed values.
 
-    This class wraps sklearn.preprocessing.QuantileTransformer with
-    output_distribution="normal".
+    By default (``method="quantile"``) this class wraps
+    sklearn.preprocessing.QuantileTransformer with output_distribution="normal".
+    With a rank-based ``method`` (``"blom"``, ``"tukey"``, ``"van_der_waerden"``, or
+    ``"hazen"``) each value is instead replaced by the normal score of its exact
+    rank, using the general rankit formula ``(rank - a) / (n - 2a + 1)`` [2]_ [3]_,
+    where the constant ``a`` depends on the method (``a=3/8`` for ``"blom"``, as in
+    the JUMP profiling recipe [4]_; ``a=1/3`` for ``"tukey"``; ``a=0`` for
+    ``"van_der_waerden"``; ``a=1/2`` for ``"hazen"``, also called "rankit"). The
+    methods differ only in this constant and, for large ``n``, converge to the
+    same scores.
 
     Parameters
     ----------
@@ -372,9 +448,23 @@ class InverseNormalTransform(BaseEstimator, TransformerMixin):
         a larger number of quantiles does not improve the cumulative distribution
         function estimate. The actual number used after fitting is available as
         ``n_quantiles_``. See sklearn.preprocessing.QuantileTransformer for more details.
+        Only used when ``method="quantile"``.
     random_state : int, RandomState instance or None, default=None
-        Determines random number generation for smoothing noise. Pass an int for
-        reproducible results across multiple calls.
+        With ``method="quantile"``, determines random number generation for
+        smoothing noise. With a rank-based ``method`` and ``ties="random"``,
+        determines the shuffles that break ties; each feature is shuffled
+        independently. Pass an int for reproducible results across multiple calls.
+    method : {"quantile", "blom", "tukey", "van_der_waerden", "hazen"}, default="quantile"
+        How values are mapped to normal scores. ``"quantile"`` interpolates between
+        ``n_quantiles`` landmarks of the empirical distribution (sklearn's
+        QuantileTransformer). The other options use exact ranks (see above for the
+        constant each one uses), so the scores are bounded by roughly +/-3.8 for
+        10,000 samples instead of +/-5.2.
+    ties : {"average", "random"}, default="average"
+        How tied values are ranked when ``method`` is rank-based. ``"average"``
+        gives tied values the same score. ``"random"`` breaks ties with a random
+        (seeded) order so that every value gets a distinct score, as in the JUMP
+        profiling recipe. Ignored when ``method="quantile"``.
 
     Notes
     -----
@@ -382,15 +472,56 @@ class InverseNormalTransform(BaseEstimator, TransformerMixin):
     then mapped to a normal distribution. The transformed values are therefore
     normal scores, not the original raw measurements, and distances between raw
     values are not preserved.
+
+    With a rank-based ``method`` the scores depend only on the ranks of the values
+    passed to ``transform``, so ``fit`` learns nothing and the transform is applied
+    to all rows it receives (in :py:func:`pycytominer.normalize`, use
+    ``samples="all"``).
+
+    Choosing a rank-based method: the four methods are all consistent estimators
+    of the same thing (the expected value of the corresponding normal order
+    statistic) and converge to identical scores as ``n`` grows, so the choice
+    mostly matters for small-to-moderate sample sizes and in the tails
+    (extreme ranks).
+
+    - ``"blom"`` is a good general-purpose default and is what the JUMP
+      profiling recipe [4]_ uses; reach for it unless you have a specific
+      reason to match a different convention.
+    - ``"van_der_waerden"`` uses the plain empirical quantile ``rank / (n + 1)``
+      (``a=0``). Use it if you need scores that match the van der Waerden
+      normal-scores test or another tool/paper that specifically uses this
+      convention; it is a slightly less accurate approximation to normal order
+      statistics than ``"blom"`` or ``"tukey"`` in the tails for small ``n``.
+    - ``"tukey"`` (``a=1/3``) is a close alternative to ``"blom"``; the two are
+      rarely distinguishable in practice, so prefer ``"tukey"`` mainly for
+      consistency with a specific reference that uses it.
+    - ``"hazen"`` (``a=1/2``, also the oldest and simplest plotting position) is
+      more common in engineering and hydrology than in genomics/profiling work;
+      use it to match that convention, or when you want the simplest, most
+      directly interpretable formula.
+
+    References
+    ----------
+    .. [2] Blom, G. (1958). Statistical Estimates and Transformed Beta-Variables.
+       New York: John Wiley & Sons.
+    .. [3] Beasley, T. M., Erickson, S., & Allison, D. B. (2009). Rank-based inverse
+       normal transformations are increasingly used, but are they merited?
+       Behavior Genetics, 39(5), 580-595. https://doi.org/10.1007/s10519-009-9281-0
+    .. [4] JUMP profiling recipe, ``rank_int_array``:
+       https://github.com/broadinstitute/jump-profiling-recipe
     """
 
     def __init__(
         self,
         n_quantiles=1000,
         random_state=None,
+        method="quantile",
+        ties="average",
     ):
         self.n_quantiles = n_quantiles
         self.random_state = random_state
+        self.method = method
+        self.ties = ties
 
     def fit(self, x, y=None):
         """Fit inverse normal transform.
@@ -407,7 +538,22 @@ class InverseNormalTransform(BaseEstimator, TransformerMixin):
         self
             Fitted inverse normal transform.
         """
-        # Set number of quantiles, if n_quantiles is greater than the number of samples\
+        avail_methods = ["quantile", *_RANKIT_CONSTANTS]
+        if self.method not in avail_methods:
+            raise ValueError(
+                f"method must be one of {avail_methods}, not {self.method!r}"
+            )
+        if self.ties not in ("average", "random"):
+            raise ValueError(f"ties must be 'average' or 'random', not {self.ties!r}")
+
+        _set_feature_names(self, x)
+
+        # Rank-based scores are computed from the ranks of the data given to
+        # transform, so there is nothing to learn.
+        if self.method in _RANKIT_CONSTANTS:
+            return self
+
+        # Set number of quantiles, if n_quantiles is greater than the number of samples
         # set it to the number of samples.
         self.n_quantiles_ = min(self.n_quantiles, x.shape[0])
 
@@ -436,4 +582,35 @@ class InverseNormalTransform(BaseEstimator, TransformerMixin):
         numpy.ndarray
             Transformed data.
         """
+        _check_feature_names_match(self, x)
+        if self.method in _RANKIT_CONSTANTS:
+            return self._rankit_scores(x, constant=_RANKIT_CONSTANTS[self.method])
+
         return self.transformer_.transform(x)
+
+    def _rankit_scores(self, x, constant):
+        """Normal scores of the exact ranks of each column (the general rankit formula).
+
+        Missing values are left out of each column's ranking: ranks and the
+        denominator come only from that column's non-missing values, and
+        missing positions stay missing in the output.
+        """
+        # na_value lets nullable pandas dtypes (Int64/Float64 with pd.NA) convert
+        # to float with their missing values kept as NaN
+        values = pd.DataFrame(pd.DataFrame(x).to_numpy(dtype=float, na_value=np.nan))
+
+        if self.ties == "random":
+            # shuffle each column, rank the shuffled values with distinct ranks
+            # ("first"), then undo the shuffle
+            random_state = check_random_state(self.random_state)
+            ranks = values.copy()
+            for column in values.columns:
+                order = random_state.permutation(values.shape[0])
+                shuffled_ranks = values[column].iloc[order].rank(method="first")
+                ranks[column] = np.nan
+                ranks.loc[order, column] = shuffled_ranks.to_numpy()
+        else:
+            ranks = values.rank(method="average")
+
+        n_valid = values.count()
+        return norm.ppf((ranks - constant) / (n_valid - 2 * constant + 1))

@@ -227,7 +227,7 @@ async def test_streaming_yields_deltas_and_completion() -> None:
         seen.append(type(ev))
     assert events.RunStarted in seen
     assert events.TextDelta in seen
-    assert events.MessageCompleted in seen
+    assert events.ModelCallCompleted in seen
     assert events.RunCompleted in seen
 
 
@@ -248,14 +248,14 @@ async def test_event_category_bases() -> None:
 
 def test_event_bases_sort_by_subject_not_outcome() -> None:
     assert issubclass(events.ToolCallFailed, events.ToolEvent)
-    assert issubclass(events.ModelRetrying, events.TurnEvent)
+    assert issubclass(events.ModelCallRetrying, events.TurnEvent)
     assert issubclass(events.RunFailed, events.RunEvent)
     assert not hasattr(events, "ErrorEvent")
     bases = {
         events.RunEvent,
         events.TurnEvent,
         events.DeltaEvent,
-        events.MessageEvent,
+        events.InputEvent,
         events.ToolEvent,
         events.ContextEvent,
     }
@@ -266,8 +266,14 @@ def test_event_bases_sort_by_subject_not_outcome() -> None:
         and issubclass(cls, events.Event)
         and cls not in bases | {events.Event}
     ]
-    assert len(concrete) == 19
+    assert len(concrete) == 20
     assert all(len(bases & set(cls.__mro__)) == 1 for cls in concrete)
+
+
+def test_an_events_repr_leaves_the_agent_out() -> None:
+    agent = Agent(name="t", model=ScriptedProvider([]))
+    assert repr(events.RunStarted(agent=agent)) == "RunStarted()"
+    assert repr(events.TurnStarted(agent=agent, turn=2)) == "TurnStarted(turn=2)"
 
 
 # --------------------------------------------------------------------- B1 ----
@@ -392,13 +398,72 @@ async def test_message_completed_carries_its_calls_usage() -> None:
     seen = [
         ev.usage
         async for ev in Runner.stream(agent, "1+2?")
-        if isinstance(ev, events.MessageCompleted)
+        if isinstance(ev, events.ModelCallCompleted)
     ]
     # Each call's own, as it completes — not the run's running total.
     assert seen == [
         Usage(input_tokens=10, output_tokens=2),
         Usage(input_tokens=25, output_tokens=3, cache_read_tokens=8),
     ]
+
+
+async def test_each_model_call_announces_the_request_it_sends() -> None:
+    turn1 = call("add", {"a": 1, "b": 2}, call_id="c1")
+    turn1.finish_reason = "tool_calls"
+    turn2 = text("3")
+    turn2.finish_reason = "length"
+    provider = ScriptedProvider([turn1, turn2])
+    agent = Agent(name="t", instructions="be brief", model=provider, tools=[add])
+
+    stream = [ev async for ev in Runner.stream(agent, "1+2?")]
+    calls = [ev for ev in stream if isinstance(ev, events.ModelCallStarted)]
+
+    # One per call, after its turn starts and before any of its output.
+    kinds = [
+        type(ev)
+        for ev in stream
+        if isinstance(
+            ev, (events.TurnStarted, events.ModelCallStarted, events.ModelCallCompleted)
+        )
+    ]
+    assert (
+        kinds
+        == [
+            events.TurnStarted,
+            events.ModelCallStarted,
+            events.ModelCallCompleted,
+        ]
+        * 2
+    )
+    # What was sent, as the provider got it: the system prompt first, and
+    # the second call also carries the first call and its result.
+    assert [ev.entries for ev in calls] == provider.entries
+    assert calls[0].entries[0].role == "system"  # type: ignore[union-attr]
+    assert len(calls[1].entries) == len(calls[0].entries) + 2
+    assert [ev.turn for ev in calls] == [1, 2]
+    assert all(ev.provider is provider and ev.injected == 0 for ev in calls)
+    assert "add" in [t["function"]["name"] for t in calls[0].tools]  # type: ignore[index]
+    assert calls[0].settings is agent.settings and calls[0].response_format is None
+    # The provider's own stop reason, per call.
+    assert [
+        ev.finish_reason for ev in stream if isinstance(ev, events.ModelCallCompleted)
+    ] == ["tool_calls", "length"]
+
+
+async def test_a_stop_while_the_request_is_announced_sends_nothing() -> None:
+    from lovia import AgentHooks, RunCancelled
+
+    hooks = AgentHooks()
+
+    @hooks.on(events.ModelCallStarted)
+    def stop(ev, ctx) -> None:
+        ctx.cancel_token.cancel()
+
+    provider = ScriptedProvider([text("never")])
+    agent = Agent(name="t", model=provider, hooks=hooks)
+    with pytest.raises(RunCancelled):
+        await Runner.run(agent, "go")
+    assert provider.entries == []
 
 
 # ------------------------------------------------------------------------- #

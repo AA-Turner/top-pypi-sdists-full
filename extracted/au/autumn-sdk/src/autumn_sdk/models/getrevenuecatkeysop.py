@@ -152,7 +152,7 @@ class GetRevenueCatKeysResponseTypedDict(TypedDict):
     r"""OK"""
 
     apps: List[GetRevenueCatKeysAppTypedDict]
-    oauth_access_token: Nullable[str]
+    oauth_access_token: NotRequired[Nullable[str]]
     r"""Freshly-refreshed RevenueCat OAuth access token for the org (null for api-key orgs). The refresh token is never exposed — call this endpoint again for a new access token."""
 
 
@@ -161,19 +161,34 @@ class GetRevenueCatKeysResponse(BaseModel):
 
     apps: List[GetRevenueCatKeysApp]
 
-    oauth_access_token: Nullable[str]
+    oauth_access_token: OptionalNullable[str] = None
     r"""Freshly-refreshed RevenueCat OAuth access token for the org (null for api-key orgs). The refresh token is never exposed — call this endpoint again for a new access token."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["oauth_access_token"])
+        nullable_fields = set(["oauth_access_token"])
+        null_default_fields = set(["oauth_access_token"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m

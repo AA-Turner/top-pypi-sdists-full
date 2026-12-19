@@ -95,10 +95,11 @@ def sync_detailed(
 ) -> Response[AffiliateAccount | Error]:
     """Join the affiliate programme.
 
-     Gated on `affiliate.manage`. The account lands `pending` and accrues nothing until staff approve it
-    — otherwise the programme is an open invitation to self-refer at scale. Choosing cash payouts sets
-    `kyc_state` to `required`; wallet credit needs no verification because the money never leaves the
-    platform.
+     Gated on `affiliate.manage`. The account is `approved` at once and its link earns from the first
+    visit (auto-approve, as on V1); suspicious commission is held by fraud flags instead. When the
+    platform's auto-approve switch is off the account lands `pending` and accrues nothing until staff
+    approve it. Choosing cash payouts sets `kyc_state` to `required`; wallet credit needs no
+    verification because the money never leaves the platform.
 
     Args:
         org_id (UUID | Unset):
@@ -132,10 +133,11 @@ def sync(
 ) -> AffiliateAccount | Error | None:
     """Join the affiliate programme.
 
-     Gated on `affiliate.manage`. The account lands `pending` and accrues nothing until staff approve it
-    — otherwise the programme is an open invitation to self-refer at scale. Choosing cash payouts sets
-    `kyc_state` to `required`; wallet credit needs no verification because the money never leaves the
-    platform.
+     Gated on `affiliate.manage`. The account is `approved` at once and its link earns from the first
+    visit (auto-approve, as on V1); suspicious commission is held by fraud flags instead. When the
+    platform's auto-approve switch is off the account lands `pending` and accrues nothing until staff
+    approve it. Choosing cash payouts sets `kyc_state` to `required`; wallet credit needs no
+    verification because the money never leaves the platform.
 
     Args:
         org_id (UUID | Unset):
@@ -164,10 +166,11 @@ async def asyncio_detailed(
 ) -> Response[AffiliateAccount | Error]:
     """Join the affiliate programme.
 
-     Gated on `affiliate.manage`. The account lands `pending` and accrues nothing until staff approve it
-    — otherwise the programme is an open invitation to self-refer at scale. Choosing cash payouts sets
-    `kyc_state` to `required`; wallet credit needs no verification because the money never leaves the
-    platform.
+     Gated on `affiliate.manage`. The account is `approved` at once and its link earns from the first
+    visit (auto-approve, as on V1); suspicious commission is held by fraud flags instead. When the
+    platform's auto-approve switch is off the account lands `pending` and accrues nothing until staff
+    approve it. Choosing cash payouts sets `kyc_state` to `required`; wallet credit needs no
+    verification because the money never leaves the platform.
 
     Args:
         org_id (UUID | Unset):
@@ -199,10 +202,11 @@ async def asyncio(
 ) -> AffiliateAccount | Error | None:
     """Join the affiliate programme.
 
-     Gated on `affiliate.manage`. The account lands `pending` and accrues nothing until staff approve it
-    — otherwise the programme is an open invitation to self-refer at scale. Choosing cash payouts sets
-    `kyc_state` to `required`; wallet credit needs no verification because the money never leaves the
-    platform.
+     Gated on `affiliate.manage`. The account is `approved` at once and its link earns from the first
+    visit (auto-approve, as on V1); suspicious commission is held by fraud flags instead. When the
+    platform's auto-approve switch is off the account lands `pending` and accrues nothing until staff
+    approve it. Choosing cash payouts sets `kyc_state` to `required`; wallet credit needs no
+    verification because the money never leaves the platform.
 
     Args:
         org_id (UUID | Unset):

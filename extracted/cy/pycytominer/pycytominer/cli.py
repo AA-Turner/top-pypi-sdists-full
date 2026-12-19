@@ -10,6 +10,7 @@ import fire
 
 from pycytominer import aggregate, annotate, consensus, feature_select, normalize
 from pycytominer.cyto_utils.load import load_profiles
+from pycytominer.cyto_utils.output import check_gz_compression
 
 
 class PycytominerCLIError(RuntimeError):
@@ -68,11 +69,11 @@ class PycytominerCLI:
         image_features: bool = False,
         operation: str = "median",
         output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-        | None = "csv",
+        | None = None,
         compute_object_count: bool = False,
         object_feature: str = "Metadata_ObjectNumber",
         subset_data_file: str | None = None,
-        compression_options: str | dict[str, Any] | None = None,
+        compression_options: str | dict[str, Any] | None = "infer",
         float_format: str | None = None,
     ) -> str:
         """Aggregate profiles from a file and write the results to disk.
@@ -84,7 +85,7 @@ class PycytominerCLI:
             features: Feature list or "infer" to infer CellProfiler features.
             image_features: Whether inferred features should include numeric image features.
             operation: Aggregation operation ("median" or "mean").
-            output_type: Output type to write.
+            output_type: Output type to write. Inferred from output_file if unset.
             compute_object_count: Whether to compute object counts.
             object_feature: Column used for object counting.
             subset_data_file: Optional path to a subset dataframe for filtering.
@@ -94,6 +95,10 @@ class PycytominerCLI:
         Returns:
             The output file path.
         """
+        # check for correct compression options if output_file is provided
+        if output_file is not None:
+            check_gz_compression(output_file, output_type, compression_options)
+
         profiles_df = load_profiles(profiles)
 
         # Process CLI inputs into the data structures Pycytominer expects
@@ -105,7 +110,7 @@ class PycytominerCLI:
         subset_df = load_profiles(subset_data_file) if subset_data_file else None
 
         result = aggregate(
-            population_df=profiles_df,
+            profiles=profiles_df,
             strata=strata_list,
             features=features_value,
             image_features=image_features,
@@ -132,13 +137,13 @@ class PycytominerCLI:
         output_file: str,
         join_on: str | Sequence[str] = "Metadata_well_position,Metadata_Well",
         output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-        | None = "csv",
+        | None = None,
         add_metadata_id_to_platemap: bool = True,
         format_broad_cmap: bool = False,
         clean_cellprofiler: bool = True,
         external_metadata: str | None = None,
         external_join_on: str | Sequence[str] | None = None,
-        compression_options: str | dict[str, str] | None = None,
+        compression_options: str | dict[str, str] | None = "infer",
         float_format: str | None = None,
     ) -> str:
         """Annotate profiles using a platemap file and write output.
@@ -148,7 +153,7 @@ class PycytominerCLI:
             platemap: Path to the platemap file.
             output_file: Path to the output file to write.
             join_on: Join keys (platemap, profiles).
-            output_type: Output type to write.
+            output_type: Output type to write. Inferred from output_file if unset.
             add_metadata_id_to_platemap: Whether to prefix platemap columns.
             format_broad_cmap: Whether to format Broad CMAP metadata.
             clean_cellprofiler: Whether to clean CellProfiler feature names.
@@ -199,14 +204,20 @@ class PycytominerCLI:
         method: str = "standardize",
         drop_cosmicqc_rows: bool = False,
         output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-        | None = "csv",
-        compression_options: str | dict[str, Any] | None = None,
+        | None = None,
+        compression_options: str | dict[str, Any] | None = "infer",
         float_format: str | None = None,
         mad_robustize_epsilon: float | None = 1e-18,
         spherize_center: bool = True,
         spherize_method: str = "ZCA-cor",
         spherize_epsilon: float = 1e-6,
         inverse_normal_n_quantiles: int = 1000,
+        inverse_normal_method: str = "quantile",
+        inverse_normal_ties: str = "average",
+        inverse_normal_random_state: int | None = None,
+        transform_output_file: str | None = None,
+        fitted_transform_file: str | None = None,
+        overwrite_transform: bool = False,
     ) -> str:
         """Normalize profiles from a file and write the results to disk.
 
@@ -219,7 +230,7 @@ class PycytominerCLI:
             samples: Query string to choose normalization samples.
             method: Normalization method.
             drop_cosmicqc_rows: Whether to drop rows flagged by Metadata_cqc_ columns.
-            output_type: Output type to write.
+            output_type: Output type to write. Inferred from output_file if unset.
             compression_options: Compression options for writing output.
             float_format: Decimal precision for output formatting.
             mad_robustize_epsilon: Robust MAD epsilon parameter.
@@ -229,6 +240,23 @@ class PycytominerCLI:
             inverse_normal_n_quantiles: Number of cumulative distribution function
                 landmarks used for inverse normal normalization. Values larger than
                 the number of samples are capped at the number of samples.
+            inverse_normal_method: Inverse normal method, "quantile" (sklearn
+                QuantileTransformer) or one of the rank-based methods "blom"
+                (exact ranks with Blom's formula; a good general-purpose
+                default), "tukey", "van_der_waerden", or "hazen".
+            inverse_normal_ties: How a rank-based inverse_normal_method ranks
+                tied values, "average" or "random".
+            inverse_normal_random_state: Seed for random tie-breaking.
+            transform_output_file: If provided, save the fitted transform (as an
+                ONNX file) to this path so it can be reapplied later via
+                fitted_transform_file. The parent directory must already exist.
+                Mutually exclusive with fitted_transform_file.
+            fitted_transform_file: If provided, skip fitting and instead load and
+                apply a previously saved transform (written via
+                transform_output_file by a prior call). method must match the
+                method the loaded transform was fit with.
+            overwrite_transform: Whether transform_output_file may replace an
+                existing file. Without it, an existing file raises an error.
 
         Returns:
             The output file path.
@@ -259,6 +287,12 @@ class PycytominerCLI:
             spherize_method=spherize_method,
             spherize_epsilon=spherize_epsilon,
             inverse_normal_n_quantiles=inverse_normal_n_quantiles,
+            inverse_normal_method=inverse_normal_method,
+            inverse_normal_ties=inverse_normal_ties,
+            inverse_normal_random_state=inverse_normal_random_state,
+            transform_output_file=transform_output_file,
+            fitted_transform_file=fitted_transform_file,
+            overwrite_transform=overwrite_transform,
         )
         if isinstance(result, str):
             _announce_output_file(result)
@@ -276,14 +310,14 @@ class PycytominerCLI:
         samples: str = "all",
         operation: str | Sequence[str] = "variance_threshold",
         output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-        | None = "csv",
+        | None = None,
         na_cutoff: float = 0.05,
         corr_threshold: float = 0.9,
         corr_method: str = "pearson",
         freq_cut: float = 0.05,
         unique_cut: float = 0.01,
         min_variance: float = 1e-6,
-        compression_options: str | dict[str, Any] | None = None,
+        compression_options: str | dict[str, Any] | None = "infer",
         float_format: str | None = None,
         blocklist: str | list[str] | None = None,
         blocklist_name: str | Sequence[str] | None = None,
@@ -300,7 +334,7 @@ class PycytominerCLI:
             image_features: Whether profiles include image features.
             samples: Query string to choose selection samples.
             operation: Operation(s) to apply, comma-delimited for multiple.
-            output_type: Output type to write.
+            output_type: Output type to write. Inferred from output_file if unset.
             na_cutoff: Missing value cutoff for dropping columns.
             corr_threshold: Correlation threshold for dropping columns.
             corr_method: Correlation method.
@@ -382,8 +416,8 @@ class PycytominerCLI:
         operation: str = "median",
         features: str | Sequence[str] = "infer",
         output_type: Literal["csv", "parquet", "anndata_h5ad", "anndata_zarr"]
-        | None = "csv",
-        compression_options: str | dict[str, Any] | None = None,
+        | None = None,
+        compression_options: str | dict[str, Any] | None = "infer",
         float_format: str | None = None,
         modz_method: str = "spearman",
         modz_min_weight: float = 0.01,
@@ -397,7 +431,7 @@ class PycytominerCLI:
             replicate_columns: Metadata columns to aggregate by.
             operation: Consensus operation ("median", "mean", or "modz").
             features: Feature list or "infer" to infer CellProfiler features.
-            output_type: Output type to write.
+            output_type: Output type to write. Inferred from output_file if unset.
             compression_options: Compression options for writing output.
             float_format: Decimal precision for output formatting.
             modz_method: MODZ correlation method.

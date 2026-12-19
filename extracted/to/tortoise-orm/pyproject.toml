@@ -32,6 +32,7 @@ dependencies = [
     "iso8601 (>=2.1.0,<3.0.0); python_version < '4.0'",
     "aiosqlite (>=0.16.0,<1.0.0)",
     "anyio",
+    "tzdata; sys_platform == 'win32'",
     "tomlkit (>=0.11.4,<1.0.0); python_version < '3.11'",
     "typing-extensions (>= 4.1.0); python_version < '3.11'",
 ]
@@ -45,6 +46,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Programming Language :: PL/SQL",
@@ -56,7 +58,7 @@ classifiers = [
     "Operating System :: MacOS :: MacOS X",
     "Operating System :: Microsoft :: Windows",
 ]
-version = "1.1.9"
+version = "1.2.0"
 
 [project.license]
 text = "Apache-2.0"
@@ -70,7 +72,7 @@ ptpython = [
     "ptpython>=3.0.0",
 ]
 accel = [
-    "ciso8601; sys_platform != 'win32' and implementation_name == 'cpython'",
+    "ciso8601; implementation_name == 'cpython'",
     "uvloop; sys_platform != 'win32' and implementation_name == 'cpython'",
     "orjson",
 ]
@@ -222,6 +224,9 @@ module = [
 ]
 disallow_untyped_defs = false
 
+[tool.ty.rules]
+incompatible-attribute-override = "ignore"
+
 [tool.flake8]
 ignore = "E203,E501,W503,DAR101,DAR201,DAR402"
 max-line-length = 100
@@ -248,6 +253,13 @@ filterwarnings = [
 
 [tool.coverage.report]
 show_missing = true
+exclude_also = [
+    "pragma: no cover",
+    "pragma: nocoverage",
+    "@overload",
+    "if __name__ == \"__main__\":",
+    "if TYPE_CHECKING:",
+]
 
 [tool.ruff]
 line-length = 100
@@ -257,7 +269,7 @@ exclude = [
 
 [tool.ruff.lint]
 ignore = [
-    "E501",
+    "BLE001",
 ]
 extend-select = [
     "I",

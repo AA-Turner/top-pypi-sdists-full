@@ -38,6 +38,7 @@ class AgencyBoardCardSearchHit:
         body (str | Unset):
         assignee_id (None | Unset | UUID):
         due_at (datetime.datetime | None | Unset):
+        start_at (datetime.datetime | None | Unset): When the work starts. Never after `due_at`.
         created_by_client (bool | Unset): Whether the client raised this card themselves.
         archived_at (datetime.datetime | None | Unset):
         cover_colour (AgencyBoardLabelColour | Unset): ⛔ A palette **token**, never a hex string. The consoles render in
@@ -64,6 +65,7 @@ class AgencyBoardCardSearchHit:
     body: str | Unset = UNSET
     assignee_id: None | Unset | UUID = UNSET
     due_at: datetime.datetime | None | Unset = UNSET
+    start_at: datetime.datetime | None | Unset = UNSET
     created_by_client: bool | Unset = UNSET
     archived_at: datetime.datetime | None | Unset = UNSET
     cover_colour: AgencyBoardLabelColour | Unset = UNSET
@@ -108,6 +110,14 @@ class AgencyBoardCardSearchHit:
             due_at = self.due_at.isoformat()
         else:
             due_at = self.due_at
+
+        start_at: None | str | Unset
+        if isinstance(self.start_at, Unset):
+            start_at = UNSET
+        elif isinstance(self.start_at, datetime.datetime):
+            start_at = self.start_at.isoformat()
+        else:
+            start_at = self.start_at
 
         created_by_client = self.created_by_client
 
@@ -159,6 +169,8 @@ class AgencyBoardCardSearchHit:
             field_dict["assignee_id"] = assignee_id
         if due_at is not UNSET:
             field_dict["due_at"] = due_at
+        if start_at is not UNSET:
+            field_dict["start_at"] = start_at
         if created_by_client is not UNSET:
             field_dict["created_by_client"] = created_by_client
         if archived_at is not UNSET:
@@ -233,6 +245,23 @@ class AgencyBoardCardSearchHit:
 
         due_at = _parse_due_at(d.pop("due_at", UNSET))
 
+        def _parse_start_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                start_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return start_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        start_at = _parse_start_at(d.pop("start_at", UNSET))
+
         created_by_client = d.pop("created_by_client", UNSET)
 
         def _parse_archived_at(data: object) -> datetime.datetime | None | Unset:
@@ -295,6 +324,7 @@ class AgencyBoardCardSearchHit:
             body=body,
             assignee_id=assignee_id,
             due_at=due_at,
+            start_at=start_at,
             created_by_client=created_by_client,
             archived_at=archived_at,
             cover_colour=cover_colour,

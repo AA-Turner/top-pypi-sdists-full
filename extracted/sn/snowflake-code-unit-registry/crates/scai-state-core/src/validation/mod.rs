@@ -417,7 +417,7 @@ fn validate_kind_rules(value: &Value, filename: &str, issues: &mut Vec<Validatio
     };
     match kind {
         "databaseObject" => apply_database_object_identity(value, filename, issues),
-        "script" => apply_script_identity(value, filename, issues),
+        "script" | "bi" => apply_script_identity(value, kind, filename, issues),
         "custom" => apply_custom_identity(value, filename, issues),
         _ => {}
     }
@@ -835,16 +835,23 @@ fn apply_database_object_identity(
     }
 }
 
-/// `script` identity rule (spec D24): at least one side must carry a
-/// complete identity — source requires `platform`, `format`, and
+/// `script` and `bi` identity rule (spec D24): at least one side must carry
+/// a complete identity — source requires `platform`, `format`, and
 /// `files.source.path`; target requires only `format` and
-/// `files.converted.path` (platform is always "snowflake").
+/// `files.converted.path` (for a script the target platform is always
+/// "snowflake"; for `bi` it is the source platform, see
+/// `canonical_name::for_code_unit`).
 ///
 /// Cross-field requirement that `target.format` be present once
 /// `codeStatus.conversion.status == "completed"` is enforced
 /// schema-side via `x-required-when` on `target.format` (see
 /// [`apply_required_when_constraints`]).
-fn apply_script_identity(value: &Value, filename: &str, issues: &mut Vec<ValidationIssue>) {
+fn apply_script_identity(
+    value: &Value,
+    kind: &str,
+    filename: &str,
+    issues: &mut Vec<ValidationIssue>,
+) {
     let files = value.get("files");
     let source_side_complete =
         source_side_complete_with_path(value.get("source"), files.and_then(|f| f.get("source")));
@@ -855,9 +862,11 @@ fn apply_script_identity(value: &Value, filename: &str, issues: &mut Vec<Validat
         push_issue(
             issues,
             filename,
-            "script must have at least one complete side: \
-             a source with platform/format/files.source.path, \
-             or a target with format/files.converted.path",
+            format!(
+                "{kind} must have at least one complete side: \
+                 a source with platform/format/files.source.path, \
+                 or a target with format/files.converted.path"
+            ),
         );
     }
 }
@@ -1412,6 +1421,84 @@ mod kind_rules_tests {
     )]
     fn custom_kind_only_allowed_on_custom(fixture: &str, needles: &[&str]) {
         assert_contains(&run_fixture(fixture), needles);
+    }
+
+    // ── BI: script-style identity rule + field gates ────────────────────
+
+    fn bi_unit(value: Value) -> Value {
+        let mut base = json!({
+            "kind": "bi",
+            "source": { "platform": "powerBI", "objectType": "report", "format": "pbit", "name": "WWIDW-Sales" },
+            "files": { "source": { "path": "source/BI/PowerBI/WWIDW-Sales.pbit" } },
+        });
+        if let Value::Object(map) = value {
+            for (k, v) in map {
+                base[k] = v;
+            }
+        }
+        base
+    }
+
+    #[test]
+    fn bi_with_complete_source_passes() {
+        assert_clean(&run(bi_unit(json!({}))));
+    }
+
+    #[test]
+    fn bi_with_complete_target_only_passes() {
+        let unit = json!({
+            "kind": "bi",
+            "target": { "format": "pbit" },
+            "files": { "converted": { "path": "converted/BI/WWIDW-Sales.pbit" } },
+        });
+        assert_clean(&run(unit));
+    }
+
+    #[test_case(json!({ "source": { "format": "pbit", "name": "S" } }) ; "no platform")]
+    #[test_case(json!({ "source": { "platform": "powerBI", "name": "S" } }) ; "no format")]
+    #[test_case(json!({ "files": {} }) ; "no path")]
+    #[test_case(json!({ "source": null, "files": null }) ; "no source")]
+    fn bi_with_incomplete_identity_is_rejected(patch: Value) {
+        let mut unit = bi_unit(json!({}));
+        if let Value::Object(map) = patch {
+            for (k, v) in map {
+                if v.is_null() {
+                    unit.as_object_mut().unwrap().remove(&k);
+                } else {
+                    unit[k] = v;
+                }
+            }
+        }
+        assert_contains(&run(unit), &["bi", "platform/format/files.source.path"]);
+    }
+
+    /// Everything the BI contract carries is accepted on a `bi` unit.
+    #[test_case(json!({ "codeStatus": { "registration": { "status": "completed" }, "conversion": { "status": "pending" } } }) ; "codeStatus")]
+    #[test_case(json!({ "planning": { "wave": 1, "waveRank": 2, "topologicalRank": 3 } }) ; "planning")]
+    #[test_case(json!({ "issues": [{ "code": "X", "severity": "medium" }] }) ; "issues")]
+    #[test_case(json!({ "target": { "format": "pbit", "name": "S" }, "files": { "source": { "path": "a.pbit" }, "converted": { "path": "b.pbit" } } }) ; "target.format and files.converted")]
+    #[test_case(json!({ "dependencies": { "dependsOn": [{ "id": "abc-123", "relationTypes": ["reads"] }] } }) ; "dependencies")]
+    #[test_case(json!({ "extensions": { "bi": { "queryCount": 3 } } }) ; "extensions")]
+    fn bi_accepts_the_fields_of_the_contract(extra: Value) {
+        assert_clean(&run(bi_unit(extra)));
+    }
+
+    /// A `bi` unit does not own cloud status, signatures, parts or `customKind`:
+    /// unlike `custom` it is not exempt from the field gates.
+    #[test_case(json!({ "cloudStatus": { "deployment": { "status": "completed" } } }), "cloudStatus" ; "cloudStatus")]
+    #[test_case(json!({ "signature": { "columns": [{ "name": "id", "type": "INT" }] } }), "signature" ; "signature")]
+    #[test_case(json!({ "parts": [{ "id": "p1" }] }), "parts" ; "parts")]
+    #[test_case(json!({ "scriptBindings": { "bindings": [] } }), "scriptBindings" ; "scriptBindings")]
+    #[test_case(json!({ "source": { "platform": "powerBI", "format": "pbit", "customKind": "powerBI" } }), "customKind" ; "source.customKind")]
+    fn bi_rejects_fields_owned_by_other_kinds(extra: Value, needle: &str) {
+        assert_contains(&run(bi_unit(extra)), &[needle, "bi"]);
+    }
+
+    /// The new values must not open up `format` for kinds that never had it.
+    #[test_case(r#"{ "kind": "etl", "source": { "platform": "ssis", "format": "pbit" } }"#, "format" ; "etl source.format")]
+    #[test_case(r#"{ "kind": "etl", "target": { "format": "pbit" } }"#, "format" ; "etl target.format")]
+    fn pbit_is_still_gated_by_kind(doc: &str, needle: &str) {
+        assert_contains(&run_fixture(doc), &[needle]);
     }
 
     /// Counterpart to the gate exemption at fixture level: `signature` is

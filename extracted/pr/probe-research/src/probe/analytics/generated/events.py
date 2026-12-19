@@ -70,10 +70,13 @@ class Event(StrEnum):
     WIZARD_ONBOARDING_COMPLETED = "wizard.onboarding_completed"
     #: Removal, client side: the only record of the DECISION (a confirmation backed out of reaches
     #: no server; `client.uninstalled` / `client.device_disconnected` see only removals done).
+    #: `scope`: `home` (every computer on the home folder) or `this_computer` (a shared home, F1
+    #: N-D3).
     WIZARD_UNINSTALL_STARTED = "wizard.uninstall_started"
     #: `outcome`: `removed`, `declined`, or `stopped` with the uninstall's own `reason`
     #: (unsent_research, live_users, in_session, offline, busy, partial, interrupted, cancelled,
-    #: confirm): an agent's `uninstall --yes --json` refusals included.
+    #: confirm): an agent's `uninstall --yes --json` refusals included. `scope`: `home` or
+    #: `this_computer`, absent when the run stopped before deciding it.
     WIZARD_UNINSTALL_COMPLETED = "wizard.uninstall_completed"
     #: `probe wizard --action uninstall --agent A` took Probe out of one coding agent (its plugins,
     #: hooks and rules; no key revoked, the CLI kept): `agent`, `was_set_up` (Probe was set up in it

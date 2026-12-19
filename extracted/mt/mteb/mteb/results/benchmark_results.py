@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import functools
-import json
 import logging
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
 import polars as pl
-from datasets import Dataset, load_dataset
+from datasets import Dataset
 from pydantic import BaseModel, ConfigDict
 from tqdm.auto import tqdm
 
@@ -341,19 +340,15 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
         # Reconstruct model results
         model_results = []
         # Group by original revision (+ experiment_name) to maintain deterministic behavior.
-        for (model, group_revision, group_experiment_name), group in task_df.groupby(
+        for _, group in task_df.groupby(
             ["model", "revision", "experiment_name"], dropna=False
         ):
-            # dropna=False keeps a missing revision as NaN; restore None.
-            model_revision = group_revision if isinstance(group_revision, str) else None
-            model_result = ModelResult.model_construct(
-                model_name=model,  # type: ignore[arg-type]
-                model_revision=model_revision,
-                task_results=list(group["task_result"]),
-                experiment_name=group_experiment_name or None,  # type: ignore[arg-type]
-                model_meta=group["model_meta"].iloc[0],
+            model_results.append(
+                ModelResult.model_construct(
+                    task_results=list(group["task_result"]),
+                    model_meta=group["model_meta"].iloc[0],
+                )
             )
-            model_results.append(model_result)
         return BenchmarkResults.model_construct(
             model_results=model_results, benchmark=self.benchmark
         )
@@ -780,10 +775,7 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
         Returns:
             An instance of BenchmarkResults.
         """
-        path = Path(path)
-        with path.open(encoding="utf-8") as in_file:
-            data = json.loads(in_file.read())
-        return cls.from_dict(data)
+        return cls.model_validate_json(Path(path).read_bytes())
 
     def _to_results_df(self, tasks: Iterable[AbsTask] | None = None) -> pl.DataFrame:
         """Return results as a long polars frame (one row per score).
@@ -848,12 +840,10 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
 
         Args:
             source: Local parquet path, or a HF dataset repo id when ``from_hub=True``.
-            from_hub: Load from the HF Hub via ``datasets`` instead of a local path.
+            from_hub: Read the training shards directly from the HF Hub.
         """
         if from_hub:
-            return cast(
-                "pl.DataFrame", load_dataset(str(source), split="train").to_polars()
-            )
+            return pl.read_parquet(f"hf://datasets/{source}/data/train-*.parquet")
         return pl.read_parquet(source)
 
     @staticmethod
@@ -873,6 +863,13 @@ class BenchmarkResults(BaseModel):  # noqa: PLR0904
     @staticmethod
     def split_leaderboard_frame(combined: pl.DataFrame) -> dict[str, pl.DataFrame]:
         """Split a combined leaderboard frame into per-benchmark frames."""
+        if _BENCHMARK_COLUMN in combined.columns:
+            return {
+                name: frame
+                for (name,), frame in combined.partition_by(
+                    _BENCHMARK_COLUMN, include_key=False, as_dict=True
+                ).items()
+            }
         return BenchmarkResults._split_by_benchmark_tasks(combined)
 
     @staticmethod

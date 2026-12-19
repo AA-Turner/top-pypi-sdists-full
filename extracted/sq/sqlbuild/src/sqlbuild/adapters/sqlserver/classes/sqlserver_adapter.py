@@ -22,12 +22,14 @@ from sqlbuild._native import (
 )
 from sqlbuild.adapter.contract.classes.audit_results import AuditResultsMixin
 from sqlbuild.adapter.contract.classes.base_adapter import (
+    _DATETIME_SQL_VALUE_KINDS,
     BaseAdapter,
     _build_names_filter,
     _build_schemas_filter,
     _encode_typed_json,
     _quote_sql_string,
     _render_ansi_typed_scalar,
+    _render_typed_datetime,
     _render_typed_value_list,
     _typed_scalar_payload,
 )
@@ -153,17 +155,21 @@ from sqlbuild.adapters.sqlserver.constants import (
     HIDDEN_SESSIONS_MESSAGE,
     INDEX_FIELD,
     INFORMATION_SCHEMA_NULLABLE_VALUE,
+    INSTANCE_SEPARATOR,
     INTEGER_TYPE_TOKEN,
     ISO8601_CONVERT_STYLE,
     KILL_SESSION_SQL,
     LOCAL_SERVER_NAMES,
+    LOCALHOST,
     LOGIN_TIMEOUT_KEY,
+    LOOPBACK_ADDRESS,
     PROGRAM_NAME_CHARACTERS,
     RUN_SESSION_PREFIX,
     RUN_SESSIONS_SQL,
     SCHEMA_AND_NAME_PARTS,
     SEES_ALL_SESSIONS_SQL,
     SEES_ALL_SESSIONS_VALUE,
+    SQLSERVER_DATETIME_FORMS,
     TABLE_FUNCTION_RETURN_TYPE,
     USER_TABLE_OBJECT_TYPE,
 )
@@ -312,7 +318,6 @@ class SqlServerAdapter(
         timeout: int = _login_timeout(config.get(LOGIN_TIMEOUT_KEY))
         try:
             raw_connection: Any = mssql_python.connect(
-                server=_server_address(host=host, port=str(config.get("port", 1433))),
                 uid=str(user),
                 pwd=str(password),
                 database=str(config.get("database", "master")),
@@ -321,6 +326,7 @@ class SqlServerAdapter(
                 trustservercertificate=DRIVER_BOOLEANS[trust],
                 attrs_before={mssql_python.SQL_ATTR_LOGIN_TIMEOUT: timeout},
                 autocommit=True,
+                **_server_options(host=host, port=str(config.get("port", 1433))),
             )
         except mssql_python.OperationalError as error:
             if CERTIFICATE_ERROR not in str(error).lower():
@@ -1128,6 +1134,8 @@ class SqlServerAdapter(
                 return "NVARCHAR(MAX)"
 
     def render_typed_scalar(self, *, value: SqlValue) -> str:
+        if value.kind in _DATETIME_SQL_VALUE_KINDS:
+            return _render_typed_datetime(value=value, forms=SQLSERVER_DATETIME_FORMS)
         if value.kind == SqlValueKind.STRING:
             rendered: str = _render_ansi_typed_scalar(value=value)
             return f"N{rendered}"
@@ -3578,16 +3586,19 @@ def _row_count_estimate(row: tuple[Any, ...] | None) -> RelationRowCountEstimate
     return RelationRowCountEstimate(row_count=int(row[1]))
 
 
-def _server_address(*, host: str, port: str) -> str:
-    """Keep named instances and embedded ports when translating to driver syntax."""
-    server, separator, instance = host.partition("\\")
-    if server in LOCAL_SERVER_NAMES:
-        server = "localhost"
-    if separator:
-        return f"{server}\\{instance}"
+def _server_options(*, host: str, port: str) -> dict[str, Any]:
+    """Driver server options; a local name without an instance dials loopback as localhost."""
+    server: str = host.partition(INSTANCE_SEPARATOR)[0]
+    local: bool = server.lower() in LOCAL_SERVER_NAMES
+    if INSTANCE_SEPARATOR in host:
+        instance: str = host.partition(INSTANCE_SEPARATOR)[2]
+        return {"server": f"{LOCALHOST if local else server}{INSTANCE_SEPARATOR}{instance}"}
     if server.count(":") == 1 and server.rpartition(":")[2].isdigit():
-        return server.replace(":", ",")
-    return f"{server},{port}"
+        port = server.rpartition(":")[2]
+        server = server.rpartition(":")[0]
+    if server.lower() in LOCAL_SERVER_NAMES:
+        return {"server": f"{LOOPBACK_ADDRESS},{port}", "hostnameincertificate": LOCALHOST}
+    return {"server": f"{server},{port}"}
 
 
 def _login_timeout(configured: Any) -> int:

@@ -12,18 +12,19 @@ from trilogy.core.models.build.concept import (
     BuildConceptArgs,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import gather_windows
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildWindowItem
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.fold_size import fold_growth
+from trilogy.core.optimizations.render_probe import consumed_parent_column, fold_growth
 from trilogy.core.optimizations.utils import (
     ROW_RESHAPING_SOURCE_TYPES,
     SENSITIVE_DERIVATIONS,
     append_condition,
     carry_child_state,
-    consumed_parent_column,
     existence_linked,
     is_grouped_cte,
     is_sole_consumer,
@@ -33,8 +34,6 @@ from trilogy.core.optimizations.utils import (
     rename_reference,
     repoint_consumers,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_utility import gather_windows
 from trilogy.utility import append_new, assume_unique, unique
 
 if TYPE_CHECKING:

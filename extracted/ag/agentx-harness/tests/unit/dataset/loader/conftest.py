@@ -10,6 +10,7 @@ import pytest
 
 from aiperf.config.flags.cli_config import CLIConfig
 from aiperf.dataset.composer.custom import CustomDatasetComposer
+from aiperf.dataset.loader.weka_synth_buf import RoleSegment
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +77,7 @@ def make_weka_run(
     use_think_time_only: bool = False,
     inter_turn_delay_cap_seconds: float | None = None,
     trace_idle_gap_cap_seconds: float | None = None,
+    weka_nested_timestamp_basis: str = "absolute",
     fixed_schedule_start_offset: int | None = None,
     fixed_schedule_end_offset: int | None = None,
     random_seed: int | None = 0,
@@ -112,6 +114,7 @@ def make_weka_run(
         # weka_trace so max_context_length / weka-only knobs pass FileDataset
         # validation; the loader is still constructed with filename= directly.
         "format": "weka_trace",
+        "weka_nested_timestamp_basis": weka_nested_timestamp_basis,
     }
     if synthesis:
         dataset["synthesis"] = synthesis
@@ -188,9 +191,20 @@ def stub_hash_id_corpus_rng(prompt_generator) -> None:
         state["h"] = h
 
     prompt_generator._hash_id_corpus_rng.reseed_for_hash_id.side_effect = _reseed
-    prompt_generator._hash_id_corpus_rng.randrange.side_effect = (
-        lambda n: state["h"] % n
+    prompt_generator._hash_id_corpus_rng.randrange.side_effect = lambda n: (
+        state["h"] % n
     )
+
+
+def make_segments(*spec: tuple[str, int]) -> list[RoleSegment]:
+    """Contiguous weka segments from (role, token count) pairs."""
+    segs, start = [], 0
+    for role, n in spec:
+        segs.append(
+            RoleSegment(role=role, start=start, tokens=list(range(n)), content=role)
+        )
+        start += n
+    return segs
 
 
 @pytest.fixture

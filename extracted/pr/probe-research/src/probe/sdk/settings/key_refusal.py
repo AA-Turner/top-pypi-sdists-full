@@ -71,13 +71,16 @@ def is_login_retired(*, should_clear_stale: bool = False) -> bool:
     """Is there a retired mark for the key this machine is signed in with now? A mark for another key is a
     sign-in that came after it (an older CLI's, written past `save_context`): not retired, and with
     `should_clear_stale` (the machine's own service only: a job's `PROBE_CONFIG_PATH` may name another key) the
-    mark goes. Signed out, the mark stands (only a sign-in clears it)."""
+    mark goes. Signed out, the mark stands (only a sign-in clears it). Probe uninstalled here (F1 N-D7): retired
+    whatever key the context names."""
     from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
     from .settings import load_context
 
     mark = load_retired_mark()
     if mark is None:
         return False
+    if mark.is_uninstalled_here:
+        return True
     token = load_context().get("token")
     if token and get_fingerprint(str(token)) != mark.fingerprint:
         if should_clear_stale:

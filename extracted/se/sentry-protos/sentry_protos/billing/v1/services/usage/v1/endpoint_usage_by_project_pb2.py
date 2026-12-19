@@ -27,7 +27,7 @@ from sentry_protos.billing.v1 import data_category_pb2 as sentry__protos_dot_bil
 from sentry_protos.billing.v1.services.usage.v1 import endpoint_usage_pb2 as sentry__protos_dot_billing_dot_v1_dot_services_dot_usage_dot_v1_dot_endpoint__usage__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nJsentry_protos/billing/v1/services/usage/v1/endpoint_usage_by_project.proto\x12*sentry_protos.billing.v1.services.usage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a,sentry_protos/billing/v1/data_category.proto\x1a?sentry_protos/billing/v1/services/usage/v1/endpoint_usage.proto\"\xc3\x01\n\x18GetUsageByProjectRequest\x12\x17\n\x0forganization_id\x18\x01 \x01(\x04\x12)\n\x05start\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x03\x65nd\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12:\n\ncategories\x18\x04 \x03(\x0e\x32&.sentry_protos.billing.v1.DataCategory\"\xb7\x01\n\x0cProjectUsage\x12\x12\n\nproject_id\x18\x01 \x01(\x04\x12\x44\n\x04\x64\x61ys\x18\x02 \x03(\x0b\x32\x36.sentry_protos.billing.v1.services.usage.v1.DailyUsage\x12M\n\tseat_days\x18\x03 \x03(\x0b\x32:.sentry_protos.billing.v1.services.usage.v1.DailySeatUsage\"\xb1\x01\n\x19GetUsageByProjectResponse\x12J\n\x08projects\x18\x01 \x03(\x0b\x32\x38.sentry_protos.billing.v1.services.usage.v1.ProjectUsage\x12\x36\n\rlast_usage_ts\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x42\x10\n\x0e_last_usage_tsb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nJsentry_protos/billing/v1/services/usage/v1/endpoint_usage_by_project.proto\x12*sentry_protos.billing.v1.services.usage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a,sentry_protos/billing/v1/data_category.proto\x1a?sentry_protos/billing/v1/services/usage/v1/endpoint_usage.proto\"\x93\x02\n\x18GetUsageByProjectRequest\x12\x17\n\x0forganization_id\x18\x01 \x01(\x04\x12)\n\x05start\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\'\n\x03\x65nd\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12:\n\ncategories\x18\x04 \x03(\x0e\x32&.sentry_protos.billing.v1.DataCategory\x12N\n\x07\x66ilters\x18\x06 \x03(\x0b\x32=.sentry_protos.billing.v1.services.usage.v1.CategoryTagFilter\"\xb7\x01\n\x0cProjectUsage\x12\x12\n\nproject_id\x18\x01 \x01(\x04\x12\x44\n\x04\x64\x61ys\x18\x02 \x03(\x0b\x32\x36.sentry_protos.billing.v1.services.usage.v1.DailyUsage\x12M\n\tseat_days\x18\x03 \x03(\x0b\x32:.sentry_protos.billing.v1.services.usage.v1.DailySeatUsage\"\xb1\x01\n\x19GetUsageByProjectResponse\x12J\n\x08projects\x18\x01 \x03(\x0b\x32\x38.sentry_protos.billing.v1.services.usage.v1.ProjectUsage\x12\x36\n\rlast_usage_ts\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x42\x10\n\x0e_last_usage_tsb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,9 +35,9 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'sentry_protos.billing.v1.se
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETUSAGEBYPROJECTREQUEST']._serialized_start=267
-  _globals['_GETUSAGEBYPROJECTREQUEST']._serialized_end=462
-  _globals['_PROJECTUSAGE']._serialized_start=465
-  _globals['_PROJECTUSAGE']._serialized_end=648
-  _globals['_GETUSAGEBYPROJECTRESPONSE']._serialized_start=651
-  _globals['_GETUSAGEBYPROJECTRESPONSE']._serialized_end=828
+  _globals['_GETUSAGEBYPROJECTREQUEST']._serialized_end=542
+  _globals['_PROJECTUSAGE']._serialized_start=545
+  _globals['_PROJECTUSAGE']._serialized_end=728
+  _globals['_GETUSAGEBYPROJECTRESPONSE']._serialized_start=731
+  _globals['_GETUSAGEBYPROJECTRESPONSE']._serialized_end=908
 # @@protoc_insertion_point(module_scope)

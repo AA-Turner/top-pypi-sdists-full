@@ -23,11 +23,14 @@ class AgencyInvoicingGatewayStatus:
             ours to fix and the other is yours. A screen must not render them the same way.
         gateways (list[AgencyInvoicingGatewayStatusGatewaysItem]):
         can_collect_online (bool | Unset):
+        card_form_ready (bool | Unset): `False` when the default gateway is Stripe with no publishable key, so clients
+            cannot pay by card on the payment page until it is added.
     """
 
     established: bool
     gateways: list[AgencyInvoicingGatewayStatusGatewaysItem]
     can_collect_online: bool | Unset = UNSET
+    card_form_ready: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +43,8 @@ class AgencyInvoicingGatewayStatus:
 
         can_collect_online = self.can_collect_online
 
+        card_form_ready = self.card_form_ready
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +55,8 @@ class AgencyInvoicingGatewayStatus:
         )
         if can_collect_online is not UNSET:
             field_dict["can_collect_online"] = can_collect_online
+        if card_form_ready is not UNSET:
+            field_dict["card_form_ready"] = card_form_ready
 
         return field_dict
 
@@ -69,10 +76,13 @@ class AgencyInvoicingGatewayStatus:
 
         can_collect_online = d.pop("can_collect_online", UNSET)
 
+        card_form_ready = d.pop("card_form_ready", UNSET)
+
         agency_invoicing_gateway_status = cls(
             established=established,
             gateways=gateways,
             can_collect_online=can_collect_online,
+            card_form_ready=card_form_ready,
         )
 
         agency_invoicing_gateway_status.additional_properties = d

@@ -26,6 +26,11 @@ from .load import (
     load_profiles,
 )
 from .modz import modz
+from .normalize_transform_io import (
+    load_normalize_transform,
+    require_onnx,
+    save_normalize_transform,
+)
 from .output import output
 from .single_cell_ingest_utils import (
     assert_linking_cols_complete,
@@ -40,6 +45,7 @@ from .util import (
     check_fields_of_view,
     check_fields_of_view_format,
     check_image_features,
+    deprecate_renamed_parameter,
     extract_image_features,
     get_default_compartments,
     get_pairwise_correlation,

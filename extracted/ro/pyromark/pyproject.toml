@@ -1,6 +1,6 @@
 [project]
 name = "pyromark"
-version = "0.10.11"
+version = "0.10.12"
 description = "Blazingly fast CommonMark-compliant Markdown pull parser for Python, written in Rust"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,11 +22,14 @@ keywords = [
 ]
 classifiers = [
   "Environment :: Console",
+  "Environment :: WebAssembly :: Emscripten",
   "Intended Audience :: Developers",
   "Natural Language :: English",
+  "Operating System :: Android",
   "Operating System :: MacOS",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
+  "Operating System :: iOS",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",

@@ -267,25 +267,40 @@ r"""credit_system means `deducted` is credits; metered means it is that feature'
 
 class AggregateEventsResetTypedDict(TypedDict):
     interval: str
-    resets_at: Nullable[float]
+    resets_at: NotRequired[Nullable[float]]
 
 
 class AggregateEventsReset(BaseModel):
     interval: str
 
-    resets_at: Nullable[float]
+    resets_at: OptionalNullable[float] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["resets_at"])
+        nullable_fields = set(["resets_at"])
+        null_default_fields = set(["resets_at"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -293,49 +308,64 @@ class AggregateEventsReset(BaseModel):
 class AggregateEventsBalanceTypedDict(TypedDict):
     balance_id: str
     r"""ID of the balance row drawn from (customer_entitlement or rollover)."""
-    entity_id: Nullable[str]
-    r"""Entity that owns this balance, or null when it is customer-level and shared."""
-    plan_id: Nullable[str]
-    r"""Plan the balance came with. Null for balances created outside a plan."""
     reset: Nullable[AggregateEventsResetTypedDict]
     r"""Reset config for this balance, captured at deduction time."""
-    credit_cost: Nullable[float]
-    r"""Multiplier applied converting the tracked feature into this balance. Null when 1:1, or when the query spans sources converting at different rates."""
     deducted: float
     events: float
+    entity_id: NotRequired[Nullable[str]]
+    r"""Entity that owns this balance, or null when it is customer-level and shared."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""Plan the balance came with. Null for balances created outside a plan."""
+    credit_cost: NotRequired[Nullable[float]]
+    r"""Multiplier applied converting the tracked feature into this balance. Null when 1:1, or when the query spans sources converting at different rates."""
 
 
 class AggregateEventsBalance(BaseModel):
     balance_id: str
     r"""ID of the balance row drawn from (customer_entitlement or rollover)."""
 
-    entity_id: Nullable[str]
-    r"""Entity that owns this balance, or null when it is customer-level and shared."""
-
-    plan_id: Nullable[str]
-    r"""Plan the balance came with. Null for balances created outside a plan."""
-
     reset: Nullable[AggregateEventsReset]
     r"""Reset config for this balance, captured at deduction time."""
-
-    credit_cost: Nullable[float]
-    r"""Multiplier applied converting the tracked feature into this balance. Null when 1:1, or when the query spans sources converting at different rates."""
 
     deducted: float
 
     events: float
 
+    entity_id: OptionalNullable[str] = None
+    r"""Entity that owns this balance, or null when it is customer-level and shared."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""Plan the balance came with. Null for balances created outside a plan."""
+
+    credit_cost: OptionalNullable[float] = None
+    r"""Multiplier applied converting the tracked feature into this balance. Null when 1:1, or when the query spans sources converting at different rates."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["entity_id", "plan_id", "credit_cost"])
+        nullable_fields = set(["entity_id", "plan_id", "reset", "credit_cost"])
+        null_default_fields = set(["entity_id", "plan_id", "credit_cost"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

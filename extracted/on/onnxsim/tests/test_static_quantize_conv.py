@@ -54,7 +54,7 @@ def _op_counts(model):
     return collections.Counter(n.op_type for n in model.graph.node)
 
 
-def _assert_close(float_outputs, quant_outputs):
+def _assert_close(float_outputs, quant_outputs, max_rel_l2=0.1):
     # INT8/uint8 quantization is lossy by design; see
     # test_dynamic_quantize_matmul.py's identically-named helper for why this
     # checks aggregate relative L2 error rather than a tight per-element bound.
@@ -63,7 +63,7 @@ def _assert_close(float_outputs, quant_outputs):
         q = np.asarray(q, dtype=np.float64).ravel()
         assert np.all(np.isfinite(q))
         rel_l2 = np.linalg.norm(f - q) / max(np.linalg.norm(f), 1e-6)
-        assert rel_l2 < 0.1, f"relative L2 error too large: {rel_l2:.4f}"
+        assert rel_l2 < max_rel_l2, f"relative L2 error too large: {rel_l2:.4f}"
 
 
 def _assert_explicit_weight_zp(quant, out_channels):
@@ -160,7 +160,7 @@ def test_quantize_skips_non_constant_conv_weight():
     assert _op_counts(quant)["QuantizeLinear"] == 0
 
 
-def test_quantize_skips_old_opset_conv():
+def test_quantize_rejects_old_opset_conv():
     # DequantizeLinear's per-channel `axis` attribute needs opset >= 13.
     weight = _f32(np.random.randn(4, 3, 3, 3).astype(np.float32), "W")
     model = _model(
@@ -173,9 +173,10 @@ def test_quantize_skips_old_opset_conv():
         [weight],
         opset=12,
     )
-    quant = onnxsim.quantize_static(model)
-    assert _op_counts(quant)["Conv"] == 1
-    assert _op_counts(quant)["QuantizeLinear"] == 0
+    # Below opset 13 the QDQ rewrite cannot run, so this is an error, not a
+    # silently unquantized model.
+    with pytest.raises(ValueError, match="opset >= 13"):
+        onnxsim.quantize_static(model)
 
 
 def test_calibrate_includes_conv_activation():
@@ -194,3 +195,39 @@ def test_calibrate_includes_conv_activation():
     assert set(ranges.keys()) == {"X"}
     lo, hi = ranges["X"]
     assert lo < hi
+
+
+def test_quantize_infers_missing_value_info():
+    # Y1 is an intermediate with no value_info, as in a raw export. Its element
+    # type is unknown, so the second Conv's activation used to be skipped with
+    # no error. Implicit shape inference (default) quantizes both Convs;
+    # infer_shapes=False keeps the old behavior.
+    rng = np.random.default_rng(5)
+    w1 = _f32(rng.standard_normal((4, 3, 3, 3)) * 0.5, "W1")
+    w2 = _f32(rng.standard_normal((4, 4, 3, 3)) * 0.5, "W2")
+    model = _model(
+        """
+        g (float[1,3,8,8] X) => (float[1,4,4,4] Y)
+        {
+          Y1 = Conv<kernel_shape = [3, 3]>(X, W1)
+          Y = Conv<kernel_shape = [3, 3]>(Y1, W2)
+        }
+        """,
+        [w1, w2],
+    )
+    assert len(model.graph.value_info) == 0
+
+    quant = onnxsim.quantize_static(model)
+    assert _op_counts(quant)["QuantizeLinear"] == 2
+    # The returned model carries the inferred types too.
+    assert len(quant.graph.value_info) > 0
+
+    skipped = onnxsim.quantize_static(model, infer_shapes=False)
+    assert _op_counts(skipped)["QuantizeLinear"] == 1
+
+    x = rng.standard_normal((1, 3, 8, 8)).astype(np.float32)
+    # Two chained quantized Convs: the error compounds. It is ~0.012 on a CPU
+    # with VNNI, but 0.13 was measured on GitHub's runners (probably ORT's
+    # u8 x s8 kernels saturating without VNNI), so use a looser bound than the
+    # single-layer tests. A wrong graph is off by ~1.0, far above this.
+    _assert_close(_run(model, {"X": x}), _run(quant, {"X": x}), max_rel_l2=0.25)

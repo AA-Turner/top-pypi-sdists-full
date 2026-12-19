@@ -9,10 +9,12 @@
 //! returns [`CudaError::NotCompiled`], and [`cuda_info`] reports
 //! `compiled: false`.
 //!
-//! With the feature, the crate loads the CUDA driver (`libcuda`) and NVRTC
-//! (`libnvrtc`) at run time; neither the CUDA toolkit nor a GPU is needed to
-//! build. The kernels are compiled by NVRTC for the device's compute capability
-//! on first use of a device, once per process and device.
+//! With the feature, the crate loads the CUDA driver (`libcuda`) at run time
+//! and ships compressed, forward-compatible `compute_70` PTX that a compatible
+//! driver JIT-compiles on Volta+ GPUs without needing a CUDA toolkit or NVRTC.
+//! On older GPUs (or if loading the embedded PTX fails), it falls back to
+//! runtime compilation with NVRTC (`libnvrtc`). Neither the CUDA toolkit nor a
+//! GPU is needed to build; loaded modules are cached once per process and device.
 //!
 //! A [`Cuda1dPlan`] is a snapshot of an [`Integrator`]'s fixed-mask CSR lookup
 //! table, corrections (solid angle, polarisation), radial unit and radial
@@ -36,20 +38,20 @@
 //! with Python `multiprocessing` and the `fork` start method) after using this
 //! module in it.
 // The parent `integration` module allows dead code; re-enable the lint here so
-// items that only the tests and benchmarks use stay behind `cfg(test)`.
+// items that only the tests use stay behind `cfg(test)`.
 #![warn(dead_code)]
 use std::{fmt, str::FromStr};
 
-use super::{Fixed1dResult, InputOrder, IntegrationMethod, Integrator, MaskMode};
+#[cfg(test)]
+use super::IntegrationMethod;
+use super::{Fixed1dResult, InputOrder, Integrator, gpu_common};
 
 #[cfg(feature = "cuda")]
 mod device;
-// The prototype benchmarks reach the internal device types through `super::*`.
-#[cfg(all(feature = "cuda", test))]
-use device::*;
+#[cfg(feature = "cuda")]
+#[doc(hidden)]
+pub use device::{PaperBatchTimings, PaperCudaHarness};
 
-#[cfg(all(feature = "cuda", test))]
-mod bench;
 #[cfg(test)]
 mod tests;
 
@@ -341,7 +343,7 @@ pub enum Bslz4Dtype {
     I32,
 }
 
-#[cfg(any(feature = "cuda", feature = "metal"))]
+#[cfg(any(feature = "cuda", all(feature = "metal", target_os = "macos")))]
 impl Bslz4Dtype {
     pub(crate) fn elem_bytes(self) -> usize {
         match self {
@@ -501,19 +503,8 @@ impl Cuda1dPlan {
         frames: &[&[P]],
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if let Some((index, frame)) = frames
-            .iter()
-            .enumerate()
-            .find(|(_, frame)| frame.len() != pixels)
-        {
-            return Err(CudaError::InvalidInput(format!(
-                "frame {index} has {} pixels, but the CUDA plan expects {pixels} ({} x {})",
-                frame.len(),
-                self.shape.0,
-                self.shape.1
-            )));
-        }
+        gpu_common::validate_frames_len(frames, self.shape, "CUDA")
+            .map_err(CudaError::InvalidInput)?;
         if frames.is_empty() {
             return Ok(Vec::new());
         }
@@ -534,13 +525,8 @@ impl Cuda1dPlan {
         stack: &[P],
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if !stack.len().is_multiple_of(pixels) {
-            return Err(CudaError::InvalidInput(format!(
-                "stack of {} values is not a whole number of {pixels}-pixel frames",
-                stack.len()
-            )));
-        }
+        gpu_common::validate_stack_len(stack.len(), self.shape.0 * self.shape.1)
+            .map_err(CudaError::InvalidInput)?;
         if stack.is_empty() {
             return Ok(Vec::new());
         }
@@ -563,57 +549,54 @@ impl Cuda1dPlan {
         self.run_bslz4(chunks, dtype, errors)
     }
 
-    #[cfg(feature = "cuda")]
     fn run_bslz4(
         &self,
         chunks: &[&[u8]],
         dtype: Bslz4Dtype,
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        self.engine.run_bslz4(chunks, dtype, errors, &self.radial)
-    }
-
-    #[cfg(not(feature = "cuda"))]
-    fn run_bslz4(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _errors: bool,
-    ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        match self.engine {}
+        #[cfg(feature = "cuda")]
+        {
+            self.engine.run_bslz4(chunks, dtype, errors, &self.radial)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (chunks, dtype, errors);
+            match self.engine {}
+        }
     }
 
     /// Runs `frames` (see `Engine::run` for `stacked`).
-    #[cfg(feature = "cuda")]
     fn run(
         &self,
         frames: sealed::Frames<'_, '_>,
         stacked: bool,
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        self.engine.run(frames, stacked, errors, &self.radial)
-    }
-
-    #[cfg(not(feature = "cuda"))]
-    fn run(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _errors: bool,
-    ) -> Result<Vec<Fixed1dResult>, CudaError> {
-        match self.engine {}
+        #[cfg(feature = "cuda")]
+        {
+            self.engine.run(frames, stacked, errors, &self.radial)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (frames, stacked, errors);
+            match self.engine {}
+        }
     }
 
     /// Allocates `bytes` of page-locked (pinned) host memory on this plan's
     /// CUDA context, for zero-copy DMA uploads.
-    #[cfg(all(feature = "cuda", feature = "python"))]
+    #[cfg(feature = "python")]
     pub(crate) fn alloc_pinned_bytes(&self, bytes: usize) -> Result<CudaPinnedBytes, CudaError> {
-        self.engine.alloc_pinned_bytes(bytes)
-    }
-
-    #[cfg(all(not(feature = "cuda"), feature = "python"))]
-    pub(crate) fn alloc_pinned_bytes(&self, _bytes: usize) -> Result<CudaPinnedBytes, CudaError> {
-        match self.engine {}
+        #[cfg(feature = "cuda")]
+        {
+            self.engine.alloc_pinned_bytes(bytes)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = bytes;
+            match self.engine {}
+        }
     }
 }
 
@@ -718,19 +701,8 @@ impl Cuda2dPlan {
         frames: &[&[P]],
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if let Some((index, frame)) = frames
-            .iter()
-            .enumerate()
-            .find(|(_, frame)| frame.len() != pixels)
-        {
-            return Err(CudaError::InvalidInput(format!(
-                "frame {index} has {} pixels, but the CUDA plan expects {pixels} ({} x {})",
-                frame.len(),
-                self.shape.0,
-                self.shape.1
-            )));
-        }
+        gpu_common::validate_frames_len(frames, self.shape, "CUDA")
+            .map_err(CudaError::InvalidInput)?;
         if frames.is_empty() {
             return Ok(Vec::new());
         }
@@ -742,13 +714,8 @@ impl Cuda2dPlan {
         stack: &[P],
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if !stack.len().is_multiple_of(pixels) {
-            return Err(CudaError::InvalidInput(format!(
-                "stack of {} values is not a whole number of {pixels}-pixel frames",
-                stack.len()
-            )));
-        }
+        gpu_common::validate_stack_len(stack.len(), self.shape.0 * self.shape.1)
+            .map_err(CudaError::InvalidInput)?;
         if stack.is_empty() {
             return Ok(Vec::new());
         }
@@ -773,28 +740,16 @@ impl Cuda2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        let bins = self.n_radial * self.n_azimuthal;
-        if let Some((index, frame)) = frames
-            .iter()
-            .enumerate()
-            .find(|(_, frame)| frame.len() != pixels)
-        {
-            return Err(CudaError::InvalidInput(format!(
-                "frame {index} has {} pixels, but the CUDA plan expects {pixels} ({} x {})",
-                frame.len(),
-                self.shape.0,
-                self.shape.1
-            )));
-        }
-        let expected = frames.len() * bins;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(CudaError::InvalidInput(
-                "output buffer length does not match frames * n_radial * n_azimuthal".into(),
-            ));
-        }
+        gpu_common::validate_frames_len(frames, self.shape, "CUDA")
+            .map_err(CudaError::InvalidInput)?;
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            frames.len(),
+            self.n_radial * self.n_azimuthal,
+            "frames * n_radial * n_azimuthal",
+        )
+        .map_err(CudaError::InvalidInput)?;
         if frames.is_empty() {
             return Ok(());
         }
@@ -812,23 +767,16 @@ impl Cuda2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), CudaError> {
-        let pixels = self.shape.0 * self.shape.1;
-        let bins = self.n_radial * self.n_azimuthal;
-        if !stack.len().is_multiple_of(pixels) {
-            return Err(CudaError::InvalidInput(format!(
-                "stack of {} values is not a whole number of {pixels}-pixel frames",
-                stack.len()
-            )));
-        }
-        let count = stack.len() / pixels;
-        let expected = count * bins;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(CudaError::InvalidInput(
-                "output buffer length does not match frames * n_radial * n_azimuthal".into(),
-            ));
-        }
+        let count = gpu_common::validate_stack_len(stack.len(), self.shape.0 * self.shape.1)
+            .map_err(CudaError::InvalidInput)?;
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            count,
+            self.n_radial * self.n_azimuthal,
+            "frames * n_radial * n_azimuthal",
+        )
+        .map_err(CudaError::InvalidInput)?;
         if stack.is_empty() {
             return Ok(());
         }
@@ -847,22 +795,20 @@ impl Cuda2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), CudaError> {
-        let bins = self.n_radial * self.n_azimuthal;
-        let expected = chunks.len() * bins;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(CudaError::InvalidInput(
-                "output buffer length does not match chunks * n_radial * n_azimuthal".into(),
-            ));
-        }
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            chunks.len(),
+            self.n_radial * self.n_azimuthal,
+            "chunks * n_radial * n_azimuthal",
+        )
+        .map_err(CudaError::InvalidInput)?;
         if chunks.is_empty() {
             return Ok(());
         }
         self.run_bslz4_into(chunks, dtype, out_intensity, out_errors)
     }
 
-    #[cfg(feature = "cuda")]
     fn run_into(
         &self,
         frames: sealed::Frames<'_, '_>,
@@ -870,22 +816,18 @@ impl Cuda2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), CudaError> {
-        self.engine
-            .run_into(frames, stacked, out_intensity, out_errors)
+        #[cfg(feature = "cuda")]
+        {
+            self.engine
+                .run_into(frames, stacked, out_intensity, out_errors)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (frames, stacked, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(feature = "cuda"))]
-    fn run_into(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), CudaError> {
-        match self.engine {}
-    }
-
-    #[cfg(feature = "cuda")]
     fn run_bslz4_into(
         &self,
         chunks: &[&[u8]],
@@ -893,83 +835,75 @@ impl Cuda2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), CudaError> {
-        self.engine
-            .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
+        #[cfg(feature = "cuda")]
+        {
+            self.engine
+                .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (chunks, dtype, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(feature = "cuda"))]
-    fn run_bslz4_into(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), CudaError> {
-        match self.engine {}
-    }
-
-    #[cfg(feature = "cuda")]
-    fn wrap_results(&self, raw: Vec<(Vec<f64>, Option<Vec<f64>>)>) -> Vec<Fixed2dResult> {
-        raw.into_iter()
-            .map(|(intensity, errors)| Fixed2dResult {
-                radial: self.radial.clone(),
-                azimuthal: self.azimuthal.clone(),
-                intensity,
-                errors,
-                n_radial: self.n_radial,
-                n_azimuthal: self.n_azimuthal,
-            })
-            .collect()
-    }
-
-    #[cfg(feature = "cuda")]
     fn run(
         &self,
         frames: sealed::Frames<'_, '_>,
         stacked: bool,
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        Ok(self.wrap_results(self.engine.run_raw(frames, stacked, errors)?))
+        #[cfg(feature = "cuda")]
+        {
+            Ok(gpu_common::wrap_2d_results(
+                self.engine.run_raw(frames, stacked, errors)?,
+                &self.radial,
+                &self.azimuthal,
+                self.n_radial,
+                self.n_azimuthal,
+            ))
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (frames, stacked, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(feature = "cuda"))]
-    fn run(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _errors: bool,
-    ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        match self.engine {}
-    }
-
-    #[cfg(feature = "cuda")]
     fn run_bslz4(
         &self,
         chunks: &[&[u8]],
         dtype: Bslz4Dtype,
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        Ok(self.wrap_results(self.engine.run_bslz4_raw(chunks, dtype, errors)?))
+        #[cfg(feature = "cuda")]
+        {
+            Ok(gpu_common::wrap_2d_results(
+                self.engine.run_bslz4_raw(chunks, dtype, errors)?,
+                &self.radial,
+                &self.azimuthal,
+                self.n_radial,
+                self.n_azimuthal,
+            ))
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = (chunks, dtype, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(feature = "cuda"))]
-    fn run_bslz4(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _errors: bool,
-    ) -> Result<Vec<Fixed2dResult>, CudaError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "cuda", feature = "python"))]
+    #[cfg(feature = "python")]
     pub(crate) fn alloc_pinned_bytes(&self, bytes: usize) -> Result<CudaPinnedBytes, CudaError> {
-        self.engine.alloc_pinned_bytes(bytes)
-    }
-
-    #[cfg(all(not(feature = "cuda"), feature = "python"))]
-    pub(crate) fn alloc_pinned_bytes(&self, _bytes: usize) -> Result<CudaPinnedBytes, CudaError> {
-        match self.engine {}
+        #[cfg(feature = "cuda")]
+        {
+            self.engine.alloc_pinned_bytes(bytes)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            let _ = bytes;
+            match self.engine {}
+        }
     }
 }
 
@@ -996,6 +930,15 @@ impl CudaPinnedBytes {
     }
 }
 
+impl From<gpu_common::ConfigError> for CudaError {
+    fn from(error: gpu_common::ConfigError) -> Self {
+        match error {
+            gpu_common::ConfigError::InvalidInput(msg) => Self::InvalidInput(msg),
+            gpu_common::ConfigError::Unsupported(msg) => Self::Unsupported(msg),
+        }
+    }
+}
+
 /// Checks steps 1 to 4 of [`Integrator::prepare_cuda1d`]; returns the number
 /// of pixels per frame.
 fn check_configuration(
@@ -1004,56 +947,8 @@ fn check_configuration(
     n_points: usize,
     max_batch_bytes: Option<usize>,
 ) -> Result<usize, CudaError> {
-    if n_points == 0 || n_points > i32::MAX as usize {
-        return Err(CudaError::InvalidInput(format!(
-            "n_points must be between 1 and {}, got {n_points}",
-            i32::MAX
-        )));
-    }
-    if shape.0 == 0 || shape.1 == 0 {
-        return Err(CudaError::InvalidInput(format!(
-            "image shape ({}, {}) has a zero side",
-            shape.0, shape.1
-        )));
-    }
-    let pixels = shape
-        .0
-        .checked_mul(shape.1)
-        .filter(|&pixels| pixels <= u32::MAX as usize)
-        .ok_or_else(|| {
-            CudaError::InvalidInput(format!(
-                "image shape ({}, {}) exceeds {} pixels",
-                shape.0,
-                shape.1,
-                u32::MAX
-            ))
-        })?;
-    if max_batch_bytes == Some(0) {
-        return Err(CudaError::InvalidInput(
-            "max_batch_bytes must be positive".into(),
-        ));
-    }
-    if integrator.mask_mode != MaskMode::Fixed {
-        return Err(CudaError::Unsupported(
-            "CUDA 1D requires mask_mode fixed".into(),
-        ));
-    }
-    if !matches!(
-        integrator.method,
-        IntegrationMethod::Counting
-            | IntegrationMethod::PixelSplit
-            | IntegrationMethod::PyfaiFull
-            | IntegrationMethod::Supersampled { .. }
-    ) {
-        return Err(CudaError::Unsupported(format!(
-            "CUDA 1D supports the counting, pixel_split, pyfai_full and supersampled methods, not {:?}",
-            integrator.method
-        )));
-    }
-    integrator
-        .check_frame_shape(shape.0, shape.1)
-        .map_err(CudaError::InvalidInput)?;
-    Ok(pixels)
+    gpu_common::check_configuration(integrator, shape, n_points, max_batch_bytes, "CUDA 1D")
+        .map_err(Into::into)
 }
 
 impl Integrator {
@@ -1071,7 +966,8 @@ impl Integrator {
     /// 1. `n_points` is 0 or above `i32::MAX`, a side of `shape` is 0, the
     ///    frame has more than `u32::MAX` pixels, or `max_batch_bytes` is 0:
     ///    [`CudaError::InvalidInput`].
-    /// 2. The mask mode is not [`MaskMode::Fixed`]: [`CudaError::Unsupported`].
+    /// 2. The mask mode is not [`MaskMode::Fixed`](super::MaskMode::Fixed):
+    ///    [`CudaError::Unsupported`].
     /// 3. The method is not counting, pixel_split, pyfai_full or supersampled:
     ///    [`CudaError::Unsupported`].
     /// 4. `shape` does not match the mask or the attached detector:
@@ -1116,27 +1012,15 @@ impl Integrator {
         azimuthal_range: Option<(f64, f64)>,
         options: &Cuda2dOptions,
     ) -> Result<Cuda2dPlan, CudaError> {
-        let total_bins = n_radial
-            .checked_mul(n_azimuthal)
-            .filter(|&b| b > 0 && b <= i32::MAX as usize)
-            .ok_or_else(|| {
-                CudaError::InvalidInput(format!(
-                    "2D bin count ({n_radial} x {n_azimuthal}) must be in 1..={}",
-                    i32::MAX
-                ))
-            })?;
-        let pixels = check_configuration(self, shape, total_bins, options.max_batch_bytes)?;
-        if let Some((min, _)) = self.radial_range()
-            && (!min.is_finite() || min < 0.0)
-        {
-            return Err(CudaError::InvalidInput(
-                "2D integration requires radial_range min >= 0".into(),
-            ));
-        }
-        if let Some(range) = azimuthal_range {
-            super::grid::IntegrationGrid2d::new(n_radial, n_azimuthal, (0.0, 1.0), range)
-                .map_err(CudaError::InvalidInput)?;
-        }
+        let pixels = gpu_common::check_configuration_2d(
+            self,
+            shape,
+            n_radial,
+            n_azimuthal,
+            azimuthal_range,
+            options.max_batch_bytes,
+            "CUDA 1D",
+        )?;
         #[cfg(feature = "cuda")]
         {
             device::prepare_2d(

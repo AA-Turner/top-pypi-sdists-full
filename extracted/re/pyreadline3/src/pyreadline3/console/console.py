@@ -8,7 +8,6 @@
 #  the file COPYING, distributed as part of this software.
 # *****************************************************************************
 
-
 from .event import Event
 
 """Cursor control and color for the Windows console.
@@ -23,18 +22,18 @@ import re
 import sys
 import traceback
 
-import pyreadline3.unicode_helper as unicode_helper
-from pyreadline3.console.ansi import AnsiState, AnsiWriter
-from pyreadline3.keysyms import KeyPress, make_key_press
-from pyreadline3.logger import log
-from pyreadline3.unicode_helper import ensure_str, ensure_unicode
+from .. import unicode_helper
+from ..keysyms import KeyPress, make_key_press
+from ..logger import log
+from ..unicode_helper import ensure_str, ensure_unicode
+from .ansi import AnsiWriter
+from .ansi_state import AnsiState
 
 try:
     import ctypes.util
+    from _ctypes import call_function
     from ctypes import *
     from ctypes.wintypes import *
-
-    from _ctypes import call_function
 except ImportError:
     raise ImportError("You need ctypes to run this code")
 

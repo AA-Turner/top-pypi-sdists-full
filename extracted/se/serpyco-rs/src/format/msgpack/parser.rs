@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::errors::{DecodeError, ToPyErr};
 use crate::format::{Kind, ParsedInt, ParsedNumber, VALUE_REPR_LIMIT};
-use crate::serde_error::SerdeError;
+use crate::serde_error::{Message, SchemaError, SerdeError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContainerKind {
@@ -170,7 +170,7 @@ impl<'a> MsgpackParser<'a> {
         }
         let s = simdutf8::basic::from_utf8(bytes)
             .map_err(|_| SerdeError::Py(decode_err("invalid UTF-8 string", pos)))?;
-        Ok(pyo3::types::PyString::new(py, s))
+        Ok(crate::python::pystring_utf8_new(py, s)?)
     }
 
     #[inline(always)]
@@ -274,6 +274,40 @@ impl<'a> MsgpackParser<'a> {
         } else {
             self.containers.pop();
             Ok(None)
+        }
+    }
+
+    /// Enter a map whose keys the caller reads as values (`int`/`bool`/`float` dict keys, #350):
+    /// returns whether it has an entry, and its entry count. The key is left unread.
+    pub(crate) fn enter_map_value_keys(&mut self) -> Result<(bool, usize), SerdeError> {
+        let len = self.read_map_len()?;
+        if len == 0 {
+            return Ok((false, 0));
+        }
+        self.containers.push(Container {
+            kind: ContainerKind::Map,
+            remaining: len - 1,
+        });
+        Ok((
+            true,
+            self.clamp_stated_len(ContainerKind::Map, len as usize),
+        ))
+    }
+
+    /// `next_key` for a map entered with `enter_map_value_keys`: the key is left unread.
+    pub(crate) fn next_map_value_key(&mut self) -> Result<bool, SerdeError> {
+        let Some(container) = self.containers.last_mut() else {
+            return Err(self.err_at("map iterator is not active", self.index));
+        };
+        if container.kind != ContainerKind::Map {
+            return Err(self.err_at("expected active map", self.index));
+        }
+        if container.remaining == 0 {
+            self.containers.pop();
+            Ok(false)
+        } else {
+            container.remaining -= 1;
+            Ok(true)
         }
     }
 
@@ -396,10 +430,17 @@ impl<'a> MsgpackParser<'a> {
 
     #[inline(always)]
     fn take_map_key(&mut self) -> Result<&'a str, SerdeError> {
-        let pos = self.index;
         match self.peek()? {
             Kind::Str => self.take_str_known(),
-            _ => Err(self.err_at("MessagePack map keys must be strings", pos)),
+            // A schema mismatch, not a decode error: another union member may take this map (#350).
+            _ => {
+                let raw = self.take_value_repr()?;
+                Err(SchemaError::deferred(Message::WireNotOfType {
+                    raw: raw.into_bytes().into_boxed_slice(),
+                    expected: "string",
+                })
+                .into())
+            }
         }
     }
 
@@ -416,6 +457,9 @@ impl<'a> MsgpackParser<'a> {
     /// error string or a stack overflow. Whatever the budget cuts is still
     /// consumed via the iterative `skip_value`, so the cursor ends up exactly
     /// past the value.
+    ///
+    /// Rendering accepts whatever `skip_value` accepts (invalid UTF-8, ext values,
+    /// non-string map keys), so whether a value errors never depends on the budget.
     fn render_value(
         &mut self,
         out: &mut String,
@@ -428,6 +472,9 @@ impl<'a> MsgpackParser<'a> {
                 out.push('…');
             }
             return Ok(());
+        }
+        if matches!(self.peek_u8()?, 0xc7..=0xc9 | 0xd4..=0xd8) {
+            return self.render_ext(out);
         }
         match self.peek()? {
             Kind::Null => {
@@ -446,16 +493,17 @@ impl<'a> MsgpackParser<'a> {
                 out.push_str(raw);
             }
             Kind::Str => {
-                let value = self.take_str_known()?;
-                let shown = truncate_char_boundary(value, VALUE_REPR_LIMIT);
+                let len = self.read_str_len()?;
+                let bytes = self.take_slice(len)?;
+                let (shown, cut) = lossy_prefix(bytes, VALUE_REPR_LIMIT);
                 if top_level {
                     out.push('"');
-                    out.push_str(shown);
+                    out.push_str(&shown);
                     out.push('"');
                 } else {
-                    push_quoted(out, shown, '\'');
+                    push_quoted(out, &shown, '\'');
                 }
-                if shown.len() < value.len() {
+                if cut {
                     out.push('…');
                 }
             }
@@ -469,64 +517,76 @@ impl<'a> MsgpackParser<'a> {
             }
             Kind::Array => {
                 out.push('[');
-                if self.enter_array_known()? {
-                    let mut first = true;
-                    loop {
-                        if out.len() >= VALUE_REPR_LIMIT {
-                            out.push('…');
-                            // Consume the current and remaining elements unrendered.
-                            loop {
-                                self.skip_value()?;
-                                if !self.next_array_item()? {
-                                    break;
-                                }
-                            }
-                            break;
+                let len = self.read_array_len()?;
+                for i in 0..len {
+                    if out.len() >= VALUE_REPR_LIMIT {
+                        out.push('…');
+                        // Consume the remaining elements unrendered.
+                        for _ in i..len {
+                            self.skip_value()?;
                         }
-                        if !first {
-                            out.push_str(", ");
-                        }
-                        first = false;
-                        self.render_value(out, false, depth + 1)?;
-                        if !self.next_array_item()? {
-                            break;
-                        }
+                        break;
                     }
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    self.render_value(out, false, depth + 1)?;
                 }
                 out.push(']');
             }
             Kind::Map => {
                 out.push('{');
-                let mut key = self.enter_map_known()?;
-                let mut first = true;
-                while let Some(k) = key {
+                let len = self.read_map_len()?;
+                for i in 0..len {
                     if out.len() >= VALUE_REPR_LIMIT {
                         out.push('…');
-                        // The key is consumed; skip its value and the remaining pairs.
-                        loop {
+                        // Consume the remaining pairs unrendered.
+                        for _ in i..len {
                             self.skip_value()?;
-                            if self.next_key()?.is_none() {
-                                break;
-                            }
+                            self.skip_value()?;
                         }
                         break;
                     }
-                    if !first {
+                    if i > 0 {
                         out.push_str(", ");
                     }
-                    first = false;
-                    let shown = truncate_char_boundary(k, VALUE_REPR_LIMIT);
-                    push_quoted(out, shown, '\'');
-                    if shown.len() < k.len() {
-                        out.push('…');
-                    }
+                    self.render_value(out, false, depth + 1)?;
                     out.push_str(": ");
                     self.render_value(out, false, depth + 1)?;
-                    key = self.next_key()?;
                 }
                 out.push('}');
             }
         }
+        Ok(())
+    }
+
+    /// Ext values are not loadable, but a skipped one may still sit inside a value
+    /// being rendered; shown the way `msgpack.ExtType` reprs.
+    fn render_ext(&mut self, out: &mut String) -> Result<(), SerdeError> {
+        let pos = self.index;
+        let len = match self.take_u8()? {
+            0xd4 => 1,
+            0xd5 => 2,
+            0xd6 => 4,
+            0xd7 => 8,
+            0xd8 => 16,
+            0xc7 => self.take_u8()? as usize,
+            0xc8 => self.take_u16()? as usize,
+            _ => usize::try_from(self.take_u32()?)
+                .map_err(|_| self.err_at("extension length is too large", pos))?,
+        };
+        let code = self.take_u8()? as i8;
+        let data = self.take_slice(len)?;
+        let shown = &data[..data.len().min(VALUE_REPR_LIMIT)];
+        {
+            use std::fmt::Write;
+            write!(out, "ExtType(code={code}, data=").expect("writing to String cannot fail");
+        }
+        push_bytes_repr(out, shown);
+        if shown.len() < data.len() {
+            out.push('…');
+        }
+        out.push(')');
         Ok(())
     }
 
@@ -693,6 +753,26 @@ fn add_pending(pending: &mut usize, count: usize, marker_pos: usize) -> Result<(
 #[inline]
 fn decode_err(message: &str, position: usize) -> PyErr {
     DecodeError::new_err((message.to_owned(), position))
+}
+
+/// At most `max` bytes of `bytes` as text, invalid UTF-8 replaced by U+FFFD (as the
+/// JSON path's lossy decode shows it), and whether anything was cut.
+fn lossy_prefix(bytes: &[u8], max: usize) -> (std::borrow::Cow<'_, str>, bool) {
+    let decoded = if bytes.is_ascii() {
+        Ok(unsafe { std::str::from_utf8_unchecked(bytes) })
+    } else {
+        simdutf8::basic::from_utf8(bytes)
+    };
+    match decoded {
+        Ok(value) => {
+            let shown = truncate_char_boundary(value, max);
+            (shown.into(), shown.len() < value.len())
+        }
+        Err(_) => {
+            let shown = &bytes[..bytes.len().min(max)];
+            (String::from_utf8_lossy(shown), shown.len() < bytes.len())
+        }
+    }
 }
 
 /// Longest prefix of `value` at most `max` bytes long that ends on a char boundary.

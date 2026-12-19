@@ -51,7 +51,7 @@ from datacontract.engines.ibis.native_type import supports_native_type_introspec
 from datacontract.export.duckdb_type_converter import convert_to_duckdb_csv_type
 from datacontract.model.enum_values import get_enum_values
 from datacontract.model.map_type import get_map_key, get_map_value
-from datacontract.model.odcs import is_closed_schema
+from datacontract.model.odcs import is_closed_schema, is_table_valued_function
 from datacontract.model.server import get_server_type
 
 logger = logging.getLogger(__name__)
@@ -283,11 +283,16 @@ def create_checks(
         checks.extend(_relationship_checks(schema_obj, data_contract.schema_, server))
     checks.extend(_to_servicelevel_checks(data_contract, server))
     checks = [c for c in checks if c is not None]
-    # Schema and service level checks cannot declare an ODCS dimension, so fill
-    # in the one they measure. A rule that declared its own keeps it.
+    # Number repeated keys (two invalidValues rules on one field), as results are recorded by key
+    occurrences: dict[str, int] = {}
     for check in checks:
+        # Schema and service level checks cannot declare an ODCS dimension, so fill
+        # in the one they measure. A rule that declared its own keeps it.
         if check.dimension is None:
             check.dimension = default_dimension(check.type)
+        occurrences[check.key] = occurrences.get(check.key, 0) + 1
+        if occurrences[check.key] > 1:
+            check.key = f"{check.key}__{occurrences[check.key]}"
     return checks
 
 
@@ -300,6 +305,7 @@ def _to_schema_checks(
     checks: List[CheckSpec] = []
     server_type = get_server_type(server) if server is not None else None
     model = to_schema_name(schema_object, server_type)
+    is_function = is_table_valued_function(schema_object)
     properties = schema_object.properties or []
     check_types = is_check_types(server)
     uses_raw_view = (
@@ -520,6 +526,8 @@ def _to_schema_checks(
                 )
             )
 
+        # The checks of an exclusive bound get keys of their own, so they do not collide with
+        # minimum and maximum, or with each other when both bounds are set.
         exclusive_minimum = _get_logical_type_option(prop, "exclusiveMinimum")
         if exclusive_minimum is not None:
             checks.append(
@@ -528,6 +536,7 @@ def _to_schema_checks(
                     field,
                     "field_minimum",
                     name=f"Check that field {field} has a minimum of {exclusive_minimum}",
+                    key=f"{model}__{field}__field_exclusive_minimum",
                     valid_min=exclusive_minimum,
                 )
             )
@@ -537,6 +546,7 @@ def _to_schema_checks(
                     field,
                     "field_not_equal",
                     name=f"Check that field {field} is not equal to {exclusive_minimum}",
+                    key=f"{model}__{field}__field_not_equal_exclusive_minimum",
                     invalid_values=[exclusive_minimum],
                 )
             )
@@ -549,6 +559,7 @@ def _to_schema_checks(
                     field,
                     "field_maximum",
                     name=f"Check that field {field} has a maximum of {exclusive_maximum}",
+                    key=f"{model}__{field}__field_exclusive_maximum",
                     valid_max=exclusive_maximum,
                 )
             )
@@ -558,6 +569,7 @@ def _to_schema_checks(
                     field,
                     "field_not_equal",
                     name=f"Check that field {field} is not equal to {exclusive_maximum}",
+                    key=f"{model}__{field}__field_not_equal_exclusive_maximum",
                     invalid_values=[exclusive_maximum],
                 )
             )
@@ -624,7 +636,9 @@ def _to_schema_checks(
             )
 
         if prop.quality:
-            checks.extend(_quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path))
+            checks.extend(
+                _quality_checks(model, field, prop.quality, server, variables, custom_quality_checks, path, is_function)
+            )
 
         # A check the server cannot run is reported, not dropped.
         for check in checks[first_check:]:
@@ -687,7 +701,11 @@ def _to_schema_checks(
         )
 
     if schema_object.quality:
-        checks.extend(_quality_checks(model, None, schema_object.quality, server, variables, custom_quality_checks))
+        checks.extend(
+            _quality_checks(
+                model, None, schema_object.quality, server, variables, custom_quality_checks, is_function=is_function
+            )
+        )
 
     for check in checks:
         check.scope_tags = [*(schema_object.tags or []), *(check.scope_tags or [])] or None
@@ -848,10 +866,11 @@ def _invalid_count_check(
     threshold_is_percent=False,
     severity=None,
     dimension=None,
+    key=None,
     **kwargs,
 ) -> CheckSpec:
     return CheckSpec(
-        key=f"{model}__{field}__{check_type}",
+        key=key or f"{model}__{field}__{check_type}",
         category=category,
         type=check_type,
         name=name,
@@ -892,10 +911,13 @@ def _quality_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     checks: List[CheckSpec] = []
     for count, quality in enumerate(quality_list):
-        rule_checks = _quality_rule_checks(model, field, quality, count, server, variables, custom_quality_checks, path)
+        rule_checks = _quality_rule_checks(
+            model, field, quality, count, server, variables, custom_quality_checks, path, is_function
+        )
         # Every check keeps a link back to the rule that declared it, so that
         # `test --quality-id` / `test --tag` can select it.
         for check in rule_checks:
@@ -996,6 +1018,7 @@ def _quality_rule_checks(
     variables: Optional[Mapping[str, str]] = None,
     custom_quality_checks: Optional[CustomQualityChecks] = None,
     path: tuple[str | Hop, ...] = (),
+    is_function: bool = False,
 ) -> List[CheckSpec]:
     """The checks of a single ODCS quality rule (``count`` is its index in the list)."""
     if quality.type == "custom" and quality.engine == "soda" and quality.implementation:
@@ -1089,6 +1112,9 @@ def _quality_rule_checks(
                     preset_reason=_array_item_reason(path),
                 )
             ]
+        if is_function and placeholder_pattern(("model", "table", "object")).search(quality.query or ""):
+            reason = "The query reads the model, which for a table function is its name, not the rows it returns."
+            return _unexecuted_check(check_key, check_type, model, field, quality, reason)
         threshold = to_threshold(quality)
         query = prepare_query(quality.query, model, path, server)
         if query is None:
@@ -1159,7 +1185,10 @@ def _quality_metric_check(model, field, quality: DataQuality, threshold: Thresho
             col_joined = ", ".join(cols or [])
             return [
                 CheckSpec(
-                    key=f"{model}__model_duplicate_values",
+                    # The columns tell the duplicate checks of one schema apart
+                    key=f"{model}__{'__'.join(cols)}__model_duplicate_values"
+                    if cols
+                    else f"{model}__model_duplicate_values",
                     category="quality",
                     type="model_duplicate_values",
                     name=f"Check that model {model} has {threshold.describe('duplicate_count')} for columns {col_joined}",

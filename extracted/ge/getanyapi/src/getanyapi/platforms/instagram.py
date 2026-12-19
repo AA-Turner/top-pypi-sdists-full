@@ -3113,7 +3113,9 @@ class InstagramReelsSearchReel(BaseModel):
         alias="captionsUrl",
         description="Signed link to the reel's auto-generated caption track (SRT). Null when the reel has no caption track, or when the serving source does not report it.",
     )
-    comments: int = Field(description="Number of comments on the reel.")
+    comments: int = Field(
+        description="Instagram comments on the reel, excluding the Facebook comments of a reel shared to Facebook, except from a source whose capabilities.fieldMeanings declares comments as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -3149,7 +3151,9 @@ class InstagramReelsSearchReel(BaseModel):
         description="Hashtags carried in the caption, each including its leading #. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     id: str | None = Field(default=None, description="Reel media identifier.")
-    likes: int = Field(description="Number of likes on the reel.")
+    likes: int = Field(
+        description="Instagram likes on the reel, excluding the Facebook likes of a reel shared to Facebook."
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -5122,7 +5126,9 @@ class InstagramUserRepostsPost(BaseModel):
     coauthors: list[InstagramUserRepostsCoauthor] | None = Field(
         default=None, description="Accounts listed as coauthors of the post."
     )
-    comments: int = Field(description="Number of comments on the post.")
+    comments: int = Field(
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -5159,7 +5165,9 @@ class InstagramUserRepostsPost(BaseModel):
         default=None,
         description="Post image or video thumbnail URL, as Instagram's CDN serves it. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    likes: int = Field(description="Number of likes on the post.")
+    likes: int = Field(
+        description="Instagram likes on the post, excluding the Facebook likes of a post shared to Facebook."
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",

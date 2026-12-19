@@ -25,6 +25,11 @@ from dataclasses import dataclass
 from typing import cast
 
 from trilogy.core.enums import JoinType, SourceType
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.models.build.condition_utility import (
+    is_scalar_condition,
+    membership_set_addresses,
+)
 from trilogy.core.models.build.conditions import BoolExpr, BuildConditional
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildWindowItem
@@ -37,6 +42,7 @@ from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,
 )
+from trilogy.core.optimizations.render_probe import render_cte_used_map
 from trilogy.core.optimizations.utils import (
     add_datasource_sorted,
     append_condition,
@@ -44,13 +50,7 @@ from trilogy.core.optimizations.utils import (
     datasource_providing,
     is_grouped_cte,
     output_addresses,
-    render_cte_used_map,
     strip_condition_atom,
-)
-from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
-from trilogy.core.processing.condition_utility import (
-    is_scalar_condition,
-    membership_set_addresses,
 )
 from trilogy.utility import append_new, assume_unique
 

@@ -15,7 +15,7 @@ setup(
     description="Surge Python SDK",
     author="Surge",
     author_email="team@surgehq.ai",
-    url="https://github.com/surge-ai/surge-python",
+    url="https://app.surgehq.ai/docs/api",
     license="MIT",
     long_description=long_description,
     long_description_content_type="text/markdown",

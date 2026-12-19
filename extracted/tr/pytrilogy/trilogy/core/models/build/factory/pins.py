@@ -59,7 +59,7 @@ from trilogy.core.models.build.lineage import BuildMultiSelectLineage
 from trilogy.core.models.build.rowsets import rowset_of
 from trilogy.core.models.build.scope import JoinScope
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 if TYPE_CHECKING:
     from trilogy.core.models.build.factory.factory import Factory
@@ -350,7 +350,7 @@ class FactoryPins:
             is_stored_average,
             stored_average_arguments,
         )
-        from trilogy.parsing.common import arbitrary_to_concept
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         if self._stored_averages is None:
             self._stored_averages = stored_average_arguments(self.environment)

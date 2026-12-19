@@ -188,8 +188,6 @@ class InsertInvoicesInvoiceResponseTypedDict(TypedDict):
     r"""The status of the invoice"""
     total: float
     r"""The total amount of the invoice"""
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
     currency: str
@@ -200,6 +198,8 @@ class InsertInvoicesInvoiceResponseTypedDict(TypedDict):
     r"""The customer this invoice belongs to."""
     processor_type: NotRequired[InsertInvoicesProcessorTypeResponse]
     r"""The billing processor that owns this invoice."""
+    amount_paid: NotRequired[Nullable[float]]
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the Stripe-hosted invoice page"""
 
@@ -220,9 +220,6 @@ class InsertInvoicesInvoiceResponse(BaseModel):
     total: float
     r"""The total amount of the invoice"""
 
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
-
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
 
@@ -238,13 +235,17 @@ class InsertInvoicesInvoiceResponse(BaseModel):
     processor_type: Optional[InsertInvoicesProcessorTypeResponse] = "stripe"
     r"""The billing processor that owns this invoice."""
 
+    amount_paid: OptionalNullable[float] = None
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
+
     hosted_invoice_url: OptionalNullable[str] = UNSET
     r"""URL to the Stripe-hosted invoice page"""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["processor_type", "hosted_invoice_url"])
+        optional_fields = set(["processor_type", "amount_paid", "hosted_invoice_url"])
         nullable_fields = set(["amount_paid", "hosted_invoice_url"])
+        null_default_fields = set(["amount_paid"])
         serialized = handler(self)
         m = {}
 
@@ -253,7 +254,10 @@ class InsertInvoicesInvoiceResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

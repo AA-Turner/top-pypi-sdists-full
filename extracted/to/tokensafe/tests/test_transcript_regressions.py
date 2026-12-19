@@ -74,7 +74,7 @@ class TranscriptRegressionsTest(_ServerCase):
         reply = self._ask(stdin, out, _call(2, "expand_ref", {"hash": hash8}))
         text = reply["result"]["content"][0]["text"]
         self.assertLessEqual(mcp._wire_bytes(text), mcp._RESPONSE_BUDGET_BYTES)
-        self.assertRegex(text, r"call expand_ref with offset=\d+ for the rest\]$")
+        self.assertRegex(text, r"\(hash [0-9a-f]+\) — next page: run_helper\(action=\"expand\", hash=\"[0-9a-f]+\", offset=\d+\)\]$")
 
     def test_a_missed_target_is_finished_in_one_retry_and_a_repeat_is_flagged(self):
         path = os.path.join(self.site, "index.css")
@@ -126,7 +126,12 @@ class TranscriptRegressionsTest(_ServerCase):
         reply = self._ask(stdin, out, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         tools = {tool["name"]: tool for tool in reply["result"]["tools"]}
         hunk = tools["apply_edits"]["inputSchema"]["properties"]["edits"]["items"]["properties"]["hunks"]["items"]
-        self.assertEqual(hunk["required"], ["replacement"])
+        # A hunk may carry its replacement in replacement_file, so the schema
+        # requires one of the two instead of 'replacement' alone.
+        self.assertEqual(hunk["anyOf"], [{"required": ["replacement"]},
+                                            {"required": ["replacement_file"]}])
+        self.assertIn("replacement", hunk["properties"])
+        self.assertIn("replacement_file", hunk["properties"])
         self.assertIn("match_whitespace", hunk["properties"])
         self.assertIn("root", tools["run_helper"]["inputSchema"]["properties"])
         search_props = tools["scoped_search"]["inputSchema"]["properties"]

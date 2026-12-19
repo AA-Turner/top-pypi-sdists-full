@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hyperi-ci
-Version: 2.17.58
+Version: 2.17.63
 Summary: HyperI CI/CD CLI tool - multi-language build, test, and publish automation
 Project-URL: Homepage, https://github.com/hyperi-io/hyperi-ci
 Project-URL: Repository, https://github.com/hyperi-io/hyperi-ci
@@ -198,7 +198,7 @@ A plain `hyperi-ci push` ships nothing and builds nothing -- `run-build` is
 release-only, so no cargo compile and no container job runs at all. Quality
 and test run when the pushed range is release-worthy (it carries a `feat:`,
 `fix:` or `perf:`) or changed any file outside docs, and skip entirely when
-it changed only docs ([ci-job-contract.md](docs/ci-job-contract.md#what-a-skipped-check-means-on-main)).
+it changed only docs ([ci-job-contract.md](docs/ci-job-contract.md#what-a-skipped-check-means)).
 
 So the default state of `main` is "landed, and tested if it touched
 code" -- not "built and ready to ship". You release explicitly by
@@ -284,9 +284,9 @@ prerelease and prefix R2 paths. Stable releases require `channel: release`.
 
 ### Graduating to GA
 
-```text
-alpha -> beta -> release
-```
+1. `alpha`
+2. `beta`
+3. `release`
 
 Each step is a one-line change to `release.channel` in `.hyperi-ci.yaml`.
 No code changes, no workflow changes.
@@ -364,10 +364,15 @@ Your Project                          hyperi-ci
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Push without a release
+    accDescr: On a push to main with no Release trailer, plan runs quality and test when the range is release-worthy or changed code, and skips everything when it changed only docs.
     P[plan] -->|release-worthy or code changed| Q[quality]
     P -->|release-worthy or code changed| T[test]
     P -->|docs only| S[everything skips]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Push without a release.* Up: top of hyperi-ci.
 
 No build, no container, no tag, no registry upload. A merge is
 TESTED, not shipped -- `run-build` is release-only, so nothing compiles and no
@@ -377,22 +382,29 @@ image is produced until you release.
 
 ```mermaid
 flowchart LR
-    Q[quality] --> S["setup<br/>(predict next-version)"]
+    accTitle: L4 Detail -- Release run
+    accDescr: On a push carrying the Release trailer, or a dispatch, quality and test feed setup, which predicts the next version. Build stamps it, the container pushes to the registries, and tag-and-publish tags and publishes.
+    Q[quality] --> S["Setup: next<br/>version"]
     T[test] --> S
-    S --> B["build<br/>(stamp version)"]
-    B --> C["container<br/>(push to registries)"]
-    C --> TP["tag-and-publish<br/>(semantic-release + run publish)"]
+    S --> B["Build:<br/>stamp"]
+    B --> C["Container:<br/>push"]
+    C --> TP["Tag and<br/>publish"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 2. L4 Detail -- Release run.* Up: top of hyperi-ci.
 
 One workflow, one tag, one release.
 
 ## Config
 
-`.hyperi-ci.yaml` in the project root. Cascade (highest wins):
+`.hyperi-ci.yaml` in the project root. The first that sets a key wins:
 
-```text
-CLI flags -> ENV vars (HYPERCI_*) -> .hyperi-ci.yaml -> defaults.yaml -> hardcoded
-```
+1. CLI flags
+2. `HYPERCI_*` environment variables
+3. `.hyperi-ci.yaml`
+4. `defaults.yaml`
+5. hardcoded
 
 ```yaml
 language: rust              # Auto-detected if omitted
@@ -436,7 +448,7 @@ release:
 | Python | ruff (lint, format, S rules), ty, pip-audit | pytest | uv build | uv publish (PyPI) |
 | Rust | cargo fmt, clippy, audit, deny, **feature_matrix** | cargo test/nextest | cargo build (per-arch runners) | cargo publish (crates.io) |
 | TypeScript | eslint, oxlint, prettier, Oxfmt, tsc, npm audit | vitest/jest | npm/pnpm build | npm publish (npmjs / GH Packages) |
-| Go _(beta)_ | gofmt, go vet, golangci-lint, gosec | go test -race | go build (cross) | go proxy, gh release |
+| Go *(beta)* | gofmt, go vet, golangci-lint, gosec | go test -race | go build (cross) | go proxy, gh release |
 
 > **Go support is beta** — functional but not battle-tested to the same
 > degree as Rust, Python, and TypeScript. Verify results carefully on

@@ -225,7 +225,7 @@ class UserCodeTestLauncher(DagsterCloudUserCodeLauncher[ServerHandle]):
 
         return self._pex_servers.get(multipex_server.server_handle, []).copy()
 
-    def _remove_pex_server_handle(  # ty: ignore[invalid-method-override], fix me!
+    def _remove_pex_server_handle(  # ty: ignore[incompatible-method-override, lost-keyword-for-regular-parameter], fix me!
         self,
         _deployment_name,
         _location_name,
@@ -247,7 +247,7 @@ class UserCodeTestLauncher(DagsterCloudUserCodeLauncher[ServerHandle]):
             executable_path="fake_executable",
         )
 
-    def _check_running_multipex_server(self, _multipex_server: DagsterCloudGrpcServer):  # ty: ignore[invalid-method-override], fix me!
+    def _check_running_multipex_server(self, _multipex_server: DagsterCloudGrpcServer):  # ty: ignore[incompatible-method-override, lost-keyword-for-regular-parameter], fix me!
         if self.fail_next_multipex_health_check:
             self.fail_next_multipex_health_check = False
             raise Exception("can no longer reach multipex server")
@@ -280,7 +280,7 @@ class UserCodeTestLauncher(DagsterCloudUserCodeLauncher[ServerHandle]):
 
         time.sleep(0.5)
 
-    def _update_workspace_entry(self, _deployment_name: str, workspace_entry, server_or_error):  # ty: ignore[invalid-method-override], fix me!
+    def _update_workspace_entry(self, _deployment_name: str, workspace_entry, server_or_error):  # ty: ignore[incompatible-method-override, lost-keyword-for-regular-parameter], fix me!
         if self.fail_graphql_writes:
             raise Exception("Update workspace entry failed")
 
@@ -495,7 +495,7 @@ def test_server_spinup_parallelized(agent_instance: DagsterCloudAgentInstance):
         user_code_launcher.assert_reconciliation(entry_map, run_reconcile_thread=False)
         assert len(user_code_launcher.servers) == 20
         endpoints = user_code_launcher.get_grpc_endpoints().values()
-        assert len({endpoint.port for endpoint in endpoints}) == 20  # ty: ignore[unresolved-attribute]
+        assert len({endpoint.port for endpoint in endpoints}) == 20  # ty: ignore[missing-attribute, missing-union-attribute]
 
         # Setting the env var to 1 runs spinup inline on the reconciling thread.
         with environ({"DAGSTER_CLOUD_CODE_SERVER_SPINUP_MAX_WORKERS": "1"}):
@@ -1935,6 +1935,56 @@ def test_dont_upload_on_start(user_code_launcher, monkeypatch):
     # Typically, we don't upload on start
     user_code_launcher.start()
     assert not user_code_launcher._upload_locations
+
+
+def test_readiness_waits_for_workspace_metadata(
+    agent_instance: DagsterCloudAgentInstance, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(UserCodeTestLauncher.SENTINEL_BASE_DIR_ENV_VAR, str(tmp_path))
+    sentinel = tmp_path / "finished_initial_reconciliation_sentinel.txt"
+
+    with UserCodeTestLauncher(requires_healthcheck=True) as launcher:
+        launcher.register_instance(agent_instance)
+        launcher.start(run_reconcile_thread=False)
+
+        # Neither an empty pass nor an upload-only pass makes the agent ready
+        assert not launcher.has_reconciled
+        launcher.reconcile()
+        assert launcher.has_reconciled
+        assert not launcher.ready_to_serve_requests
+        assert not sentinel.exists()
+        key = ("dep1", "location1")
+        entry = UserCodeLauncherEntry(
+            CodeLocationDeployData("test_image:tag1", python_file="foo.py"), time.time()
+        )
+        launcher.add_upload_metadata_for_deployment(
+            "dep1",
+            {key: entry},
+            control_plane_error_locations=set(),
+            control_plane_outdated_locations={key},
+        )
+        launcher.reconcile()
+        assert not launcher.ready_to_serve_requests
+        assert not sentinel.exists()
+
+        launcher.update_grpc_metadata(
+            {key: entry},
+            control_plane_error_locations=set(),
+            control_plane_outdated_locations=set(),
+        )
+        assert not launcher.ready_to_serve_requests
+
+        launcher.reconcile()
+        assert launcher.ready_to_serve_requests
+        assert sentinel.exists()
+        assert not isinstance(launcher.get_grpc_endpoints()[key], SerializableErrorInfo)
+
+    # Without a healthcheck, the agent is ready after the first pass, before the workspace loads
+    with UserCodeTestLauncher(requires_healthcheck=False) as launcher:
+        launcher.register_instance(agent_instance)
+        launcher.start(run_reconcile_thread=False)
+        launcher.reconcile()
+        assert launcher.ready_to_serve_requests
 
 
 def test_pex_metadata(user_code_launcher: UserCodeTestLauncher):

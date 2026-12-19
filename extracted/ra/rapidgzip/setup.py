@@ -7,7 +7,11 @@ import platform
 import shutil
 import sys
 import tempfile
-from distutils.errors import CompileError
+
+try:
+    from setuptools.errors import CompileError
+except ImportError:
+    from distutils.errors import CompileError
 
 from setuptools import setup
 from setuptools.extension import Extension
@@ -24,8 +28,10 @@ except ImportError:
     cythonize = None
 
 # Valid options for dependencies:
+#   RAPIDGZIP_BUILD_BZIP2
 #   RAPIDGZIP_BUILD_CXXOPT
 #   RAPIDGZIP_BUILD_ISAL
+#   RAPIDGZIP_BUILD_LIBSAIS
 #   RAPIDGZIP_BUILD_RPMALLOC
 #   RAPIDGZIP_BUILD_ZLIB
 # Valid values for dependencies:
@@ -34,6 +40,7 @@ except ImportError:
 #   system
 # Not specifying and option, implies 'enable', which will use the packaged source code for each dependency.
 # cxxopts can not be disabled!
+# The zlib backend can not be disabled because the gzip reader requires it.
 optionsPrefix = 'RAPIDGZIP_BUILD_'
 buildConfig = {key: value for key, value in os.environ.items() if key.startswith(optionsPrefix)}
 print("\nRapidgzip build options:")
@@ -60,19 +67,36 @@ def getDependencyOption(key, default='enable'):
     return option if option == 'system' or option == 'enable' else 'disable'
 
 
+withBzip2 = getDependencyOption('BZIP2')
 withCxxopts = getDependencyOption('CXXOPTS')
 withIsal = getDependencyOption('ISAL')
+withLibsais = getDependencyOption('LIBSAIS')
 withRpmalloc = getDependencyOption('RPMALLOC')
+withRpmallocStatistics = getDependencyOption('RPMALLOC_STATISTICS', default='disable')
 withZlibng = getDependencyOption('ZLIB')
+
+if withZlibng == 'disable':
+    sys.exit(
+        "RAPIDGZIP_BUILD_ZLIB=disable is not supported because the gzip reader requires a zlib backend. "
+        "Use 'enable' for the bundled zlib-ng or 'system' for the system zlib."
+    )
 
 # rpmalloc 2.0.2 does not support 32-bit builds.
 if withRpmalloc != 'disable' and sys.maxsize <= 2**32:
     print("[Warning] rpmalloc does not support 32-bit builds. Will disable it.")
     withRpmalloc = 'disable'
 
+if withBzip2 == 'disable':
+    print("[Warning] Bzip2 compression cannot be disabled! Will enable it.")
+    withBzip2 = 'enable'
+
 if withCxxopts == 'disable':
     print("[Warning] Cxxopts cannot be disabled! Will enable it.")
     withCxxopts = 'enable'
+
+if withLibsais == 'disable':
+    print("[Warning] Libsais is required for bzip2 compression! Will enable it.")
+    withLibsais = 'enable'
 
 # ISA-l does not compile on 32-bit because it contains statements such as [bits 64].
 # It simply is not supported and I also don't see a reason. 32-bit should be long dead exactly
@@ -95,9 +119,12 @@ if not canBuildIsal:
     withIsal = 'disable'
 
 print("Final rapidgzip build configuration:")
+print(f"  bzip2: {withBzip2}")
 print(f"  isal: {withIsal}")
+print(f"  libsais: {withLibsais}")
 print(f"  zlib-ng: {withZlibng}")
 print(f"  rpmalloc: {withRpmalloc}")
+print(f"  rpmalloc statistics: {withRpmallocStatistics}")
 print(f"  cxxopts: {withCxxopts}")
 print(f"  abi3: {withAbi3}")
 
@@ -131,9 +158,10 @@ if withZlibng == 'enable':
     ]
     zlib_sources = ["src/external/zlib-ng/" + source for source in zlib_sources]
     for name in ["zlib_name_mangling.h", "zlib.h", "zconf.h"]:
-        with open(f"src/external/zlib-ng/{name}.in", 'rb') as file, open(
-            f"src/external/zlib-ng/{name}", 'wb'
-        ) as out_file:
+        with (
+            open(f"src/external/zlib-ng/{name}.in", 'rb') as file,
+            open(f"src/external/zlib-ng/{name}", 'wb') as out_file,
+        ):
             out_file.write(file.read().replace(b"@ZLIB_SYMBOL_PREFIX@", b"LIBRAPIDARCHIVE_"))
 
 isal_sources = [
@@ -244,6 +272,28 @@ isal_sources = ['src/external/isa-l/' + source for source in set(isal_sources)] 
 include_dirs = ['src']
 libraries = []
 
+# The rapidgzip extension always compiles indexed_bzip2, which needs libsais for bzip2 compression.
+libsais_sources = ['src/external/libsais_prefixed.c'] if withLibsais == 'enable' else []
+include_dirs += ['src/external']
+if withLibsais == 'enable':
+    include_dirs += ['src/external/libsais/include']
+
+# Vendor libbz2 so that the ibzip2 CLI has compression support without a system dependency.
+bzip2_sources = (
+    []
+    if withBzip2 == 'system'
+    else [
+        'src/external/bzip2/blocksort.c',
+        'src/external/bzip2/huffman.c',
+        'src/external/bzip2/crctable.c',
+        'src/external/bzip2/randtable.c',
+        'src/external/bzip2/compress.c',
+        'src/external/bzip2/bzlib.c',
+    ]
+)
+if withBzip2 == 'enable':
+    include_dirs += ['src/external/bzip2', 'src/external/bzip2_version']
+
 isal_includes = [
     'src/external/isa-l/include',
     'src/external/isa-l/igzip',
@@ -270,6 +320,13 @@ if withCxxopts == 'enable':
 
 rpmalloc_sources = ['src/external/rpmalloc/rpmalloc/rpmalloc.c'] if withRpmalloc == 'enable' else []
 
+define_macros = [('LIBRAPIDARCHIVE_WITH_BZIP2_COMPRESSION', None)]
+if withLibsais == 'system':
+    # Make libsais_prefix.h a no-op and link the shared system library.
+    define_macros += [('LIBRAPIDARCHIVE_LIBSAIS_PREFIX', ''), ('LIBSAIS_SHARED', None)]
+if withBzip2 == 'system':
+    define_macros += [('LIBRAPIDARCHIVE_USE_SYSTEM_BZIP2', None)]
+
 print("Rapidgzip options:")
 print(f"  include_dirs: {include_dirs}")
 print(f"  libraries: {libraries}")
@@ -278,10 +335,12 @@ extensions = [
     Extension(
         # fmt: off
         name         = 'rapidgzip',
-        sources      = ['rapidgzip.pyx'] + zlib_sources + isal_sources + rpmalloc_sources,
+        sources      = ['rapidgzip.pyx'] + zlib_sources + isal_sources + rpmalloc_sources + libsais_sources
+                       + bzip2_sources,
         include_dirs = include_dirs,
         libraries    = libraries,
         language     = 'c++',
+        define_macros = define_macros,
         py_limited_api = withAbi3,
         # fmt: on
     ),
@@ -300,6 +359,10 @@ def supportsFlag(compiler, flag):
             print("[Info] Compiling with argument failed. Will try another one. The above error can be ignored!")
             return False
     return True
+
+
+def isExternalSource(source):
+    return '/external/' in source.replace('\\', '/')
 
 
 def hasInclude(compiler, systemInclude):
@@ -359,6 +422,7 @@ class Build(build_ext):
             ]
             cppPostArgs = kwargs.get('extra_postargs', [])
             postArgs = [x for x in cppPostArgs if x not in cppCompileArgs]
+            externalWarningFlag = ['/w'] if self.compiler.compiler_type == 'msvc' else ['-w']
 
             if cSources:
                 for cSource in cSources:
@@ -367,8 +431,12 @@ class Build(build_ext):
                             kwargs['extra_postargs'] = postArgs + [
                                 argument.replace('c++17', 'c17') for argument in cppPostArgs if 'c++17' in argument
                             ]
+                            if withRpmallocStatistics == 'enable':
+                                kwargs['extra_postargs'].append('-DENABLE_STATISTICS=1')
                         else:
                             kwargs['extra_postargs'] = postArgs
+                        if isExternalSource(cSource):
+                            kwargs['extra_postargs'] = kwargs['extra_postargs'] + externalWarningFlag
                     objects.extend(oldCompile([cSource], *args, **kwargs))
                     # We cannot have -std=c17 when compiling when compiling ISA-L!
                     if 'extra_postargs' in kwargs:
@@ -423,13 +491,16 @@ class Build(build_ext):
             "NDEBUG": None,
             # https://github.com/mjansson/rpmalloc/issues/297#issuecomment-3171952804
             "ENABLE_OVERRIDE": "0",
-            "WITH_PYTHON_SUPPORT": "0",
+            "WITH_PYTHON_SUPPORT": None,
             "ZLIB_SYMBOL_PREFIX": "LIBRAPIDARCHIVE_",
+            "LIBRAPIDARCHIVE_WITH_ZLIB": None,
         }
-        if withZlibng:
+        if withZlibng == 'enable':
             defines["ZLIB_COMPAT"] = None
         if withAbi3:
             defines["Py_LIMITED_API"] = abi3Version
+        if withRpmallocStatistics == 'enable':
+            defines["LIBRAPIDARCHIVE_RPMALLOC_STATISTICS"] = None
 
         for ext in self.extensions:
             ext.extra_compile_args = [
@@ -448,7 +519,7 @@ class Build(build_ext):
                 ext.extra_link_args += ['-flto']
 
             if supportsFlag(self.compiler, '-D_FORTIFY_SOURCE=2'):
-                ext.extra_compile_args += ['-D_FORTIFY_SOURCE=2']
+                ext.extra_compile_args += ['-D_FORTIFY_SOURCE=2', '-D_FILE_OFFSET_BITS=64']
             if withRpmalloc != 'disable':
                 ext.extra_compile_args.append('-DLIBRAPIDARCHIVE_WITH_RPMALLOC')
             if withIsal != 'disable':
@@ -462,6 +533,11 @@ class Build(build_ext):
                 ext.extra_compile_args += ['-DMS_WIN64']
 
             if self.compiler.compiler_type == 'mingw32':
+                # GCC can spill AVX registers to stack slots it assumes are 32/64-byte aligned, but the
+                # Win64 ABI only guarantees 16 bytes. See the top-level CMakeLists.txt for the bug
+                # references and why the assembler rewrite is the safe fix.
+                if supportsFlag(self.compiler, '-Wa,-muse-unaligned-vector-move'):
+                    ext.extra_compile_args += ['-Wa,-muse-unaligned-vector-move']
                 ext.extra_link_args = [
                     '-static-libgcc',
                     '-static-libstdc++',
@@ -469,6 +545,7 @@ class Build(build_ext):
                     '-lwinpthread',
                     '-Wl,--no-whole-archive',
                 ]
+                ext.libraries = list(ext.libraries or []) + ['psapi']
 
             elif self.compiler.compiler_type == 'msvc':
                 ext.extra_compile_args = [
@@ -482,9 +559,11 @@ class Build(build_ext):
                     ext.extra_compile_args.append('/DLIBRAPIDARCHIVE_WITH_RPMALLOC')
                 if withIsal != 'disable':
                     ext.extra_compile_args.append('/DLIBRAPIDARCHIVE_WITH_ISAL')
+                windowsLibraries = ['psapi']
                 if withRpmalloc != 'disable':
                     # This list is from rpmalloc/build/ninja/msvc.py
-                    ext.libraries = ['kernel32', 'user32', 'shell32', 'advapi32']
+                    windowsLibraries += ['kernel32', 'user32', 'shell32', 'advapi32']
+                ext.libraries = list(ext.libraries or []) + windowsLibraries
 
             else:
                 # The default limit is ~33 M (1<<25) and 99 M seem to be enough to compile currently on GCC 11.
@@ -500,6 +579,11 @@ class Build(build_ext):
                     ext.extra_compile_args += ['-mmacosx-version-min=13.0']
                     ext.extra_link_args += ['-mmacosx-version-min=13.0']
 
+                # Keep vendored bzip2, libsais, and the embedded CLI out of the extension's
+                # dynamic symbol table. PyMODINIT_FUNC keeps PyInit_<module> visible.
+                if supportsFlag(self.compiler, '-fvisibility=hidden'):
+                    ext.extra_compile_args += ['-fvisibility=hidden']
+
                 # Add some hardening. See e.g.:
                 # https://www.phoronix.com/news/GCC-fhardened-Hardening-Option
                 # https://developers.redhat.com/blog/2018/03/21/compiler-and-linker-flags-gcc
@@ -510,8 +594,17 @@ class Build(build_ext):
                 if supportsFlag(self.compiler, '-fcf-protection=full'):
                     ext.extra_compile_args += ['-fcf-protection=full']
 
+            if withLibsais == 'system':
+                ext.libraries = list(ext.libraries or []) + [
+                    'libsais' if self.compiler.compiler_type == 'msvc' else 'sais'
+                ]
+            if withBzip2 == 'system':
+                ext.libraries = list(ext.libraries or []) + [
+                    'libbz2' if self.compiler.compiler_type == 'msvc' else 'bz2'
+                ]
+
             if hasInclude(self.compiler, 'unistd.h'):
-                ext.extra_compile_args += ['-DZ_HAVE_UNISTD_H']
+                ext.extra_compile_args += ['-DHAVE_UNISTD_H']
 
         super(Build, self).build_extensions()
 

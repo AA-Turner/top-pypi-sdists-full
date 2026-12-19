@@ -219,6 +219,7 @@ class ImagesClient:
 
         Masks saved with a job_execution_id are deleted when that execution is
         reverted. In a job script, saves default to the running job's execution.
+        No masks can be saved under a parser job's execution.
 
         Requires an API key with the `write` scope.
 
@@ -550,6 +551,7 @@ class AsyncImagesClient:
 
         Masks saved with a job_execution_id are deleted when that execution is
         reverted. In a job script, saves default to the running job's execution.
+        No masks can be saved under a parser job's execution.
 
         Requires an API key with the `write` scope.
 

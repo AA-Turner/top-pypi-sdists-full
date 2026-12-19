@@ -1,0 +1,243 @@
+from http import HTTPStatus
+from typing import Any
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+
+from ... import errors
+from ...client import AuthenticatedClient, Client
+from ...models.error import Error
+from ...models.list_site_translation_strings_response_200 import ListSiteTranslationStringsResponse200
+from ...types import UNSET, Response, Unset
+
+
+def _get_kwargs(
+    site_id: UUID,
+    *,
+    locale: str,
+    q: str | Unset = UNSET,
+    cursor: str | Unset = UNSET,
+) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params["q"] = q
+
+    params["cursor"] = cursor
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
+    _kwargs: dict[str, Any] = {
+        "method": "get",
+        "url": "/v1/sites/{site_id}/translation/strings".format(
+            site_id=quote(str(site_id), safe=""),
+        ),
+        "params": params,
+    }
+
+    return _kwargs
+
+
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Error | ListSiteTranslationStringsResponse200 | None:
+    if response.status_code == 200:
+        response_200 = ListSiteTranslationStringsResponse200.from_dict(response.json())
+
+        return response_200
+
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
+
+    if response.status_code == 404:
+        response_404 = Error.from_dict(response.json())
+
+        return response_404
+
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
+    if client.raise_on_unexpected_status:
+        raise errors.UnexpectedStatus(response.status_code, response.content)
+    else:
+        return None
+
+
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Response[Error | ListSiteTranslationStringsResponse200]:
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed=_parse_response(client=client, response=response),
+    )
+
+
+def sync_detailed(
+    site_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+    locale: str,
+    q: str | Unset = UNSET,
+    cursor: str | Unset = UNSET,
+) -> Response[Error | ListSiteTranslationStringsResponse200]:
+    """Search this site's translated strings in one language.
+
+     The site's own text (titles, bodies, excerpts) beside its translation in `locale`, so a customer can
+    find a wrong translation and correct it. `q` matches the English or the translation, ignoring case.
+    Pages of 50; pass `next_cursor` back as `cursor`. Requires `sites.view`.
+
+    Args:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str):
+        q (str | Unset):
+        cursor (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Error | ListSiteTranslationStringsResponse200]
+    """
+
+    kwargs = _get_kwargs(
+        site_id=site_id,
+        locale=locale,
+        q=q,
+        cursor=cursor,
+    )
+
+    response = client.get_httpx_client().request(
+        **kwargs,
+    )
+
+    return _build_response(client=client, response=response)
+
+
+def sync(
+    site_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+    locale: str,
+    q: str | Unset = UNSET,
+    cursor: str | Unset = UNSET,
+) -> Error | ListSiteTranslationStringsResponse200 | None:
+    """Search this site's translated strings in one language.
+
+     The site's own text (titles, bodies, excerpts) beside its translation in `locale`, so a customer can
+    find a wrong translation and correct it. `q` matches the English or the translation, ignoring case.
+    Pages of 50; pass `next_cursor` back as `cursor`. Requires `sites.view`.
+
+    Args:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str):
+        q (str | Unset):
+        cursor (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Error | ListSiteTranslationStringsResponse200
+    """
+
+    return sync_detailed(
+        site_id=site_id,
+        client=client,
+        locale=locale,
+        q=q,
+        cursor=cursor,
+    ).parsed
+
+
+async def asyncio_detailed(
+    site_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+    locale: str,
+    q: str | Unset = UNSET,
+    cursor: str | Unset = UNSET,
+) -> Response[Error | ListSiteTranslationStringsResponse200]:
+    """Search this site's translated strings in one language.
+
+     The site's own text (titles, bodies, excerpts) beside its translation in `locale`, so a customer can
+    find a wrong translation and correct it. `q` matches the English or the translation, ignoring case.
+    Pages of 50; pass `next_cursor` back as `cursor`. Requires `sites.view`.
+
+    Args:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str):
+        q (str | Unset):
+        cursor (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Response[Error | ListSiteTranslationStringsResponse200]
+    """
+
+    kwargs = _get_kwargs(
+        site_id=site_id,
+        locale=locale,
+        q=q,
+        cursor=cursor,
+    )
+
+    response = await client.get_async_httpx_client().request(**kwargs)
+
+    return _build_response(client=client, response=response)
+
+
+async def asyncio(
+    site_id: UUID,
+    *,
+    client: AuthenticatedClient | Client,
+    locale: str,
+    q: str | Unset = UNSET,
+    cursor: str | Unset = UNSET,
+) -> Error | ListSiteTranslationStringsResponse200 | None:
+    """Search this site's translated strings in one language.
+
+     The site's own text (titles, bodies, excerpts) beside its translation in `locale`, so a customer can
+    find a wrong translation and correct it. `q` matches the English or the translation, ignoring case.
+    Pages of 50; pass `next_cursor` back as `cursor`. Requires `sites.view`.
+
+    Args:
+        site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
+            0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        locale (str):
+        q (str | Unset):
+        cursor (str | Unset):
+
+    Raises:
+        errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
+        httpx.TimeoutException: If the request takes longer than Client.timeout.
+
+    Returns:
+        Error | ListSiteTranslationStringsResponse200
+    """
+
+    return (
+        await asyncio_detailed(
+            site_id=site_id,
+            client=client,
+            locale=locale,
+            q=q,
+            cursor=cursor,
+        )
+    ).parsed

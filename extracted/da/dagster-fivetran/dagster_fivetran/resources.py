@@ -10,7 +10,7 @@ from email.utils import parsedate_to_datetime
 from functools import cached_property, partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import requests
 from dagster import (
@@ -165,7 +165,12 @@ class FivetranResource(ConfigurableResource):
         return self.make_request(method, urljoin(FIVETRAN_CONNECTOR_PATH, endpoint), data)
 
     def make_request(
-        self, method: str, endpoint: str, data: str | None = None
+        self,
+        method: str,
+        endpoint: str,
+        data: str | None = None,
+        *,
+        raise_on_not_found_error: bool = True,
     ) -> Mapping[str, Any]:
         """Creates and sends a request to the desired Fivetran Connector API endpoint.
 
@@ -173,6 +178,7 @@ class FivetranResource(ConfigurableResource):
             method (str): The http method to use for this request (e.g. "POST", "GET", "PATCH").
             endpoint (str): The Fivetran API endpoint to send this request to.
             data (Optional[str]): JSON-formatted data string to be included in the request.
+            raise_on_not_found_error (bool): If False, a 404 returns an empty dict without retrying.
 
         Returns:
             Dict[str, Any]: Parsed json data from the response to this request
@@ -198,6 +204,13 @@ class FivetranResource(ConfigurableResource):
                 resp_dict = response.json()
                 return resp_dict["data"] if "data" in resp_dict else resp_dict
             except RequestException as e:
+                if (
+                    not raise_on_not_found_error
+                    and e.response is not None
+                    and e.response.status_code == 404
+                ):
+                    self._log.warning(f"Fivetran API returned 404 for url: {url}.")
+                    return {}
                 self._log.error("Request to Fivetran API failed: %s", e)
                 if num_retries == self.request_max_retries:
                     break
@@ -220,17 +233,15 @@ class FivetranResource(ConfigurableResource):
 
     def _assert_syncable_connector(self, connector_id: str):
         """Confirms that a given connector is eligible to sync. Will raise a Failure in the event that
-        the connector is either paused or not fully setup.
+        the connector is either paused or not in a syncable setup state.
 
         Args:
             connector_id (str): The Fivetran Connector ID. You can retrieve this value from the
                 "Setup" tab of a given connector in the Fivetran UI.
         """
-        connector_details = self.get_connector_details(connector_id)
-        if connector_details["paused"]:
-            raise Failure(f"Connector '{connector_id}' cannot be synced as it is currently paused.")
-        if connector_details["status"]["setup_state"] != "connected":
-            raise Failure(f"Connector '{connector_id}' cannot be synced as it has not been setup")
+        FivetranConnector.from_connector_details(
+            self.get_connector_details(connector_id)
+        ).validate_syncable()
 
     def get_connector_sync_status(self, connector_id: str) -> tuple[datetime, bool, str]:
         """Gets details about the status of the most recent Fivetran sync operation for a given
@@ -831,7 +842,7 @@ class FivetranClient:
         """
         return self._make_connector_request(
             method="GET",
-            endpoint=f"{connector_id}/schemas/{schema_name}/tables/{table_name}/columns",
+            endpoint=f"{connector_id}/schemas/{quote(schema_name, safe='')}/tables/{quote(table_name, safe='')}/columns",
         )
 
     def start_sync(self, connector_id: str) -> None:
@@ -910,6 +921,7 @@ class FivetranClient:
             Dict[str, Any]: Parsed json data representing the API response.
         """
         poll_start = datetime.now()
+        prev_poll_manual_reschedule = False
         while True:
             connector_details = self.get_connector_details(connector_id)
             connector = FivetranConnector.from_connector_details(
@@ -920,6 +932,7 @@ class FivetranClient:
             if connector.last_sync_completed_at > previous_sync_completed_at:
                 break
 
+            curr_poll_manual_reschedule = False
             if connector.is_rescheduled:
                 rescheduled_at = parser.parse(connector.rescheduled_for)
                 seconds_to_wait = max(
@@ -938,12 +951,31 @@ class FivetranClient:
                         max_retries=FIVETRAN_QUOTA_RESCHEDULE_MAX_RETRIES,
                         seconds_to_wait=seconds_to_wait,
                     )
+                elif (
+                    connector.sync_state.lower() == "rescheduled"
+                    and (connector.schedule_type or "").lower()
+                    == FivetranConnectorScheduleType.MANUAL
+                ):
+                    # sync_state skips a stale rescheduled_for; two polls in a row skip a first
+                    # poll that still shows the state from before the sync request.
+                    if prev_poll_manual_reschedule:
+                        raise Failure(
+                            f"Connector '{connector_id}' was rescheduled by Fivetran to "
+                            f"{connector.rescheduled_for} (likely due to quota limits). The "
+                            "connector's schedule type is manual, so Fivetran will not run the "
+                            "rescheduled sync. Set retry_on_reschedule=True to retry the sync "
+                            "after the rescheduled time, or set the connector's schedule back to "
+                            "auto (with disable_schedule_on_trigger=False so Dagster doesn't "
+                            f"switch it to manual). Logs: {connector.url}"
+                        )
+                    curr_poll_manual_reschedule = True
                 else:
                     self._log.info(
                         f"Connector '{connector_id}' was rescheduled by Fivetran to "
                         f"{connector.rescheduled_for} (likely due to quota limits). "
                         f"retry_on_reschedule=False, continuing to poll."
                     )
+            prev_poll_manual_reschedule = curr_poll_manual_reschedule
 
             if poll_timeout and datetime.now() > poll_start + timedelta(seconds=poll_timeout):
                 raise Failure(
@@ -1109,8 +1141,10 @@ class FivetranWorkspace(ConfigurableResource):
         default=True,
         description=(
             "Whether to raise RetryRequested when Fivetran reschedules a sync "
-            "due to quota limits. When False, polling continues until the "
-            "rescheduled time passes. Defaults to True."
+            "due to quota limits. When False, polling continues until Fivetran runs "
+            "the rescheduled sync, or raises Failure if the connector's schedule type "
+            "is manual, since Fivetran never runs rescheduled syncs for manual "
+            "connectors. Defaults to True."
         ),
     )
 
@@ -1180,10 +1214,11 @@ class FivetranWorkspace(ConfigurableResource):
                 connector = FivetranConnector.from_connector_details(
                     connector_details=connector_details,
                 )
-                if not connector.is_connected:
+                # Broken is a transient state set by a failed sync, so those connectors are kept
+                if not (connector.is_connected or connector.is_broken):
                     self._log.warning(
-                        f"Ignoring incomplete or broken connector `{connector.name}`. "
-                        f"Dagster requires a connector to be connected before fetching its data."
+                        f"Ignoring connector `{connector.name}` with setup_state={connector.setup_state}. "
+                        f"Dagster requires a connector to be set up before fetching its data."
                     )
                     continue
 
@@ -1208,6 +1243,12 @@ class FivetranWorkspace(ConfigurableResource):
                         f"which is not available until this connector has been run for the first time."
                     )
                     continue
+
+                if connector.is_broken:
+                    self._log.warning(
+                        f"Connector `{connector.name}` is broken. Its assets are still loaded; "
+                        "the next successful sync will clear this state."
+                    )
 
                 connectors_by_id[connector.id] = connector
                 schema_configs_by_connector_id[connector.id] = schema_config
@@ -1302,11 +1343,11 @@ class FivetranWorkspace(ConfigurableResource):
             schema_config_details=fivetran_output.schema_config
         )
 
-        for schema in schema_config.schemas.values():
+        for schema_source_name, schema in schema_config.schemas.items():
             if not schema.enabled:
                 continue
 
-            for table in schema.tables.values():
+            for table_source_name, table in schema.tables.items():
                 if not table.enabled:
                     continue
 
@@ -1347,6 +1388,8 @@ class FivetranWorkspace(ConfigurableResource):
                             destination_id=connector.destination_id,
                             destination_schema_name=schema.name_in_destination,
                             destination_table_name=table.name_in_destination,
+                            source_schema_name=schema_source_name,
+                            source_table_name=table_source_name,
                             sync_completed_at=sync_completed_at,
                         ),
                     },

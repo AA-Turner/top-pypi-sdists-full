@@ -1,4 +1,5 @@
 import copy
+import functools
 import importlib
 import json
 import logging
@@ -35,6 +36,12 @@ def superuser_only(view_func):
         return view_func(request, *args, **kwargs)
 
     return _inner
+
+
+@functools.cache
+def _warn_inbound_handler_not_set():
+    # Log once per process, not once per received email.
+    logger.warning("Received an inbound email, but AWS_SES_INBOUND_HANDLER isn't set. Ignoring it.")
 
 
 def stats_to_list(stats_dict, localize=True):
@@ -585,6 +592,10 @@ class SESEventWebhookView(View):
             logger.debug("Received AWS SES setup notification, skipping...")
             return
 
+        if not settings.AWS_SES_INBOUND_HANDLER:
+            _warn_inbound_handler_not_set()
+            return
+
         try:
             module, cls = settings.AWS_SES_INBOUND_HANDLER.rsplit(".", 1)
             module = importlib.import_module(module)
@@ -593,8 +604,13 @@ class SESEventWebhookView(View):
             else:
                 logger.error(f"Class {cls} not found in module {module}")
                 return
-        except ModuleNotFoundError:
-            logger.error(f"Module {module} could not be imported")
+        except (ValueError, ImportError):
+            # ValueError: the setting has no dot, so there's no module to import from.
+            # ImportError: the module doesn't exist, or importing it raised one.
+            logger.exception(
+                "Could not import AWS_SES_INBOUND_HANDLER %r. Ignoring the received email.",
+                settings.AWS_SES_INBOUND_HANDLER,
+            )
             return
 
         try:

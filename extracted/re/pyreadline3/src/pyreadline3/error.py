@@ -7,10 +7,19 @@
 #  the file COPYING, distributed as part of this software.
 # *****************************************************************************
 
+"""The old place of the errors, which moved to modules of their own."""
 
-class ReadlineError(Exception):
-    pass
+import typing
 
+from ._moved import moved_names as _moved_names
 
-class GetSetError(ReadlineError):
-    pass
+_MOVED = {
+    "GetSetError": "pyreadline3.errors",
+    "ReadlineError": "pyreadline3.errors",
+}
+
+if typing.TYPE_CHECKING:
+    from .errors import GetSetError as GetSetError
+    from .errors import ReadlineError as ReadlineError
+else:
+    __getattr__, __dir__ = _moved_names(__name__, _MOVED)

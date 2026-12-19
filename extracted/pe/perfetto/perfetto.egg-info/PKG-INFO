@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: perfetto
-Version: 0.59.1
+Version: 0.60.0
 Summary: Python APIs and bindings for Perfetto (perfetto.dev)
 Home-page: https://perfetto.dev/
-Download-URL: https://github.com/google/perfetto/archive/refs/tags/v59.1.zip
+Download-URL: https://github.com/google/perfetto/archive/refs/tags/v60.0.zip
 Author: Perfetto
 Author-email: perfetto-pypi@google.com
 License: apache-2.0
@@ -14,6 +14,7 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Typing :: Typed
 License-File: LICENSE
 Requires-Dist: protobuf
 Provides-Extra: numpy
@@ -22,6 +23,8 @@ Provides-Extra: pandas
 Requires-Dist: pandas; extra == "pandas"
 Provides-Extra: polars
 Requires-Dist: polars; extra == "polars"
+Provides-Extra: pyarrow
+Requires-Dist: pyarrow; extra == "pyarrow"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

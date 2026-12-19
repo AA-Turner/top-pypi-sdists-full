@@ -3,7 +3,9 @@ records (each poll) and one full count of the folders (before it says "delivered
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from probe.sdk.delivery.outbox.progress import QueueTally, load_progress
@@ -128,6 +130,97 @@ def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None
     held past ``lock_timeout`` raises `AppendLockBusy` (the caller then does not end the token)."""
     left = count_run(worker_queues(journal), run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
     return not (left.pending or left.held or left.best_effort or left.failed or left.set_aside)
+
+
+@dataclass
+class UnsentRun:
+    """What of one run is still to deliver on this machine (`find_unsent`): its writes, by the counts' own rules
+    (`QueueTally`), the queue files no count could read (any run's: they may be this one's), and whether a queue was
+    being written as it was counted (count again)."""
+
+    writes: list = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
+    is_busy: bool = False
+
+
+def find_unsent(
+    roots: list, run: dict, *, base_url: str | None, fingerprint: str | None, tallies: dict | None = None,
+    lock_timeout: float = 1.0,
+) -> UnsentRun:
+    """Run ``run``'s writes still to deliver in the outboxes ``roots`` (each with its receipt namespace and
+    credential queues; a missing one holds nothing). A write is the run's when its ref or upload anchor names it as
+    delivery reads them: the id in any spelling, a deferred run's `local:<key>` this machine mapped to it
+    (`read_local_run`, from the queue holding the write), or the run's petname queued to the same service
+    (`is_same_service`) by the same team, or with no team recorded the same credential: petnames are unique per team
+    only. ``tallies``: kept across calls (each file parsed once)."""
+    from contextlib import ExitStack
+
+    from probe.foundation.durable.durable import AppendLockBusy, file_lock
+    from probe.sdk.delivery.journal.journal import Journal
+    from probe.sdk.delivery.outbox.progress import QueueTally
+
+    found = UnsentRun()
+    tallies = {} if tallies is None else tallies
+    names_run = _RunMatcher(run, base_url=base_url, fingerprint=fingerprint)
+    for root in roots:
+        if not os.path.isdir(root):
+            continue  # no outbox here: nothing queued
+        for queue in worker_queues(Journal(str(root))):
+            if not os.path.isdir(queue.dir):
+                continue
+            tally = tallies.setdefault(str(queue.dir), QueueTally(queue))
+            writes: list = []
+            try:
+                # Every folder the count lists moves its writes under its own append lock (a receipt namespace has
+                # one of its own): each is held, the queue's first, as `count_run` holds the queue's.
+                with ExitStack() as locks:
+                    for space in queue.own_namespaces():
+                        locks.enter_context(file_lock(space.append_lock, timeout=lock_timeout))
+                    tally.count(writes=writes)
+            except AppendLockBusy:
+                found.is_busy = True
+                continue
+            found.unreadable += tally.unreadable
+            found.writes += [write for write in writes if names_run(write, Path(root))]
+    return found
+
+
+class _RunMatcher:
+    """Whether an `UnsentWrite` is the run's (`find_unsent`); each `local:` key is looked up once per call."""
+
+    def __init__(self, run: dict, *, base_url: str | None, fingerprint: str | None) -> None:
+        self._id = str(run["id"])
+        self._slug = run.get("slug") or None
+        self._team = str(run["customer_id"]) if run.get("customer_id") else None
+        self._base_url = base_url
+        self._fingerprint = fingerprint
+        self._local: dict[tuple[str, str], bool] = {}
+
+    def __call__(self, write: Any, root: Path) -> bool:
+        facts = write.facts
+        return any(isinstance(ref, str) and self._is_run_ref(ref, facts, write.queue_dir, root)
+                   for ref in (facts.run_ref, facts.anchor))
+
+    def _is_run_ref(self, ref: str, facts: Any, queue_dir: str, root: Path) -> bool:
+        from probe.sdk.delivery.offline.offline import LOCAL_PREFIX
+        from probe.sdk.delivery.offline.queue import read_local_run
+        from probe.sdk.routes import is_same_run
+        from probe.sdk.settings.hosted import is_same_service
+
+        if is_same_run(ref.removeprefix("id:"), self._id):
+            return True
+        if ref.startswith(LOCAL_PREFIX):
+            key = (queue_dir, ref[len(LOCAL_PREFIX):])
+            if key not in self._local:
+                entry = read_local_run(queue_dir, root, key[1], own_run=self._id) or {}
+                self._local[key] = bool(entry.get("id")) and is_same_run(str(entry["id"]), self._id)
+            return self._local[key]
+        if ref != self._slug or facts.service is None:
+            return False
+        server, team, fingerprint = facts.service
+        if not is_same_service(server, self._base_url):
+            return False
+        return team == self._team if team and self._team else bool(fingerprint) and fingerprint == self._fingerprint
 
 
 def queues_holding(queues: list, run_ref: str, *, min_epoch: int | None = None) -> list:

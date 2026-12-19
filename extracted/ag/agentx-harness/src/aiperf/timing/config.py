@@ -3,12 +3,18 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
-from aiperf.common.enums import CacheBustTarget, CreditPhase
+from aiperf.common.enums import (
+    AgenticReplayLifecycle,
+    CacheBustTarget,
+    CreditPhase,
+    TrajectoryStartWeighting,
+)
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.types import PhaseKind
 from aiperf.config.dataset.defaults import InputDefaults
@@ -17,7 +23,9 @@ from aiperf.config.sweep.adaptive import SLAFilter
 from aiperf.plugin.enums import (
     ArrivalPattern,
     PhaseType,
+    PluginType,
     TimingMode,
+    TransportType,
     URLSelectionStrategy,
 )
 from aiperf.timing.adaptive_config import (
@@ -33,6 +41,16 @@ if TYPE_CHECKING:
 
 
 _AGENTIC_CACHE_WARMUP_DEFAULT_GRACE_PERIOD_SEC = 300.0
+
+# Reserved identity for the synthesized AGENTIC_REPLAY warmup. It has no
+# backing ``PhaseConfig``, so it has no user name to copy; without one it would
+# key progress state under the stringified ``CreditPhase``, unioning the
+# synthetic and user-declared name spaces. The embedded "." makes collision
+# impossible: ``BasePhaseConfig.name`` is pattern-constrained to
+# ``^[A-Za-z_][A-Za-z0-9_-]*$`` (src/aiperf/config/phases.py:89-102), which
+# admits no "." — while "." is still a safe path segment and a legal
+# Kubernetes label value.
+AGENTIC_WARMUP_PHASE_NAME = "agentic.warmup"
 
 
 # Map ``PhaseType`` values onto the ``ArrivalPattern`` values consumed by the
@@ -133,6 +151,11 @@ class TimingConfig(AIPerfBaseModel):
         "per-trajectory start position, as a fraction of the trace's total "
         "turn count. Effective per-trace ceiling is min(int(max_ratio * n), n - 2).",
     )
+    trajectory_start_weighting: TrajectoryStartWeighting = Field(
+        default=TrajectoryStartWeighting.NONE,
+        description="AGENTIC_REPLAY: how the lanes the run starts with weight the "
+        "traces they draw (none, request-count or output-tokens).",
+    )
     allow_dataset_wrap: bool = Field(
         default=False,
         description="Allow AGENTIC_REPLAY to reuse distinct eligible traces "
@@ -157,14 +180,20 @@ class TimingConfig(AIPerfBaseModel):
         cfg = run.cfg
 
         profiling_phases = cfg.get_profiling_phases()
-        agentic = _is_agentic_replay(profiling_phases)
-        artifact_dir = cfg.artifacts.dir
+        finite_replay = any(
+            phase.agentic_replay_lifecycle == AgenticReplayLifecycle.FINITE
+            for phase in profiling_phases
+        )
+        agentic = _is_agentic_replay(profiling_phases) or finite_replay
+        if finite_replay:
+            _validate_finite_replay_compatibility(cfg, profiling_phases)
 
+        artifact_dir = cfg.artifacts.dir
         profiling_default_cancellation = _default_cancellation_config(cfg.phases)
         warmup_default_cancellation = RequestCancellationConfig()
 
         configs: list[CreditPhaseConfig] = []
-        if agentic:
+        if agentic and not finite_replay:
             agentic_warmup = _build_agentic_warmup_config(profiling_phases[0])
             if agentic_warmup is not None:
                 configs.append(agentic_warmup)
@@ -200,10 +229,17 @@ class TimingConfig(AIPerfBaseModel):
         concurrency = getattr(first_profiling, "concurrency", None)
         trajectory_min = getattr(first_profiling, "trajectory_start_min_ratio", 0.25)
         trajectory_max = getattr(first_profiling, "trajectory_start_max_ratio", 0.75)
+        trajectory_weighting = getattr(
+            first_profiling,
+            "trajectory_start_weighting",
+            TrajectoryStartWeighting.NONE,
+        )
         synthesis = getattr(cfg.get_default_dataset(), "synthesis", None)
         allow_dataset_wrap = bool(
             getattr(synthesis, "allow_dataset_wrap", False) if synthesis else False
         )
+        if finite_replay and allow_dataset_wrap:
+            raise ValueError("Finite replay does not support dataset wrapping")
         cache_bust_enabled = cfg.get_cache_bust_target() != CacheBustTarget.NONE
 
         return cls(
@@ -215,9 +251,82 @@ class TimingConfig(AIPerfBaseModel):
             random_seed=run.random_seed,
             trajectory_start_min_ratio=trajectory_min,
             trajectory_start_max_ratio=trajectory_max,
+            trajectory_start_weighting=trajectory_weighting,
             allow_dataset_wrap=allow_dataset_wrap,
             cache_bust_enabled=cache_bust_enabled,
         )
+
+
+def _validate_finite_replay_compatibility(
+    cfg: Any, profiling_phases: list[PhaseConfig]
+) -> None:
+    if any(
+        phase.agentic_replay_lifecycle != AgenticReplayLifecycle.FINITE
+        for phase in profiling_phases
+    ):
+        raise ValueError(
+            "All profiling phases must use the same agentic replay lifecycle"
+        )
+    if cfg.get_warmup_phases():
+        raise ValueError("Finite replay does not support explicit warmup phases")
+
+    _validate_finite_replay_endpoint(cfg)
+    _validate_finite_replay_phases(profiling_phases)
+    _validate_finite_replay_dataset(cfg.get_default_dataset())
+
+
+def _validate_finite_replay_endpoint(cfg: Any) -> None:
+    if cfg.endpoint.transport not in (None, TransportType.HTTP):
+        raise ValueError(
+            "--agentic-replay-lifecycle finite requires the HTTP transport"
+        )
+
+    from aiperf.plugin import plugins
+
+    if plugins.get_endpoint_metadata(cfg.endpoint.type).requires_polling:
+        raise ValueError("Finite replay does not support polling endpoint workflows")
+
+    transport_name = cfg.endpoint.transport or TransportType.HTTP
+    transport_class = plugins.get_class(PluginType.TRANSPORT, transport_name)
+    try:
+        inspect.signature(transport_class.send_request).bind(
+            None,
+            None,
+            None,
+            first_token_callback=None,
+            transport_start_callback=None,
+            transport_eof_callback=None,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"--agentic-replay-lifecycle finite requires transport {transport_name!r} "
+            "to accept transport_start_callback and transport_eof_callback; "
+            "update the transport plugin for finite replay"
+        ) from exc
+
+
+def _validate_finite_replay_phases(phases: list[PhaseConfig]) -> None:
+    if any(
+        phase.cancellation is not None and phase.cancellation.rate for phase in phases
+    ):
+        raise ValueError("Finite replay does not support request cancellation")
+
+
+def _validate_finite_replay_dataset(dataset: Any) -> None:
+    delay_caps = (
+        "trace_idle_gap_cap_seconds",
+        "inter_turn_delay_cap_seconds",
+        "max_idle_gap_cap_seconds",
+        "replay_speedup",
+    )
+    if any(getattr(dataset, field, None) is not None for field in delay_caps):
+        raise ValueError(
+            "Finite replay cannot use trace or inter-turn delay compression"
+        )
+    if getattr(dataset, "ignore_trace_delays", False) or getattr(
+        dataset, "use_think_time_only", False
+    ):
+        raise ValueError("Finite replay requires authored absolute trace timestamps")
 
 
 class CreditPhaseConfig(AIPerfBaseModel):
@@ -230,6 +339,11 @@ class CreditPhaseConfig(AIPerfBaseModel):
     """
 
     model_config = ConfigDict(frozen=True)
+
+    finite_replay: bool = Field(
+        default=False,
+        description="Replay every selected root exactly once with strict transport timing.",
+    )
 
     phase: CreditPhase = Field(..., description="The phase of the credit phase.")
     phase_index: int | None = Field(
@@ -261,6 +375,11 @@ class CreditPhaseConfig(AIPerfBaseModel):
     expected_num_sessions: int | None = Field(
         default=None, gt=0, description="The total number of expected sessions to send."
     )
+    sessions_from_dataset: bool = Field(
+        default=False,
+        description="Whether expected_num_sessions is resolved at run time to the "
+        "number of loaded conversations (phase ``sessions: all``, one full pass).",
+    )
     expected_duration_sec: float | None = Field(
         default=None,
         gt=0,
@@ -287,8 +406,21 @@ class CreditPhaseConfig(AIPerfBaseModel):
         "This is the max number of requests that can be waiting for the first token at once. "
         "If None, the prefill concurrency is unlimited.",
     )
+    request_concurrency: int | None = Field(
+        default=None,
+        gt=0,
+        description="The max total in-flight requests for the credit phase. "
+        "Unlike 'concurrency' (session trees) this caps every wire request, "
+        "roots and sub-agent forks alike, from dispatch until the response "
+        "returns. If None, total in-flight requests are unlimited.",
+    )
     request_rate: float | None = Field(
         default=None, gt=0, description="The request rate of the credit phase."
+    )
+    continuation_dispatch: Literal["rate_slot", "direct"] = Field(
+        default="rate_slot",
+        description="Whether root continuation turns consume rate slots or dispatch "
+        "directly after think time through the normal credit gates.",
     )
     arrival_pattern: ArrivalPattern = Field(
         default=ArrivalPattern.POISSON,
@@ -375,6 +507,25 @@ class CreditPhaseConfig(AIPerfBaseModel):
         default_factory=AdaptiveTimingConfig,
         description="Adaptive scale timing settings.",
     )
+
+    @model_validator(mode="after")
+    def validate_continuation_dispatch(self) -> Self:
+        """Reject a direct policy after scenario and timing-mode resolution."""
+        if self.continuation_dispatch == "direct" and (
+            self.timing_mode != TimingMode.REQUEST_RATE
+            or self.request_rate is None
+            or self.arrival_pattern
+            not in {
+                ArrivalPattern.CONSTANT,
+                ArrivalPattern.POISSON,
+                ArrivalPattern.GAMMA,
+            }
+        ):
+            raise ValueError(
+                "--continuation-dispatch / continuation_dispatch='direct' requires "
+                "constant, poisson, or gamma request-rate scheduling"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -464,6 +615,15 @@ def _ramp_duration(ramp: object | None) -> float | None:
     if ramp is None:
         return None
     return getattr(ramp, "duration", None)
+
+
+def _phase_session_fields(phase: PhaseConfig) -> dict[str, Any]:
+    """Session stop condition; ``sessions: all`` defers to the dataset size."""
+    from aiperf.config.phases import FULL_PASS_SESSIONS
+
+    if phase.sessions == FULL_PASS_SESSIONS:
+        return {"expected_num_sessions": None, "sessions_from_dataset": True}
+    return {"expected_num_sessions": phase.sessions}
 
 
 def _phase_request_rate(phase: PhaseConfig) -> float | None:
@@ -560,10 +720,12 @@ def _build_warmup_config(
         timing_mode=TimingMode.REQUEST_RATE,
         total_expected_requests=phase.requests,
         expected_duration_sec=phase.duration,
-        expected_num_sessions=phase.sessions,
+        **_phase_session_fields(phase),
         concurrency=phase.concurrency,
         prefill_concurrency=phase.prefill_concurrency,
+        request_concurrency=phase.request_concurrency,
         request_rate=_phase_request_rate(phase),
+        continuation_dispatch=getattr(phase, "continuation_dispatch", "rate_slot"),
         arrival_pattern=_phase_arrival_pattern(phase),
         arrival_smoothness=getattr(phase, "smoothness", None),
         seamless=False,
@@ -585,7 +747,7 @@ def _agentic_warmup_grace_period(phase: PhaseConfig) -> float | None:
     cache-pressure warmup drain is bounded by the larger of the benchmark grace
     period (resolved onto the profiling phase's ``grace_period``) and a relaxed
     default of ``min(cache_warmup_duration, 300s)`` — long accelerated warmups
-    hold many in-flight one-token requests, so a 30s benchmark grace drains too
+    hold many in-flight short-output requests, so a 30s benchmark grace drains too
     aggressively. A plain snapshot warmup keeps the infinite barrier.
     """
     grace_period = getattr(phase, "agentic_warmup_grace_period", None)
@@ -641,8 +803,25 @@ def _build_agentic_warmup_config(phase: PhaseConfig) -> CreditPhaseConfig | None
         total_expected_requests = None
     else:
         total_expected_requests = concurrency
+    request_concurrency = getattr(
+        phase, "agentic_warmup_request_concurrency", None
+    ) or getattr(phase, "request_concurrency", None)
+    # The warmup may cap total in-flight tighter than profiling does. Clamp the
+    # copied prefill cap so the synthesized phase keeps the prefill <=
+    # request_concurrency invariant that PhaseConfig enforces for user phases.
+    prefill_concurrency = getattr(phase, "prefill_concurrency", None)
+    if prefill_concurrency is not None and request_concurrency is not None:
+        prefill_concurrency = min(prefill_concurrency, request_concurrency)
     return CreditPhaseConfig(
         phase=CreditPhase.WARMUP,
+        # Identity is stamped explicitly rather than copied from a PhaseConfig:
+        # this warmup is synthesized, so ``phase_name`` is the reserved
+        # AGENTIC_WARMUP_PHASE_NAME. ``phase_index`` stays None deliberately --
+        # it means "absolute index in cfg.phases" and this phase is not in that
+        # list, so any integer would either duplicate a declared phase's index
+        # or invent a position. It also gates per-phase artifact emission
+        # (records_manager.py:1894,1907), which agentic runs must not gain here.
+        phase_name=AGENTIC_WARMUP_PHASE_NAME,
         phase_kind="warmup",
         timing_mode=TimingMode.AGENTIC_REPLAY,
         # Duration mode is strategy-terminated by its timer. Count mode uses
@@ -652,7 +831,8 @@ def _build_agentic_warmup_config(phase: PhaseConfig) -> CreditPhaseConfig | None
         expected_duration_sec=None,
         expected_num_sessions=None,
         concurrency=concurrency,
-        prefill_concurrency=getattr(phase, "prefill_concurrency", None),
+        prefill_concurrency=prefill_concurrency,
+        request_concurrency=request_concurrency,
         request_rate=None,
         arrival_pattern=ArrivalPattern.CONCURRENCY_BURST,
         arrival_smoothness=getattr(phase, "smoothness", None),
@@ -690,12 +870,15 @@ def _build_profiling_config(
         phase_kind=phase.kind,
         request_cancellation=_phase_cancellation_config(phase, default_cancellation),
         timing_mode=timing_mode,
+        finite_replay=phase.agentic_replay_lifecycle == AgenticReplayLifecycle.FINITE,
         expected_duration_sec=phase.duration,
         total_expected_requests=phase.requests,
-        expected_num_sessions=phase.sessions,
+        **_phase_session_fields(phase),
         concurrency=phase.concurrency,
         prefill_concurrency=phase.prefill_concurrency,
+        request_concurrency=phase.request_concurrency,
         request_rate=_phase_request_rate(phase),
+        continuation_dispatch=getattr(phase, "continuation_dispatch", "rate_slot"),
         arrival_pattern=_phase_arrival_pattern(phase),
         arrival_smoothness=getattr(phase, "smoothness", None),
         seamless=phase.seamless,

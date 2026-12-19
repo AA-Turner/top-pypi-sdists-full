@@ -1,9 +1,11 @@
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Optional
 
 import pytest
-from serpyco_rs import Serializer
+from serpyco_rs import JSON, Serializer
 from serpyco_rs.metadata import Discriminator
+
+from tests._codecs import parametrize_codec_or_dict
 
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
@@ -19,6 +21,17 @@ def test_json_type():
     assert ser.load('hello') == 'hello'
     assert ser.load([1, 2, 3]) == [1, 2, 3]
     assert ser.load({'a': 1, 'b': 2}) == {'a': 1, 'b': 2}
+
+
+type SelfRef = int | Optional[SelfRef]
+
+
+@parametrize_codec_or_dict
+def test_dump_self_referencing_union_unmatched_value_hits_depth_limit(codec):
+    # The union dump guard does not follow recursive references; this must end in the
+    # depth limit, not a stack overflow (#321).
+    with pytest.raises(RecursionError):
+        Serializer(SelfRef, codec=codec).dump(1.5)
 
 
 type MyList[T] = list[T]
@@ -154,3 +167,40 @@ def test_recursive_type_with_param():
     data = {'value': 1, 'children': {'left': {'value': 2}, 'right': 3}}
     assert ser.load(data) == data
     assert ser.dump(data) == data
+
+
+@dataclass
+class Widget[T]:
+    value: T
+    type: Literal['widget'] = 'widget'
+
+
+@dataclass
+class Button:
+    type: Literal['button'] = 'button'
+
+
+@dataclass
+class Label:
+    type: Literal['label'] = 'label'
+
+
+type WidgetOrButton[T] = Widget[T] | Button
+type Controls = WidgetOrButton[int] | Button
+
+
+@dataclass
+class Screen:
+    item: Annotated[WidgetOrButton[int] | Label, Discriminator('type')]
+    plain: Annotated[Controls, Discriminator('type')]
+
+
+@pytest.mark.parametrize('codec', [None, 'json'])
+def test_discriminated_union_expands_generic_type_alias_members(codec):
+    # A generic `type` alias member stays `WidgetOrButton[int]` instead of flattening into the union (#354).
+    ser = Serializer(Screen) if codec is None else Serializer(Screen, codec=JSON)
+    value = Screen(item=Widget(value=1), plain=Button())
+    assert ser.load(ser.dump(value)) == value
+    assert ser.load(ser.dump(Screen(item=Label(), plain=Widget(value=2)))) == Screen(
+        item=Label(), plain=Widget(value=2)
+    )

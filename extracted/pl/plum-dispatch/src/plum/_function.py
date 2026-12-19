@@ -1,21 +1,35 @@
 __all__ = ("Function",)
 
+import inspect
 import os
 import textwrap
 import threading
 from collections.abc import Callable
 from copy import copy
-from functools import partial, wraps
 from types import MethodType
 from typing import Any, ClassVar, Protocol, TypeVar, overload
 from typing_extensions import Self
 
+from ._async import _async_return_conversion
 from ._method import Method, MethodList
 from ._mypyc import NativeBase, mypyc_attr
-from ._resolver import AmbiguousLookupError, NotFoundLookupError, Resolver
+from ._resolver import (
+    AmbiguousLookupError,
+    NotFoundLookupError,
+    Resolver,
+    _unwrap_invoked_methods,
+)
 from ._signature import Signature, append_default_args
 from ._type import resolve_type_hint
 from ._util import TypeHint
+from ._wraps import update_wrapper, update_wrapper_names
+
+_LITERAL_CACHE_LIMIT = 4096
+"""int: Maximum number of cache entries of a function that dispatches on `Literal`.
+
+Such a function keys an instance of a subclass of `int`, `str` or `bytes` by identity,
+so a new entry could be added for every call. When the limit is reached, the cache is
+emptied."""
 
 # Annotated (not left to inference as `None`) so a `mypyc`-compiled `_function` accepts
 # the external assignment `plum._function._promised_convert = convert` in `_promotion`.
@@ -23,6 +37,16 @@ _promised_convert: Callable[..., Any] | None = None
 """function or None: This will be set to :func:`.parametric.convert`."""
 
 SomeExceptionType = TypeVar("SomeExceptionType", bound=Exception)
+
+
+_identity_conversions: dict[tuple[type, TypeHint], bool] = {}
+"""dict[tuple[type, TypeHint], bool]: Whether :func:`convert` can be skipped for a
+`(type(obj), target_type)` pair. `False` means that this cannot be decided from the
+types alone, and a missing entry means that the pair has not been analysed yet.
+
+Written by :func:`plum.convert`, which decides what is recordable; read here because
+this is the hot path. Same staleness contract as :attr:`Function._cache`: mutating a
+type's meaning in place needs `clear_all_cache`."""
 
 
 def _convert(obj: Any, target_type: TypeHint, /) -> Any:
@@ -37,9 +61,12 @@ def _convert(obj: Any, target_type: TypeHint, /) -> Any:
     """
     if target_type is Any:
         return obj
-    else:
-        assert _promised_convert is not None
-        return _promised_convert(obj, target_type)
+    # Skip `convert` entirely when it is known to be the identity for this pair. An
+    # unhashable `target_type` raises here instead of below, as it always has.
+    if _identity_conversions.get((type(obj), target_type)):
+        return obj
+    assert _promised_convert is not None
+    return _promised_convert(obj, target_type)
 
 
 _owner_transfer: dict[type, type] = {}
@@ -47,30 +74,10 @@ _owner_transfer: dict[type, type] = {}
 a function (see :meth:`Function.owner`), make the corresponding value the owner."""
 
 
-class _Wrappable(Protocol):
-    __name__: str
-    __qualname__: str
-    __wrapped__: Callable[..., Any]
-
-
-def _wraps(wrapper: _Wrappable, wrapped: Callable[..., Any], /) -> None:
-    """Copy `wrapped`'s metadata onto `wrapper`, like :func:`functools.wraps`.
-
-    Deliberately narrower: `functools.wraps` also copies `__doc__` and `__module__`,
-    which `Function` serves through non-data descriptors that an instance attribute
-    would shadow.
-    """
-    wrapper.__name__ = wrapped.__name__
-    wrapper.__qualname__ = _generate_qualname(wrapped)
-    wrapper.__wrapped__ = wrapped
-
-
 class _InvokedMethod(NativeBase):
     """Run the resolved `method` and convert the result.
 
-    Callable returned by :meth:`Function.invoke`. A class rather than a closure,
-    which `mypyc` cannot compile (mypyc/mypyc#1205); `NativeBase` for the `__dict__`
-    :func:`functools.wraps` writes into.
+    Callable returned by :meth:`Function.invoke`.
     """
 
     def __init__(
@@ -78,7 +85,7 @@ class _InvokedMethod(NativeBase):
     ) -> None:
         self._method = method
         self._return_type = return_type
-        wraps(f)(self)
+        update_wrapper(self, f)
         self.__wrapped_by_plum__ = method
 
     def __call__(self, *args: Any, **kw: Any) -> Any:
@@ -115,6 +122,32 @@ class _ModuleDescriptor(str):
     def __get__(self, instance: Any, owner: type) -> str:
         module: str = instance._f.__module__
         return module
+
+
+def _reconstruct_function(
+    f: Callable[..., Any],
+    owner: str | None,
+    warn_redefinition: bool,
+    registrations: list[tuple[Callable[..., Any], Signature | None, int | None]],
+    /,
+) -> "Function":
+    """Rebuild a :class:`Function` from its pickled state.
+
+    Args:
+        f (function): Function that is wrapped.
+        owner (str or None): Name of the class that owns the function.
+        warn_redefinition (bool): Throw a warning whenever a method is redefined.
+        registrations (list[tuple]): Registered methods as `(f, signature,
+            precedence)` triples.
+
+    Returns:
+        :class:`Function`: Rebuilt function.
+    """
+    # Go through the constructor: a `mypyc`-compiled `Function` is a native class,
+    # whose attributes must be initialised by `__init__`.
+    function = Function(f, owner=owner, warn_redefinition=warn_redefinition)
+    function._pending = registrations
+    return function
 
 
 class Function(NativeBase):
@@ -155,8 +188,9 @@ class Function(NativeBase):
         Function._instances.append(self)
 
         self._f = f
-        # Cache maps type tuples to `(method, return_type)`. Keys can be either
-        # actual types (from `__call__`) or `TypeHints` (from `invoke`).
+        # Cache maps argument keys to `(method, return_type)`. Keys come either from
+        # `__call__`, where each element is `self._resolver.cache_key(arg)`, or from
+        # `invoke`, where each element is a `TypeHint`.
         self._cache = {}
 
         # Guards the lazy resolution of pending registrations, which mutates each
@@ -167,7 +201,7 @@ class Function(NativeBase):
         self._lock = threading.RLock()
 
         # `__doc__` is the `_DocDescriptor`, so store the raw docstring in `self._doc`.
-        _wraps(self, f)
+        update_wrapper_names(self, f)
         self._doc = f.__doc__ if f.__doc__ else ""
 
         # `owner` is the name of the owner. We will later attempt to resolve to
@@ -184,6 +218,15 @@ class Function(NativeBase):
             warn_redefinition=self._warn_redefinition,
         )
         self._resolved = []
+
+    def __reduce__(self) -> tuple[Callable[..., Any], tuple[Any, ...]]:
+        # `_pending` and `_resolved` are swapped in several steps under `self._lock`
+        # (see `clear_cache`), so snapshot them under it too. The lock and the cache are
+        # not pickled: the constructor makes fresh ones.
+        with self._lock:
+            registrations = self._resolved + self._pending
+        args = (self._f, self._owner_name, self._warn_redefinition, registrations)
+        return _reconstruct_function, args
 
     @property
     def owner(self) -> type | None:
@@ -269,8 +312,10 @@ class Function(NativeBase):
             function: Decorator.
         """
         if method is None:
-            return partial(self._register_one, precedence=precedence)
-        return self._register_one(method, precedence=precedence)
+            return lambda m: self.dispatch(m, precedence=precedence)  # type: ignore[return-value]
+
+        self.register(method, precedence=precedence)
+        return self
 
     def dispatch_multi(
         self: Self, *signatures: Signature | tuple[TypeHint, ...]
@@ -297,32 +342,14 @@ class Function(NativeBase):
                     f"Signature `{signature}` must be a tuple or of type "
                     f"`plum.signature.Signature`."
                 )
-        return partial(self._register_multiple, signatures=resolved_signatures)
 
-    def _register_one(
-        self: Self, method: Callable[..., Any], /, *, precedence: int = 0
-    ) -> Self:
-        """Register `method` by `precedence` and return the function itself.
+        def decorator(method: Callable[..., Any], /) -> "Function":
+            # The precedence will not be used, so we can safely set it to `None`.
+            for signature in resolved_signatures:
+                self.register(method, signature=signature, precedence=None)
+            return self
 
-        Registration path for :meth:`dispatch`. A bound method so the decorator form
-        can be built with :func:`functools.partial` rather than a `self`-capturing
-        closure, which `mypyc` cannot compile (mypyc/mypyc#1205).
-        """
-        self.register(method, precedence=precedence)
-        return self
-
-    def _register_multiple(
-        self: Self, method: Callable[..., Any], /, *, signatures: list[Signature]
-    ) -> Self:
-        """Register `method` for every signature and return the function itself.
-
-        Registration path for :meth:`dispatch_multi`. See :meth:`_register_one` for
-        why this is a bound method.
-        """
-        for signature in signatures:
-            # `precedence` is derived from each signature, so it is left as `None`.
-            self.register(method, signature=signature, precedence=None)
-        return self
+        return decorator  # type: ignore[return-value]
 
     def clear_cache(self, reregister: bool = True) -> None:
         """Clear cache.
@@ -334,7 +361,10 @@ class Function(NativeBase):
         # Serialise against concurrent resolution: the `reregister` branch swaps
         # `_pending`/`_resolved`/`_resolver` in multiple steps. See GitHub issue #274.
         with self._lock:
-            self._cache.clear()
+            # Replace the dictionary rather than emptying it in place: a call that is
+            # still resolving a method must not store its result in the live cache. See
+            # `_resolve_and_cache` for why.
+            self._cache = {}
 
             if reregister:
                 # Add all resolved to pending.
@@ -364,7 +394,10 @@ class Function(NativeBase):
             precedence (int, optional): Precedence of the function. If `signature` is
                 given, then this argument will not be used. Defaults to `0`.
         """
-        self._pending.append((f, signature, precedence))
+        # Serialise against concurrent resolution, which iterates over `_pending` and
+        # then replaces it: an append in between would go into the discarded list.
+        with self._lock:
+            self._pending.append((f, signature, precedence))
 
     def _resolve_pending_registrations(self) -> None:
         # Fast path: nothing pending. This unlocked check keeps the common
@@ -496,51 +529,76 @@ class Function(NativeBase):
             raise ex from None
         return method, return_type
 
+    def _resolve_and_cache(
+        self,
+        target: tuple[object, ...] | Signature,
+        key: tuple[object, ...],
+        cache: dict[tuple[object, ...], tuple[Callable[..., Any], TypeHint]],
+    ) -> tuple[Callable[..., Any], TypeHint]:
+        """Resolve `target` and cache the result under `key`, if cacheable."""
+        __tracebackhide__ = True
+
+        # If `clear_cache` runs while the method is being resolved, the result may be
+        # outdated and must not end up in the cache. Holding `self._lock` during
+        # resolution would prevent this. However, resolution can run user code, e.g. a
+        # custom `__instancecheck__`, and the lock would then block `clear_cache` and
+        # every other call that misses the cache for as long as that code runs. Instead,
+        # `clear_cache` replaces `self._cache` with a new dictionary, and the caller
+        # takes `self._cache` before computing the key: afterwards, `cache` is either
+        # still the live cache, or the old dictionary, which nothing reads any more, so
+        # storing into it is harmless.
+        method, return_type = self.resolve_method(target)
+
+        # An `async def` method returns a coroutine, so convert its awaited result
+        # instead. The wrapper converts, so `return_type` becomes `Any`. Unwrap first,
+        # since an invoked method can wrap an `async def` too.
+        impl = _unwrap_invoked_methods(method)
+        if return_type is not Any and inspect.iscoroutinefunction(impl):
+            method = _async_return_conversion(method, return_type, _convert)
+            return_type = Any
+
+        resolver = self._resolver
+        if resolver.is_cacheable:
+            # Empty a full cache rather than stop caching, so that arguments that are
+            # first seen later are still cached.
+            if resolver.literals and len(cache) >= _LITERAL_CACHE_LIMIT:
+                cache.clear()
+            cache[key] = method, return_type
+        return method, return_type
+
     def __call__(self, *args: object, **kw: object) -> object:
         __tracebackhide__ = True
-        method, return_type = self._resolve_method_with_cache(args=args)
+        # Resolve pending registrations before the lookup, since `register` leaves
+        # outdated entries in the cache until then.
+        if self._pending:
+            self._resolve_pending_registrations()
+        # Take the cache before computing the key. `cache_key` changes before the cache
+        # is replaced, so a key from an outdated `cache_key` can only end up in an old
+        # dictionary, which nothing reads any more.
+        cache = self._cache
+        key = tuple(map(self._resolver.cache_key, args))
+        try:
+            method, return_type = cache[key]
+        except KeyError:
+            method, return_type = self._resolve_and_cache(args, key, cache)
         return _convert(method(*args, **kw), return_type)
 
-    def _resolve_method_with_cache(
-        self,
-        args: tuple[object, ...] | Signature | None = None,
-        types: tuple[TypeHint, ...] | None = None,
+    def _resolve_method_for_types(
+        self, types: tuple[TypeHint, ...]
     ) -> tuple[Callable[..., Any], TypeHint]:
-        if args is None and types is None:
-            raise ValueError(
-                "Arguments `args` and `types` cannot both be `None`. "
-                "This should never happen!"
-            )
-
+        """Find the method and return type for types, using the cache."""
         # Before attempting to use the cache, resolve any unresolved registrations. Use
         # an `if`-statement to speed up the common case.
         if self._pending:
             self._resolve_pending_registrations()
 
-        # Compute cache key. When called from `__call__`, types will be actual
-        # runtime types from `map(type, args)`. When called from `invoke`, types
-        # may be `TypeHints` like `Union[int, str]`. Both are hashable and work
-        # as cache keys.
-        if types is None:
-            # Attempt to use the cache based on the types of the arguments.
-            # At this point, `args` must be a tuple (not `Signature` or `None`).
-            assert isinstance(args, tuple)
-            types = tuple(map(type, args))
+        cache = self._cache
         try:
-            return self._cache[types]
+            return cache[types]
         except KeyError:
             __tracebackhide__ = True
-
-            if args is None:
-                args = Signature(*(resolve_type_hint(t) for t in types))
-
-            # Cache miss. Run the resolver based on the arguments.
-            method, return_type = self.resolve_method(args)
-            # If the resolver is faithful, then we can perform caching using the types
-            # of the arguments. If the resolver is not faithful, then we cannot.
-            if self._resolver.is_faithful:
-                self._cache[types] = method, return_type
-            return method, return_type
+            signature = Signature(*(resolve_type_hint(t) for t in types))
+            return self._resolve_and_cache(signature, types, cache)
 
     def invoke(self, *types: TypeHint) -> Callable[..., Any]:
         """Invoke a particular method.
@@ -551,7 +609,7 @@ class Function(NativeBase):
         Returns:
             function: Method.
         """
-        method, return_type = self._resolve_method_with_cache(types=types)
+        method, return_type = self._resolve_method_for_types(types)
         return _InvokedMethod(self._f, method, return_type)
 
     @overload
@@ -579,29 +637,6 @@ class Function(NativeBase):
 # `f.__module__`). `setattr` also stops `mypy` treating these as class variables.
 setattr(Function, "__doc__", _DocDescriptor())  # noqa: B010
 setattr(Function, "__module__", _ModuleDescriptor(__name__))  # noqa: B010
-
-
-def _generate_qualname(f: Callable[..., Any], /) -> str:
-    """Generate a qualified name for a function.
-
-    This function can be interpreted as an improved version of `f.__qualname__`
-    and can be run regardless of whether `f.__qualname__` exists.
-
-    Args:
-        f (Callable): Function.
-
-    Returns:
-        str: Qualified name.
-    """
-    qualname = getattr(f, "__qualname__", f.__name__)
-
-    # TODO: If we ever want to scope functions, we can uncomment this.
-    # if hasattr(f, "__module__"):
-    #     qualname = f"{f.__module__}.{qualname}"
-    # `__main__` would be part of `f.__name__` in e.g. the REPL.
-    # qualname = qualname.replace("__main__.", """)
-
-    return qualname
 
 
 class _DispatchFunction(Protocol):
@@ -648,7 +683,7 @@ class _BoundFunction(NativeBase):
 
     # Declared so `_BoundFunction` is a `mypyc` native class (like `Function`), which
     # speeds up bound (class-method) dispatch. `_f` holds a `Function` (typed as proto);
-    # the dunders are also what `_wraps` writes (see the `_Wrappable` protocol).
+    # the dunders are also what `update_wrapper_names` writes.
     _f: _BoundFunctionProto
     _instance: object
     __name__: str
@@ -660,7 +695,7 @@ class _BoundFunction(NativeBase):
         self._instance = instance
         # Wrap the underlying function `f._f`, like `Function`. `__doc__`/`__module__`
         # are served by the descriptors attached below.
-        _wraps(self, f._f)
+        update_wrapper_names(self, f._f)
 
     def _compute_doc(self) -> str | None:
         return self._f.__doc__
@@ -698,7 +733,7 @@ class _BoundInvokedMethod(NativeBase):
         self._types = types
         # `bound.__wrapped__` is the underlying function (`f._f`), set in
         # `_BoundFunction.__init__`.
-        wraps(bound.__wrapped__)(self)
+        update_wrapper(self, bound.__wrapped__)
 
     def __call__(self, *args: Any, **kw: Any) -> Any:
         # TODO: Can we do this without `type` here?

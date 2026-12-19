@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
@@ -99,11 +100,12 @@ def read_plain(path: Path) -> bytes | None:
 
 
 def read_meta(path: Path) -> dict:
-    """The checkout's meta, {} when absent or not a plain JSON file (`read_plain`)."""
+    """The checkout's meta, {} when absent, not a plain JSON file (`read_plain`) or not a JSON object."""
     try:
-        return json.loads(read_plain(path) or b"{}")
-    except (Unreadable, UnicodeDecodeError, json.JSONDecodeError):
+        meta = json.loads(read_plain(path) or b"{}")
+    except (Unreadable, ValueError, RecursionError):  # not JSON or not UTF-8 (ValueError), a huge number, deep nesting
         return {}
+    return meta if isinstance(meta, dict) else {}
 
 
 def commit(
@@ -151,6 +153,57 @@ def commit(
         json.dumps({**kept, "version": version, "owner": where.owner, **(extra or {})}, indent=2),
         mode=0o600,
     )
+
+
+def get_file_mark(path: Path) -> tuple[int, int, int] | None:
+    """What changes when a file is saved (inode, size, mtime in ns), None when it is not there."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns
+
+
+def replace_unchanged_document(where: Paths, body: str, seen: tuple[int, int, int] | None) -> bool:
+    """Make the checkout's document `body` only while it is still the file read as `seen` (`get_file_mark`), then
+    stamp it as `commit` does; whether it did. An editor takes no lock and may save at any moment: the document is
+    moved aside first and the moved file checked, so a save before the move is put back, and one after it lands
+    on a free path and is kept (never written over). Caller holds the lock."""
+    import uuid
+
+    folder, name = where.document.parent, where.document.name
+    new, aside = folder / f".{name}.{uuid.uuid4().hex}.new", folder / f".{name}.{uuid.uuid4().hex}.orig"
+    write_text_atomic(new, body, mode=0o600)
+    try:
+        if seen is None or get_file_mark(where.document) != seen:
+            return False
+        os.replace(where.document, aside)  # what is there now, an editor's last save included
+        if get_file_mark(aside) != seen:
+            _place_if_free(aside, where.document)  # an editor saved since it was read: its text goes back
+            return False
+        if not _place_if_free(new, where.document):
+            return False  # an editor saved into the free path: its file stays (the one aside was the clean copy)
+        write_text_atomic(where.stamp, where.owner, mode=0o600)
+        return True
+    finally:
+        for left in (new, aside):  # a placed file keeps its other name (a hard link), so these only drop names
+            with contextlib.suppress(OSError):
+                left.unlink()
+
+
+def _place_if_free(source: Path, target: Path) -> bool:
+    """`source` at `target` unless a file is there now (False then): a hard link, never over another file; a
+    rename where the filesystem has no hard links."""
+    try:
+        os.link(source, target)
+        return True
+    except FileExistsError:
+        return False
+    except OSError:
+        if os.path.lexists(target):
+            return False
+        os.replace(source, target)
+        return True
 
 
 def stamp_matches(where: Paths, stamp: str | None) -> bool:

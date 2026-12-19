@@ -3,10 +3,11 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    import datetime
+    import datetime as dt
 
 from .context.dataContext import DataContext
 from .context.parameterContext import ParameterContext
+from .exceptions import UnknownDateFormatError
 from .handleDateStrings import str_to_date
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ class Domain:
         self.name: str = ""
         self.tld: str = ""
         self.registrar: str = ""
+        self.registrar_iana_id: str = ""  # rdap only: from the registrar entity publicIds, "" if not published
+        self.registrar_country: str = ""  # rdap only: ISO 3166-1 alpha-2, "" if not published
         self.registrant: str = ""
         self.registrant_country: str = ""
         self.status: str = ""
@@ -38,9 +41,9 @@ class Domain:
         self.dnssec: bool = False
 
         # self.last_updated: datetime.datetime | None = None
-        self.updated_date: datetime.datetime | None = None
-        self.expiration_date: datetime.datetime | None = None
-        self.creation_date: datetime.datetime | None = None
+        self.updated_date: dt.datetime | None = None
+        self.expiration_date: dt.datetime | None = None
+        self.creation_date: dt.datetime | None = None
 
         self._rdap_: dict[str, Any] = {}
         self.__lookup__ = "whois"
@@ -157,6 +160,23 @@ class Domain:
             if "" in self.emails:
                 self.emails = self._cleanupArray(self.emails)
 
+    def _toDate(
+        self,
+        pc: ParameterContext,
+        text: str,
+        *,
+        what: str,
+    ) -> "dt.datetime | None":
+        # one unknown date format must not cost the whole result (unless strictDates)
+        try:
+            return str_to_date(text, tld=self.tld)
+        except UnknownDateFormatError as e:
+            if pc.strictDates:
+                raise
+            msg = f"{self.name}: {what} set to None: {e}"
+            log.warning(msg)
+            return None
+
     def _parseData(
         self,
         pc: ParameterContext,
@@ -168,9 +188,9 @@ class Domain:
         self.registrant_country = dc.data["registrant_country"][0].strip()
 
         # date time items
-        self.creation_date = str_to_date(dc.data["creation_date"][0], tld=self.tld)
-        self.expiration_date = str_to_date(dc.data["expiration_date"][0], tld=self.tld)
-        self.updated_date = str_to_date(dc.data["updated_date"][0], tld=self.tld)
+        self.creation_date = self._toDate(pc, dc.data["creation_date"][0], what="creation_date")
+        self.expiration_date = self._toDate(pc, dc.data["expiration_date"][0], what="expiration_date")
+        self.updated_date = self._toDate(pc, dc.data["updated_date"][0], what="updated_date")
         # self.last_updated = self.updated_date  # keep old name for one release
 
         self.dnssec = bool(dc.data["DNSSEC"])

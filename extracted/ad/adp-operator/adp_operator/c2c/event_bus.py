@@ -303,6 +303,23 @@ class EventBus:
             ):
                 # 新节点完成上线广播后仍可能正在初始化，不发送检测事件。
                 continue
+            route_type = (
+                "virtual" if peer.get("scope") == "virtual_node"
+                else "reverse" if peer.get("reverse")
+                else "bridge" if peer.get("bridge_gateway")
+                else "indirect" if peer.get("via")
+                else "internal" if peer.get("internal")
+                else "direct"
+            )
+            edge = (
+                "targeted" if targets is not None
+                else "observer" if peer_instance_id in observer_instances
+                else "virtual" if peer.get("scope") == "virtual_node"
+                else "internal" if peer.get("internal")
+                else "other"
+            )
+            started_at = time.monotonic()
+            stage = "connect"
             try:
                 message = forwarded
                 virtual_bridge = peer.get("scope") == "virtual_node" and (
@@ -325,8 +342,11 @@ class EventBus:
                 )
                 with connection:
                     connection.settimeout(2)
+                    stage = "send"
                     send_json(connection, message)
+                    stage = "wait_ack"
                     response = read_json_response(connection, limit=4096)
+                stage = "validate_ack"
                 if virtual_bridge and (
                     response.get("type") != "event_ack"
                     or response.get("event_id") != envelope.get("event_id")
@@ -336,7 +356,8 @@ class EventBus:
                 ):
                     raise ValueError(
                         "Bridge 目标父层未确认事件: "
-                        f"response={response}"
+                        f"type={response.get('type')} "
+                        f"status={response.get('status')}"
                     )
                 if peer.get("virtual_relation") == "bridge":
                     logging.info(
@@ -364,20 +385,13 @@ class EventBus:
                     self._unreachable_until[peer_instance_id] = (
                         time.monotonic() + EVENT_FORWARD_RETRY_SECONDS
                     )
-                route_type = (
-                    "virtual" if peer.get("scope") == "virtual_node"
-                    else "reverse" if peer.get("reverse")
-                    else "bridge" if peer.get("bridge_gateway")
-                    else "indirect" if peer.get("via")
-                    else "internal" if peer.get("internal")
-                    else "direct"
-                )
                 logging.warning(
                     "[事件] 转发失败: event_type=%s event_id=%s "
                     "source_node_id=%s publisher_instance_id=%s "
                     "subject_instance_id=%s relay_node_id=%s "
                     "target_node_id=%s target_instance_id=%s "
-                    "target=%s:%s route_type=%s removed=%s error=%s",
+                    "target=%s:%s edge=%s route_type=%s stage=%s "
+                    "elapsed_ms=%s removed=%s error_type=%s error=%s",
                     event.get("type"),
                     envelope.get("event_id"),
                     envelope.get("node_id"),
@@ -388,8 +402,12 @@ class EventBus:
                     peer.get("instance_id"),
                     peer.get("ip"),
                     peer.get("port"),
+                    edge,
                     route_type,
+                    stage,
+                    round((time.monotonic() - started_at) * 1000),
                     removed,
+                    type(error).__name__,
                     error,
                 )
             except Exception as error:
@@ -398,7 +416,8 @@ class EventBus:
                     "source_node_id=%s publisher_instance_id=%s "
                     "subject_instance_id=%s relay_node_id=%s "
                     "target_node_id=%s target_instance_id=%s "
-                    "target=%s:%s error=%s",
+                    "target=%s:%s edge=%s route_type=%s stage=%s "
+                    "elapsed_ms=%s error_type=%s error=%s",
                     event.get("type"),
                     envelope.get("event_id"),
                     envelope.get("node_id"),
@@ -409,5 +428,10 @@ class EventBus:
                     peer.get("instance_id"),
                     peer.get("ip"),
                     peer.get("port"),
+                    edge,
+                    route_type,
+                    stage,
+                    round((time.monotonic() - started_at) * 1000),
+                    type(error).__name__,
                     error,
                 )

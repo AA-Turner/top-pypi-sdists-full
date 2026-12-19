@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
 import socket
 import threading
@@ -37,7 +38,12 @@ async def receive_fds(writer: asyncio.StreamWriter, request_id: object, count: i
         raise ConnectionError("this connection cannot pass files")
     loop = asyncio.get_running_loop()
     # The reader is the transport's; its fd may not be watched twice: a dup is ours to watch.
-    raw = socket.socket(fileno=os.dup(sock.fileno()))
+    try:
+        raw = socket.socket(fileno=os.dup(sock.fileno()))
+    except OSError as exc:
+        if exc.errno == errno.EBADF:  # the caller gave up and its connection is closed already (D13 e)
+            raise ConnectionError("the caller closed the connection before sending its files") from exc
+        raise
     raw.setblocking(False)
     done: asyncio.Future = loop.create_future()
 

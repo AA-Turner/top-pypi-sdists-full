@@ -2625,15 +2625,27 @@ def complete_thread(item: dict[str, Any], repo: tuple[str, str], graphql: Thread
         return
     seen: set[str] = set()
     while comments["pageInfo"]["hasPreviousPage"]:
-        cursor = advance(comments["pageInfo"].get("startCursor"), seen, f"comments on {ref}")
+        cursor = thread_cursor(comments["pageInfo"].get("startCursor"), seen, ref)
         answer = graphql(older_page(int(item["number"]), cursor), {"owner": repo[0], "name": repo[1]})
         if answer.get("errors"):
             raise ReleaseError(f"{ref}'s older comments can't be read: {json.dumps(answer['errors'])[:200]}")
         page = dig(answer, "data", "repository", "issueOrPullRequest", "comments")
         if not isinstance(page, dict) or not isinstance(page.get("nodes"), list):
             raise ReleaseError(f"{ref}'s older comments can't be read: GitHub answered no page of them")
+        info = page.get("pageInfo")
+        if not isinstance(info, dict) or not isinstance(info.get("hasPreviousPage"), bool):
+            raise ReleaseError(f"{ref}'s older comments can't be read: GitHub answered a page with no pageInfo")
         comments["nodes"] = page["nodes"] + comments["nodes"]
-        comments["pageInfo"] = page["pageInfo"]
+        comments["pageInfo"] = info
+
+
+def thread_cursor(cursor: str | None, seen: set[str], ref: str) -> str:
+    """complete_thread's next cursor (#3041): advance's check, failing as a ReleaseError naming
+    the item, so a read that pages a long thread back fails as any failed read does"""
+    if not cursor or cursor in seen:
+        raise ReleaseError(f"{ref}: GitHub reported older comments, but the page cursor did not advance ({cursor!r})")
+    seen.add(cursor)
+    return cursor
 
 
 def gh_thread_read(read: Callable[[list[str]], str]) -> ThreadRead:
@@ -5059,6 +5071,31 @@ def author_of(node: Mapping[str, Any]) -> model.Author:
         return model.Author(login(author), model.Association(association), author.get("__typename") == "Bot")
     except ValueError as error:
         raise ReleaseError(f"an author association GitHub doesn't give: {association!r}") from error
+
+
+def refused_author(node: Mapping[str, Any]) -> bool:
+    """#3092: whether the model refuses a node's author (author_of): a login model.LOGIN doesn't
+    take, or an association GitHub doesn't give"""
+    try:
+        author_of(node)
+    except ReleaseError:
+        return True
+    return False
+
+
+def drop_refused(issue: dict[str, Any]) -> None:
+    """#3092: drop from an open issue's comments, in place, each one whose author the model
+    refuses, so the text readers an issue whose facts are refused falls back on (hold_refs,
+    trusted_holds, checks_text, gated and the rest) read on. Such a comment already refuses the
+    issue's facts (readable_facts), so prose_held holds the issue UNREAD (REFUSED_UNREAD); dropped,
+    it holds nothing, lifts no hold, and gives no verdict, answer, veto or check (D-62: a failure is
+    a missed decision, never an invented one)"""
+    comments = issue.get("comments")
+    if not isinstance(comments, dict) or not isinstance(comments.get("nodes"), list):
+        return
+    kept = [c for c in comments["nodes"] if not refused_author(c)]
+    if len(kept) != len(comments["nodes"]):
+        issue["comments"] = {**comments, "nodes": kept}
 
 
 def remark(comment: Mapping[str, Any], repo: tuple[str, str], app: str | None = None) -> model.Remark:
@@ -7946,7 +7983,8 @@ def read_state(
     direction, its opportunity's close (#2054) and parking (spec 092). With facts, each reading
     comes from them, the items its holds and relations name through ``relations``, and its
     parent's through the context's source; with no node (``issue`` None) it reads no text at all.
-    An issue whose facts are refused (facts None) reads its node's text, as before spec 158"""
+    An issue whose facts are refused (facts None) reads its node's text, as before spec 158, and
+    prose_held then holds it UNREAD (#3045)"""
     gate = context.gates[number]
     if gate is not None:
         return prose_held(gate, facts, setup.bot_login, None)
@@ -7987,6 +8025,9 @@ def read_state(
 # person's, and one outside the repo's (spec 141's waiting holders a person or the world holds)
 PERSON_HOLDERS = frozenset({"maintainer", "people", "elsewhere"})
 
+# #3045: the note of an issue held UNREAD because its facts are refused (readable_facts)
+REFUSED_UNREAD = "its facts are refused (a login or value the model doesn't take), so its texts can't be read"
+
 
 def prose_held(
     found: tuple[str, str], facts: model.ItemFacts | None, bot_login: str | None, window: str | None
@@ -7997,13 +8038,15 @@ def prose_held(
     it while a trusted person's text waits unread; a person's hold (a state the maintainer, a
     person or the world holds) and a build issue's veto window stay, as they rank above it, save a
     question a trusted person's unread comment follows: it may be the answer, so it is read first
-    (S-160-21). An issue whose facts are refused, read by its text, reads as before"""
-    if facts is None:
-        return found
-    if STATE_ROWS[found[0]].holder in PERSON_HOLDERS and not answer_unread(found, facts, bot_login):
+    (S-160-21). #3045: an issue whose facts are refused fails closed: its texts can't be read, so
+    it reads UNREAD (REFUSED_UNREAD) in place of those states, and a person's hold stays as found,
+    as no answer under it can be read either"""
+    if STATE_ROWS[found[0]].holder in PERSON_HOLDERS and (facts is None or not answer_unread(found, facts, bot_login)):
         return found
     if window is not None and found[0] == "BLOCKED" and found[1].startswith(window):
         return found
+    if facts is None:
+        return model.UNREAD, REFUSED_UNREAD
     prose = readings.item_rule(facts, bot_login)
     return found if prose is None else (prose.state, prose.note or "")
 
@@ -8115,7 +8158,8 @@ class LiveReads:
     """#2924: RepoReads from GitHub, each read once per repo and only when asked: the tags as
     the triage read's first query reads them (paged back to the newest stable one), the decided
     pull requests as fetch_decided_prs reads them, and in a checkout holding the direction
-    (``top``'s docs/product.md) its ids from `shipmill product show` and its history"""
+    (``top``'s docs/product.md) its ids from `shipmill product show` and its history. #3096:
+    ``direction``, when given, reads the ids' `product show --json` record in its place"""
 
     def __init__(
         self,
@@ -8124,8 +8168,10 @@ class LiveReads:
         pattern: re.Pattern[str] = STABLE,
         run: Runner = gh_graphql,
         execute: Execute = capture,
+        direction: Callable[[], str] | None = None,
     ) -> None:
         self.top, self.bot_login, self.pattern, self.run, self.execute = top, bot_login, pattern, run, execute
+        self.read_direction = direction
         self._tags: dict[str, dict[str, Any]] = {}
         self._revisits: dict[str, Revisits] = {}
         self._decided: dict[str, list[dict[str, Any]]] = {}
@@ -8165,7 +8211,7 @@ class LiveReads:
         if not self.steered():
             return None
         if self._ids is None:
-            self._ids = DirectionIds(product_show(self.execute))
+            self._ids = DirectionIds(self.read_direction or product_show(self.execute))
         return self._ids
 
 
@@ -8511,6 +8557,7 @@ def rules_of(
     run: Runner = gh_graphql,
     execute: Execute = capture,
     land: str | None = None,
+    direction: Callable[[], str] | None = None,
 ) -> TriageRules:
     """#2924: this version's model.Rules for a reader of facts such as `items show`, set as the
     triage read is with the same flags (--marker, --postponed-label, --bot-login, --trusted-only,
@@ -8518,7 +8565,9 @@ def rules_of(
     retry_hours, and LiveReads in the checkout ``top``: the tags, decided pull requests and
     direction it reads only when an issue needs them, through ``run`` and ``execute`` (a reader
     of the item cache passes item_cache.StoredReads', so a warm one reads no GitHub, #2939, D-196).
-    ``land`` is the effective [autonomy] land level a pull request's waiting row reads (pull_row)"""
+    ``land`` is the effective [autonomy] land level a pull request's waiting row reads (pull_row).
+    ``direction``, when given, reads the direction's `product show --json` record in place of
+    product_show's uvx run in the current folder (#3096)"""
     parser = argparse.ArgumentParser(prog="triage rules", add_help=False, exit_on_error=False)
     parser.add_argument("--marker", default="Triage:")
     parser.add_argument("--postponed-label", default="postponed")
@@ -8543,7 +8592,7 @@ def rules_of(
     setup = Setup(
         args.marker, args.postponed_label, args.bot_login, args.trusted_only, args.home, roles, args.parked_days
     )
-    return TriageRules(setup, LiveReads(top, args.bot_login, pattern, run, execute), retry, land)
+    return TriageRules(setup, LiveReads(top, args.bot_login, pattern, run, execute, direction), retry, land)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -8727,9 +8776,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     printed = [i for i in data["open"]["nodes"] if numbers is None or i["number"] in set(numbers)]
     if not args.no_cache:  # Spec 158: the facts of each issue this run read in full, for the item cache
         record_facts(printed, (owner, name), args.marker, now, args.bot_login)
-    revisits.start(ahead, printed, args.marker, args.postponed_label, args.bot_login)
     issues: list[dict[str, Any]] = data["open"]["nodes"]
     facts_of = {issue["number"]: readable_facts(issue, (owner, name), args.marker, args.bot_login) for issue in issues}
+    # #3092: a comment whose author the model refuses refused its issue's facts above, which holds
+    # the issue UNREAD (prose_held); the text its readers fall back on leaves the comment out
+    for issue in issues:
+        drop_refused(issue)
+    revisits.start(ahead, printed, args.marker, args.postponed_label, args.bot_login)
     # #2923, S-158-6: the read's cross-issue context reads each item's facts through this source
     items = ReadItems(issues, facts_of, (owner, name), now)
     builds = builds_facts(issues, (owner, name), items)  # spec 067: each build issue's spec file

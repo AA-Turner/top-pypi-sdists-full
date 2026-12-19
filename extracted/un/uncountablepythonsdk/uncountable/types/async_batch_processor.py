@@ -338,7 +338,7 @@ class AsyncBatchProcessorBase(ABC):
         depends_on: list[str] | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> async_batch_t.QueuedAsyncBatchRequest:
-        """Completes the asynchronous parsing step of a file upload workflow. Accepts either inline parsed_file_data or a file_id referencing a JSON file containing the parsed data (exactly one must be provided). Resolves the async job by its identifier key and applies the parsed data to the upload destination. Updates the async job status to COMPLETED upon success. Supports async batch execution.
+        """Completes the asynchronous parsing step of a file upload workflow. When the uploader uses custom mapping, or when its settings.review_async_parser_uploads is enabled and the job started from the uploader window, stages the parsed data for review, notifies the job creator, and keeps the async job status QUEUED. Otherwise writes the parsed data to the upload destination and sets the async job status to COMPLETED or ERROR. Jobs that edit an uploader update that uploader with the parsed data. Accepts either inline parsed_file_data or a file_id referencing a JSON file containing the parsed data (exactly one must be provided). Supports async batch execution.
 
         :param parsed_file_data: Inline parsed data. Provide either parsed_file_data or file_id, not both.
         :param file_id: File ID containing parsed data. Provide either file_id or parsed_file_data, not both.
@@ -449,6 +449,7 @@ class AsyncBatchProcessorBase(ABC):
     ) -> async_batch_t.QueuedAsyncBatchRequest:
         """Creates a new entity or updates an existing one. If the entity already exists, updates its field values. Otherwise, creates a new entity under the specified definition. Returns the entity ID and whether a modification was made.
 
+        :param entity_key: Optional entity lookup key. An id or ref_name key must resolve to an existing entity. A ref_name key requires an entity type that supports ref_name lookups. An unresolved batch_reference in an async request uses the create path, and the key is not written to the new entity.
         :param on_create_init_field_values: Field values set only when the entity is created (will be ignored if entity already exists)
         :param depends_on: A list of batch reference keys to process before processing this request
         """
@@ -660,17 +661,20 @@ class AsyncBatchProcessorBase(ABC):
         *,
         dataset_key: identifier_t.IdentifierKey,
         measurements: list[dataset_measurements_t.Measurement],
+        idempotency_key: str | None = None,
         depends_on: list[str] | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> async_batch_t.QueuedAsyncBatchRequest:
-        """Adds numeric measurements to a monitor dataset identified by key. Measurements are upserted by observation timestamp. A request must contain at most one measurement for each dataset and observation timestamp. Accepts at most 1,000 measurements per request and supports async batch execution. Returns whether the request included at least one measurement; this is true even when the submitted values already exist.
+        """Adds numeric measurements to a monitor dataset identified by key. Measurements are upserted by observation timestamp. A request must contain at most one measurement for each dataset and observation timestamp. Accepts at most 1,000 measurements per request and supports async batch execution. Callers can reuse an idempotency key when retrying the same request. Async batch retries use their stored batch reference when no idempotency key is supplied. Returns whether the request included at least one measurement; this is true even when the submitted values already exist.
 
         :param dataset_key: The monitor dataset key that will receive the measurements
+        :param idempotency_key: Reuse this key when retrying the same request. Use a new key for a distinct request.
         :param measurements: The measurements to upsert. Each dataset and observation timestamp may appear at most once per request. At most 1,000 measurements are accepted per request.
         :param depends_on: A list of batch reference keys to process before processing this request
         """
         args = ingest_dataset_measurements_t.Arguments(
             dataset_key=dataset_key,
+            idempotency_key=idempotency_key,
             measurements=measurements,
         )
         json_data = serialize_for_api(args)

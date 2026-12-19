@@ -60,10 +60,11 @@ class ToolsClient:
         Core tables are writable only if they appear in the write allowlist. Tables
         that describe the organization itself, such as organizationmember, are
         read-only and can only be reached through the read tool. Files are written
-        through the /v1/files routes, which also create images. Only a parser
-        job's run can write a parser table, and it can write only parser tables.
-        That includes an execution an off-platform script opens under the job,
-        when a write with a personal API key names it in job_execution_id.
+        through the /v1/files routes, which also create images. Parser tables are
+        not writable on this route. A parser job's run cannot use this route and
+        must use write_data. A write under a parser job's execution, or one that
+        would create an execution of a parser job, fails with 403. job_name is
+        ignored when job_execution_id is given.
 
         Requires an API key with the `write` scope.
 
@@ -256,10 +257,11 @@ class AsyncToolsClient:
         Core tables are writable only if they appear in the write allowlist. Tables
         that describe the organization itself, such as organizationmember, are
         read-only and can only be reached through the read tool. Files are written
-        through the /v1/files routes, which also create images. Only a parser
-        job's run can write a parser table, and it can write only parser tables.
-        That includes an execution an off-platform script opens under the job,
-        when a write with a personal API key names it in job_execution_id.
+        through the /v1/files routes, which also create images. Parser tables are
+        not writable on this route. A parser job's run cannot use this route and
+        must use write_data. A write under a parser job's execution, or one that
+        would create an execution of a parser job, fails with 403. job_name is
+        ignored when job_execution_id is given.
 
         Requires an API key with the `write` scope.
 

@@ -1009,15 +1009,22 @@ class PreparedMesh:
     ports: PortPlan
 
 
-def prepare_mesh(model: DeckModel) -> PreparedMesh:
+def prepare_mesh(
+    model: DeckModel, wire_names: Sequence[int | None] | None = None
+) -> PreparedMesh:
     """Translate ``model``'s geometry once, for repeated :func:`build_solver`.
 
     The frequency, the kernel and the environment are all operating-point
     choices and none of them appears here; what the handle freezes is the
     structure, which no operating point can move.
+
+    ``wire_names``: as :func:`build_solver` takes them (momwire#2111), for
+    the mesh's own refusals.
     """
     sites, feed_ports, load_ports = _sites(model)
-    mesh = to_polylines(model, tuple((site.wire, site.arclength) for site in sites))
+    mesh = to_polylines(
+        model, tuple((site.wire, site.arclength) for site in sites), wire_names
+    )
     # Read-only from here on (momwire#1943): the handle's whole contract is
     # that every solver sees these very arrays and none writes to them, and a
     # frozen array is what the constructors' per-structure memos
@@ -1344,7 +1351,7 @@ def build_solver(
         environment = armed.environment if armed else model.environment
 
     if mesh is None:
-        prepared = prepare_mesh(model)
+        prepared = prepare_mesh(model, wire_names)
     elif mesh.model is model or mesh.model == model:
         prepared = mesh
     else:
@@ -1414,22 +1421,23 @@ def build_solver(
             # names itself rather than this deck's card. `refusal("wire_loading")`
             # is asked of the ROW for the same reason `centre_feeds` is above.
             cards = []
-            if "wire_conductivity" in loading_kwargs:
+            entries = [
+                entry
+                for entry in loading_kwargs.get("distributed_rlc") or ()
+                if entry is not None
+            ]
+            # The nec2 dialect carries an LD 5 as the entry's `skin`
+            # (momwire#2400), so it is named from there too.
+            if "wire_conductivity" in loading_kwargs or any(e.skin for e in entries):
                 cards.append("LD 5")
             if "insulation_radius" in loading_kwargs:
                 cards.append("IS")
-            if "distributed_rlc" in loading_kwargs:
-                # Named per KIND, not as one entry: `LD 2` and `LD 3` are
-                # different cards and a deck carrying only one of them should
-                # hear its own back (momwire#1088).
-                kinds = {
-                    entry.kind
-                    for entry in loading_kwargs["distributed_rlc"]
-                    if entry is not None
-                }
-                cards += sorted(
-                    "LD 2" if kind == "series" else "LD 3" for kind in kinds
-                )
+            # Named per KIND, not as one entry: `LD 2` and `LD 3` are
+            # different cards and a deck carrying only one of them should
+            # hear its own back (momwire#1088).  An entry with no R, L or C
+            # is an LD 5 alone.
+            kinds = {e.kind for e in entries if e.r or e.l or e.c}
+            cards += sorted("LD 2" if kind == "series" else "LD 3" for kind in kinds)
             names = " and ".join(cards)
             raise ValueError(
                 f"{names} set{'s' if len(cards) == 1 else ''} wire loading on this "

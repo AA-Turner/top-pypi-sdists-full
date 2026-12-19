@@ -45,6 +45,7 @@ from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
 from aiperf.common.models.usage_models import Usage
+from aiperf.common.monotonic_clock import process_clock
 from aiperf.common.types import JsonObject, MetricTagT, PhaseKind
 from aiperf.common.utils import load_json_str
 
@@ -242,6 +243,11 @@ class MetricRecordMetadata(AIPerfBaseModel):
         description="The wall clock timestamp of the request end time measured as time.time_ns(). If the request failed, "
         "this will be the time of the error.",
     )
+    response_body_eof_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="Client-observed HTTP response-body EOF in the controller's corrected wall-clock frame, including fully read error responses. None when EOF was not observed; distinct from request_end_ns, which retains its existing last-response semantics.",
+    )
     worker_id: str = Field(
         ..., description="The ID of the AIPerf worker that processed the request."
     )
@@ -421,6 +427,11 @@ class PhaseProfileResults(AIPerfBaseModel):
         default_factory=list,
         description="Non-fatal server metrics warnings for phase artifact export.",
     )
+    branch_stats: BranchStats | None = Field(
+        default=None,
+        description="DAG branch orchestration counters scoped to this concrete "
+        "phase. None when the phase did not use a branch orchestrator.",
+    )
 
 
 class ProfileMetricDurationCoverage(AIPerfBaseModel):
@@ -443,13 +454,21 @@ class ProfileMetricDurationCoverage(AIPerfBaseModel):
         le=1.0,
         description="Fraction of the phase covered by inter-token-latency observations.",
     )
+    streaming_content_ratio: FiniteFloat = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description="Fraction of the phase reached by parsed streaming content, "
+        "including requests cancelled before producing a metric record.",
+    )
 
     @property
     def passed(self) -> bool:
-        """Return whether any latency signal proves late profiling activity."""
+        """Return whether latency or streaming content proves late phase activity."""
         return (
             self.ttft_ratio >= self.required_ratio
             or self.inter_token_latency_ratio >= self.required_ratio
+            or self.streaming_content_ratio >= self.required_ratio
         )
 
 
@@ -488,6 +507,19 @@ class ProfileResults(AIPerfBaseModel):
         default=False,
         description="Whether the profile run was cancelled early",
     )
+    is_complete: bool = Field(
+        default=True,
+        description="Whether every expected record was aggregated into these "
+        "results. False when the run was finalized without them -- e.g. the "
+        "record-stall watchdog gave up waiting, or result finalization failed "
+        "outright. Metrics in an incomplete result are computed over a subset "
+        "of the run and must not be compared against complete runs.",
+    )
+    incomplete_reason: str | None = Field(
+        default=None,
+        description="Human-readable explanation of why the results are "
+        "incomplete. None when ``is_complete`` is True.",
+    )
     successful_request_count: int = Field(
         default=0,
         ge=0,
@@ -508,6 +540,20 @@ class ProfileResults(AIPerfBaseModel):
         "None for non-DAG runs; a populated snapshot for DAG-shaped "
         "runs. Forwarded to profile_export_aiperf.json under the "
         "``branch_stats`` key when present.",
+    )
+    conversations_ended_on_truncation: int | None = Field(
+        default=None,
+        ge=0,
+        description="Conversation sessions ended early because a turn was truncated "
+        "by the output-token cap; a conversation replayed to fill --request-count "
+        "counts once per replay. None when end_conversation_on_truncation is off.",
+    )
+    turns_skipped_on_truncation: int | None = Field(
+        default=None,
+        ge=0,
+        description="Turns never sent because their conversation ended early on "
+        "a truncated turn, excluding turns the run's stop condition would not "
+        "have sent anyway. None when end_conversation_on_truncation is off.",
     )
     context_overflow_count: int = Field(
         default=0,
@@ -843,6 +889,63 @@ class SSEMessage:
             return None
 
 
+@dataclass(slots=True)
+class AwsEventStreamMessage:
+    """One decoded line from an AWS eventstream response's PayloadPart bytes.
+
+    Distinct from SSEMessage: SageMaker's PayloadPart format has no SSE field
+    typing (event/id/retry) and no \\n\\n message delimiter -- the payload bytes
+    are newline-delimited lines of text (optionally ``data: ``-prefixed by
+    convention, not spec), and a line may span PayloadParts or share one with
+    other lines. Modeling it as its own type instead of a fake single-field
+    SSEMessage means it can't silently miss SSEMessage.parse()'s behavior
+    (continuation-line stitching, multi-field parsing) it was never entitled to.
+
+    This is the first vendor-specific type living alongside the generic
+    SSEMessage/TextResponse/BinaryResponse siblings in this file. It belongs
+    here rather than in ``aiperf.transports.aws.eventstream`` (its only
+    producer) because it's a member of the ``RequestRecord``/``RawRecordInfo``
+    ``responses`` unions defined in this module -- those are common models
+    that ``aiperf.transports`` depends on, so the type can't live on the
+    transports side without inverting that dependency direction.
+    """
+
+    # Reject extra fields so Pydantic's union discrimination (e.g. in
+    # RequestRecord.responses) doesn't match the wrong dataclass type. The
+    # field name `line` (not `text`) is deliberate: it must not structurally
+    # overlap with TextResponse's {perf_ns, text, content_type} shape.
+    __pydantic_config__ = ConfigDict(extra="forbid")
+
+    perf_ns: int
+    """The performance timestamp of the chunk in nanoseconds (perf_counter_ns)."""
+
+    line: str
+    """The decoded PayloadPart text, with any leading `data:` prefix stripped."""
+
+    raw_line: bytes
+    """The undecoded PayloadPart bytes exactly as received, before UTF-8
+    decoding or `data:` prefix stripping. Distinct from `line` so get_raw()
+    returns genuinely raw wire content, not the same processed value get_text()
+    returns."""
+
+    def get_raw(self) -> Any | None:
+        """Get the raw representation of the chunk."""
+        return self.raw_line
+
+    def get_text(self) -> str | None:
+        """Get the text representation of the chunk."""
+        return self.line or None
+
+    def get_json(self) -> JsonObject | None:
+        """Get the JSON representation of the chunk."""
+        if not self.line or self.line == "[DONE]":
+            return None
+        try:
+            return load_json_str(self.line)
+        except orjson.JSONDecodeError:
+            return None
+
+
 class RecordContext(AIPerfBaseModel):
     """Slim per-record context attached to ``RequestRecord``.
 
@@ -1006,6 +1109,16 @@ class RecordContext(AIPerfBaseModel):
         "continuation turns and non-fixed-schedule datasets.",
     )
 
+    num_choices: int | None = Field(
+        default=None,
+        ge=1,
+        description="Sequences the request generates: ``n`` times the batched "
+        "completions prompts. Set by ``inference_client`` for formatted "
+        "payloads and by the worker from the mmap index for pre-encoded ones, "
+        "so the spec-decode multi-sequence guard survives payload-bytes "
+        "stripping.",
+    )
+
     # --- Cache-bust marker (sourced from Credit, exported in raw JSONL) -------
 
     cache_bust_marker: str | None = Field(
@@ -1106,8 +1219,23 @@ class RequestInfo(RecordContext):
     )
 
 
+def _wall_ns_at_start_perf(data: dict[str, Any]) -> int:
+    """Wall time of the record's own ``start_perf_ns``, via the per-process anchor.
+
+    A wall read at construction would describe when the record was built, not
+    when the request started; for records built after a timeout or a poll loop
+    that is seconds late. Being a default factory rather than an after-validator
+    keeps the field out of ``model_fields_set``: assigning it there grows every
+    record's fields set past CPython's resize threshold (+512 B per record).
+    """
+    return process_clock().wall_ns_at(data["start_perf_ns"])
+
+
 class RequestRecord(AIPerfBaseModel):
     """Record of a request with its associated responses."""
+
+    _redirect_locations: tuple[str, ...] = PrivateAttr(default=())
+    """Download redirect metadata, local to the transport and never serialized."""
 
     _parsed_responses_cache: list[ParsedResponse] | None = PrivateAttr(default=None)
     """Memoized endpoint-final parsed responses, local to this process and never
@@ -1130,17 +1258,23 @@ class RequestRecord(AIPerfBaseModel):
         default=None,
         description="The name of the model targeted by the request.",
     )
-    timestamp_ns: int = Field(
-        default_factory=time.time_ns,
-        description="The wall clock timestamp of the request in nanoseconds. DO NOT USE FOR LATENCY CALCULATIONS. (time.time_ns).",
-    )
+    # Declared before ``timestamp_ns``: its default factory reads this value.
     start_perf_ns: int = Field(
         default_factory=time.perf_counter_ns,
         description="The start reference time of the request in nanoseconds used for latency calculations (perf_counter_ns).",
     )
+    timestamp_ns: int = Field(
+        default_factory=_wall_ns_at_start_perf,
+        description="The wall clock timestamp of the request start in nanoseconds: the wall time of ``start_perf_ns``. When omitted it is derived from ``start_perf_ns`` through the per-process anchor (``process_clock``). DO NOT USE FOR LATENCY CALCULATIONS.",
+    )
     end_perf_ns: int | None = Field(
         default=None,
         description="The end time of the request in nanoseconds (perf_counter_ns).",
+    )
+    response_body_eof_perf_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="Client-observed HTTP response-body EOF in the worker's perf_counter_ns domain, including fully read error responses. None when EOF was not observed; separate from the last response event.",
     )
     recv_start_perf_ns: int | None = Field(
         default=None,
@@ -1151,12 +1285,14 @@ class RequestRecord(AIPerfBaseModel):
         description="The HTTP status code of the response.",
     )
     # TODO: Maybe we could improve this with subclassing the responses to allow for more specific types.
-    #       This would allow us to remove the SerializeAsAny and use a more specific type. Look at how we handle
-    #       the CommandMessage and CommandResponse classes for an example.
+    #       This would allow us to remove the SerializeAsAny and use a more specific type. Look at how
+    #       AutoRoutedModel handles nested discriminators for an example.
     # NOTE: We need to use SerializeAsAny to allow for generic subclass support
     # NOTE: The order of the types is important, as that is the order they are type checked.
     #       Start with the most specific types and work towards the most general types.
-    responses: SerializeAsAny[list[SSEMessage | TextResponse | BinaryResponse]] = Field(
+    responses: SerializeAsAny[
+        list[SSEMessage | AwsEventStreamMessage | TextResponse | BinaryResponse]
+    ] = Field(
         default_factory=list,
         description="The raw responses received from the request.",
     )
@@ -1184,6 +1320,52 @@ class RequestRecord(AIPerfBaseModel):
         ge=0,
         description="The time in nanoseconds (perf_counter_ns) when the request was actually cancelled, if applicable.",
     )
+    clock_offset_ns: int | None = Field(
+        default=None,
+        description="Estimated offset between this worker's wall clock and the "
+        "controller's, in nanoseconds, at the moment the record was emitted. "
+        "Sign convention is worker-minus-controller, so a worker clock running "
+        "ahead of the controller is positive and the correction SUBTRACTS: "
+        "``controller_time = worker_time - clock_offset_ns``. This is "
+        "``ClockOffsetTracker.correction_ns``: the min-filtered one-way sample "
+        "(``received - issued``, i.e. skew PLUS transit) less the pre-flight "
+        "one-way transit estimate, falling back to the raw sample when no "
+        "baseline RTT could be measured. None outside "
+        "Kubernetes mode, where both clocks are the same clock and no "
+        "correction is meaningful. Signed, so no bounds apply. Measured in the "
+        "tracker's anchored clock domain (a wall-clock anchor advanced by "
+        "perf_counter deltas). ``timestamp_ns`` is anchored the same way but "
+        "through ``process_clock``, a separate anchor, so a wall-clock step "
+        "after both anchors exist moves neither; a step between their two "
+        "initializations leaves the anchors differing by that step, which the "
+        "correction carries as residual error - bounded by the step size, "
+        "typically sub-millisecond.",
+    )
+
+    @property
+    def controller_timestamp_ns(self) -> int:
+        """``timestamp_ns`` mapped into the controller's clock frame.
+
+        The one conversion from worker time to controller time:
+        ``controller_time = worker_time - clock_offset_ns``. Returns
+        ``timestamp_ns`` unchanged when no offset was measured (every
+        non-Kubernetes run, and a Kubernetes worker before its clock-offset
+        tracker calibrates), so callers need no mode check.
+
+        Use this wherever a wall-clock timestamp is compared or exported
+        against anything produced outside this worker's pod - credit issue
+        times, replay schedule zero, or another pod's records. The raw
+        ``timestamp_ns`` stays untouched as the provenance record.
+
+        Example:
+            >>> record = RequestRecord(timestamp_ns=1_000_000_500, clock_offset_ns=500)
+            >>> record.controller_timestamp_ns
+            1000000000
+        """
+        if self.clock_offset_ns is None:
+            return self.timestamp_ns
+        return self.timestamp_ns - self.clock_offset_ns
+
     trace_data: SerializeAsAny[BaseTraceData] | None = Field(
         default=None,
         description="Comprehensive trace data captured via a trace config. "
@@ -1482,12 +1664,24 @@ def first_content_chunk_completion_tokens(
     that value is the number of tokens delivered through the first content chunk.
     Returns ``None`` when no content chunk carries usage (e.g. the server only
     reports the final total), so callers fall back to assuming one token in the
-    first chunk.
+    first chunk. An explicit empty first chunk (``--allow-empty-content``) sets
+    TTFT without delivering a token, so its count is 0 with or without usage.
     """
-    for response in responses:
-        if response.data and response.usage:
+    content = [response for response in responses if response.data]
+    if content and is_explicit_empty_chunk(content[0]):
+        return 0
+    for response in content:
+        if response.usage:
             return response.usage.completion_tokens
     return None
+
+
+def is_explicit_empty_chunk(response: ParsedResponse) -> bool:
+    """Whether a retained ``--allow-empty-content`` chunk decoded to an empty string."""
+    return (
+        isinstance(response.data, TextResponseData | ReasoningResponseData)
+        and not response.data.get_text()
+    )
 
 
 @dataclass(slots=True)
@@ -1639,8 +1833,17 @@ class ParsedResponseRecord:
 
     @cached_property
     def timestamp_ns(self) -> int:
-        """Get the wall clock timestamp of the request in nanoseconds. DO NOT USE FOR LATENCY CALCULATIONS. (time.time_ns)."""
-        return self.request.timestamp_ns
+        """Wall-clock request timestamp in the CONTROLLER's frame, in nanoseconds.
+
+        Clock-offset corrected (see ``RequestRecord.controller_timestamp_ns``),
+        because every consumer of this value compares it across pods or against
+        controller-produced times: benchmark start/end are folded to the min and
+        max over all workers, and replay lag is measured against the timing
+        manager's schedule zero. Identical to the raw ``request.timestamp_ns``
+        outside Kubernetes mode. DO NOT USE FOR LATENCY CALCULATIONS
+        (perf-counter deltas own that).
+        """
+        return self.request.controller_timestamp_ns
 
     # TODO: How do we differentiate the end of the request vs the time of the last response?
     #       Which one should we use for the latency metrics?
@@ -1660,10 +1863,11 @@ class ParsedResponseRecord:
 
     @cached_property
     def content_responses(self) -> list[ParsedResponse]:
-        """Get only responses with actual content (data is not None or empty).
+        """Get parsed content responses on the shared metric timeline.
 
-        This excludes usage-only or [DONE] responses that may appear at the end of streaming responses.
-        Useful for timing metrics that should measure content delivery.
+        Explicit empty chat strings may be present when endpoint extraction is
+        configured to retain them. Usage-only, metadata-only, null-data, and
+        [DONE] responses are excluded.
         """
         return [response for response in self.responses if response.data]
 
@@ -1701,7 +1905,7 @@ class ParsedResponseRecord:
             err = InvalidInferenceResultError("Invalid inference result")
             if len(self.responses) == 0 or len(self.content_responses) == 0:
                 err.add_note(
-                    "No responses with actual content were received from the server (only usage/metadata, null/empty data, or [DONE] markers)"
+                    "No parsed content responses were received from the server (only usage/metadata, null data, or [DONE] markers)"
                 )
             if self.start_perf_ns <= 0 or self.start_perf_ns >= sys.maxsize:
                 err.add_note(
@@ -1756,6 +1960,11 @@ class RawRecordInfo(AIPerfBaseModel):
         default_factory=time.perf_counter_ns,
         description="The start reference time of the request in nanoseconds used for latency calculations (perf_counter_ns).",
     )
+    response_body_eof_perf_ns: int | None = Field(
+        default=None,
+        ge=0,
+        description="Client-observed HTTP response-body EOF in the same worker perf_counter_ns domain as start_perf_ns, including fully read error responses. None when EOF was not observed; distinct from the last raw SSE event.",
+    )
     payload: dict[str, Any] | None = Field(
         default=None,
         description="The raw request payload sent to the server. Exactly one "
@@ -1783,7 +1992,9 @@ class RawRecordInfo(AIPerfBaseModel):
         default=None,
         description="The headers of the response.",
     )
-    responses: SerializeAsAny[list[SSEMessage | TextResponse | BinaryResponse]] = Field(
+    responses: SerializeAsAny[
+        list[SSEMessage | AwsEventStreamMessage | TextResponse | BinaryResponse]
+    ] = Field(
         ...,
         description="The raw responses received from the request.",
     )

@@ -110,9 +110,13 @@ def sync_detailed(
     nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
     uncursored and was **retired in wave 8**.
 
+    A reseller org (selected with `X-Zinn-Org`) is quoted its own price: `register_minor` and
+    `renew_minor` carry the reseller domain discount ([A243], up to 15%, never under the owner's domain
+    floor), the same figure the basket and the renewal charge use. Any other org sees retail.
+
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
-    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
-    customer's currency to another.
+    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency, X-Zinn-Org`, so a shared cache can
+    never hand one customer's currency to another.
 
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
@@ -178,9 +182,13 @@ def sync(
     nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
     uncursored and was **retired in wave 8**.
 
+    A reseller org (selected with `X-Zinn-Org`) is quoted its own price: `register_minor` and
+    `renew_minor` carry the reseller domain discount ([A243], up to 15%, never under the owner's domain
+    floor), the same figure the basket and the renewal charge use. Any other org sees retail.
+
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
-    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
-    customer's currency to another.
+    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency, X-Zinn-Org`, so a shared cache can
+    never hand one customer's currency to another.
 
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
@@ -241,9 +249,13 @@ async def asyncio_detailed(
     nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
     uncursored and was **retired in wave 8**.
 
+    A reseller org (selected with `X-Zinn-Org`) is quoted its own price: `register_minor` and
+    `renew_minor` carry the reseller domain discount ([A243], up to 15%, never under the owner's domain
+    floor), the same figure the basket and the renewal charge use. Any other org sees retail.
+
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
-    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
-    customer's currency to another.
+    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency, X-Zinn-Org`, so a shared cache can
+    never hand one customer's currency to another.
 
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.
@@ -307,9 +319,13 @@ async def asyncio(
     nullable `MoneyAmount` shape, cursor-paged; `GET /v1/domains/pricing` served them publicly and
     uncursored and was **retired in wave 8**.
 
+    A reseller org (selected with `X-Zinn-Org`) is quoted its own price: `register_minor` and
+    `renew_minor` carry the reseller domain discount ([A243], up to 15%, never under the owner's domain
+    floor), the same figure the basket and the renewal charge use. Any other org sees retail.
+
     Authenticated, because it prices in the caller's currency. Cacheable per caller — strong `ETag` +
-    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency`, so a shared cache can never hand one
-    customer's currency to another.
+    `Cache-Control: private, max-age=60` + `Vary: X-Zinn-Currency, X-Zinn-Org`, so a shared cache can
+    never hand one customer's currency to another.
 
     A TLD whose register, renew and transfer are not all priced is **omitted** rather than zero-filled:
     the flat shape has no null, and `$0.00` on a pricing screen is a false quote, not a missing value.

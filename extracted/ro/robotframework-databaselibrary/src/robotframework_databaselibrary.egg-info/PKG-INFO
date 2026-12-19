@@ -1,20 +1,21 @@
 Metadata-Version: 2.4
 Name: robotframework-databaselibrary
-Version: 2.5.0
+Version: 2.6.0
 Summary: Database Library for Robot Framework
+Author: Andre Mochinin
 Author-email: Franz Allan Valencia See <franz.see@gmail.com>
-License: Apache License 2.0
+License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/MarketSquare/Robotframework-Database-Library
 Project-URL: Keyword docs, http://marketsquare.github.io/Robotframework-Database-Library/
+Keywords: Robot Framework,Libraries
 Classifier: Programming Language :: Python :: 3
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
-Requires-Python: >=3.8.1
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: robotframework>=5.0.1
-Requires-Dist: robotframework-assertion-engine
-Requires-Dist: sqlparse
+Requires-Dist: robotframework-assertion-engine>=3.0.3
+Requires-Dist: sqlparse>=0.5.5
 Dynamic: license-file
 
 # Robot Framework Database Library

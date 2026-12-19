@@ -14,6 +14,7 @@ import time
 
 from probe.foundation.service_api import paths
 from probe.foundation.service_api.log_history import rotate_log
+from probe.foundation.service_api.log_writer import start_log_writer
 from probe.foundation.service_api.params import need_bool, need_choice, need_str
 from probe.foundation.service_api.vocabularies import (
     CLIENTS,
@@ -429,6 +430,7 @@ def run_delivery_service() -> int:
     if log_fd is not None and not os.isatty(2):
         os.dup2(log_fd, 1)
         os.dup2(log_fd, 2)
+        start_log_writer()  # a log line never waits on the home (G1f)
     with contextlib.suppress(OSError):
         (paths.service_dir() / STOPPING_NAME).unlink()
     try:

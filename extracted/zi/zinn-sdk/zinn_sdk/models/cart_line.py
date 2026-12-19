@@ -59,7 +59,11 @@ class CartLine:
                 figure is per month or per year is asking the customer to guess.
             metadata (CartLineMetadata | Unset): The line's configuration. On a `compute_server` line it is the order
                 config, and its `spec` is the opaque `sz-…` size id — never the supplier's machine code (SUPPLYCHK: server
-                suppliers are never shown to customers).
+                suppliers are never shown to customers). **:** on a storage or bandwidth pack `extra` line for a site whose plan
+                renews before a full month, `prorated` is `{list_minor, renews_on}`: the line is charged from today to
+                `renews_on` (the plan's renewal day), exactly what `purchaseExtra` charges for the same pack on the same day,
+                and the pack then renews at `list_minor` a month on that day. Server-computed on every read; a client-sent
+                `prorated` is discarded.
     """
 
     id: UUID

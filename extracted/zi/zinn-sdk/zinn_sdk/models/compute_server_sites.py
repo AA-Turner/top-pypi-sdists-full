@@ -31,9 +31,10 @@ class ComputeServerSites:
             code (`app_needs_runtime` for packaged Node.js applications other than Strapi and Payload,
             `app_needs_more_memory` when Magento is asked for on a server with under 8 GB of memory (on 8 GB+ the first
             store lays down its OpenSearch and Valkey stack on the box), `app_needs_4gb_memory` when Payload is asked for on
-            a server with under 4 GB, or whose size was not read, `strapi_needs_4gb_memory` the same for Strapi). An entry
-            with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller pool by default
-            (`application_licence_source: zinn`), or the customer's own key (`own` plus `application_licence_key`).
+            a server with under 4 GB, or whose size was not read, `strapi_needs_4gb_memory` the same for Strapi,
+            `n8n_needs_4gb_memory` for n8n). An entry with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS
+            reseller pool by default (`application_licence_source: zinn`), or the customer's own key (`own` plus
+            `application_licence_key`).
         licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3. The WHMCS licence we sell with a deploy
             (the default `application_licence_source: zinn`): its tier and monthly price, billed from the first successful
             install. `null` while none is on sale to this organisation; the dialog then offers the customer's own key only.

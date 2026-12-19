@@ -612,7 +612,132 @@ def _design_matrix_band(vals, first, n_seg, d):
     return padded[:, :, :width].copy()
 
 
-def _wire_span_polynomials(coeffs, polys, kept, local_to_global, n_seg, d):
+def _halved_wire_geometry(pl, npe_list, halve, w_idx):
+    """One wire's `_build_geometry` entry with the caller's segments
+    ``halve`` (indices along the wire) each solved as two halves
+    (`feed_break`, momwire#2407). Every edge is cut into uniform sub-edges
+    at the halved segments' ends and centres, so each sub-edge stays a
+    uniform run, as every same-edge consumer expects; the halves' shared
+    knot is recorded in ``inserted_knots``. A collinear sub-edge boundary is
+    electrically nothing: measured as a known zero, a wire cut into
+    collinear edges moves Z by 1e-11."""
+    halve = set(int(k) for k in halve)
+    seg_l_w, seg_r_w, tan_w, h_w_list = [], [], [], []
+    edge_offsets = [0]
+    edge_arc_edges = []
+    inserted = []
+    seg0 = 0  # caller's segment index at the edge's start
+    for e_idx in range(pl.shape[0] - 1):
+        p0 = pl[e_idx]
+        p1 = pl[e_idx + 1]
+        edge_vec = p1 - p0
+        edge_len = float(norm3(edge_vec))
+        if edge_len < 1e-15:
+            raise ValueError(f"wire {w_idx} edge {e_idx} has zero length")
+        tan = edge_vec / edge_len
+        n_e = npe_list[e_idx]
+        local = sorted(k - seg0 for k in halve if seg0 <= k < seg0 + n_e)
+        # Sub-edges as (start fraction, end fraction, segment count).
+        runs = []
+        start = 0
+        for j in local:
+            if j > start:
+                runs.append((start / n_e, j / n_e, j - start))
+            mid = (j + 0.5) / n_e
+            runs.append((j / n_e, mid, 1))
+            runs.append((mid, (j + 1) / n_e, 1))
+            start = j + 1
+        if start < n_e:
+            runs.append((start / n_e, 1.0, n_e - start))
+        for r_i, (t0, t1, n_r) in enumerate(runs):
+            q0 = (1 - t0) * p0 + t0 * p1
+            q1 = (1 - t1) * p0 + t1 * p1
+            sub_len = float(norm3(q1 - q0))
+            t_node = np.linspace(0.0, 1.0, n_r + 1)
+            pts = (1 - t_node[:, None]) * q0[None, :] + t_node[:, None] * q1[None, :]
+            seg_l_w.append(pts[:-1])
+            seg_r_w.append(pts[1:])
+            tan_w.append(np.tile(tan, (n_r, 1)))
+            h_w_list.append(np.full(n_r, sub_len / n_r))
+            edge_arc_edges.append(np.linspace(0.0, sub_len, n_r + 1))
+            edge_offsets.append(edge_offsets[-1] + n_r)
+            if (
+                n_r == 1
+                and r_i + 1 < len(runs)
+                and runs[r_i + 1][0] == t1
+                and (abs((t1 * n_e) % 1.0 - 0.5) < 1e-9)
+            ):
+                inserted.append(edge_offsets[-1])
+        seg0 += n_e
+    h_per_seg_w = np.concatenate(h_w_list)
+    return {
+        "seg_l": np.vstack(seg_l_w),
+        "seg_r": np.vstack(seg_r_w),
+        "tangents": np.vstack(tan_w),
+        "h_per_seg": h_per_seg_w,
+        "edge_offsets": edge_offsets,
+        "edge_arc_edges": edge_arc_edges,
+        "arc_at_knot": np.concatenate([[0.0], np.cumsum(h_per_seg_w)]),
+        "n_total": int(h_per_seg_w.shape[0]),
+        "inserted_knots": tuple(inserted),
+    }
+
+
+class FeedBreakDeclined(UserWarning):
+    """`feed_break` is on, but a point feed does not sit on one of its
+    wire's interior knots (momwire#2407): the middle of a segment, or a
+    wire's end. That feed is solved as the flag-off route solves it."""
+
+
+def _feed_break_knots(arc, breaks, d):
+    """The clamped knot vector of one wire whose interior knots ``breaks``
+    (indices into ``arc``) carry multiplicity ``d``: C0 there (momwire#2407).
+    """
+    reps = np.ones(arc.shape[0], dtype=np.int64)
+    reps[list(breaks)] = d
+    return np.concatenate([np.full(d, 0.0), np.repeat(arc, reps), np.full(d, arc[-1])])
+
+
+def _feed_break_seg_first(n_seg, breaks, d):
+    """``seg_first[s]``: the first of the d+1 bases nonzero on segment s of a
+    wire with C0 breaks at the interior knots ``breaks`` (each knot of
+    multiplicity d adds d-1 bases, all after it). Without breaks this is
+    ``s``, the rule every unbroken wire's band uses."""
+    shift = np.zeros(n_seg, dtype=np.int64)
+    for k in breaks:
+        shift[k:] += d - 1
+    return np.arange(n_seg, dtype=np.int64) + shift
+
+
+def _design_matrix_band_broken(vals, first, seg_first, d):
+    """`_design_matrix_band` for a wire with C0 breaks: band column b of
+    segment s holds basis ``seg_first[s] + b``. A sample on a break knot
+    resolves to the last copy of that knot, which can start its row up to
+    d bases past the segment's first; every entry outside the band is
+    checked to be zero, as there."""
+    n_seg = seg_first.shape[0]
+    width = d + 1
+    data = vals.reshape(n_seg, width, width)
+    off = first.reshape(n_seg, width) - seg_first[:, None]
+    if off.min() < 0 or off.max() > d:
+        raise AssertionError(
+            f"design-matrix span offset outside [0, {d}]: {off.min()}..{off.max()}"
+        )
+    padded = np.zeros((n_seg, width, width + d), dtype=np.float64)
+    np.put_along_axis(padded, off[:, :, None] + np.arange(width), data, axis=2)
+    if np.any(padded[:, :, width:] != 0.0):
+        raise AssertionError("nonzero design-matrix entry outside the segment band")
+    return padded[:, :, :width].copy()
+
+
+def _basis_support(j, seg_first, d):
+    """The segments basis ``j`` is nonzero on, ascending: its wings."""
+    return np.nonzero((seg_first <= j) & (j <= seg_first + d))[0]
+
+
+def _wire_span_polynomials(
+    coeffs, polys, kept, local_to_global, n_seg, d, seg_first=None
+):
     """The solved current on each knot span of one wire, as a polynomial.
 
     Returns (n_seg, d+1) complex: row s holds the coefficients, lowest
@@ -627,6 +752,20 @@ def _wire_span_polynomials(coeffs, polys, kept, local_to_global, n_seg, d):
     """
     out = np.zeros((n_seg, d + 1), dtype=np.complex128)
     if not kept:
+        return out
+    if seg_first is not None:
+        # A wire with C0 feed breaks (momwire#2407): wings by support.
+        band = np.zeros((n_seg, d + 1, d + 1), dtype=np.float64)
+        band_c = np.zeros((n_seg, d + 1), dtype=np.complex128)
+        cs = np.asarray(coeffs)
+        for i, (kj, _kind, _junc, _end) in enumerate(kept):
+            m_i = local_to_global[i]
+            for w, s_i in enumerate(_basis_support(kj, seg_first, d)):
+                b = kj - seg_first[s_i]
+                band[s_i, b, :] = polys[m_i, w, :]
+                band_c[s_i, b] = cs[m_i]
+        for b in range(d + 1):
+            out += band_c[:, b, None] * band[:, b, :]
         return out
     j = np.array([kj for (kj, _kind, _junc, _end) in kept], dtype=np.int64)
     m = np.array([local_to_global[i] for i in range(len(kept))], dtype=np.int64)
@@ -781,6 +920,9 @@ def _evict_fifo(cache: dict, limit: int) -> None:
 # information — the all-None spec is the kernel layer's spelling for "the
 # whole block is eligible".
 _EK_SAME_EDGE = _EK(a=None, group_i=None, group_j=None)
+# `_exact_kernel_base_J`'s "the solver's own same-edge spec" (momwire#2418: a
+# buried block passes None explicitly).
+_EK_DEFAULT = object()
 
 # momwire#631. A horizontal edge's own PEC image is the SAME arc translated
 # by -2h in z, so its moment block is the same-edge kernel at an effective
@@ -1365,6 +1507,27 @@ class BSplineSolver(
         always the drive's dual, so `"segment"` reads the gap-AVERAGED
         current, matching `SinusoidalGalerkinSolver(feed_readout=
         "variational")` rather than its default centre readout.
+        At degree 2 a point gap inside a wire sits in a C1 spline, which
+        holds dI/ds continuous across the gap, so the charge a gap carries
+        on each side cannot form there: the answer converges at order ~0.8
+        in N, mostly in R (in X on an electrically short dipole). The same
+        wire split at the feed into two wires driven by a node gap (the
+        NEC-5 knot feed's spelling) has a C0 node and lands on the
+        converged R far sooner. That holds at a segment-centre feed (odd
+        counts, every NEC-2/4 deck) as at a knot. `feed_break=True`
+        (momwire#2407, opt-in) gives a point feed that C0 basis.
+    feed_break : None, True or False (momwire#2407, an opt-in feature,
+        `MOMWIRE_X_FEED_BREAK`). On, each point feed on one of its wire's
+        interior knots puts that knot at multiplicity `degree`: the basis
+        of the wire split there, on the one wire. A point feed at a
+        segment's centre has that segment solved as two halves with the
+        break between them; `currents_at_knots`, `current_slopes` and the
+        printouts still answer on the caller's segments (at the break the
+        slope reads as the mean of its two sides). A point feed on neither
+        is solved as off, with a `FeedBreakDeclined` warning; the segment
+        and smoothed feed models, and degree 1, are unchanged. A deck it
+        breaks declines the rotational-symmetry sector route, and
+        `port_sites` refuses it.
     junctions : list of [(wire_idx, "start"|"end"), ...] tuples, each entry
         one junction node where K wire endpoints meet.
     n_qp_pair : Gauss-Legendre nodes per segment per axis for CROSS-EDGE and
@@ -1556,15 +1719,18 @@ class BSplineSolver(
         gap's width is the mesh's; a fixed geometric gap is two facing wire
         ends driven through `junction_ports`.
 
-        **Buried wires** (momwire#1619 stage 1): served IN PART
-        (`_exact_kernel_seam.BURIED_ABOVE_ONLY`). The correction acts on the
-        coaxial pairs whose two segments are both above the ground -- the
-        upper medium, where k is real -- after the buried fill, and every
-        pair that touches a buried segment keeps the fill's kernel; "auto"
-        reads the above-ground segments only. The lower medium's complex
-        wavenumber is stage 2. A wholly buried deck is refused.
+        **Buried wires** (momwire#1619 stage 1, momwire#2418): after the
+        buried fill, the correction acts on the coaxial pairs whose two
+        segments are both above the ground, at the upper medium's real k,
+        and on those whose two segments are both buried, at Re(k_m) and in
+        the lower medium's permittivity
+        (`_exact_kernel_seam.below_kernel_wavenumber`, which derives the
+        error bound: O(Im(k_m)|k_m|a^2) relative to the correction). A pair
+        spanning the interface keeps the fill's kernel
+        (`_exact_kernel_seam.BURIED_BOTH_MEDIA`). A wholly buried deck is
+        served.
 
-        Not served: a wholly buried deck, a complex wavenumber or
+        Not served: a complex free-space wavenumber or
         permittivity, `use_singular_enrichment`, `rotational_symmetry` and
         the H-matrix/array subclasses (refused by name). A junction of three or
         more wires is not excluded: its collinear through-pair takes the
@@ -1574,13 +1740,23 @@ class BSplineSolver(
         **"auto"** (momwire#1408 follow-up) resolves once, at construction,
         to True iff (i) this route serves the kernel -- not a subclass that
         refuses it, not `use_singular_enrichment`, not `rotational_symmetry`,
-        some wire above ground, no complex wavenumber or permittivity -- and
-        (ii) some segment it can correct (an above-ground one, on a buried
-        deck) is fat for its length, h/a < `EXACT_KERNEL_AUTO_H_OVER_A`
-        (3). Every segment is in a coaxial group (its own, at least), so
-        (ii) is "the correction would act on a segment that short". The
-        threshold is the kernel-error table's: the extended kernel's error
-        is 2.1e-3 at |z|/a = 3 and 3.1e-2 at 1. Where (i) fails, "auto"
+        no complex free-space wavenumber or permittivity -- and either
+        (ii) some segment it can correct is fat for its length, h/a <
+        `EXACT_KERNEL_AUTO_H_OVER_A` (3), or (iii) a C0 gap the fill gives
+        the reduced kernel predicts a relative error over
+        `EXACT_KERNEL_AUTO_GAP_ERROR` (momwire#2418). Every segment is in a
+        coaxial group (its own, at least), so (ii) is "the correction would
+        act on a segment that short". Its threshold is the kernel-error
+        table's: the extended kernel's error is 2.1e-3 at |z|/a = 3 and
+        3.1e-2 at 1. (iii) is the node gap's own excess: where two wires
+        meet at a fed knot (a node gap, a junction port, a `feed_break`
+        break) the reduced kernel adds a shunt susceptance w|eps|a f(h/a)
+        there, and the estimate is 10 |k a| f(h/a) on the gap's segments
+        (a buried one, at |k_m|; an above-ground one only when
+        `extended_kernel=False`), measured on the solved mesh, so
+        `feed_break`'s halves are what it sees
+        (`_exact_kernel_gap_estimate`, kept as `exact_kernel_gap_estimate`;
+        `_exact_kernel_seam.gap_excess` holds f). Where (i) fails, "auto"
         resolves False silently -- it never raises where True would refuse
         -- and a restricted-row fill reached under "auto" skips the
         correction rather than refusing it. `exact_kernel_requested` holds
@@ -1828,6 +2004,7 @@ class BSplineSolver(
         partial_rotational_symmetry=None,
         pair_reuse=None,
         mixed_lu=None,
+        feed_break=None,
         factored_columns=None,
         height_sheet_recal=None,
         crossing_table=None,
@@ -1881,6 +2058,17 @@ class BSplineSolver(
         if feeds is None:
             feed_wire_index = _sites["feed_wire_index"][0][0]
         node_gaps = _sites["node_gaps"]
+        # momwire#2111: per SOLVED wire, the deck's own tags (`momwire.deck`
+        # passes each wire's GW tags), which the messages below and the
+        # sector route's refusals and advisory name; None through the Python
+        # API, which names indices.
+        self._wire_labels = (
+            None
+            if wire_labels is None
+            else self._wire_dedup.to_solved(wire_labels)
+            if self._wire_dedup is not None
+            else list(wire_labels)
+        )
         self._cancel = cancel
         # `pair_reuse` (momwire#1982, one switch since momwire#2063 step 4):
         # True, "verify" or a front end's edge-pair hint turn on the census
@@ -1903,6 +2091,7 @@ class BSplineSolver(
             kcl_nullspace=kcl_nullspace,
             snap_congruent=snap_congruent,
             mixed_lu=mixed_lu,
+            feed_break=feed_break,
             rotational_symmetry=(
                 None if rotational_symmetry is None else bool(rotational_symmetry)
             ),
@@ -1994,6 +2183,11 @@ class BSplineSolver(
         # (`_lapack.mixed_lu_scope`, opened around `_lu_solve` only). Off is
         # the flag-off solve, bit for bit.
         self._mixed_lu = bound["mixed_lu"]
+        # momwire#2407: a C0 break in the basis at each point feed on an
+        # interior knot (`_feed_break_sites`). Off is the flag-off basis, bit
+        # for bit: no break is ever computed.
+        self._feed_break = bound["feed_break"]
+        self._feed_break_cache = None
         if degree < 1:
             raise ValueError(f"degree must be >= 1, got {degree}")
         if degree > _BSPLINE_MAX_DEGREE:
@@ -2034,13 +2228,13 @@ class BSplineSolver(
         # does not merely degrade at zero clearance, it ends, and this
         # comment used to be the only thing saying so while the code
         # answered anyway.
-        if ground_eps is not None and ground_z is None:
-            raise ValueError("ground_eps requires ground_z to be set")
-        if ground_phi_mode not in _ground_refl.PHI_MODES:
-            raise ValueError(
-                f"ground_phi_mode must be one of {_ground_refl.PHI_MODES}, "
-                f"got {ground_phi_mode!r}"
-            )
+        _ground_spec.normalize_ground_kwargs(
+            ground_z,
+            ground_eps,
+            ground_model,
+            ground_phi_mode,
+            checks=("eps_needs_z", "phi_mode", "model"),
+        )
         self.ground_eps = ground_eps
         self.ground_phi_mode = ground_phi_mode
         # `ground_model` picks the finite-ground physics when `ground_eps`
@@ -2053,13 +2247,6 @@ class BSplineSolver(
         # the remainder block's field-form Galerkin quadrature (the kernel
         # is smooth — the image point is below the plane — so 3 converges;
         # guarded by a q-vs-q+2 test).
-        if ground_model not in ("refl-coef", "sommerfeld"):
-            raise ValueError(
-                "ground_model must be 'refl-coef' or 'sommerfeld', "
-                f"got {ground_model!r}"
-            )
-        if ground_model == "sommerfeld" and ground_eps is None:
-            raise ValueError("ground_model='sommerfeld' requires ground_eps")
         self.ground_model = ground_model
         self.n_qp_sommerfeld = int(n_qp_sommerfeld)
         # NEC's extended thin-wire kernel (momwire#249). See the class
@@ -2125,10 +2312,7 @@ class BSplineSolver(
         # containing s_f (Eq 187's convention). Both are gap models, so
         # combining "segment" with the cos²-bump `feed_smoothing_factor` is
         # meaningless — each replaces the point drive outright.
-        if feed_model not in ("point", "segment"):
-            raise ValueError(
-                f"feed_model must be 'point' or 'segment', got {feed_model!r}"
-            )
+        _wire_spec.check_feed_model(feed_model, ("point", "segment"))
         if feed_model == "segment" and feed_smoothing_factor is not None:
             raise ValueError(
                 "feed_model='segment' and feed_smoothing_factor are mutually "
@@ -2147,9 +2331,7 @@ class BSplineSolver(
         # (`_medium_spec.soil_free_ends`), before anything reads the geometry.
         wires, self.soil_ends = _medium_spec.soil_free_ends(wires, self.ground_z)
         self.wires_polylines = [np.asarray(w, dtype=float) for w in wires]
-        for i, pl in enumerate(self.wires_polylines):
-            if pl.ndim != 2 or pl.shape[0] < 2 or pl.shape[1] != 3:
-                raise ValueError(f"wire {i}: polyline must be (M, 3) with M >= 2")
+        _wire_spec.check_polylines(self.wires_polylines)
         # momwire#2237 (`snap_congruent`): rotated copies that agree only to
         # the deck's print precision become exact copies, HERE, before the
         # ground contact, the junctions or any fill reads a coordinate. The
@@ -2178,7 +2360,10 @@ class BSplineSolver(
         if self.ground_eps is not None and self.ground_model == "refl-coef":
             touching = _ground_spec.contact_ends(self.wires_polylines, self.ground_z)
             if touching:
-                where = ", ".join(f"wire {w} {kind}" for w, kind in touching)
+                where = ", ".join(
+                    f"{_wire_spec.wire_name(self._wire_labels, w, bare=True)} {kind}"
+                    for w, kind in touching
+                )
                 raise NotImplementedError(
                     f"{where} lies in the ground plane: "
                     f"{_ground_spec.CONTACT_UNDER_REFL_COEF_REFUSAL}"
@@ -2222,51 +2407,25 @@ class BSplineSolver(
         self._cached_loading_gram = None
         self._cached_charge_gram = None
 
-        if n_per_edge_per_wire is None:
-            n_per_edge_per_wire = [None] * n_w
-        if len(n_per_edge_per_wire) != n_w:
-            raise ValueError(
-                f"n_per_edge_per_wire length {len(n_per_edge_per_wire)} != n_wires {n_w}"
-            )
+        self.n_per_edge_per_wire = _wire_spec.normalize_mesh(
+            self.wires_polylines,
+            n_per_edge_per_wire,
+            self.nsegs,
+            int_counts=False,
+            every_edge=False,
+            terse=True,
+        )
 
-        self.n_per_edge_per_wire = []
-        for i, (pl, npe) in enumerate(zip(self.wires_polylines, n_per_edge_per_wire)):
-            n_edges_w = pl.shape[0] - 1
-            if npe is None:
-                npe = self.nsegs
-            if np.isscalar(npe):
-                npe = [int(npe)] * n_edges_w
-            npe = list(npe)
-            if len(npe) != n_edges_w:
-                raise ValueError(
-                    f"wire {i}: n_per_edge length {len(npe)} != n_edges {n_edges_w}"
-                )
-            self.n_per_edge_per_wire.append(npe)
-
-        if feeds is None:
-            if not (0 <= feed_wire_index < n_w):
-                raise ValueError(f"feed_wire_index {feed_wire_index} out of range")
-            self.feeds = [(int(feed_wire_index), feed_arclength, 1.0 + 0.0j)]
-        else:
-            if len(feeds) == 0 and not junction_ports and not node_gaps:
-                # Junction ports (issue #172) and node gaps (issue #305) are
-                # drive/readout ports in their own right, so a solve driven
-                # entirely through them needs no gap feed at all.
-                raise ValueError("feeds must contain at least one entry")
-            norm = []
-            for i, f in enumerate(feeds):
-                if len(f) != 3:
-                    raise ValueError(
-                        f"feeds[{i}]: expected (wire_index, arclength, voltage), got {f!r}"
-                    )
-                w_i, arc_i, v_i = f
-                if not (0 <= w_i < n_w):
-                    raise ValueError(
-                        f"feeds[{i}]: wire_index {w_i} out of range [0, {n_w})"
-                    )
-                arc_i = None if arc_i is None else float(arc_i)
-                norm.append((int(w_i), arc_i, complex(v_i)))
-            self.feeds = norm
+        # Junction ports (issue #172) and node gaps (issue #305) are
+        # drive/readout ports in their own right, so a solve driven entirely
+        # through them needs no gap feed at all.
+        self.feeds = _wire_spec.normalize_feeds(
+            feeds,
+            feed_wire_index,
+            feed_arclength,
+            n_w,
+            other_ports=(junction_ports, node_gaps),
+        )
 
         # Back-compat scalars — None when driven entirely through junction
         # ports (feeds=[] with junction_ports, issue #172).
@@ -2450,16 +2609,6 @@ class BSplineSolver(
         # names the geometry while the caller still has it in hand, rather than
         # at the end of a fill. `None` is the whole of the default path: no
         # attribute the dense route reads changes, and no new code runs.
-        # momwire#2111: per SOLVED wire, the deck's own tags (`momwire.deck`
-        # passes each wire's GW tags), which the sector route's refusals and
-        # advisory name; None through the Python API, which names indices.
-        self._wire_labels = (
-            None
-            if wire_labels is None
-            else self._wire_dedup.to_solved(wire_labels)
-            if self._wire_dedup is not None
-            else list(wire_labels)
-        )
         self._rotational_map = None
         # How far the N axis-against-sector copies of Z disagree on the last
         # solve, relative to their largest entry — PLAN-phase1 §4's free check
@@ -2480,6 +2629,9 @@ class BSplineSolver(
                 "rotational symmetry: exact_kernel=True does not serve the sector"
                 " route's restricted rows (momwire#1408)."
                 if self.exact_kernel_requested is True
+                else "rotational symmetry: feed_break (momwire#2407) breaks the "
+                "basis at a feed on one sector's wire only."
+                if self._feed_break_acts()
                 else None
             ),
             partial=(
@@ -2490,6 +2642,13 @@ class BSplineSolver(
             partial_bound=bound["partial_rotational_symmetry"],
             readings=_rotational_symmetry.READINGS,
         )
+        if self._rotational_map is not None and self._feed_break_acts():
+            raise ValueError(
+                "feed_break (momwire#2407) does not serve the rotational "
+                "symmetry sector route: the break is on one sector's wire only. "
+                "Build the solver with feed_break=False or rotational_symmetry="
+                "False"
+            )
         if self.exact_kernel_requested == "auto":
             self.exact_kernel = self._resolve_exact_kernel_auto()
         # The advisories below read the RESOLVED kernel (momwire#1412), so they
@@ -2514,6 +2673,7 @@ class BSplineSolver(
             self.n_per_edge_per_wire,
             self._radius_per_wire,
             exact_kernel=short_ek,
+            wire_labels=self._wire_labels,
         )
         # momwire#959: segments below the radius AT A GAP. Advisory, once per
         # solver; its text follows the kernel (thin-wire collapse, or the
@@ -2556,6 +2716,10 @@ class BSplineSolver(
     # momwire#1619 stage 1: the coaxial pairs whose two segments are both
     # above the ground take the correction after the buried fill.
     _serves_exact_kernel_above_buried = True
+    # momwire#2418: and the buried coaxial pairs, at Re(k_m)
+    # (`_exact_kernel_seam.below_kernel_wavenumber`), so a wholly buried deck
+    # is served and "auto" asks every segment.
+    _serves_exact_kernel_below_buried = True
 
     def _exact_kernel_any_above(self):
         return any(m != _medium_spec.BELOW for m in self._wire_media())
@@ -2569,10 +2733,76 @@ class BSplineSolver(
         a = self._seg_radius(geom)
         seg_off = np.asarray(geom["seg_offsets"], dtype=np.int64)
         wire = np.repeat(np.arange(seg_off.size - 1), np.diff(seg_off))
-        if self._exact_kernel_buried():
+        if self._exact_kernel_buried() and not self._serves_exact_kernel_below_buried:
             above = ~np.asarray(self._below_segments(geom), dtype=bool)
             return h[above], a[above], wire[above]
         return h, a, wire
+
+    def _exact_kernel_gap_estimate(self):
+        """momwire#2418: the largest `_exact_kernel_seam.gap_error_estimate`
+        over the C0 gaps' segments that the fill gives the REDUCED kernel --
+        a buried segment always, an above-ground one when
+        `extended_kernel=False`. The C0 gaps are each node gap's and each
+        junction port's junction (every member's end segment) and each
+        `feed_break` break (its two segments on the SOLVED mesh, so a fed
+        segment centre is measured on its halves). k is the segment's
+        medium's: |k_m| below. The wires "auto" skips are skipped here too.
+        The executables' C++ mirrors the node-gap half
+        (`bspline::exact_kernel_gap_estimate`): their seams spell no junction
+        port and carry no `feed_break`."""
+        geom = self._build_geometry()
+        # `_exact_kernel_h_and_a`'s lengths, which the C++ twin reproduces
+        h_all = norm3(geom["seg_r"] - geom["seg_l"])
+        off = np.asarray(geom["seg_offsets"], dtype=np.int64)
+        below = (
+            np.asarray(self._below_segments(geom), dtype=bool)
+            if self._exact_kernel_buried()
+            else np.zeros(int(geom["n_segs_total"]), dtype=bool)
+        )
+        k_below = None
+        skip = set(self.exact_kernel_auto_skip)
+        segs = []
+
+        def end_seg(w, end):
+            return int(off[w]) if end == "start" else int(off[w + 1]) - 1
+
+        groups = []
+        for w, end, _v in self.node_gaps or []:
+            group = next(
+                (
+                    g
+                    for g in self.junctions
+                    if (int(w), end) in [(int(m), e) for m, e in g]
+                ),
+                [(int(w), end)],
+            )
+            groups.append(group)
+        for j, _v in self.junction_ports or []:
+            if len(self.junctions[j]) >= 2:
+                groups.append(self.junctions[j])
+        for group in groups:
+            segs.extend((int(m), end_seg(int(m), e)) for m, e in group)
+        for w, knots in self._feed_break_sites(geom).items():
+            for kk in knots:
+                segs.extend(
+                    ((int(w), int(off[w]) + kk - 1), (int(w), int(off[w]) + kk))
+                )
+        est = 0.0
+        for w, q in segs:
+            if w in skip:
+                continue
+            if below[q]:
+                if k_below is None:
+                    k_below = abs(complex(self._buried_medium()[3]))
+                k_abs = k_below
+            elif self.extended_kernel:
+                continue
+            else:
+                k_abs = abs(complex(self.k))
+            h = float(h_all[q])
+            a = float(self._radius_per_wire[w])
+            est = max(est, _exact_kernel_seam.gap_error_estimate(k_abs, a, h))
+        return est
 
     def _rotational_ground_kind(self):
         """The ground's name for the rotational-symmetry rule (momwire#1029
@@ -2635,6 +2865,11 @@ class BSplineSolver(
         # `cached_geom is geom`, so returning the same object also lets
         # the basis-poly cache resolve through the module path below.
         geom_key = self._geometry_cache_key()
+        # momwire#2407: each fed segment centre `feed_break` halves. Keyed only
+        # when there are some, so the flag-off key is the one it always was.
+        refine = self._feed_refine_sites()
+        if refine:
+            geom_key = geom_key + (("feed_break", tuple(refine.items())),)
         cached = _GEOMETRY_CACHE.get(geom_key)
         if cached is not None:
             self._cached_geometry = cached
@@ -2654,6 +2889,17 @@ class BSplineSolver(
             h_w_list = []
             edge_offsets = [0]
             edge_arc_edges = []
+            if w_idx in refine:
+                per_wire.append(
+                    _halved_wire_geometry(pl, npe_list, refine[w_idx], w_idx)
+                )
+                pw = per_wire[-1]
+                seg_offsets.append(seg_offsets[-1] + pw["n_total"])
+                h_list.append(pw["h_per_seg"])
+                tangents_list.append(pw["tangents"])
+                seg_l_list_all.append(pw["seg_l"])
+                seg_r_list_all.append(pw["seg_r"])
+                continue
             for e_idx in range(pl.shape[0] - 1):
                 p0 = pl[e_idx]
                 p1 = pl[e_idx + 1]
@@ -2774,7 +3020,8 @@ class BSplineSolver(
                 z_at = np.abs(pl_arr[:, 2] - gz) <= tol
                 if np.any(z_at[:-1] & z_at[1:]):
                     raise ValueError(
-                        f"wire {w_idx} has an edge lying in the ground plane "
+                        f"{_wire_spec.wire_name(self._wire_labels, w_idx, bare=True)} "
+                        "has an edge lying in the ground plane "
                         "(both endpoints at ground_z) — degenerate over a "
                         "conducting ground"
                     )
@@ -2907,7 +3154,8 @@ class BSplineSolver(
                                 f"are connected: momwire#926."
                             )
                     raise _surface_height.StandOffFloorError(
-                        f"wire {w_idx} runs at h = {h_min * 1e3:.3f} mm above "
+                        f"{_wire_spec.wire_name(self._wire_labels, w_idx, bare=True)} "
+                        f"runs at h = {h_min * 1e3:.3f} mm above "
                         f"the interface, h/a = {h_min / a_w:.2f}, {why}.{graded}"
                         f" See {_surface_height.SURFACE_HEIGHT_CLASS.issue}"
                     )
@@ -2957,6 +3205,7 @@ class BSplineSolver(
                 lower_medium=self._lower_medium(),
                 pec=self.ground_eps is None,
                 crossing_ends=self._grounded_junction_ends(),
+                wire_labels=self._wire_labels,
             )
             self._cached_wire_media = cached
             # momwire#1946: advisory only, read once per solver from the labels.
@@ -3478,6 +3727,124 @@ class BSplineSolver(
     # Basis polynomial extraction
     # ------------------------------------------------------------------
 
+    def _feed_break_active(self):
+        """Whether `feed_break` (momwire#2407) can act on this solver at all:
+        on, degree >= 2 (a knot is C0 already at degree 1), and the point
+        feed model with no smoothing."""
+        return (
+            bool(getattr(self, "_feed_break", False))
+            and self.degree >= 2
+            and self.feed_model == "point"
+            and self.feed_smoothing_factor is None
+        )
+
+    def _feed_refine_sites(self):
+        """``{wire: (segment index, ...)}``: the segments of the CALLER's mesh
+        whose centre carries a point feed under `feed_break` (momwire#2407).
+        `_build_geometry` solves each as two segments of half its length, so
+        the feed sits on the knot between them and `_feed_break_sites` breaks
+        it there. The caller's mesh, its segment numbering and every readout
+        at its own knots are unchanged (`_inserted_knots`). A point feed on a
+        knot needs no refinement; one that is neither on a knot nor on a
+        segment centre is solved as off and warned about once
+        (`FeedBreakDeclined`). Read off the wires, counts and feeds alone."""
+        cached = getattr(self, "_feed_refine_cache", None)
+        if cached is not None:
+            return cached
+        if not self._feed_break_active() or getattr(self, "feeds", None) is None:
+            return {}
+        self._feed_on_knot = False
+        sites: dict[int, set] = {}
+        declined = []
+        for w_i, arc_i, _v in self.feeds:
+            pl = self.wires_polylines[w_i]
+            h = []
+            for e_idx, n_e in enumerate(self.n_per_edge_per_wire[w_i]):
+                edge_len = float(norm3(pl[e_idx + 1] - pl[e_idx]))
+                h.append(np.full(n_e, edge_len / n_e))
+            h = np.concatenate(h)
+            arc = np.concatenate([[0.0], np.cumsum(h)])
+            wire_arc = float(arc[-1])
+            s_f = float(arc_i) if arc_i is not None else wire_arc / 2.0
+            slack = 1e-9 * max(wire_arc, 1.0)
+            k = int(np.argmin(np.abs(arc - s_f)))
+            if abs(float(arc[k]) - s_f) <= slack:
+                if not 0 < k < arc.shape[0] - 1:
+                    declined.append((int(w_i), s_f))
+                else:
+                    self._feed_on_knot = True
+                continue
+            seg = int(
+                np.clip(np.searchsorted(arc, s_f, side="right") - 1, 0, h.size - 1)
+            )
+            if abs(0.5 * (arc[seg] + arc[seg + 1]) - s_f) <= slack:
+                sites.setdefault(int(w_i), set()).add(seg)
+            else:
+                declined.append((int(w_i), s_f))
+        if declined:
+            warnings.warn(
+                "feed_break: "
+                + ", ".join(f"the feed on wire {w} at {s:.6g} m" for w, s in declined)
+                + " sits neither on an interior knot nor on a segment centre of "
+                "its wire, so it is solved without the break (momwire#2407)",
+                FeedBreakDeclined,
+                stacklevel=4,
+            )
+        out = {w: tuple(sorted(v)) for w, v in sorted(sites.items())}
+        self._feed_refine_cache = out
+        return out
+
+    def _feed_break_acts(self):
+        """Whether `feed_break` breaks the basis anywhere on this deck: a
+        point feed on an interior knot or a segment centre. Read off the
+        caller's mesh, so before any geometry is built."""
+        return bool(self._feed_refine_sites()) or bool(
+            getattr(self, "_feed_on_knot", False)
+        )
+
+    def _inserted_knots(self, geom, w_idx):
+        """The knots of wire `w_idx` that `feed_break` added to the solved
+        mesh (each fed segment centre, momwire#2407), as indices into its
+        ``arc_at_knot``: empty for every other wire and with the feature off.
+        A readout at the mesh knots drops them, so it answers on the
+        caller's mesh."""
+        return geom["per_wire"][w_idx].get("inserted_knots", ())
+
+    def _feed_break_sites(self, geom):
+        """``{wire: (knot index, ...)}``: where `feed_break` (momwire#2407)
+        puts a C0 break in the basis: every point feed on an interior knot of
+        the SOLVED mesh, which includes each fed segment centre that
+        `_feed_refine_sites` halved. Empty when the feature cannot act
+        (`_feed_break_active`)."""
+        if not self._feed_break_active():
+            return {}
+        cached = self._feed_break_cache
+        if cached is not None and cached[0] is geom:
+            return cached[1]
+        self._feed_refine_sites()  # warns once for a feed it cannot serve
+        sites: dict[int, set] = {}
+        for w_i, arc_i, _v in self.feeds:
+            arc = geom["per_wire"][w_i]["arc_at_knot"]
+            wire_arc = float(arc[-1])
+            s_f = float(arc_i) if arc_i is not None else wire_arc / 2.0
+            slack = 1e-9 * max(wire_arc, 1.0)
+            k = int(np.argmin(np.abs(arc - s_f)))
+            if 0 < k < arc.shape[0] - 1 and abs(float(arc[k]) - s_f) <= slack:
+                sites.setdefault(int(w_i), set()).add(k)
+        out = {w: tuple(sorted(ks)) for w, ks in sorted(sites.items())}
+        self._feed_break_cache = (geom, out)
+        return out
+
+    def _seg_first(self, geom, w_idx, breaks=None):
+        """`_feed_break_seg_first` for wire `w_idx`, or None when it has no
+        break (the unbroken band rule)."""
+        if breaks is None:
+            breaks = self._feed_break_sites(geom)
+        if w_idx not in breaks:
+            return None
+        n_seg = geom["per_wire"][w_idx]["arc_at_knot"].shape[0] - 1
+        return _feed_break_seg_first(n_seg, breaks[w_idx], self.degree)
+
     def _build_basis_polynomials(self, geom):
         """Extract polynomial coefficients per (basis, wing).
 
@@ -3528,6 +3895,11 @@ class BSplineSolver(
             # and the node gaps are not part of it either.
             tuple(sorted(self._node_gap_crossing_junctions())),
         )
+        # momwire#2407: the feed breaks shape the basis. Keyed only when
+        # there are some, so the flag-off key is the one it always was.
+        feed_breaks = self._feed_break_sites(geom)
+        if feed_breaks:
+            basis_key = basis_key + (tuple(feed_breaks.items()),)
         cached_entry = _BASIS_POLY_CACHE.get(basis_key)
         if cached_entry is not None:
             cached_basis, cached_advisory = cached_entry
@@ -3565,10 +3937,17 @@ class BSplineSolver(
         for w_idx, pw in enumerate(geom["per_wire"]):
             arc = pw["arc_at_knot"]
             wire_arc = arc[-1]
-            interior_knots = arc.copy()
-            knots = np.concatenate(
-                [np.full(d, 0.0), interior_knots, np.full(d, wire_arc)]
-            )
+            seg_first = None
+            if w_idx in feed_breaks:
+                knots = _feed_break_knots(arc, feed_breaks[w_idx], d)
+                seg_first = _feed_break_seg_first(
+                    arc.shape[0] - 1, feed_breaks[w_idx], d
+                )
+            else:
+                interior_knots = arc.copy()
+                knots = np.concatenate(
+                    [np.full(d, 0.0), interior_knots, np.full(d, wire_arc)]
+                )
             wire_knots.append(knots)
             n_basis_w = len(knots) - d - 1  # = N_w + d
 
@@ -3619,9 +3998,14 @@ class BSplineSolver(
             # All basis values at all sample points in one
             # `_bspline_basis_rows` call, kept in the (n_total_w, d+1, d+1) band: band column b
             # of segment s is basis s+b, the only bases that segment sees.
-            DM_seg = _design_matrix_band(
-                *_bspline_basis_rows(u_flat, knots, d), n_total_w, d
-            )
+            if seg_first is None:
+                DM_seg = _design_matrix_band(
+                    *_bspline_basis_rows(u_flat, knots, d), n_total_w, d
+                )
+            else:
+                DM_seg = _design_matrix_band_broken(
+                    *_bspline_basis_rows(u_flat, knots, d), seg_first, d
+                )
 
             # V_unit_inv @ vals: convert d+1 basis values per segment to
             # poly coeffs (in u_local). Then divide by h_seg^p column-wise
@@ -3645,13 +4029,19 @@ class BSplineSolver(
 
             per_basis_local_to_global = {}
             for kept_idx, (j, kind, junc_idx, end_pos) in enumerate(kept):
-                seg_lo = max(0, j - d)
-                seg_hi = min(n_total_w, j + 1)
-                n_actual = seg_hi - seg_lo
+                if seg_first is None:
+                    seg_lo = max(0, j - d)
+                    seg_hi = min(n_total_w, j + 1)
+                    seg_rows = np.arange(seg_lo, seg_hi)
+                    band_col = j - seg_rows
+                else:
+                    # momwire#2407: a broken wire's wings, by support.
+                    seg_rows = _basis_support(j, seg_first, d)
+                    band_col = j - seg_first[seg_rows]
+                n_actual = seg_rows.shape[0]
 
                 supp_seg_m = np.zeros(n_wings, dtype=np.int64)
                 polys_m = np.zeros((n_wings, n_poly), dtype=np.float64)
-                seg_rows = np.arange(seg_lo, seg_hi)
                 supp_seg_m[:n_actual] = seg_off + seg_rows
                 # Basis j sits at band column j - s of segment s, which
                 # walks d, d-1, ... down the wing (or j, j-1, ... for the
@@ -3659,7 +4049,7 @@ class BSplineSolver(
                 polys_m[:n_actual, :] = poly_per_seg[
                     seg_rows[:, None],
                     np.arange(n_poly)[None, :],
-                    (j - seg_rows)[:, None],
+                    band_col[:, None],
                 ]
 
                 all_supp_seg.append(supp_seg_m)
@@ -9660,8 +10050,22 @@ class BSplineSolver(
                     # after the whole buried fill (its loading included).
                     self._checkpoint()
                     self._add_exact_kernel_correction(
-                        Z, geom, supp_seg, polys, self.k, above_only=True
+                        Z, geom, supp_seg, polys, self.k, medium="above"
                     )
+                    if self._serves_exact_kernel_below_buried:
+                        # momwire#2418: then the below/below ones, at Re(k_m)
+                        # in the lower medium's permittivity.
+                        self._checkpoint()
+                        _eps_t, eps_m, _k_p, k_m, _c2, _a_m = self._buried_medium()
+                        self._add_exact_kernel_correction(
+                            Z,
+                            geom,
+                            supp_seg,
+                            polys,
+                            _exact_kernel_seam.below_kernel_wavenumber(k_m),
+                            medium="below",
+                            eps=eps_m,
+                        )
                 return Z
             return self._compute_Z_operator_buried(
                 geom, supp_seg, polys, rows=rows, compact=compact
@@ -9796,25 +10200,28 @@ class BSplineSolver(
                 edges.setdefault(i, []).append((sl, arc, a_w))
         return [(S, lab, edges[i]) for i, (S, lab) in enumerate(lines)]
 
-    def _exact_kernel_jobs(self, geom, above_only=False):
+    def _exact_kernel_jobs(self, geom, medium=None):
         """[(segment indices, edges, radius labels or None)]: every coaxial
         group (labels None), then every stepped line's cross job
         (momwire#1438). The two own disjoint pairs, so their corrections
         add; a deck with no step has no cross job.
 
-        `above_only` (momwire#1619 stage 1, a deck with buried wires): each
-        job cut to its above-ground segments, so no pair touching a buried
-        one is corrected. Media are per wire and an edge lies on one wire,
-        so an edge is kept or dropped whole. A job left empty is dropped,
-        and so is a cross job left with one radius: its pairs were the step
-        into the buried wire."""
+        `medium` (a deck with buried wires): "above" (momwire#1619 stage 1)
+        cuts each job to its above-ground segments, so no pair touching a
+        buried one is corrected; "below" (momwire#2418) to its buried ones.
+        Either way no pair spanning the interface is corrected. Media are per
+        wire and an edge lies on one wire, so an edge is kept or dropped
+        whole. A job left empty is dropped, and so is a cross job left with
+        one radius: its pairs were the step across the interface."""
         jobs = [(S, g_edges, None) for S, g_edges in self._exact_kernel_groups(geom)]
         jobs += [
             (S, g_edges, lab) for S, lab, g_edges in self._exact_kernel_lines(geom)
         ]
-        if not above_only:
+        if medium is None:
             return jobs
         above = ~np.asarray(self._below_segments(geom), dtype=bool)
+        if medium == "below":
+            above = ~above
         out = []
         for S, g_edges, lab in jobs:
             keep = above[S]
@@ -9828,7 +10235,9 @@ class BSplineSolver(
             out.append((S[keep], edges, lab))
         return out
 
-    def _exact_kernel_base_J(self, geom, S, g_edges, k, rows=None, fill=None):
+    def _exact_kernel_base_J(
+        self, geom, S, g_edges, k, rows=None, fill=None, ek_se=_EK_DEFAULT
+    ):
         """The (d+1, d+1, n, n) moments the free-space fill put on the
         group's pairs, recomputed through the same kernels with the same
         arguments (`_build_J_blocks` restricted to the group), so the
@@ -9838,7 +10247,9 @@ class BSplineSolver(
         returns only those observer rows, (d+1, d+1, r1 - r0, n): every
         kernel below takes an observer window natively, as the chunked fill
         uses them. `fill` is `_exact_kernel_fill_spec`'s (ek, ladder), hoisted
-        by a caller that walks many windows."""
+        by a caller that walks many windows. `ek_se`: the same-edge EK spec
+        the fill used (default: the solver's; None for a buried block,
+        momwire#2418)."""
         d = self.degree
         seg_l, seg_r = geom["seg_l"], geom["seg_r"]
         n = S.size
@@ -9868,7 +10279,8 @@ class BSplineSolver(
                 ek=ek_g,
                 ladder=ladder,
             )
-        ek_se = _EK_SAME_EDGE if self.extended_kernel else None
+        if ek_se is _EK_DEFAULT:
+            ek_se = _EK_SAME_EDGE if self.extended_kernel else None
         loc = np.full(int(geom["n_segs_total"]), -1, dtype=np.int64)
         loc[S] = np.arange(n)
         for sl, arc, a_w in g_edges:
@@ -9893,16 +10305,20 @@ class BSplineSolver(
             )
         return J
 
-    def _exact_kernel_fill_spec(self, geom, k, above_only=False):
+    def _exact_kernel_fill_spec(self, geom, k, medium=None):
         """(ek, ladder): the whole-mesh EK spec and pair-order ladder the
-        fill used, which the base moments must reproduce. `above_only`
+        fill used, which the base moments must reproduce. `medium="above"`
         (momwire#1619): the buried fill's above/above blocks' spec
-        (`_ek_spec_above`, `_build_J_blocks_subset`'s ladder)."""
-        if above_only:
-            ek = self._ek_spec_above(geom) if self.extended_kernel else None
-            above = ~np.asarray(self._below_segments(geom), dtype=bool)
+        (`_ek_spec_above`, `_build_J_blocks_subset`'s ladder); "below"
+        (momwire#2418): its below/below blocks', which never extend."""
+        if medium is not None:
+            below = np.asarray(self._below_segments(geom), dtype=bool)
+            mine = below if medium == "below" else ~below
+            ek = None
+            if medium == "above" and self.extended_kernel:
+                ek = self._ek_spec_above(geom)
             return ek, self._fill_ladder(
-                k, geom["seg_l"][above], geom["seg_r"][above], None
+                k, geom["seg_l"][mine], geom["seg_r"][mine], None
             )
         ek = self._ek_spec(geom) if self.extended_kernel else None
         return ek, self._fill_ladder(k, geom["seg_l"], geom["seg_r"], ek)
@@ -9944,7 +10360,7 @@ class BSplineSolver(
         return int(self.swept_mem_mb * 1024 * 1024) // 16
 
     def _add_exact_kernel_correction(
-        self, Z, geom, supp_seg, polys, k, above_only=False
+        self, Z, geom, supp_seg, polys, k, medium=None, eps=None
     ):
         """Z += Z_exact - Z_base over every coaxial group (momwire#1408),
         and over the cross-radius pairs of every line with a radius step
@@ -9972,14 +10388,20 @@ class BSplineSolver(
         are recomputed as `_exact_kernel_base_J` does, which stays behind
         `_EXACT_KERNEL_BASE_DEDUP` as the reference.
 
-        `above_only` (momwire#1619 stage 1): a deck with buried wires, Z its
-        whole buried fill. Only the coaxial pairs whose two segments are
-        both above ground are corrected (`_exact_kernel_jobs`), against the
-        base the buried fill's above/above direct block put there
-        (`_exact_kernel_fill_spec`); the rest keeps the fill's kernel."""
+        `medium` (a deck with buried wires, Z its whole buried fill):
+        "above" (momwire#1619 stage 1) corrects only the coaxial pairs whose
+        two segments are both above ground (`_exact_kernel_jobs`), against
+        the base the buried fill's above/above direct block put there
+        (`_exact_kernel_fill_spec`); "below" (momwire#2418) the buried ones,
+        against the below/below block's base (reduced kernel), with `k` the
+        real wavenumber the caller evaluates them at
+        (`_exact_kernel_seam.below_kernel_wavenumber`) and `eps` the lower
+        medium's permittivity, which the assembly divides the scalar
+        potential by. A pair spanning the interface keeps the fill's kernel.
+        """
         if not _EXACT_KERNEL_ROW_WINDOWS:
             return self._add_exact_kernel_correction_whole(
-                Z, geom, supp_seg, polys, k, above_only
+                Z, geom, supp_seg, polys, k, medium, eps
             )
         d = self.degree
         nd = d + 1
@@ -9988,13 +10410,25 @@ class BSplineSolver(
         seg_a = self._seg_radius(geom)
         n_total = int(geom["n_segs_total"])
         polys_c = np.ascontiguousarray(polys, dtype=np.float64)
+        if eps is None:
+            eps = self.eps
+        in_medium = bool(np.iscomplexobj(eps))
         accel = (
             _HAVE_BSPLINE_WINDOWED_ASSEMBLE_ACCEL
             and d <= _BSPLINE_ASSEMBLE_ACCEL_MAX_D
-            and not np.iscomplexobj(self.eps)
+            and (not in_medium or _HAVE_BSPLINE_WINDOWED_CPLX_EPS_ACCEL)
         )
-        fill = self._exact_kernel_fill_spec(geom, k, above_only)
-        for S, g_edges, lab in self._exact_kernel_jobs(geom, above_only):
+        assemble = (
+            _acc.assemble_Z_bspline_windowed_cplx_eps
+            if accel and in_medium
+            else (_acc.assemble_Z_bspline_windowed if accel else None)
+        )
+        eps_arg = complex(eps) if in_medium else float(eps)
+        fill = self._exact_kernel_fill_spec(geom, k, medium)
+        # The below/below block never extends (`_ek_subset`), its same-edge
+        # moments included.
+        ek_se = _EK_SAME_EDGE if self.extended_kernel and medium != "below" else None
+        for S, g_edges, lab in self._exact_kernel_jobs(geom, medium):
             n = S.size
             _axis, x0, sgn, h = _exact_kernel_seam.group_frame(S, seg_l, seg_r, tang)
             budget = self.swept_mem_mb * 1024 * 1024
@@ -10047,7 +10481,7 @@ class BSplineSolver(
                     n_qp_same_edge=self.n_qp_pair_same_edge,
                     ek=fill[0],
                     ladder=fill[1],
-                    ek_se=_EK_SAME_EDGE if self.extended_kernel else None,
+                    ek_se=ek_se,
                     n_segs_total=n_total,
                     cross_lab=lab,
                 )
@@ -10069,7 +10503,7 @@ class BSplineSolver(
                     base.subtract_from(dJ, r0, r1)
                 else:
                     bJ = self._exact_kernel_base_J(
-                        geom, S, g_edges, k, rows=slice(r0, r1), fill=fill
+                        geom, S, g_edges, k, rows=slice(r0, r1), fill=fill, ek_se=ek_se
                     )
                     if lab is not None:
                         # The same-radius pairs are the one-radius groups'.
@@ -10079,7 +10513,7 @@ class BSplineSolver(
                 sB = supp_loc[B]
                 M = B[np.any((sB >= r0) & (sB < r1), axis=1)]
                 if accel:
-                    _acc.assemble_Z_bspline_windowed(
+                    assemble(
                         np.ascontiguousarray(dJ),
                         supp_loc,
                         polys_c,
@@ -10091,14 +10525,14 @@ class BSplineSolver(
                         0,
                         int(n),
                         float(self.omega),
-                        float(self.eps),
+                        eps_arg,
                         float(self.mu),
                         Z,
                         self._cancel_flag,
                     )
                 else:
                     self._assemble_Z_window_numpy(
-                        Z, dJ, supp_loc, polys_c, tan_loc, M, B, r0, r1, n
+                        Z, dJ, supp_loc, polys_c, tan_loc, M, B, r0, r1, n, eps=eps
                     )
                 del dJ
 
@@ -10108,7 +10542,8 @@ class BSplineSolver(
         The near-coaxial pairs (two collinear wires: a feed split, a mast in
         sections) are kept, except where the exact ring kernel runs and
         replaces their moments whole: every segment's, or on a buried deck
-        the above-ground ones' (`_exact_kernel_jobs(above_only=True)`)."""
+        each medium's own (`_exact_kernel_jobs(medium=...)`; on a family that
+        serves the above-ground half only, the above-ground ones')."""
         exact = bool(self._exact_kernel_resolved()[0])
         key = (self._geometry_cache_key(), exact)
         hit = self._close_pair_cache
@@ -10120,7 +10555,10 @@ class BSplineSolver(
         owned = None
         if exact:
             owned = np.ones(int(geom["n_segs_total"]), dtype=bool)
-            if self._exact_kernel_buried():
+            if (
+                self._exact_kernel_buried()
+                and not self._serves_exact_kernel_below_buried
+            ):
                 owned &= ~np.asarray(self._below_segments(geom), dtype=bool)
         pairs = _bspline_close_pairs.close_pair_census(
             geom["seg_l"],
@@ -10353,8 +10791,15 @@ class BSplineSolver(
         in a lossy medium) and permittivity `eps`, each pair at its own
         order: direct pairs added, image pairs (`image`, weighted by `coef`)
         subtracted (momwire#2296). The buried correction's unit, and an
-        oracle's that fills its own direct block in a medium."""
+        oracle's that fills its own direct block in a medium.
+
+        Under `row_of` (an observer-restricted fill) only the pairs that
+        write a kept row are formed (`_bspline_close_pairs.kept_pairs`,
+        momwire#2338): the kept rows are the whole class's to the bit."""
         self._checkpoint()
+        P, Q = _bspline_close_pairs.kept_pairs(P, Q, supp_seg, polys, row_of)
+        if P.size == 0:
+            return
         pi, pj, rows, cols, pidx, sA, sP = self._close_pair_terms(
             geom, P, Q, supp_seg, polys, k, ek, image
         )
@@ -10374,7 +10819,9 @@ class BSplineSolver(
         )
         _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
 
-    def _assemble_Z_window_numpy(self, Z, J, supp, polys, tan, M, N, r0, r1, n):
+    def _assemble_Z_window_numpy(
+        self, Z, J, supp, polys, tan, M, N, r0, r1, n, eps=None
+    ):
         """Z[M, N] += the assembly of one observer-row window J (d+1, d+1,
         r1 - r0, n) whose source window is [0, n): the numpy twin of
         `assemble_Z_bspline_windowed`, wings outside either window skipped
@@ -10407,11 +10854,11 @@ class BSplineSolver(
                     )
                 del J_blk
         Z[np.ix_(M, N)] += 1j * self.omega * self.mu * Z_A + Z_Phi / (
-            1j * self.omega * self.eps
+            1j * self.omega * (self.eps if eps is None else eps)
         )
 
     def _add_exact_kernel_correction_whole(
-        self, Z, geom, supp_seg, polys, k, above_only=False
+        self, Z, geom, supp_seg, polys, k, medium=None, eps=None
     ):
         """The pre-#1411 route: each group's whole (d+1)²·n² correction block
         at once, assembled by `_assemble_Z`. The reference the row-window
@@ -10422,16 +10869,22 @@ class BSplineSolver(
         tang = geom["tangents"]
         seg_a = self._seg_radius(geom)
         n_total = int(geom["n_segs_total"])
-        fill = self._exact_kernel_fill_spec(geom, k, above_only)
-        for S, g_edges, lab in self._exact_kernel_jobs(geom, above_only):
+        fill = self._exact_kernel_fill_spec(geom, k, medium)
+        ek_se = _EK_SAME_EDGE if self.extended_kernel and medium != "below" else None
+        asm_kw = {} if eps is None else {"eps": eps}
+        for S, g_edges, lab in self._exact_kernel_jobs(geom, medium):
             n = S.size
             _axis, x0, sgn, h = _exact_kernel_seam.group_frame(S, seg_l, seg_r, tang)
             if lab is None:
                 dJ = _exact_kernel.coaxial_block(x0, sgn, h, float(seg_a[S[0]]), k, nd)
-                dJ -= self._exact_kernel_base_J(geom, S, g_edges, k, fill=fill)
+                dJ -= self._exact_kernel_base_J(
+                    geom, S, g_edges, k, fill=fill, ek_se=ek_se
+                )
             else:
                 dJ = _exact_kernel.coaxial_cross_block(x0, sgn, h, seg_a[S], lab, k, nd)
-                base = self._exact_kernel_base_J(geom, S, g_edges, k, fill=fill)
+                base = self._exact_kernel_base_J(
+                    geom, S, g_edges, k, fill=fill, ek_se=ek_se
+                )
                 base[:, :, lab[:, None] == lab[None, :]] = 0.0
                 dJ -= base
                 del base
@@ -10446,7 +10899,12 @@ class BSplineSolver(
             td = np.zeros((n + 1, n + 1))
             td[:n, :n] = tang[S] @ tang[S].T
             dZ = self._assemble_Z(
-                dJx, np.ascontiguousarray(loc[supp_seg[B]]), polys[B], geom, td_all=td
+                dJx,
+                np.ascontiguousarray(loc[supp_seg[B]]),
+                polys[B],
+                geom,
+                td_all=td,
+                **asm_kw,
             )
             Z[np.ix_(B, B)] += dZ
 
@@ -11196,6 +11654,12 @@ class BSplineSolver(
                 f"{who}: this deck lists a wire twice and the copy was "
                 "dropped before the solve (momwire#1042); remove the duplicate"
             )
+        if self._feed_break_sites(self._build_geometry()):
+            raise ValueError(
+                f"{who}: not supported with feed_break (momwire#2407): a "
+                "moving point port would need its own break; build the solver "
+                "with feed_break=False"
+            )
         wire = int(wire)
         n_w = len(self.wires_polylines)
         if not 0 <= wire < n_w:
@@ -11836,6 +12300,10 @@ class BSplineSolver(
             knots_vec = wire_knots[w_idx]
             if s_array is None:
                 s_eval = np.clip(arc_at_knot, knots_vec[0], knots_vec[-1])
+                inserted = self._inserted_knots(geom, w_idx)
+                if inserted:
+                    # momwire#2407: the caller's mesh knots only.
+                    s_eval = np.delete(s_eval, list(inserted))
             else:
                 s_eval = np.clip(
                     np.asarray(s_array[w_idx], dtype=np.float64),
@@ -11847,11 +12315,36 @@ class BSplineSolver(
                 continue
             kept, local_to_global = wire_basis_global[w_idx]
             span_polys = _wire_span_polynomials(
-                coeffs, polys, kept, local_to_global, len(arc_at_knot) - 1, d
+                coeffs,
+                polys,
+                kept,
+                local_to_global,
+                len(arc_at_knot) - 1,
+                d,
+                seg_first=self._seg_first(geom, w_idx),
             )
             slope = _eval_span_polynomials(
                 span_polys, arc_at_knot, s_eval, derivative=True
             )
+            breaks = self._feed_break_sites(geom).get(w_idx)
+            if breaks:
+                # momwire#2407: at a break knot the slope jumps (the gap's
+                # charge of each sign); read there, it is the mean of its two
+                # sides, which a symmetric drive makes zero, as the unbroken
+                # basis reads it.
+                tol = 1e-9 * max(float(arc_at_knot[-1]), 1.0)
+                for kb in breaks:
+                    at = np.abs(s_eval - arc_at_knot[kb]) <= tol
+                    if np.any(at):
+                        left = _eval_span_polynomials(
+                            span_polys,
+                            arc_at_knot,
+                            np.full(
+                                int(at.sum()), np.nextafter(arc_at_knot[kb], -np.inf)
+                            ),
+                            derivative=True,
+                        )
+                        slope[at] = 0.5 * (slope[at] + left)
             # A sample that is not a number reads as not a number, as the
             # scipy spline this replaces returned it (its out-of-range
             # answer); clipping cannot move one into the wire.
@@ -11905,6 +12398,10 @@ class BSplineSolver(
             knots_vec = wire_knots[w_idx]
             if s_array is None:
                 s_eval = np.clip(arc_at_knot, knots_vec[0], knots_vec[-1])
+                inserted = self._inserted_knots(geom, w_idx)
+                if inserted:
+                    # momwire#2407: the caller's mesh knots only.
+                    s_eval = np.delete(s_eval, list(inserted))
             else:
                 s_eval = np.clip(
                     np.asarray(s_array[w_idx], dtype=np.float64),
@@ -11923,7 +12420,13 @@ class BSplineSolver(
                         "a current sample position along a wire is not a finite number"
                     )
                 span_polys = _wire_span_polynomials(
-                    coeffs, polys, kept, local_to_global, len(arc_at_knot) - 1, d
+                    coeffs,
+                    polys,
+                    kept,
+                    local_to_global,
+                    len(arc_at_knot) - 1,
+                    d,
+                    seg_first=self._seg_first(geom, w_idx),
                 )
                 I_out += _eval_span_polynomials(
                     span_polys, arc_at_knot, s_eval, derivative=False

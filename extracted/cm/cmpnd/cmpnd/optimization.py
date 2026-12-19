@@ -263,6 +263,7 @@ def _search_settings(
                 "reflection_model",
                 "reflection_sampling",
                 "reflection_credential",
+                "reflection_model_type",
                 "seed",
             }
         )
@@ -278,7 +279,10 @@ def _search_settings(
     if not isinstance(model, str) or not model.strip():
         if not has_proposer:
             raise ValueError("side_questions needs a proposer or reflection_lm")
-        if any(k in config for k in ("reflection_model", "reflection_sampling", "reflection_credential")):
+        if any(
+            k in config
+            for k in ("reflection_model", "reflection_sampling", "reflection_credential", "reflection_model_type")
+        ):
             raise ValueError("Give a reflection_model to use reflection settings")
     config.setdefault("max_proposals", 3)
     config.setdefault("reflection_minibatch_size", 60)
@@ -395,6 +399,26 @@ _COMPONENT_SELECTORS = ("round_robin", "all")
 _GEPA_FLAGS = ("skip_perfect_score", "use_merge", "add_format_failure_as_feedback")
 # A max_merge_invocations no count of merges reaches, for a value such as float("inf").
 _UNBOUNDED_MERGES = 2**31 - 1
+# GEPA's default batch sampler, by the name ``gepa.optimize`` takes it. It is the one a
+# hosted run samples every minibatch with.
+_EPOCH_SHUFFLED = "epoch_shuffled"
+
+
+def check_batch_sampler(sampler: object) -> None:
+    """Refuse a ``batch_sampler`` other than GEPA's default, which a hosted run would ignore.
+
+    A local ``dspy.GEPA`` takes ``gepa_kwargs={"batch_sampler": ...}``. A hosted run
+    draws every minibatch with GEPA's ``"epoch_shuffled"`` sampler, so any other value
+    would never run, and the run would say nothing about it.
+    """
+    if isinstance(sampler, str) and sampler == _EPOCH_SHUFFLED:
+        return
+    raise ValueError(
+        f"An optimization on Cmpnd doesn't take a batch_sampler yet (got {sampler!r}). It "
+        f"would sample its minibatches uniformly with GEPA's default {_EPOCH_SHUFFLED!r} and "
+        "never call yours. Leave batch_sampler unset to run on Cmpnd, or keep your sampler "
+        "by running the optimization locally with client.optimize_program."
+    )
 
 
 def _as_float(number: Any) -> float:
@@ -427,9 +451,15 @@ def _check_gepa_settings(config: dict[str, Any]) -> None:
     What a local run refuses or fails on, it is refused here, before any network call,
     with the error the local run raises: GEPA's own sentence for ``perfect_score=None``
     and an unknown selector name, and Python's for a value GEPA cannot compare or call.
-    A selector object is the one value a local run takes that a hosted run cannot, since
-    it is code. Serve reads JSON the same way (``serve/internal/deploymentsapi/gepa_settings.go``).
+    A selector object and a ``batch_sampler`` other than ``"epoch_shuffled"`` are the
+    values a local run takes that a hosted run cannot, since they are code. A
+    ``"epoch_shuffled"`` sampler is GEPA's default and leaves ``config``. Serve reads
+    JSON the same way (``serve/internal/deploymentsapi/gepa_settings.go``).
     """
+    if "batch_sampler" in config:
+        check_batch_sampler(config["batch_sampler"])
+        # GEPA's default is what the engine does anyway, and it takes no such key.
+        del config["batch_sampler"]
     for key in _GEPA_FLAGS:
         if key in config:
             config[key] = bool(config[key])

@@ -30,6 +30,8 @@ class GitRepositorySettings:
         promotion_open_prs (Union[Unset, bool]):
         fork_open_prs (Union[Unset, bool]):
         ai_review_prs (Union[Unset, bool]): review every pull request against the tracked branch with the workspace's AI
+        fail_ci_tests_check_without_workspace (Union[Unset, bool]): fail the "Windmill CI tests" check, instead of
+            skipping it, on pull requests whose branch has no live fork or dev workspace (GitHub App repositories only)
         open_pr_error (Union[Unset, str]): server-owned, last failure opening a PR for a deploy branch of this repo
         credential (Union[Unset, GitRepositorySettingsCredential]): server-owned, what the repo's own credential reports
             about itself
@@ -46,6 +48,7 @@ class GitRepositorySettings:
     promotion_open_prs: Union[Unset, bool] = UNSET
     fork_open_prs: Union[Unset, bool] = UNSET
     ai_review_prs: Union[Unset, bool] = UNSET
+    fail_ci_tests_check_without_workspace: Union[Unset, bool] = UNSET
     open_pr_error: Union[Unset, str] = UNSET
     credential: Union[Unset, "GitRepositorySettingsCredential"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -75,6 +78,7 @@ class GitRepositorySettings:
         promotion_open_prs = self.promotion_open_prs
         fork_open_prs = self.fork_open_prs
         ai_review_prs = self.ai_review_prs
+        fail_ci_tests_check_without_workspace = self.fail_ci_tests_check_without_workspace
         open_pr_error = self.open_pr_error
         credential: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.credential, Unset):
@@ -107,6 +111,8 @@ class GitRepositorySettings:
             field_dict["fork_open_prs"] = fork_open_prs
         if ai_review_prs is not UNSET:
             field_dict["ai_review_prs"] = ai_review_prs
+        if fail_ci_tests_check_without_workspace is not UNSET:
+            field_dict["fail_ci_tests_check_without_workspace"] = fail_ci_tests_check_without_workspace
         if open_pr_error is not UNSET:
             field_dict["open_pr_error"] = open_pr_error
         if credential is not UNSET:
@@ -160,6 +166,8 @@ class GitRepositorySettings:
 
         ai_review_prs = d.pop("ai_review_prs", UNSET)
 
+        fail_ci_tests_check_without_workspace = d.pop("fail_ci_tests_check_without_workspace", UNSET)
+
         open_pr_error = d.pop("open_pr_error", UNSET)
 
         _credential = d.pop("credential", UNSET)
@@ -181,6 +189,7 @@ class GitRepositorySettings:
             promotion_open_prs=promotion_open_prs,
             fork_open_prs=fork_open_prs,
             ai_review_prs=ai_review_prs,
+            fail_ci_tests_check_without_workspace=fail_ci_tests_check_without_workspace,
             open_pr_error=open_pr_error,
             credential=credential,
         )

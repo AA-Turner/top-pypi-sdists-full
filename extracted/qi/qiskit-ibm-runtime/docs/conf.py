@@ -31,7 +31,7 @@ language = "en"
 # The short X.Y version
 version = ""
 # The full version, including alpha/beta/rc tags
-release = "0.52.1"
+release = "0.53.0"
 # The version of `ibm-quantum-schemas`
 ibm_quantum_schemas_release = importlib.metadata.version("ibm-quantum-schemas")
 
@@ -73,22 +73,6 @@ nbsphinx_prolog += link_str + "{{ docname }}"
 
 # Make `ibm_quantum_schemas_version` available to the `.rst` files.
 rst_epilog = f".. |ibm_quantum_schemas_version| replace:: ``{ibm_quantum_schemas_release}``"
-
-# ----------------------------------------------------------------------------------
-# Patch 'Self' for Python < 3.11 if missing
-# ----------------------------------------------------------------------------------
-
-if not hasattr(typing, "Self"):
-    try:
-        from typing_extensions import Self
-    except ImportError:
-
-        class Self:  # type: ignore[no-redef]
-            """Dummy fallback for 'Self' for older python versions."""
-
-            pass
-
-    typing.Self = Self  # type: ignore[attr-defined]
 
 # ----------------------------------------------------------------------------------
 # Intersphinx

@@ -11,7 +11,7 @@ import sqlite3
 from typing import Any
 
 from probe.foundation.os_backend import os_backend as oscompat
-from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, write_text_atomic
+from probe.foundation.durable.durable import file_lock, fsync_directory, now_iso, read_plain_file, write_text_atomic
 from probe.sdk import errors
 from probe.sdk.artifact.hashing import fingerprint
 from probe.sdk.delivery.journal.contract import has_plain_names
@@ -187,14 +187,7 @@ class ReceiptsMixin:
             return done
         op = intent["op"]
         filename = op["queue_filename"]
-        if not any(
-            (directory / filename).exists()
-            for directory in (
-                self.ops_dir,
-                self.failed_dir,
-                self.dir / "discarded",
-            )
-        ):
+        if not self._is_in_queue(filename):
             # The intent committed but the operation did not. Its staged bytes,
             # not the current source file, are the only valid retry input.
             blob = self.blob_path(op)
@@ -350,15 +343,7 @@ class ReceiptsMixin:
                     path.unlink(missing_ok=True)
                     continue
                 op = intent["op"]
-                filename = op["queue_filename"]
-                if not any(
-                    (directory / filename).exists()
-                    for directory in (
-                        self.ops_dir,
-                        self.failed_dir,
-                        self.dir / "discarded",
-                    )
-                ):
+                if not self._is_in_queue(op["queue_filename"]):
                     self._restore_intent_op(op)
                     recovered += 1
         with file_lock(self.append_lock):
@@ -372,6 +357,46 @@ class ReceiptsMixin:
                 self.recovery_file.unlink(missing_ok=True)
                 fsync_directory(self.dir)
         return recovered
+
+    def list_interrupted_intents(self) -> tuple[list[dict], list[str]]:
+        """(the op of each append a crash cut short, which the next drain restores to `ops/` (`recover_intents`), the
+        intent files that could not be read: torn, a link, a FIFO, or the folder when its listing failed other than by
+        not existing). Read only; a file is never followed or blocked on. Never raises."""
+        ops: list[dict] = []
+        unreadable: list[str] = []
+        if not self.receipt_enabled:
+            return ops, unreadable
+        try:
+            names = sorted(name for name in os.listdir(self.intents_dir) if name.endswith(".json"))
+        except FileNotFoundError:
+            return ops, unreadable
+        except OSError:
+            return ops, [str(self.intents_dir)]
+        for name in names:
+            path = self.intents_dir / name
+            try:
+                intent = json.loads(read_plain_file(path))
+            except FileNotFoundError:
+                continue  # its receipt was saved meanwhile
+            except (OSError, ValueError):
+                intent = None
+            op = intent.get("op") if isinstance(intent, dict) and intent.get("schema") == DELIVERY_SCHEMA else None
+            if not isinstance(op, dict):
+                unreadable.append(str(path))
+                continue
+            if not has_plain_names(op) or not op.get("queue_filename"):
+                continue  # never restored (`_read_intent`)
+            try:
+                if self.receipt(intent.get("correlation")) is None and not self._is_in_queue(op["queue_filename"]):
+                    ops.append(op)
+            except (OSError, ValueError, sqlite3.Error):
+                unreadable.append(str(path))
+        return ops, unreadable
+
+    def _is_in_queue(self, filename: str) -> bool:
+        """Whether an intent's op is in the queue already: in line, refused or set aside."""
+        return any((directory / filename).exists()
+                   for directory in (self.ops_dir, self.failed_dir, self.dir / "discarded"))
 
     def _save_delivery_receipt(self, op: dict, result: Any) -> None:
         if not op.get("correlation"):

@@ -5,12 +5,32 @@ use crate::project::constants::{
     SNOWFLAKE_KEY_PAIR_AUTHENTICATOR, SNOWFLAKE_OAUTH_AUTHENTICATOR,
     SNOWFLAKE_OAUTH_TOKEN_AUTHENTICATOR, SNOWFLAKE_PASSWORD_AUTHENTICATOR,
     SNOWFLAKE_PASSWORD_MFA_AUTHENTICATOR, SNOWFLAKE_PAT_AUTHENTICATOR,
+    SNOWFLAKE_WORKLOAD_IDENTITY_AUTHENTICATOR,
 };
 use crate::project::models::ConnectionConfig;
-use sqlload_auth::auth::models::AuthConfig;
+use sqlload_auth::auth::models::{AuthConfig, WorkloadProvider};
 
-/// The sign-in `connection` (a Snowflake one) asks for, as the Snowflake connector reads its keys, or why SQLLoad can't sign in that way. As in the connector, a private key means a key pair whatever `authenticator` says, `private_key_file` wins over `private_key`, and with no `authenticator` it signs in with `password`.
+/// The sign-in `connection` (a Snowflake one) asks for, as the Snowflake connector reads its keys, or why SQLLoad can't sign in that way. As in the connector, a private key means a key pair whatever `authenticator` says, `private_key_file` wins over `private_key`, with no `authenticator` it signs in with `password`, and only a token, OAuth or workload identity sign-in may leave out `user`, as Snowflake finds the user from what signs in.
 pub fn snowflake_auth(connection: &ConnectionConfig) -> Result<AuthConfig, String> {
+    let auth = connector_sign_in(connection)?;
+    let without_user = matches!(
+        auth,
+        AuthConfig::Pat { .. }
+            | AuthConfig::Oauth { .. }
+            | AuthConfig::OauthClientCredentials { .. }
+            | AuthConfig::OauthAuthorizationCode { .. }
+            | AuthConfig::WorkloadIdentity { .. }
+    );
+    match connection {
+        ConnectionConfig::Snowflake { user, .. } if user.is_empty() && !without_user => Err(
+            "this sign-in needs user; only a token, OAuth or workload identity sign-in may leave it out".to_owned(),
+        ),
+        _ => Ok(auth),
+    }
+}
+
+/// The sign-in the Snowflake connector reads from `connection`'s keys.
+fn connector_sign_in(connection: &ConnectionConfig) -> Result<AuthConfig, String> {
     let ConnectionConfig::Snowflake {
         authenticator,
         password,
@@ -27,6 +47,9 @@ pub fn snowflake_auth(connection: &ConnectionConfig) -> Result<AuthConfig, Strin
         oauth_redirect_uri,
         oauth_token_request_url,
         oauth_scope,
+        workload_identity_provider,
+        workload_identity_entra_resource,
+        workload_identity_host,
         ..
     } = connection
     else {
@@ -50,7 +73,7 @@ pub fn snowflake_auth(connection: &ConnectionConfig) -> Result<AuthConfig, Strin
         });
     }
     let ways = format!(
-        "sign in with password, private_key_file or private_key, or authenticator = \"{SNOWFLAKE_PASSWORD_MFA_AUTHENTICATOR}\", \"{SNOWFLAKE_PAT_AUTHENTICATOR}\", \"{SNOWFLAKE_OAUTH_TOKEN_AUTHENTICATOR}\", \"{SNOWFLAKE_CLIENT_CREDENTIALS_AUTHENTICATOR}\" or \"{SNOWFLAKE_OAUTH_AUTHENTICATOR}\""
+        "sign in with password, private_key_file or private_key, or authenticator = \"{SNOWFLAKE_PASSWORD_MFA_AUTHENTICATOR}\", \"{SNOWFLAKE_PAT_AUTHENTICATOR}\", \"{SNOWFLAKE_OAUTH_TOKEN_AUTHENTICATOR}\", \"{SNOWFLAKE_CLIENT_CREDENTIALS_AUTHENTICATOR}\", \"{SNOWFLAKE_OAUTH_AUTHENTICATOR}\" or \"{SNOWFLAKE_WORKLOAD_IDENTITY_AUTHENTICATOR}\""
     );
     let with_password = |cache_mfa_token: bool, name: &str| {
         password
@@ -103,6 +126,36 @@ pub fn snowflake_auth(connection: &ConnectionConfig) -> Result<AuthConfig, Strin
             client_secret: oauth_client_secret.clone(),
             redirect_uri: oauth_redirect_uri.clone(),
         }),
+        Some(SNOWFLAKE_WORKLOAD_IDENTITY_AUTHENTICATOR) => {
+            let named = workload_identity_provider.as_deref().and_then(|name| {
+                [
+                    WorkloadProvider::Aws,
+                    WorkloadProvider::Gcp,
+                    WorkloadProvider::Azure,
+                    WorkloadProvider::Oidc,
+                ]
+                .into_iter()
+                .find(|provider| provider.name().eq_ignore_ascii_case(name))
+            });
+            let provider = match named {
+                Some(provider) => provider,
+                None => {
+                    return Err(format!(
+                        "authenticator = \"{SNOWFLAKE_WORKLOAD_IDENTITY_AUTHENTICATOR}\" needs workload_identity_provider = \"AWS\", \"GCP\", \"AZURE\" or \"OIDC\", not {workload_identity_provider:?}"
+                    ));
+                }
+            };
+            let token = token.clone().filter(|token| !token.expose().is_empty());
+            if provider == WorkloadProvider::Oidc && token.is_none() {
+                return Err("workload_identity_provider = \"OIDC\" needs token".to_owned());
+            }
+            Ok(AuthConfig::WorkloadIdentity {
+                provider,
+                token,
+                entra_resource: workload_identity_entra_resource.clone(),
+                host: workload_identity_host.clone(),
+            })
+        }
         None => with_password(false, "a connection naming no authenticator"),
         Some(SNOWFLAKE_PASSWORD_AUTHENTICATOR) => with_password(
             false,

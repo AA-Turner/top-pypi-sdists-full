@@ -6,9 +6,8 @@ from .LibraryUtility import AppStoreServerLibraryEnumMeta
 
 class AdvancedCommerceReason(str, Enum, metaclass=AppStoreServerLibraryEnumMeta):
     """
-    The data your app provides to change an item of an auto-renewable subscription.
-
     https://developer.apple.com/documentation/advancedcommerceapi/subscriptionmodifychangeitem
+    https://developer.apple.com/documentation/advancedcommerceapi/subscriptionmodifychangeitemv1
     """
     UPGRADE = "UPGRADE"
     DOWNGRADE = "DOWNGRADE"

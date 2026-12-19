@@ -50,6 +50,7 @@ use crate::files_source::main::read_footers::read_footers;
 use crate::files_source::main::text_charset::text_charset;
 use crate::files_source::models::{DataFile, LoadedFile};
 use crate::files_source::models::{FileColumn, SourceFormat, StoredRead};
+use crate::kept_tables::main::adopts::adopts;
 use crate::load_naming::main::metadata_name::metadata_name;
 use crate::load_naming::models::MetadataRole;
 use crate::loader::_helpers::publish::window_filter;
@@ -1091,22 +1092,14 @@ pub(in crate::loader) fn commit_mode(planned: &WriteMode, range: Option<CommitRa
         Some(CommitRange::Values(values)) if !values.is_empty() => (None, None, values),
         _ => return planned.clone(),
     };
-    match planned {
-        WriteMode::DeleteInsert {
-            cursor_column,
-            replace_key,
-            not_null_keys,
-            ..
-        } => WriteMode::DeleteInsert {
-            cursor_column: cursor_column.clone(),
-            from: narrowed.0,
-            to: narrowed.1,
-            values: narrowed.2,
-            replace_key: replace_key.clone(),
-            not_null_keys: not_null_keys.clone(),
-        },
-        planned => planned.clone(),
+    let mut mode = planned.clone();
+    if let WriteMode::DeleteInsert {
+        from, to, values, ..
+    } = &mut mode
+    {
+        (*from, *to, *values) = narrowed;
     }
+    mode
 }
 
 /// The write mode of a piece: a `delete_insert` replaces only the rows of the `replace_key` values, or cursor values, its rows hold; its commit's range goes when the commit ends.
@@ -1122,6 +1115,7 @@ pub(in crate::loader) fn piece_mode(planned: &WriteMode) -> WriteMode {
             from: None,
             to: None,
             values: Vec::new(),
+            null_cursors: false,
             replace_key: match replace_key.is_empty() {
                 true => cursor_column.iter().cloned().collect(),
                 false => replace_key.clone(),
@@ -1294,6 +1288,13 @@ impl Publisher {
         if self.table.spec.checks.is_some() && !self.builds {
             return Cuts::Never(
                 "a table with checks commits whole, so they cover every row of the commit before it publishes any",
+            );
+        }
+        if self.table.mode == WriteMode::Append
+            && adopts(&self.table.spec, self.table.live.as_deref())
+        {
+            return Cuts::Never(
+                "an append into a table SQLLoad didn't create commits whole, as the table has no _sqlload_load_id to remove a stopped load's rows by",
             );
         }
         match &self.table.mode {

@@ -3,6 +3,7 @@
  */
 
 #include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -34,11 +36,11 @@
 #include "onnx/proto_utils.h"
 #include "onnxoptimizer/optimize.h"
 #include "onnxsim.h"
+#include "pass_registry.h"
 #include "precision_estimator.h"
 #include "tensor_pool.h"
 #include "tensor_pool_bridge.h"
 #include "tensor_pool_gguf_bridge.h"
-#include "xnnpack_codegen.h"
 
 namespace py = nanobind;
 using namespace nanobind::literals;
@@ -357,6 +359,46 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
   // resolve "latest" against the same registry ConvertOpsetVersion itself
   // uses, rather than guessing from the (possibly differently-versioned)
   // pip-installed `onnx` package.
+  // The generic pass registry (pass_registry.h): every registered C++ model
+  // transform/analysis by name, with options as one JSON object -- the same
+  // entry point the C ABI (onnxsim_run_pass), Rust and WebAssembly bindings
+  // use. onnxsim/passes.py wraps these as onnxsim.run_pass /
+  // onnxsim.list_passes.
+  m.def("_list_passes", []() { return onnxsim::DescribePassesJson(); });
+  m.def(
+      "_run_pass",
+      [](const std::string& name, const std::vector<py::bytes>& models_bytes,
+         const std::string& options_json,
+         std::optional<
+             std::vector<std::unordered_map<std::string, onnx::TensorProto>>>
+             calibration_data,
+         std::shared_ptr<PyModelExecutor> executor)
+          -> std::tuple<std::optional<py::bytes>, std::string> {
+        InitEnv();
+        std::vector<onnx::ModelProto> models(models_bytes.size());
+        for (size_t i = 0; i < models_bytes.size(); ++i) {
+          if (!ParseProtoFromBytes(&models[i], models_bytes[i].c_str(),
+                                   models_bytes[i].size())) {
+            throw std::invalid_argument("failed to parse ONNX ModelProto #" +
+                                        std::to_string(i));
+          }
+        }
+        onnxsim::PassResult result = onnxsim::RunPass(
+            name, models, options_json,
+            calibration_data.has_value() ? &*calibration_data : nullptr,
+            executor.get());
+        std::optional<py::bytes> out;
+        if (result.model.has_value()) {
+          std::string bytes;
+          result.model->SerializeToString(&bytes);
+          out = py::bytes(bytes.data(), bytes.size());
+        }
+        return {std::move(out), result.info.Dump()};
+      },
+      "name"_a, "models"_a, "options_json"_a = "",
+      "calibration_data"_a.none() = py::none(),
+      "executor"_a.none() = py::none());
+
   m.def("max_default_domain_opset_version", []() {
     return onnx::OpSchemaRegistry::DomainToVersionRange::Instance()
         .Map()
@@ -401,34 +443,24 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
   // rebuild a nested ``MemoryPlan`` dataclass tree, mirroring how
   // ``_model_metrics`` hands its polynomials back to ``model_info`` for the
   // sympy rebuild.
+  // ``attention_tiled=False`` reserves each attention node's S x S score matrix
+  // as transient workspace in the plan (see memory_planning.h); the default
+  // leaves the plan unchanged.
   m.def(
       "_memory_plan",
-      [](const py::bytes& model_bytes, bool run_shape_inference) {
+      [](const py::bytes& model_bytes, bool run_shape_inference,
+         bool attention_tiled) {
         onnx::ModelProto model;
         onnx::ParseProtoFromBytes(&model, model_bytes.c_str(),
                                   model_bytes.size());
         const onnxsim::GraphView view =
             GetGraphView(model, run_shape_inference);
         const onnxsim::MemoryPlan plan =
-            onnxsim::ComputeActivationMemoryPlan(view);
+            onnxsim::ComputeActivationMemoryPlan(view, attention_tiled);
         return MemoryPlanToPyTuple(plan);
       },
-      "model_bytes"_a, "run_shape_inference"_a = true);
-
-  // Emit a standalone C source file reconstructing `model` as an XNNPACK
-  // Subgraph (see xnnpack_codegen.h for scope/layout convention). Unlike
-  // _memory_plan, this needs no shape-inference flag: GenerateXnnpackC always
-  // runs it internally, since generated code must bake in concrete shapes.
-  m.def(
-      "_generate_xnnpack_c",
-      [](const py::bytes& model_bytes, const std::string& function_prefix) {
-        onnx::ModelProto model;
-        onnx::ParseProtoFromBytes(&model, model_bytes.c_str(),
-                                  model_bytes.size());
-        return onnxsim::xnnpack_backend::GenerateXnnpackC(model,
-                                                          function_prefix);
-      },
-      "model_bytes"_a, "function_prefix"_a);
+      "model_bytes"_a, "run_shape_inference"_a = true,
+      "attention_tiled"_a = true);
 
   // Data-free Cross-Layer Equalization preprocessing (not itself a
   // quantization scheme) -- see CrossLayerEqualize in onnxsim.h. Pure graph
@@ -453,7 +485,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
   // symmetric) and activations to uint8 at runtime via DynamicQuantizeLinear
   // -- see QuantizeDynamic in onnxsim.h. Pure graph rewrite: no ModelExecutor
   // or calibration data needed.
-#ifdef ONNXSIM_HAS_NON_CORE_FEATURES
   m.def(
       "quantize_dynamic",
       [](const py::bytes& model_proto_bytes) -> py::bytes {
@@ -467,7 +498,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
         return py::bytes(out.data(), out.size());
       },
       "model_bytes"_a);
-#endif  // ONNXSIM_HAS_NON_CORE_FEATURES
 
   // Same rewrite as quantize_dynamic, but the dequantize step is a single
   // ONNX Runtime "com.microsoft" contrib op (MatMulIntegerToFloat) instead
@@ -1299,6 +1329,54 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
       },
       "executor"_a, "float_model_bytes"_a, "quantized_model_bytes"_a,
       "calibration_data"_a, "percdamp"_a = 0.01, "proc_block_size"_a = 128);
+
+  // GPTQ's column loop alone (GptqColumns in gptq_entry.h) on float64
+  // arrays, for onnxsim.gptq._gptq_quantize_columns: w_nk [N, K],
+  // scale_blocks [N, G], hinv [K, K], optional per-element code bounds
+  // lo / hi [N, K]. Returns the [N, K] codes.
+  using F64Array = py::ndarray<const double, py::c_contig, py::device::cpu>;
+  m.def(
+      "gptq_columns",
+      [](F64Array w_nk, F64Array scale_blocks, int64_t quant_block_size,
+         F64Array hinv, int64_t proc_block_size, std::optional<F64Array> lo,
+         std::optional<F64Array> hi, double qmin, double qmax,
+         int num_threads) {
+        if (w_nk.ndim() != 2 || scale_blocks.ndim() != 2 || hinv.ndim() != 2) {
+          throw std::invalid_argument("gptq_columns: arrays must be 2-D");
+        }
+        const int64_t n = static_cast<int64_t>(w_nk.shape(0));
+        const int64_t k = static_cast<int64_t>(w_nk.shape(1));
+        const int64_t groups = static_cast<int64_t>(scale_blocks.shape(1));
+        if (static_cast<int64_t>(scale_blocks.shape(0)) != n ||
+            static_cast<int64_t>(hinv.shape(0)) != k ||
+            static_cast<int64_t>(hinv.shape(1)) != k || quant_block_size <= 0 ||
+            proc_block_size <= 0 || (k - 1) / quant_block_size >= groups ||
+            lo.has_value() != hi.has_value()) {
+          throw std::invalid_argument("gptq_columns: inconsistent shapes");
+        }
+        for (const auto* b : {&lo, &hi}) {
+          if (b->has_value() &&
+              ((*b)->ndim() != 2 || static_cast<int64_t>((*b)->shape(0)) != n ||
+               static_cast<int64_t>((*b)->shape(1)) != k)) {
+            throw std::invalid_argument("gptq_columns: lo / hi must be [N, K]");
+          }
+        }
+        auto* codes = new double[static_cast<size_t>(n * k)];
+        py::capsule owner(
+            codes, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+        {
+          py::gil_scoped_release release;
+          GptqColumns(w_nk.data(), n, k, scale_blocks.data(), groups,
+                      quant_block_size, hinv.data(), proc_block_size,
+                      lo ? lo->data() : nullptr, hi ? hi->data() : nullptr,
+                      qmin, qmax, num_threads, codes);
+        }
+        return py::ndarray<py::numpy, double, py::ndim<2>>(
+            codes, {static_cast<size_t>(n), static_cast<size_t>(k)}, owner);
+      },
+      "w_nk"_a, "scale_blocks"_a, "quant_block_size"_a, "hinv"_a,
+      "proc_block_size"_a, "lo"_a = py::none(), "hi"_a = py::none(),
+      "qmin"_a = -7.0, "qmax"_a = 7.0, "num_threads"_a = 4);
 #endif  // ONNXSIM_HAS_NON_CORE_FEATURES
 
   // GPTAQ (Li, Yin, Lee, Xiao, Panda, 2025): a small, closed-form
@@ -3686,7 +3764,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
 
   // Lists the activation tensor names quantize_static could quantize --
   // see ListQuantizableActivations in onnxsim.h.
-#ifdef ONNXSIM_HAS_NON_CORE_FEATURES
   m.def(
       "list_quantizable_activations",
       [](const py::bytes& model_proto_bytes) -> std::vector<std::string> {
@@ -3697,7 +3774,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
         return ListQuantizableActivations(model);
       },
       "model_bytes"_a);
-#endif  // ONNXSIM_HAS_NON_CORE_FEATURES
 
   // Statically (calibration-based) quantizes MatMul/Gemm/Conv: weights to
   // INT8
@@ -3706,7 +3782,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
   // derived from `activation_ranges` (tensor name -> (min, max), typically
   // from list_quantizable_activations plus running the float model over
   // calibration data) -- see QuantizeStatic in onnxsim.h.
-#ifdef ONNXSIM_HAS_NON_CORE_FEATURES
   m.def(
       "quantize_static",
       [](const py::bytes& model_proto_bytes,
@@ -3722,12 +3797,10 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
         return py::bytes(out.data(), out.size());
       },
       "model_bytes"_a, "activation_ranges"_a);
-#endif  // ONNXSIM_HAS_NON_CORE_FEATURES
 
   // Same as quantize_static, but a "W8A16" scheme: the weight stays INT8,
   // while the activation is quantized to uint16 instead of uint8 (an 8x
   // finer calibrated affine step) -- see QuantizeStaticInt16 in onnxsim.h.
-#ifdef ONNXSIM_HAS_NON_CORE_FEATURES
   m.def(
       "quantize_static_int16",
       [](const py::bytes& model_proto_bytes,
@@ -3743,7 +3816,6 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
         return py::bytes(out.data(), out.size());
       },
       "model_bytes"_a, "activation_ranges"_a);
-#endif  // ONNXSIM_HAS_NON_CORE_FEATURES
 
   // Lists the *output* tensor names quantize_qoperator could additionally
   // quantize, on top of list_quantizable_activations' input names -- see
@@ -4244,7 +4316,7 @@ NB_MODULE(onnxsim_cpp2py_export, m) {
          // exactly the case SimplifyConsumeInput's doc comment calls out as
          // safe, and it does not touch the caller's own Python object (which
          // was only ever serialized *from*, not aliased). See
-         // bench/RESULTS_synthetic_decoder_oom.md for why this matters.
+         // docs/bench/RESULTS_synthetic_decoder_oom.md for why this matters.
          auto const result = SimplifyConsumeInput(
              *executor, model, skip_optimizers, constant_folding,
              shape_inference, tensor_size_threshold, target_opset_version,

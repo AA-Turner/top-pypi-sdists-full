@@ -78,6 +78,11 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
         print(f"  Wiring:    {'✔ ' + w['message'] if w['ok'] else '✖ ' + w['message']}")
         if z:
             print(f"  ZCode:     {'✔ ' + z['message'] if z['ok'] else '✖ ' + z['message']}")
+        zp = report.get("wiring_zcode_plans")
+        if zp and (not zp["ok"] or os.path.isfile(AgentInstaller.ZCODE_PROVIDER_CONFIG)):
+            # A plan is never pointed at the proxy; ✔ only when 5.17.3's overlay came out.
+            mark = "✔ " if zp["ok"] and zp.get("removed") else ("○ " if zp["ok"] else "✖ ")
+            print(f"  ZCode plans: {mark}{zp['message']}")
         c = report.get("wiring_codex")
         if c:
             print(f"  Codex:     {'✔ ' + c['message'] if c['ok'] else '✖ ' + c['message']}")
@@ -104,6 +109,9 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
         zc = report.get("unwired_zcode")
         if zc:
             print(f"  ZCode:     {'✔ ' + zc['message'] if zc['ok'] else '✖ ' + zc['message']}")
+        zp = report.get("unwired_zcode_plans")
+        if zp and (zp["ok"] or os.path.isfile(AgentInstaller.ZCODE_PROVIDER_CONFIG)):
+            print(f"  ZCode plans: {'✔ ' + zp['message'] if zp['ok'] else '✖ ' + zp['message']}")
         cx = report.get("unwired_codex")
         if cx:
             print(f"  Codex:     {'✔ ' + cx['message'] if cx['ok'] else '✖ ' + cx['message']}")
@@ -122,13 +130,31 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
         print(f"  Claude Code wired: {'✔ ' + str(st['claude_code_env_value']) if st['claude_code_wired'] else '○ not wired'}")
         zcode = st.get("zcode_providers") or []
         print(f"  ZCode wired:       {'✔ ' + ', '.join(zcode) if zcode else '○ not wired'}")
+        plans = st.get("zcode_account_plans") or []
+        direct = st.get("zcode_direct") or {}
+        # A plan is not proxied: its gateway only serves the official ZCode
+        # client. Direct plan traffic is the design; a plan still pointing at the
+        # proxy is the overlay 5.17.3 left behind.
+        plan_direct = {name: count for name, count in direct.items() if name.startswith("account:")}
+        other_direct = {name: count for name, count in direct.items() if not name.startswith("account:")}
+        if plans:
+            print(f"  ZCode plans:       ⚡ {', '.join(plans)} still point at the proxy (left by 5.17.3) "
+                  "— `tokensafe proxy on` removes the overlay, then restart ZCode")
+        elif plan_direct or os.path.isfile(AgentInstaller.ZCODE_PROVIDER_CONFIG):
+            print("  ZCode plans:       ○ direct — the plan gateway only serves the official ZCode client, "
+                  "so plans are not proxied")
+        if other_direct:
+            total = sum(other_direct.values())
+            summary = ", ".join(f"{name} ×{count}" for name, count in sorted(other_direct.items(), key=lambda kv: -kv[1]))
+            print(f"  ZCode direct:      ⚠ at least {total} model request(s) today went straight to the provider: {summary}")
+            print("                     → for a custom provider: set its base URL to http://127.0.0.1:8765 in ZCode, then restart")
         print(f"  Codex wired:       {'✔ model_provider = tokensafe' if st.get('codex_wired') else '○ not wired'}")
         print(f"  Cursor wired:      {'✔ openAIBaseUrl = ' + str(st['cursor_base_url']) if st.get('cursor_wired') else '○ not wired'}")
         model_routes = st.get("model_routes") or {}
         print(f"  Model routes:      {'✔ ' + ', '.join(sorted(model_routes)) if model_routes else '○ none (custom providers need one)'}")
         traffic = st.get("traffic_age_seconds")
         if traffic is None:
-            print("  Last traffic:      no proxy log yet")
+            print("  Last traffic:      no request yet")
         else:
             hours = traffic / 3600.0
             label = f"{int(hours)}h ago" if hours >= 1 else f"{int(traffic)}s ago"
@@ -139,8 +165,7 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
                     "pointed at 127.0.0.1:8765. Run `tokensafe proxy on`, or for a custom provider "
                     "set its base URL to the proxy and add `tokensafe proxy route add --model …`."
                 )
-        hb = st.get("heartbeat_age_seconds")
-        print(f"  Heartbeat:         {f'{hb}s ago' if hb is not None else 'no heartbeat yet'}\n")
+        print()
         return
     port_arg = None
     for pi, parg in enumerate(args[1:], start=1):

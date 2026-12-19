@@ -312,7 +312,7 @@ def test_crawl_tools_only_read_or_locally_shortlist_existing_runs():
 
 def test_tool_count():
 	"""工具总数应与当前注册一致。"""
-	assert len(TOOLS) == 91
+	assert len(TOOLS) == 92
 
 
 def test_mcp_tool_count_matches_readme():
@@ -327,6 +327,19 @@ def test_server_instructions_carry_doctrine():
 	assert "all implemented" in SERVER_INSTRUCTIONS
 	assert "boss schema" in SERVER_INSTRUCTIONS
 	assert "NOT_SUPPORTED" in SERVER_INSTRUCTIONS
+
+
+def test_server_instructions_cover_hr_collect_consent_and_unknown_outcome():
+	instructions = SERVER_INSTRUCTIONS
+
+	assert "hr_collect" in instructions
+	assert "For hr_collect, preview with dry_run" in instructions
+	assert "explicit operator approval for that geek_id and security_id" in instructions
+	assert "before setting yes=true" in instructions
+	assert "favorite star" in instructions
+	assert "official recommended-candidate detail page" in instructions
+	assert "never retry automatically" in instructions
+	assert "Do not call it while the automation stop switch is open" in instructions
 
 
 def test_every_tool_maps_to_registered_command():
@@ -1454,6 +1467,108 @@ def test_run_boss_write_timeout_still_requires_outcome_check(mock_run):
 	assert "未确认的写操作不要直接重试" in result["error"]["recovery_action"]
 
 
+_COLLECT_ARGS = ("hr", "collect", "--geek-id", "geek-1", "--security-id", "sec-1")
+
+
+def test_hr_collect_interrupt_recovery_checks_official_favorite_star():
+	from boss_agent_cli import mcp_server
+
+	recovery = mcp_server._write_interrupt_recovery(_COLLECT_ARGS)
+
+	assert "本地 checkpoint" in recovery
+	assert "官方页面" in recovery
+	assert "官方推荐牛人详情页" in recovery
+	assert "收藏星标" in recovery
+	assert "outcome_unknown=true" in recovery
+	assert "replay_safe=false" in recovery
+	assert "chatmsg" not in recovery
+
+
+@patch("server.subprocess.run")
+def test_mcp_timeout_for_hr_collect_marks_outcome_unknown(mock_run):
+	"""hr collect 超时没有本地 checkpoint，只能按官方页面星标核对结果。"""
+	from boss_agent_cli import mcp_server
+
+	mock_run.side_effect = subprocess.TimeoutExpired("boss", 120)
+	may_write = mcp_server._tool_may_write(
+		"boss_hr_collect",
+		{"geek_id": "geek-1", "security_id": "sec-1", "yes": True},
+	)
+	assert may_write is True
+
+	result = _run_boss(*_COLLECT_ARGS, may_write=may_write)
+
+	assert result["ok"] is False
+	assert result["error"]["code"] == "WORKFLOW_TIMEOUT"
+	assert result["error"]["recoverable"] is False
+	assert result["error"]["details"]["outcome_unknown"] is True
+	assert result["error"]["details"]["replay_safe"] is False
+	recovery = result["error"]["recovery_action"]
+	assert "本地 checkpoint" in recovery
+	assert "官方页面" in recovery
+	assert "官方推荐牛人详情页" in recovery
+	assert "收藏星标" in recovery
+	assert "chatmsg" not in recovery
+
+
+def test_mcp_cancel_for_hr_collect_marks_outcome_unknown(monkeypatch):
+	"""取消 hr collect 与超时同口径：先核对官方收藏星标，不自动重试。"""
+	from boss_agent_cli import mcp_server
+
+	class CollectProcess:
+		def __init__(self):
+			self.returncode = None
+			self.started = asyncio.Event()
+			self.finished = asyncio.Event()
+			self.signals = []
+
+		async def communicate(self):
+			self.started.set()
+			await self.finished.wait()
+			self.returncode = 0
+			return b"", b""
+
+		def send_signal(self, sig):
+			self.signals.append(sig)
+			self.finished.set()
+
+		def terminate(self):
+			self.signals.append("terminate")
+			self.finished.set()
+
+		def kill(self):
+			self.signals.append("kill")
+			self.finished.set()
+
+	process = CollectProcess()
+
+	async def spawn(*args, **kwargs):
+		return process
+
+	monkeypatch.setattr(mcp_server.asyncio, "create_subprocess_exec", spawn)
+
+	async def scenario():
+		task = asyncio.create_task(mcp_server._run_boss_async(*_COLLECT_ARGS, may_write=True))
+		await asyncio.wait_for(process.started.wait(), 1)
+		task.cancel()
+		return await asyncio.wait_for(task, 1)
+
+	result = asyncio.run(scenario())
+
+	assert result["ok"] is False
+	assert result["error"]["code"] == "WORKFLOW_STOPPED"
+	assert result["error"]["recoverable"] is False
+	assert result["error"]["details"]["outcome_unknown"] is True
+	assert result["error"]["details"]["replay_safe"] is False
+	recovery = result["error"]["recovery_action"]
+	assert "本地 checkpoint" in recovery
+	assert "官方页面" in recovery
+	assert "官方推荐牛人详情页" in recovery
+	assert "收藏星标" in recovery
+	assert "chatmsg" not in recovery
+	assert process.signals == [signal.SIGINT]
+
+
 @pytest.mark.parametrize("may_write", [True, False])
 @patch("server.subprocess.run")
 def test_run_boss_spawn_failure_points_at_install_not_platform_state(mock_run, may_write):
@@ -1657,7 +1772,7 @@ def test_read_only_tool_classification_covers_real_tools_only():
 		"boss_agent_review_approve", "boss_agent_review_reject",
 		"boss_shortlist_add", "boss_shortlist_annotate", "boss_shortlist_remove",
 		"boss_preset_add", "boss_preset_remove", "boss_watch_add", "boss_watch_remove",
-		"boss_hr_greet", "boss_hr_location", "boss_hr_reply", "boss_hr_request_resume",
+		"boss_hr_greet", "boss_hr_collect", "boss_hr_location", "boss_hr_reply", "boss_hr_request_resume",
 		"boss_hr_accept_resume", "boss_hr_exchange",
 		# boss_view_geek 声明 effect: unknown：查看简历同样不能承诺超时后可重放。
 		"boss_hr_resume",
@@ -2140,7 +2255,7 @@ def test_build_args_favorites_list_omits_page_when_absent():
 
 def test_tool_count_after_pr41():
 	"""协议服务工具总数应与当前 MCP 暴露能力完全一致。"""
-	assert len(TOOLS) == 91
+	assert len(TOOLS) == 92
 
 
 def test_build_args_shortlist_add():

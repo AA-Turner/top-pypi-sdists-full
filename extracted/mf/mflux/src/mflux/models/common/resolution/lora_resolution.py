@@ -1,7 +1,11 @@
+import hashlib
 import logging
 import os
 import shutil
+import sys
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from huggingface_hub import snapshot_download
 from huggingface_hub.utils import LocalEntryNotFoundError
@@ -10,6 +14,16 @@ from mflux.cli.defaults.defaults import MFLUX_LORA_CACHE_DIR
 from mflux.models.common.resolution.actions import LoraAction, Rule
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class LibraryLoRA:
+    name: str
+    path: Path
+    root: Path
+    relative_path: Path
+    # The file that --lora <name> takes. Another file with the same name is listed, but not taken.
+    selected: bool
 
 
 class LoraResolution:
@@ -26,6 +40,7 @@ class LoraResolution:
     )  # fmt: off
 
     _registry: dict[str, Path] = {}
+    _same_name: dict[str, list[Path]] = {}
 
     @staticmethod
     def resolve(path: str) -> str:
@@ -119,9 +134,21 @@ class LoraResolution:
         return LoraResolution._find_collection_file(repo_id, filename, local_files_only=True) is not None
 
     @staticmethod
-    def _linked_collection_path(filename: str) -> str | None:
+    def _link_name(repo_id: str, filename: str) -> str:
+        # One link per repo and file, so two repos with the same file name (MOSS's turbo LoRAs are both
+        # lora.safetensors) never resolve to each other's file. Hub repo names can't contain "--", and the file name is
+        # percent-encoded, so no two (repo, file) pairs share a name. A name past 200 bytes keeps its start and a hash,
+        # under the 255-byte limit of most file systems.
+        name = f"{repo_id.replace('/', '--')}--{quote(filename, safe='')}"
+        if len(name.encode()) <= 200:
+            return name
+        digest = hashlib.sha1(name.encode()).hexdigest()[:16]
+        return f"{name.encode()[:150].decode(errors='ignore')}-{digest}{Path(filename).suffix}"
+
+    @staticmethod
+    def _linked_collection_path(repo_id: str, filename: str) -> str | None:
         cache_path = MFLUX_LORA_CACHE_DIR
-        cached_file_path = cache_path / filename
+        cached_file_path = cache_path / LoraResolution._link_name(repo_id, filename)
         if not cached_file_path.is_file():
             return None
         try:
@@ -136,7 +163,7 @@ class LoraResolution:
         cache_path = MFLUX_LORA_CACHE_DIR
         cache_path.mkdir(parents=True, exist_ok=True)
 
-        linked = LoraResolution._linked_collection_path(filename)
+        linked = LoraResolution._linked_collection_path(repo_id, filename)
         if linked is not None:
             return linked
 
@@ -149,7 +176,7 @@ class LoraResolution:
                     local_files_only=local_files_only,
                 )
             )
-            return LoraResolution._find_and_link_file(download_path, filename, cache_path)
+            return LoraResolution._find_and_link_file(download_path, repo_id, filename, cache_path)
         except (LocalEntryNotFoundError, FileNotFoundError):
             return None
 
@@ -172,7 +199,14 @@ class LoraResolution:
         if action == LoraAction.LOCAL:
             return str(Path(path).expanduser())
         if action == LoraAction.REGISTRY:
-            return str(LoraResolution._registry[path])
+            selected = LoraResolution._registry[path]
+            if others := LoraResolution._same_name.get(path):
+                print(
+                    f"⚠️  LoRA '{path}' names {len(others) + 1} files in LORA_LIBRARY_PATH. Using {selected}. "
+                    f"To use another one, pass its full path: {', '.join(str(other) for other in others)}",
+                    file=sys.stderr,
+                )
+            return str(selected)
         if action == LoraAction.HUGGINGFACE_COLLECTION_CACHED:
             repo_id, filename = LoraResolution._split_collection_path(path)
             return LoraResolution._load_collection_from_cache(repo_id, filename)
@@ -263,25 +297,18 @@ class LoraResolution:
         raise FileNotFoundError(f"Could not find LoRA file '{filename}' in HuggingFace repo: {repo_id}")
 
     @staticmethod
-    def _find_and_link_file(download_path: Path, filename: str, cache_path: Path) -> str:
-        found_files = list(download_path.glob(f"**/*{filename}*"))
-        for file in found_files:
-            if file.is_file() and file.suffix in [".safetensors", ".bin"]:
-                if not filename.endswith(file.suffix):
-                    target_name = f"{filename}{file.suffix}"
-                else:
-                    target_name = filename
-
-                target_path = cache_path / target_name
-                if not target_path.exists():
-                    try:
-                        target_path.symlink_to(file)
-                    except (OSError, AttributeError):
-                        shutil.copy2(file, target_path)
-
-                return str(target_path)
-
-        raise FileNotFoundError(f"Could not find LoRA file '{filename}' in downloaded files")
+    def _find_and_link_file(download_path: Path, repo_id: str, filename: str, cache_path: Path) -> str:
+        # The file the user named, exactly: a pattern match would also take edit_lora.safetensors for lora.safetensors
+        file = download_path / filename
+        if not file.is_file() or file.suffix not in (".safetensors", ".bin"):
+            raise FileNotFoundError(f"Could not find LoRA file '{filename}' in downloaded files")
+        target_path = cache_path / LoraResolution._link_name(repo_id, filename)
+        if not target_path.exists():
+            try:
+                target_path.symlink_to(file)
+            except (OSError, AttributeError):
+                shutil.copy2(file, target_path)
+        return str(target_path)
 
     @staticmethod
     def get_registry() -> dict[str, Path]:
@@ -289,23 +316,39 @@ class LoraResolution:
 
     @staticmethod
     def discover_files(library_paths: list[Path]) -> dict[str, Path]:
-        lora_files = {}
-        for library_path in reversed(library_paths):
-            if not library_path.exists() or not library_path.is_dir():
+        return {lora.name: lora.path for lora in LoraResolution.library_files(library_paths) if lora.selected}
+
+    @staticmethod
+    def library_files(library_paths: list[Path]) -> list[LibraryLoRA]:
+        # Every .safetensors file of the library, also when two have the same name. A name goes to the file in the
+        # first library path, and in one library path to the first file in sorted order.
+        files, seen, names = [], set(), set()
+        for root in library_paths:
+            if not root.is_dir():
                 continue
-            for safetensor_path in library_path.rglob("*.safetensors"):
-                basename = safetensor_path.stem
-                if basename.isdigit() and safetensor_path.parent.name == "transformer":
+            for file in sorted(root.rglob("*.safetensors")):
+                if file.stem.isdigit() and file.parent.name == "transformer":
                     continue
-                lora_files[basename] = safetensor_path.resolve()
-        return lora_files
+                if (key := (file.stem, file.resolve())) in seen:
+                    continue
+                seen.add(key)
+                # The relative path comes from the path in the library: a linked file can resolve outside of it.
+                relative_path = file.relative_to(root)
+                files.append(LibraryLoRA(file.stem, key[1], root, relative_path, selected=file.stem not in names))
+                names.add(file.stem)
+        return files
 
     @staticmethod
     def _initialize_registry() -> None:
         library_path_env = os.environ.get("LORA_LIBRARY_PATH")
         if library_path_env:
             library_paths = [Path(p.strip()) for p in library_path_env.split(":") if p.strip()]
-            LoraResolution._registry = LoraResolution.discover_files(library_paths)
+            files = LoraResolution.library_files(library_paths)
+            LoraResolution._registry = {lora.name: lora.path for lora in files if lora.selected}
+            LoraResolution._same_name = {}
+            for lora in files:
+                if not lora.selected:
+                    LoraResolution._same_name.setdefault(lora.name, []).append(lora.path)
 
 
 LoraResolution._initialize_registry()

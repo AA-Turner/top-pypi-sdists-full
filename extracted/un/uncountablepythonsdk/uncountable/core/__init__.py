@@ -1,5 +1,5 @@
 from .async_batch import AsyncBatchProcessor
-from .client import Client
+from .client import Client, ClientConfig
 from .file_upload import MediaFileUpload, UploadedFile
 from .types import AuthDetailsApiKey, AuthDetailsBearerToken, AuthDetailsOAuth
 
@@ -9,6 +9,7 @@ __all__: list[str] = [
     "AuthDetailsOAuth",
     "AsyncBatchProcessor",
     "Client",
+    "ClientConfig",
     "MediaFileUpload",
     "UploadedFile",
 ]

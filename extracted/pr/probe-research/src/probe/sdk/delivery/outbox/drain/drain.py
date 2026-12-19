@@ -15,6 +15,7 @@ from .....foundation.durable.durable import (
     now_iso)
 from probe.sdk.delivery.status_fields import StatusField
 from ...ops.awaited import skip_held_slug_checks_in
+from ...uploader_slot import mark_queued_sends, settle_slots
 
 
 @skip_held_slug_checks_in  # it binds and settles held creates itself
@@ -309,7 +310,9 @@ class DrainPass(_DrainPassParts):
         if not self._take_lock():
             return self.report
         try:
-            self._deliver_queue()
+            with mark_queued_sends():
+                self._deliver_queue()
+            settle_slots(self)
         finally:
             self._finish_pass()
         return self.report

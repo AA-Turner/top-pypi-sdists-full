@@ -4,7 +4,7 @@ requires = ["uv-build>=0.8"]
 
 [project]
 name = "extra-platforms"
-version = "15.0.1"
+version = "15.1.0"
 description = "🔎 Detect architectures, platforms, shells, terminals, CI systems and agents, grouped by family"
 readme = "readme.md"
 keywords = [
@@ -19,6 +19,7 @@ keywords = [
     "Android",
     "Apple Terminal",
     "Arch Linux",
+    "Arch Linux ARM",
     "Architecture detection",
     "ARM (32-bit)",
     "ARM64 (AArch64)",
@@ -73,6 +74,7 @@ keywords = [
     "GNOME Terminal",
     "GNU Screen",
     "GNU/Hurd",
+    "Gravity Linux",
     "Guix System",
     "Haiku",
     "Hardware detection",
@@ -263,7 +265,7 @@ pytest = ["pytest>=7.3.2"]
 [project.urls]
 Changelog = "https://github.com/kdeldycke/extra-platforms/blob/main/changelog.md"
 Documentation = "https://kdeldycke.github.io/extra-platforms"
-Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v15.0.1"
+Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v15.1.0"
 Funding = "https://github.com/sponsors/kdeldycke"
 Homepage = "https://github.com/kdeldycke/extra-platforms"
 Issues = "https://github.com/kdeldycke/extra-platforms/issues"
@@ -282,7 +284,7 @@ test = [
     "pytest-github-actions-annotate-failures>=0.4.2",
     "pytest-randomly>=3.8",
     "pytest-xdist[psutil]>=3.0.2",
-    "requests>=2.34",
+    "requests>=2.19",
 ]
 docs = [
     "click-extra[sphinx]>=10.4",
@@ -392,23 +394,8 @@ extend-exclude = [
 [tool.typos.type.svg]
 check-file = false
 
-[tool.mypy]
-check_untyped_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_return_any = true
-warn_unreachable = true
-pretty = true
-warn_unused_configs = true
-
-[[tool.mypy.overrides]]
-module = "click_extra.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["sphinx.*"]
-ignore_missing_imports = true
-follow_imports = "skip"
+[tool.ty.rules]
+unsound-return = "error"
 
 [tool.pytest]
 addopts = [
@@ -428,7 +415,6 @@ xfail_strict = true
 
 [tool.coverage.run]
 source = ["extra_platforms"]
-omit = ["*/extra_platforms/_types.py"]
 branch = true
 parallel = true
 patch = ["subprocess"]
@@ -438,7 +424,7 @@ fail_under = 86.5
 precision = 2
 
 [tool.bumpversion]
-current_version = "15.0.1"
+current_version = "15.1.0"
 parse = '(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(\.dev(?P<dev>\d+))?'
 serialize = [
     "{major}.{minor}.{patch}.dev{dev}",
@@ -466,6 +452,7 @@ replace = 'version = "{new_version}"'
 
 [[tool.bumpversion.files]]
 filename = "./pyproject.toml"
+ignore_missing_version = true
 search = "releases/tag/v{current_version}"
 replace = "releases/tag/v{new_version}"
 
@@ -547,8 +534,8 @@ os = [
     "windows-2022",
 ]
 
-[tool.repomatic.workflow]
-extra-paths = [
+[tool.repomatic.workflow.extend-paths]
+"tests.yaml" = [
     "AGENTS.md",
     "docs/**",
     "readme.md",

@@ -1,5 +1,6 @@
 # guardianhub_sdk/agents/specialist_base.py
 import json
+import os
 import uuid
 from typing import Dict, Any, List, Optional, TypeVar, Union
 from fastapi import APIRouter, HTTPException,BackgroundTasks , Header
@@ -134,6 +135,9 @@ class SovereignSpecialistBase:
         # 6. The agent's own prompts (prompts/agents/<agent-id>/) to Langfuse, in the background
         from guardianhub.agents.prompt_sync import start_prompt_sync
         start_prompt_sync()
+        # The DNAs the agent declares for missions no sentinel spec starts (specs/dna/), to tool-registry
+        from guardianhub.agents.declared_dna import start_dna_sync
+        start_dna_sync()
         # Self-organization agents (PERSONA_SYNC_ENABLED=true): placeholder persona / policy prompts for granted users
         from guardianhub.agents.persona_sync import start_persona_sync
         start_persona_sync()
@@ -1173,6 +1177,13 @@ class SovereignSpecialistBase:
         summary = (", ".join(f"{s['name']} {s.get('value') if s.get('value') is not None else s.get('string_value')}"
                              for s in evals) or "no evaluator scores yet")
         summary = f"{len(evals)} evaluator score(s): {summary}; {len(failed_checks)} RED step check(s)"
+        # The evaluators chosen for the mission (eval_selection.py) that have not scored it: not yet, or the
+        # tenant's Langfuse project has no evaluator of that name
+        requested = [str(r) for r in payload.get("requested") or []]
+        scored = {str(s.get("name") or "").lower() for s in evals}
+        missing = [r for r in requested if r.lower() not in scored]
+        if missing:
+            summary += f"; no score yet from {', '.join(missing)}"
         traced = obs._client(tenant_id) is not None
         late = bool(payload.get("late"))
         write = not late or len(evals) > int(payload.get("previous_count") or 0)
@@ -1183,13 +1194,13 @@ class SovereignSpecialistBase:
                     step_name="Langfuse evaluations", tool_name="collect_mission_evaluations",
                     agent_name=self.name, summary=summary[:500],
                     data={"trace_id": obs.mission_trace_id(session_id), "evaluator_scores": evals,
-                          "sdk_scores": sdk})
+                          "sdk_scores": sdk, "requested": requested, "missing": missing})
             except Exception as e:
                 logger.warning(f"⚠️ [EVAL] ledger row not written: {e}")
         logger.info(f"📏 [EVAL] {session_id}{' (late read)' if late else ''}: {summary}"
                     + ("" if write else "; no new evaluator scores, ledger row kept"))
         return {"evaluator_scores": evals, "sdk_score_count": len(sdk), "summary": summary, "traced": traced,
-                "written": write}
+                "written": write, "requested": requested, "missing": missing}
 
     # ------------------------------------------------------------------ mission ledger
     # SpecialistMissionWorkflow opens/closes the mission through these (workflows can't do I/O).
@@ -1305,6 +1316,43 @@ class SovereignSpecialistBase:
             written += 1
         obs.flush(tenant_id)
         return {"scores": written}
+
+    @activity.defn(name="check_mission_budget")
+    async def check_mission_budget(self, arg: dict) -> dict:
+        """The mission's LLM usage so far against its budget (workflows/budget_gate.py, shadow: nothing holds).
+        arg: {tenant_id, session_id, metadata, checkpoint, final?}. Final: the ledger row lifecycle.usage and the
+        score budget.used. Returns {usage, limits, band, ratio, ...}; {band: None, error} when usage can't be read."""
+        from . import mission_usage
+        from . import observability as obs
+        from .mission_ledger import MissionLedgerClient, ledger_enabled
+        from .workflows import budget_gate
+        session_id, tenant_id = arg.get("session_id"), arg.get("tenant_id")
+        checkpoint = arg.get("checkpoint") or "check"
+        try:
+            usage = await mission_usage.read_usage(tenant_id, session_id)
+        except Exception as e:
+            logger.warning(f"⚠️ [BUDGET] {session_id}: usage not readable ({type(e).__name__}: {e})")
+            return {"band": None, "error": f"{type(e).__name__}: {e}"}
+        lim = budget_gate.limits(arg.get("metadata"), os.getenv("MISSION_BUDGET_USD", budget_gate.DEFAULT_BUDGET_USD),
+                                 os.getenv("MISSION_BUDGET_TOKENS", budget_gate.DEFAULT_BUDGET_TOKENS))
+        check = {"usage": usage, "limits": lim, "checkpoint": checkpoint, "shadow": True,
+                 **budget_gate.band(usage, lim)}
+        line = budget_gate.summary(check)
+        logger.info(f"💰 [BUDGET] {session_id} at {checkpoint}: {check['band']}, {line}")
+        if arg.get("final"):
+            s = budget_gate.budget_score(check)
+            obs.score(session_id, s["name"], s["value"], comment=s["comment"], data_type=s["data_type"],
+                      metadata=s["metadata"], tenant_id=tenant_id)
+            obs.flush(tenant_id)
+            if ledger_enabled() and session_id and tenant_id:
+                try:
+                    await MissionLedgerClient(tenant_id).put_step(
+                        session_id, "lifecycle.usage", status="COMPLETED", attained=check["band"] != "over",
+                        step_name="LLM usage and budget", tool_name="check_mission_budget",
+                        agent_name=self.name, summary=line[:500], data=check)
+                except Exception as e:
+                    logger.warning(f"⚠️ [BUDGET] ledger row not written: {e}")
+        return check
 
     # Inside guardianhub_sdk/agents/specialist_base.py
     @activity.defn(name="transmit_proposal_ready_notification")

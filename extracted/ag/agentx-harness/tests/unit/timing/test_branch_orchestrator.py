@@ -24,7 +24,11 @@ async def test_intercept_no_spawn_returns_false():
     issuer = MagicMock()
     orch = BranchOrchestrator(conversation_source=cs, credit_issuer=issuer)
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
     assert await orch.intercept(credit) is False
 
@@ -68,7 +72,11 @@ async def test_intercept_with_spawn_dispatches_children_and_registers_sticky():
         conversation_source=cs, credit_issuer=issuer, sticky_router=sticky_router
     )
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
 
     # No SPAWN_JOIN prereq set -> no gate -> intercept returns False.
@@ -78,7 +86,13 @@ async def test_intercept_with_spawn_dispatches_children_and_registers_sticky():
     assert orch.stats.children_spawned == 2
     # Sticky-routing refcount bumped once per spawned child.
     assert sticky_router.register_child_routing.call_count == 2
-    sticky_router.register_child_routing.assert_called_with("root")
+    # The child's own correlation id is passed too, so the router can alias it
+    # onto the root's entry -- otherwise a depth-2 grandchild, whose parent id
+    # is this child, misses the lookup and loses prefix-cache locality.
+    sticky_router.register_child_routing.assert_called_with("root", "child-b")
+    assert [
+        call.args for call in sticky_router.register_child_routing.call_args_list
+    ] == [("root", "child-a"), ("root", "child-b")]
 
 
 @pytest.mark.asyncio
@@ -93,13 +107,23 @@ async def test_intercept_uses_get_metadata():
         def get_metadata(self, conversation_id):
             return self._meta
 
+        def sample_ordinal(self, x_correlation_id):
+            return None
+
+        def forget_ordinal(self, x_correlation_id):
+            pass
+
     parent_meta = MagicMock()
-    parent_meta.turns = [MagicMock(branch_ids=[])]
+    parent_meta.turns = [MagicMock(branch_ids=[], delay_ms=0.0)]
     parent_meta.branches = []
     source = _FakeSource(parent_meta)
     orch = BranchOrchestrator(conversation_source=source, credit_issuer=MagicMock())
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
     assert await orch.intercept(credit) is False
 
@@ -430,7 +454,7 @@ async def test_dispatch_failure_rolls_back_bookkeeping():
     issuer = MagicMock()
 
     # First dispatch succeeds (True), second fails (False -- slots saturated).
-    async def _dispatch(session):
+    async def _dispatch(session, *, on_refused=None):
         return session.x_correlation_id == "child-a"
 
     issuer.dispatch_first_turn = AsyncMock(side_effect=_dispatch)
@@ -440,7 +464,11 @@ async def test_dispatch_failure_rolls_back_bookkeeping():
         conversation_source=cs, credit_issuer=issuer, sticky_router=sticky_router
     )
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
 
     # No gate -> intercept returns False. Only the successful child stays tracked.
@@ -505,7 +533,11 @@ async def test_spawn_mode_branch_does_not_register_sticky_routing():
         conversation_source=cs, credit_issuer=issuer, sticky_router=sticky_router
     )
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
 
     # No gate -> intercept returns False; children still spawn.
@@ -634,7 +666,11 @@ async def test_intercept_short_circuits_when_cleaning_up():
     )
     orch.cleanup()
     credit = MagicMock(
-        x_correlation_id="root", conversation_id="c", turn_index=0, agent_depth=0
+        x_correlation_id="root",
+        conversation_id="c",
+        turn_index=0,
+        agent_depth=0,
+        finite_replay=False,
     )
     assert await orch.intercept(credit) is False
 

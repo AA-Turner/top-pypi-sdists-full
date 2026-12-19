@@ -337,6 +337,22 @@ def read_json(path: str | Path, *, error: type[Exception] = ValueError) -> dict[
     return value
 
 
+def read_plain_file(path: str | Path) -> bytes:
+    """The bytes of the regular file at ``path``, never through a symlink and never blocking on a FIFO (a reader of
+    a folder others can write into). Raises FileNotFoundError when it is gone, any other OSError when it cannot or
+    must not be read (a link, a FIFO, a folder). Where the OS has no such flags (Windows) it is a plain read."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def try_clone(src: str, dst: str) -> bool:
     """Filesystem-level clone of ``src`` at ``dst``. True when the platform and
     filesystem support one (APFS clonefile, Linux FICLONE reflink); False means

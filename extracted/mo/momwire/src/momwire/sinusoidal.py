@@ -342,7 +342,13 @@ _CROSSING_OBLIQUE_REFUSAL = (
 # against NEC-4.2's -28.1j / -26.6j and NEC-5's -34.7j; momwire#1632), and
 # the crossing's two-k recipe is built on it. NEC-4.2 cannot adjudicate the node either: its
 # crossing junction is discontinuous in the radius ratio (1.1 mm on 1 mm moves
-# its X by -340 ohm where NEC-5 moves 0.5).
+# its X by -340 ohm where NEC-5 moves 0.5). That was measured on #1630's 1-radial
+# hub at 14 MHz, with the step on the ABOVE wire (a 1.1 mm vertical on a 1 mm
+# drop). On momwire#2411's shape, a 1.5 m buried rod under a 1 mm vertical at
+# 3.5 MHz, a 1.1 mm rod moves NEC-4.2's X by under 0.4 ohm; what fails there is
+# the mesh instead: with a 6 mm rod its answer moves 34 % between 6 and 24 rod
+# segments and its input resistance goes negative
+# (`tests/fixtures/nec42_two_radius_crossing_2411/`).
 _CROSSING_TWO_RADIUS_REFUSAL = (
     "SinusoidalSolver does not serve a TWO-RADIUS crossing node (one wire "
     "radius above the interface and another below, momwire#1630): measured "
@@ -1588,12 +1594,18 @@ class SinusoidalSolver(
         feeds = _sites["feeds"]
         if feeds is None:
             feed_wire_index = _sites["feed_wire_index"][0][0]
+        # momwire#2111: the deck's tags per SOLVED wire, which the messages
+        # below name (`_wire_spec.wire_name`); None through the Python API.
+        self._wire_labels = (
+            None
+            if wire_labels is None
+            else self._wire_dedup.to_solved(wire_labels)
+            if self._wire_dedup is not None
+            else list(wire_labels)
+        )
         if junction_ports:
             self._reject_junction_ports()
-        if feed_model not in ("segment", "point"):
-            raise ValueError(
-                f"feed_model must be 'segment' or 'point', got {feed_model!r}"
-            )
+        _wire_spec.check_feed_model(feed_model, ("segment", "point"))
         if feed_model == "point":
             self._reject_point_feed_model()
         self.feed_model = feed_model
@@ -1742,8 +1754,13 @@ class SinusoidalSolver(
         # ρ-weighted branch of `_contact_charge_kernel` is reachable from
         # this constructor no longer. The branch stays because the kernel is
         # also the derivation's own statement of what the charge IS.
-        if ground_eps is not None and ground_z is None:
-            raise ValueError("ground_eps requires ground_z to be set")
+        _ground_spec.normalize_ground_kwargs(
+            ground_z,
+            ground_eps,
+            ground_model,
+            None,
+            checks=("eps_needs_z", "model"),
+        )
         self.ground_eps = ground_eps
         # Finite-ground physics model, mirroring BSplineSolver: the
         # default "refl-coef" keeps every existing result bit-exact;
@@ -1752,13 +1769,6 @@ class SinusoidalSolver(
         # tensor (the C++ field-tensor kernel keeps serving it, a scalar
         # commutes with the projection) plus the smooth interpolated
         # remainder (`_field_tensor_sommerfeld_remainder`).
-        if ground_model not in ("refl-coef", "sommerfeld"):
-            raise ValueError(
-                "ground_model must be 'refl-coef' or 'sommerfeld', "
-                f"got {ground_model!r}"
-            )
-        if ground_model == "sommerfeld" and ground_eps is None:
-            raise ValueError("ground_model='sommerfeld' requires ground_eps")
         self.ground_model = ground_model
         self.n_qp_sommerfeld = n_qp_sommerfeld
         # Fill-transient budget, same name/semantics/default as
@@ -1823,9 +1833,7 @@ class SinusoidalSolver(
         # (`_medium_spec.soil_free_ends`), before anything reads the geometry.
         wires, self.soil_ends = _medium_spec.soil_free_ends(wires, self.ground_z)
         self.wires_polylines = [np.asarray(w, dtype=float) for w in wires]
-        for i, pl in enumerate(self.wires_polylines):
-            if pl.ndim != 2 or pl.shape[0] < 2 or pl.shape[1] != 3:
-                raise ValueError(f"wire {i}: polyline must be (M, 3) with M >= 2")
+        _wire_spec.check_polylines(self.wires_polylines)
 
         # momwire#282 stage 1: ground CONTACT under the reflection-
         # coefficient ground is refused, at construction. Same condition,
@@ -1838,7 +1846,10 @@ class SinusoidalSolver(
         if self.ground_eps is not None and self.ground_model == "refl-coef":
             touching = _ground_spec.contact_ends(self.wires_polylines, self.ground_z)
             if touching:
-                where = ", ".join(f"wire {w} {kind}" for w, kind in touching)
+                where = ", ".join(
+                    f"{_wire_spec.wire_name(self._wire_labels, w, bare=True)} {kind}"
+                    for w, kind in touching
+                )
                 raise NotImplementedError(
                     f"{where} lies in the ground plane: "
                     f"{_ground_spec.CONTACT_UNDER_REFL_COEF_REFUSAL}"
@@ -1877,59 +1888,30 @@ class SinusoidalSolver(
             insulation_loss_tangent,
         )
 
-        if n_per_edge_per_wire is None:
-            n_per_edge_per_wire = [None] * n_w
-        if len(n_per_edge_per_wire) != n_w:
-            raise ValueError(
-                f"n_per_edge_per_wire length {len(n_per_edge_per_wire)} "
-                f"!= number of wires {n_w}"
-            )
+        self.n_per_edge_per_wire = _wire_spec.normalize_mesh(
+            self.wires_polylines,
+            n_per_edge_per_wire,
+            self.nsegs,
+            int_counts=False,
+            every_edge=False,
+            terse=False,
+        )
 
-        self.n_per_edge_per_wire = []
-        for i, (pl, npe) in enumerate(zip(self.wires_polylines, n_per_edge_per_wire)):
-            n_edges_w = pl.shape[0] - 1
-            if npe is None:
-                npe = self.nsegs
-            if np.isscalar(npe):
-                npe = [int(npe)] * n_edges_w
-            npe = list(npe)
-            if len(npe) != n_edges_w:
-                raise ValueError(
-                    f"wire {i}: n_per_edge length {len(npe)} "
-                    f"!= number of edges {n_edges_w}"
-                )
-            self.n_per_edge_per_wire.append(npe)
-
-        if feeds is None:
-            if not (0 <= feed_wire_index < n_w):
-                raise ValueError(f"feed_wire_index {feed_wire_index} out of range")
-            self.feeds = [(int(feed_wire_index), feed_arclength, 1.0 + 0.0j)]
-        else:
-            # feeds=[] is legal only when the model is driven entirely through
-            # junction ports (issue #172's rule, mirrored from BSplineSolver)
-            # or through node ports/gaps (#182/#305) — the Galerkin subclass
-            # declares those BEFORE super().__init__ runs, via the attribute,
-            # because this base's signature never learns the port kwargs.
-            if (
-                len(feeds) == 0
-                and not junction_ports
-                and not getattr(self, "_node_drive_declared", False)
-            ):
-                raise ValueError("feeds must contain at least one entry")
-            norm = []
-            for i, f in enumerate(feeds):
-                if len(f) != 3:
-                    raise ValueError(
-                        f"feeds[{i}]: expected (wire_index, arclength, voltage), got {f!r}"
-                    )
-                w_i, arc_i, v_i = f
-                if not (0 <= w_i < n_w):
-                    raise ValueError(
-                        f"feeds[{i}]: wire_index {w_i} out of range [0, {n_w})"
-                    )
-                arc_i = None if arc_i is None else float(arc_i)
-                norm.append((int(w_i), arc_i, complex(v_i)))
-            self.feeds = norm
+        # feeds=[] is legal only when the model is driven entirely through
+        # junction ports (issue #172's rule, mirrored from BSplineSolver) or
+        # through node ports/gaps (#182/#305) — the Galerkin subclass declares
+        # those BEFORE super().__init__ runs, via the attribute, because this
+        # base's signature never learns the port kwargs.
+        self.feeds = _wire_spec.normalize_feeds(
+            feeds,
+            feed_wire_index,
+            feed_arclength,
+            n_w,
+            other_ports=(
+                junction_ports,
+                getattr(self, "_node_drive_declared", False),
+            ),
+        )
 
         self.feed_wire_index = self.feeds[0][0] if self.feeds else None
         self.feed_arclength = self.feeds[0][1] if self.feeds else None
@@ -1954,6 +1936,7 @@ class SinusoidalSolver(
                 self.wires_polylines,
                 self.n_per_edge_per_wire,
                 self._radius_per_wire,
+                wire_labels=self._wire_labels,
             )
             # momwire#959 (a stopgap until #1330): segments below the radius AT A
             # GAP leave the delta-gap model unreliable. Advisory, once per solver.
@@ -1979,23 +1962,8 @@ class SinusoidalSolver(
                 self.junctions,
                 self._radius_per_wire,
                 served=self._nec4_served_junctions(),
-                wire_labels=(
-                    None
-                    if wire_labels is None
-                    else self._wire_dedup.to_solved(wire_labels)
-                    if self._wire_dedup is not None
-                    else list(wire_labels)
-                ),
+                wire_labels=self._wire_labels,
             )
-        # momwire#2111: the deck's tags per SOLVED wire, which the sector
-        # route's refusals and advisory name; None through the Python API.
-        self._wire_labels = (
-            None
-            if wire_labels is None
-            else self._wire_dedup.to_solved(wire_labels)
-            if self._wire_dedup is not None
-            else list(wire_labels)
-        )
         if not hasattr(self, "_node_drive_declared"):
             # momwire#1636: the extended kernel at a bend under delta/a = 2,
             # beside the radius-step advisory above: the point-matched lane
@@ -6386,6 +6354,7 @@ class SinusoidalSolver(
                 lower_medium=self._lower_medium(),
                 pec=self.ground_eps is None,
                 crossing_ends=crossing_ends,
+                wire_labels=self._wire_labels,
             )
             if not self._serves_crossing():
                 # `wire_media` labels a crossing junction's buried member

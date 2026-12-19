@@ -37,8 +37,11 @@ class SiteRenameStatus:
             could be issued, so the site never switched: the customer can check the name's DNS and try again),
             `domain_in_other_dns_account` (the domain is held in a DNS account that is not ours and its nameservers do not
             point at us: the customer keeps their own DNS, adds `failed.dns_record` there and tries again; not a platform
-            fault), `domain_in_use` (another site took the name while the change ran; never says whose) or `our_side` (any
-            other failure: contact support).
+            fault), `domain_in_use` (another site took the name while the change ran; never says whose),
+            `domain_ending_not_real` (the name's ending is not a real top-level domain, a typo like `.cim`: read from the
+            name, so a change still waiting on such a name reads as failed; the customer checks the spelling; new changes
+            onto such a name are refused with `422 refusal.rename.notARealDomainEnding` before any run starts) or `our_side`
+            (any other failure: contact support).
         retrying (None | SiteRenameRetrying | Unset): Set while the change failed on our side and is paused before it
             tries again by itself (the site is still on its current domain; nothing has switched). The change can still be
             cancelled, or a different domain chosen, during this pause. Null otherwise.

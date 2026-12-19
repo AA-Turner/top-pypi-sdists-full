@@ -42,11 +42,10 @@ _ENUMS = (
     ("PaneWidth", "widths", "How much of the middle column a pane takes."),
     ("PaneShowsOn", "shows_on", "Which page lists a pane: its own, or each of its runs'."),
 )
-#: Server-only: project previews have no dashboard (Richard, 2026-11-12), so the TS target skips them.
+#: Server-only: the TS target skips them.
 _SERVER_ENUMS = (
-    ("PanePreviewState", "preview_states", "A project's canvas preview choice."),
-    ("PaneWriterKind", "writer_kinds", "Who last wrote a pane or a preview choice, from the credential."),
-    ("PanePreviewErrorCode", "preview_error_codes", "The `code` of a preview refusal."),
+    ("PaneWriterKind", "writer_kinds", "Who last wrote a pane, from the credential."),
+    ("PanePreviewErrorCode", "preview_error_codes", "The two refusal codes kept from retired project previews."),
 )
 
 
@@ -71,16 +70,9 @@ def render_pane_api_python(contracts: Contracts) -> str:
     api = contracts.pane_api or PaneApi.load()
     enums = "".join(_render_python_enum(name, doc, getattr(api, field)) for name, field, doc in _ENUMS + _SERVER_ENUMS)
     caps = "".join(_wrap(c.doc, "#: ") + f"{c.name.upper()} = {c.value}\n" for c in api.caps)
-    # Server-only like _SERVER_ENUMS: the TS target has no previews.
+    # Server-only like _SERVER_ENUMS.
     preview = api.preview_pane
-    preview_pane = (
-        _wrap(preview.doc, "#: ")
-        + f"PREVIEW_PANE_SLUG = {json.dumps(preview.slug)}\n"
-    )
-    frame = api.preview_frame
-    preview_frame = "".join(
-        _wrap(size.doc, "#: ") + f"PREVIEW_FRAME_{size.name.upper()} = {size.value!r}\n" for size in frame.sizes
-    )
+    preview_pane = _wrap(preview.doc, "#: ") + f"PREVIEW_PANE_SLUG = {json.dumps(preview.slug)}\n"
     return (
         _PY_HEADER
         + f'"""{textwrap.fill(api.doc, WIDTH - 4, break_long_words=False)}\n"""\n\n'
@@ -90,9 +82,6 @@ def render_pane_api_python(contracts: Contracts) -> str:
         + enums
         + "\n\n"
         + caps
-        + "\n"
-        + _wrap(frame.doc, "# ")
-        + preview_frame
         + "\n"
         + preview_pane
     )
@@ -117,9 +106,6 @@ def render_pane_api_typescript(contracts: Contracts) -> str:
     api = contracts.pane_api or PaneApi.load()
     enums = "".join(_render_typescript_enum(name, doc, getattr(api, field)) for name, field, doc in _ENUMS)
     caps = "".join(_wrap(c.doc, "  // ") + f"  {_to_camel(c.name)}: {c.value},\n" for c in api.caps)
-    frame = "".join(
-        _wrap(size.doc, "  // ") + f"  {_to_camel(size.name)}: {json.dumps(size.value)},\n" for size in api.preview_frame.sizes
-    )
     return (
         _TS_HEADER
         + "\n"
@@ -129,6 +115,4 @@ def render_pane_api_typescript(contracts: Contracts) -> str:
         + enums
         + "\n/** The caps the server and the frame both hold. */\n"
         + f"export const PANE_CAPS = {{\n{caps}}} as const;\n"
-        + f"\n/**\n{_wrap(api.preview_frame.doc, ' * ')} */\n"
-        + f"export const PREVIEW_FRAME = {{\n{frame}}} as const;\n"
     )

@@ -69,6 +69,19 @@ routes each contribution through :meth:`_Backward.reduce_to`, and
 Everything is float32 at opset 17 / IR version 8 -- the pairing
 :mod:`onnxsim.qat_graph` already builds and the accelerator backends already
 run.
+
+**Where the walk actually runs.** The rules below have C++ twins
+(``graph_grad.cpp`` for :data:`_RULES`, ``ported_graph_grad.cpp`` for
+:data:`_PYTHON_ONLY_RULES` and :data:`_MULTI_OUTPUT_RULES`) that emit the same
+nodes, initializers and names byte for byte, registered as the
+``graph_grad_build_backward`` pass so every binding (C, Rust, WASM) reaches
+the same differentiator. :func:`build_backward` hands the whole walk to that
+pass whenever the result cannot differ: the default rule table, no
+:func:`register_gradient` rule (or patched table entry) for any op in the
+slice, and static shapes. Everything else -- an explicit ``rules`` table, a
+custom rule, a symbolic (``str``) dimension -- runs on the Python rules
+below, which therefore stay the reference implementation and the extension
+API custom rules are written against.
 """
 
 from __future__ import annotations
@@ -83,6 +96,7 @@ import onnx
 
 from onnxsim import graph_grad_templates_gen as _templates
 from onnxsim import qat_graph
+from onnxsim.passes import run_pass
 
 # The complete set of operators the rules below can emit. Same standard the
 # step graphs in ``tests/test_qat_graph.py`` are held to, and for the same
@@ -242,8 +256,25 @@ class _Backward:
         self._initializers: Dict[str, onnx.TensorProto] = {}
         for tensor in b.initializer:
             self._initializers.setdefault(tensor.name, tensor)
+        # The "value" tensor of each Constant node of the forward graph, filled by build_backward.
+        self._constants: Dict[str, onnx.TensorProto] = {}
         # Shape metadata is fixed for one build_backward call; normalize on first use.
         self._shape_cache: Dict[str, Tuple[Union[int, str], ...]] = {}
+
+    def add_constants(self, nodes: Sequence[onnx.NodeProto]) -> None:
+        """Record the value of every Constant node; the first Constant of a name wins, as the first initializer does."""
+        for node in nodes:
+            if node.op_type != "Constant" or not node.output:
+                continue
+            for attr in node.attribute:
+                if attr.name == "value" and attr.type == onnx.AttributeProto.TENSOR:
+                    self._constants.setdefault(node.output[0], attr.t)
+                    break
+
+    def constant(self, name: str) -> Optional[onnx.TensorProto]:
+        """The tensor a shape, axes, pads or index operand names: an initializer, or the value of a Constant node."""
+        tensor = self._initializers.get(name)
+        return tensor if tensor is not None else self._constants.get(name)
 
     def shape(self, name: str) -> Tuple[Union[int, str], ...]:
         cached = self._shape_cache.get(name)
@@ -1484,10 +1515,10 @@ def _constant_ints(ctx: _Backward, name: str, node: onnx.NodeProto) -> List[int]
     constants. Keeping this lookup local avoids adding runtime shape plumbing
     to the backward graph.
     """
-    tensor = ctx._initializers.get(name)
+    tensor = ctx.constant(name)
     if tensor is None:
         raise UnsupportedOpError(
-            f"{node.op_type} parameter {name!r} must be a constant initializer "
+            f"{node.op_type} parameter {name!r} must be a constant initializer or a Constant node "
             f"(node {node.output[0]!r})"
         )
     try:
@@ -1688,10 +1719,10 @@ def _grad_pad(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str
             f"Pad with negative pads is unsupported (node {node.output[0]!r})"
         )
     if len(node.input) > 2 and node.input[2]:
-        value = ctx._initializers.get(node.input[2])
+        value = ctx.constant(node.input[2])
         if value is None:
             raise UnsupportedOpError(
-                f"Pad constant_value must be a constant initializer "
+                f"Pad constant_value must be a constant initializer or a Constant node "
                 f"(node {node.output[0]!r})"
             )
         if onnx.numpy_helper.to_array(value).size != 1:
@@ -1862,6 +1893,112 @@ def _grad_softmax(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional
         "ReduceSum", [ctx.b.mul(g, y), ctx.int64_const([axis], "axes")], keepdims=1
     )
     return [ctx.b.mul(y, ctx.b.sub(g, total))]
+
+
+def _grad_reduce_extreme(
+    ctx: _Backward, node: onnx.NodeProto, g: str
+) -> List[Optional[str]]:
+    """``ReduceMax`` and ``ReduceMin``: the gradient goes to the elements that
+    attain the extreme, split evenly among them when several tie.
+
+    The forward output ``y`` is the extreme of the reduced elements, so an
+    element is *not* an extreme exactly when it lies strictly beyond ``y``
+    (``x < y`` for a max, ``x > y`` for a min). ``hit = 1 - not_extreme`` is
+    therefore the 0/1 mask of the arg-extreme elements, and the tie count is
+    its sum over the reduced axes. Dividing the incoming gradient by that
+    count before multiplying by the mask is the even split -- the same
+    convention :func:`_grad_maxpool` uses for its own ties.
+
+    The tie count is computed at run time (a ``ReduceSum`` of the mask), not
+    as a build-time constant, so ties are split correctly for any input
+    values. ``NaN`` inputs are not handled: a comparison with ``NaN`` is
+    false, so such an element counts as an extreme.
+    """
+    x = node.input[0]
+    y = node.output[0]
+    in_shape = ctx.shape(x)
+    out_shape = ctx.shape(y)
+    rest: List[Optional[str]] = [None] * (len(node.input) - 1)
+    axes = sorted(set(_reduced_axes(node, in_shape, out_shape)))
+    if not axes:
+        return [g] + rest
+
+    keepdims_shape = tuple(1 if i in axes else d for i, d in enumerate(in_shape))
+    if out_shape != keepdims_shape:
+        shape = ctx.int64_const(keepdims_shape, "shape")
+        y = ctx.b.op("Reshape", [y, shape])
+        g = ctx.b.op("Reshape", [g, shape])
+
+    if node.op_type == "ReduceMax":
+        not_extreme = ctx.mask_less(x, y)
+    else:
+        not_extreme = ctx.mask_greater(x, y)
+    hit = ctx.b.sub(ctx.b.const(1.0), not_extreme)
+    count = ctx.b.op("ReduceSum", [hit, ctx.int64_const(axes, "axes")], keepdims=1)
+    return [ctx.b.mul(ctx.b.div(g, count), hit)] + rest
+
+
+def _grad_logsoftmax(
+    ctx: _Backward, node: onnx.NodeProto, g: str
+) -> List[Optional[str]]:
+    """``dx = g - exp(y) * sum(g)`` along the axis, with ``y`` the forward
+    output (``log_softmax(x)``, so ``exp(y)`` is the softmax).
+
+    Like :func:`_grad_softmax`, this reuses the forward output rather than
+    re-running the normalization. ``axis`` defaults to ``-1`` as it does for
+    :func:`_grad_softmax`, which is the opset-13 default. An opset-11-or-older
+    ``LogSoftmax`` defaults to axis 1, which this rule cannot see: such a node
+    must carry an explicit ``axis`` attribute, or it is differentiated along
+    axis -1 instead.
+    """
+    y = node.output[0]
+    rank = len(ctx.shape(node.input[0]))
+    if rank == 0:
+        raise UnsupportedOpError(
+            f"LogSoftmax over a rank-0 input (node {y!r}) has no axis to sum"
+        )
+    axis = int(_attr(node, "axis", -1)) % rank
+    total = ctx.b.op("ReduceSum", [g, ctx.int64_const([axis], "axes")], keepdims=1)
+    soft = ctx.b.op("Exp", [y])
+    return [ctx.b.sub(g, ctx.b.mul(soft, total))]
+
+
+# The float types a Cast rule accepts as an output. Non-float targets (ints,
+# bool) carry no gradient and are refused rather than silently passed through.
+_CAST_FLOAT_TYPES = (
+    onnx.TensorProto.FLOAT16,
+    onnx.TensorProto.FLOAT,
+    onnx.TensorProto.DOUBLE,
+)
+
+
+def _grad_cast(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str]]:
+    """``Cast`` between float types: the gradient is cast back to the input's
+    float type.
+
+    The rule needs the input's element type, and a shape alone does not carry
+    it. This module's builder is float32 (``qat_graph.GraphBuilder`` has no
+    other float type), so the input is taken to be float32, and the rule
+    refuses any Cast whose target is float32 itself -- there the input type
+    cannot be recovered, and guessing would emit a gradient of the wrong
+    dtype. The C++ mirror makes the same refusal against the builder's own
+    float type.
+
+    Direction of rounding: a Cast to a wider type (float32 -> float64) is
+    exact in the forward, and its backward narrows the gradient back to
+    float32, which rounds. A Cast to a narrower type (float32 -> float16)
+    rounds in the forward, and its backward widens the gradient exactly.
+    """
+    to = _attr(node, "to", None)
+    if to not in _CAST_FLOAT_TYPES or to == onnx.TensorProto.FLOAT:
+        raise UnsupportedOpError(
+            f"Cast to {to} is not differentiated here (node {node.output[0]!r}): "
+            "only a Cast to a float type other than float32 is, because the "
+            "input of a Cast is taken to be the builder's float32 and that "
+            "cannot be checked for a Cast to float32 itself"
+        )
+    rest: List[Optional[str]] = [None] * (len(node.input) - 1)
+    return [ctx.b.op("Cast", [g], to=onnx.TensorProto.FLOAT)] + rest
 
 
 def _grad_layer_normalization(
@@ -2155,6 +2292,81 @@ def _grad_clip(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[st
     return [ctx.b.mul(g, mask)] + rest
 
 
+def _grad_abs(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str]]:
+    """``Y = Abs(X)``: ``dX = g * sign(X)``, with the convention ``sign(0) = 0``.
+
+    ``|x|`` has a corner at zero and no derivative there. The convention is
+    that the gradient at exactly zero is 0, which is also the midpoint of the
+    subdifferential ``[-1, 1]`` -- the symmetric choice, not one side's slope.
+    The sign is built as ``(x > 0) - (x < 0)`` from the same float masks
+    :func:`_grad_clip` uses. That is exactly 0 at zero, and it needs nothing
+    outside :data:`BACKWARD_OPS`.
+    """
+    x = node.input[0]
+    zero = ctx.b.const(0.0)
+    gt = ctx.mask_greater(x, zero)
+    lt = ctx.mask_less(x, zero)
+    sign = ctx.b.sub(gt, lt)
+    return [ctx.b.mul(g, sign)]
+
+
+def _grad_max_min(
+    ctx: _Backward, node: onnx.NodeProto, g: str, *, is_max: bool
+) -> List[Optional[str]]:
+    """``Y = Max(A, B)`` or ``Y = Min(A, B)`` on two inputs, elementwise: the
+    gradient goes to whichever input was selected.
+
+    Both are piecewise linear, so at an exact tie (``A == B``) neither input's
+    slope alone is right. The convention is an even split: each input takes
+    half of ``g`` on a tie, and all of it where it strictly wins. Each input's
+    share is ``w_A = 0.5 * (1 + a_wins - b_wins)`` with ``a_wins``/``b_wins``
+    the strict float masks for "this input is the selected one" (``>`` for
+    Max, ``<`` for Min), and ``w_B = 1 - w_A``. Every value involved is
+    exactly 0, 0.5 or 1, so the split is exact in float32.
+
+    The split is the one a central finite difference returns at a tie, since
+    the two one-sided slopes average to it. That is what lets the
+    finite-difference tests confirm the convention rather than only assert it.
+
+    Only the two-input form has a rule. A variadic Max/Min has no single
+    "selected input" to route the gradient to, so it is refused.
+
+    Broadcasting: each share has the output's shape, and :meth:`reduce_to`
+    undoes the broadcast for each input the way the other elementwise rules do.
+    """
+    if len(node.input) != 2:
+        raise UnsupportedOpError(
+            f"{node.op_type} with {len(node.input)} inputs is not differentiated "
+            "here: only the two-input elementwise form has a rule (node "
+            f"{node.output[0]!r})"
+        )
+    a, b = node.input
+    out = ctx.shape(node.output[0])
+    if is_max:
+        a_wins = ctx.mask_greater(a, b)
+        b_wins = ctx.mask_greater(b, a)
+    else:
+        a_wins = ctx.mask_less(a, b)
+        b_wins = ctx.mask_less(b, a)
+    diff = ctx.b.sub(a_wins, b_wins)
+    one = ctx.b.const(1.0)
+    half = ctx.b.const(0.5)
+    shifted = ctx.b.add(diff, one)
+    w_a = ctx.b.mul(shifted, half)
+    w_b = ctx.b.sub(one, w_a)
+    da = ctx.reduce_to(ctx.b.mul(g, w_a), out, ctx.shape(a))
+    db = ctx.reduce_to(ctx.b.mul(g, w_b), out, ctx.shape(b))
+    return [da, db]
+
+
+def _grad_max(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str]]:
+    return _grad_max_min(ctx, node, g, is_max=True)
+
+
+def _grad_min(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str]]:
+    return _grad_max_min(ctx, node, g, is_max=False)
+
+
 def _grad_where(ctx: _Backward, node: onnx.NodeProto, g: str) -> List[Optional[str]]:
     """``Y = Where(cond, X, Z)`` selects ``X`` where ``cond`` is true and
     ``Z`` otherwise, elementwise, with all three inputs broadcasting together
@@ -2212,6 +2424,14 @@ def _grad_squeeze_or_unsqueeze(
     `scripts/axera/legalize.py`'s `unroll_lstm`, which does not itself emit
     one) that `build_backward` refused to walk over at all before this.
     """
+    # The reshape is correct for any axes, but the axes must be known at build
+    # time all the same: a runtime axes tensor means the output rank is not a
+    # static fact, and this module refuses rather than reason about it. From
+    # opset 13 the axes are an input and are read through the constant lookup
+    # every other parameter tensor uses; before that they are an attribute,
+    # which is already a build-time value.
+    if len(node.input) > 1 and node.input[1]:
+        _constant_ints(ctx, node.input[1], node)
     shape = ctx.shape(node.input[0])
     grad = ctx.b.op("Reshape", [g, ctx.int64_const(shape, "shape")])
     return [grad] + [None] * (len(node.input) - 1)
@@ -2567,7 +2787,7 @@ def _grad_inference_dropout(
     runtime or true value would require applying the sampled mask and scaling.
     """
     if len(node.input) > 2 and node.input[2]:
-        training = ctx._initializers.get(node.input[2])
+        training = ctx.constant(node.input[2])
         if training is None:
             raise UnsupportedOpError(
                 f"Dropout training_mode must be a constant false initializer "
@@ -2597,7 +2817,7 @@ def _grad_inference_dropout(
 # hardcoded C++ rule table -- see :data:`SUPPORTED_OPS`'s own comment. A rule
 # for an op with more than one *output* (``Split`` and inference-mode
 # ``Dropout`` today; GLU gating in a Conformer-style audio-model block, see
-# ``docs/axera-audio-speech-op-coverage.md``) genuinely needs a different
+# ``nfcxx docs/notes/axera-audio-speech-op-coverage.md``) genuinely needs a different
 # argument shape (one gradient per output, not one), so it is kept in this
 # separate table rather than forced into :data:`_RULES`'s contract or
 # :data:`_CUSTOM_RULES`'s (which promises the *single-output* :data:`Rule`
@@ -2605,10 +2825,13 @@ def _grad_inference_dropout(
 # ``_CUSTOM_RULES.values()`` expecting to call each with one ``g``).
 #
 # The direct consequence: an op registered here is **not** part of
-# :data:`SUPPORTED_OPS` and has **no C++/WASM mirror** -- differentiating it
-# is a Python-only capability today, the same divergence
+# :data:`SUPPORTED_OPS`, and the browser path (``qat_entry.cpp``'s own rule
+# table) cannot differentiate it -- the same divergence
 # :func:`register_gradient`'s docstring already warns ``override=True``
-# causes for a *builtin* op, just reached by a different door. It *is*
+# causes for a *builtin* op, just reached by a different door. (Its C++ twin
+# does exist, in ``ported_graph_grad.cpp``, reached through the
+# ``graph_grad_build_backward`` pass that :func:`build_backward` delegates
+# to -- outside the parity-pinned table on purpose.) It *is*
 # visible through :func:`supported_ops`, so QAT/LoRA block discovery
 # (``onnxsim.qat.discover_qat_blocks``/``onnxsim.lora.discover_lora_blocks``,
 # both already keyed off ``supported_ops()`` rather than the raw constant)
@@ -2813,57 +3036,77 @@ def _grad_div_templated(
     ]
 
 
+# Deliberately no ``Sin``/``Cos`` rules. Their VJPs need both ``cos(x)`` and
+# ``sin(x)``, and neither op is in :data:`onnxsim.qat_graph.EP_FRIENDLY_OPS`,
+# so the rule would fall outside :data:`BACKWARD_OPS`. No op in that set
+# computes a trigonometric function, and ``cos(x)`` cannot be recovered from
+# ``sin(x)`` alone (the sign is lost), so there is no allowed-op formulation to
+# fall back on. ``Sin`` is the refusal the tests pin.
 _RULES: Dict[str, Rule] = {
+    "Abs": _grad_abs,
     "Add": _grad_add_templated,
     "AveragePool": _grad_averagepool,
     "BatchNormalization": _grad_batch_normalization_templated,
+    "Cast": _grad_cast,
     "Clip": _grad_clip,
+    "Concat": _grad_concat,
     "Conv": _grad_conv,
     "Div": _grad_div_templated,
     "Erf": _grad_erf_templated,
     "Exp": _grad_exp_templated,
+    "Expand": _grad_expand,
     "Gather": _grad_gather,
     "Gemm": _grad_gemm,
     "Identity": _grad_identity,
     "InstanceNormalization": _grad_instance_normalization,
     "LayerNormalization": _grad_layer_normalization,
     "Log": _grad_log_templated,
+    "LogSoftmax": _grad_logsoftmax,
+    "Max": _grad_max,
     "MatMul": _grad_matmul,
     "MaxPool": _grad_maxpool,
+    "Min": _grad_min,
     "Mul": _grad_mul_templated,
     "Neg": _grad_neg_templated,
+    "ReduceMax": _grad_reduce_extreme,
+    "Pad": _grad_pad,
     "ReduceMean": _grad_reduce,
+    "ReduceMin": _grad_reduce_extreme,
     "ReduceSum": _grad_reduce,
     "Relu": _grad_relu,
     "Reshape": _grad_reshape,
     "Sigmoid": _grad_sigmoid_templated,
+    "Slice": _grad_slice,
     "Softmax": _grad_softmax,
     "Sqrt": _grad_sqrt_templated,
+    "Squeeze": _grad_squeeze_or_unsqueeze,
     "Sub": _grad_sub,
     "Tanh": _grad_tanh_templated,
     "Transpose": _grad_transpose,
+    "Where": _grad_where,
+    "Unsqueeze": _grad_squeeze_or_unsqueeze,
 }
 
 
 #: Single-output rules kept out of :data:`_RULES` for the same reason
 #: :data:`_MULTI_OUTPUT_RULES` is its own table (see that table's own
-#: comment): an op registered here has **no C++/WASM mirror** yet, so
-#: folding it into :data:`_RULES` would silently widen the parity-pinned
+#: comment): an op registered here has no mirror in ``graph_grad.cpp``'s
+#: parity-pinned table (its C++ port lives in ``ported_graph_grad.cpp``,
+#: outside that table), so folding it into :data:`_RULES` would silently
+#: widen the parity-pinned
 #: :data:`SUPPORTED_OPS` that ``tests/test_qat_parity.py`` checks against
 #: ``qat_entry.cpp``'s hardcoded C++ rule table. Unlike
 #: :data:`_MULTI_OUTPUT_RULES`, every rule here is an ordinary
-#: single-``g`` :data:`Rule` -- ``Where``/``IsNaN`` (numerical-stability
+#: single-``g`` :data:`Rule` -- ``IsNaN`` (numerical-stability
 #: masking in wav2vec2's own attention output, see
-#: ``docs/axera-audio-speech-op-coverage.md``), ``Concat`` (needed for
-#: `scripts/axera/legalize.py`'s `unroll_lstm`/`unroll_gru` to differentiate
-#: through their own stacked-timestep sequence output), ``Squeeze``/
-#: ``Unsqueeze`` (a real NVIDIA Parakeet decoder export has a bare
-#: ``Squeeze`` between its two LSTM layers, unrelated to `unroll_lstm`
-#: itself), and ``DepthToSpace`` (`nn.PixelShuffle`'s ONNX form -- the
-#: sub-pixel convolution upsampler every super-resolution architecture
-#: surveyed here uses) each have exactly one output -- so the *only*
-#: reason they are not simply in :data:`_RULES` is the missing C++ port,
-#: not a signature mismatch. :func:`build_backward` merges this table into
+#: ``nfcxx docs/notes/axera-audio-speech-op-coverage.md``), and ``DepthToSpace``
+#: (`nn.PixelShuffle`'s ONNX form -- the sub-pixel convolution upsampler
+#: every super-resolution architecture surveyed here uses) each have exactly
+#: one output -- so the *only* reason they are not simply in :data:`_RULES`
+#: is that pinned table, not a signature mismatch. (``Concat``,
+#: ``Slice``, ``Pad``, ``Expand``, ``Squeeze`` and ``Unsqueeze`` were in this
+#: table until their C++ mirrors landed in ``graph_grad.cpp``; they now live
+#: in :data:`_RULES`.) :func:`build_backward` merges this table into
 #: its default rule set right alongside :data:`_CUSTOM_RULES`, and
 #: :func:`supported_ops` includes it, so QAT/LoRA block discovery correctly
 #: treats a block containing any of them as differentiable.
@@ -2899,22 +3142,15 @@ def _grad_dequantize_linear(
 
 
 _PYTHON_ONLY_RULES: Dict[str, Rule] = {
-    "Concat": _grad_concat,
     "DequantizeLinear": _grad_dequantize_linear,
     "DepthToSpace": _grad_depth_to_space,
     "Elu": _grad_elu,
-    "Expand": _grad_expand,
     "GlobalAveragePool": _grad_global_averagepool,
     "IsNaN": _grad_is_nan,
     "LeakyRelu": _grad_leaky_relu,
-    "Pad": _grad_pad,
     "PRelu": _grad_prelu_scalar,
     "QuantizeLinear": _grad_quantize_linear,
-    "Slice": _grad_slice,
     "Softplus": _grad_softplus,
-    "Squeeze": _grad_squeeze_or_unsqueeze,
-    "Unsqueeze": _grad_squeeze_or_unsqueeze,
-    "Where": _grad_where,
 }
 
 # The op types :func:`build_backward` can differentiate. Callers that pick
@@ -2947,7 +3183,7 @@ def supported_ops() -> frozenset:
     unioned with every op type currently registered via
     :func:`register_gradient`, every op type in :data:`_MULTI_OUTPUT_RULES`
     (``Split`` today), and every op type in :data:`_PYTHON_ONLY_RULES`
-    (``IsNaN``/``Where`` today). This is the set :func:`build_backward`
+    (``IsNaN``, ``Concat``, ``Squeeze``, ... today). This is the set :func:`build_backward`
     (called the ordinary way, with ``rules=None``) can actually
     differentiate right now."""
     return (
@@ -3076,6 +3312,126 @@ def custom_gradient(
         unregister_gradient(op_type)
 
 
+# The builtin rules as they were at import, by op type: the rules the C++
+# ``graph_grad_build_backward`` pass mirrors. A table entry that is no longer
+# the same function object (a test or caller patched it) keeps that op on the
+# Python walk.
+_CPP_TWINS: Dict[str, Callable[..., List[Optional[str]]]] = {
+    **_RULES,
+    **_PYTHON_ONLY_RULES,
+    **_MULTI_OUTPUT_RULES,
+}
+
+# Element types whose initializer values a rule may read (shape/axes/pads/
+# index operands, Dropout's training_mode). Any other initializer handed to
+# the C++ walk travels as a stub -- name, type and dims only -- since a rule
+# only ever reads its value to refuse it.
+_READABLE_CONSTANT_TYPES = frozenset(
+    {
+        onnx.TensorProto.BOOL,
+        onnx.TensorProto.INT8,
+        onnx.TensorProto.INT16,
+        onnx.TensorProto.INT32,
+        onnx.TensorProto.INT64,
+        onnx.TensorProto.UINT8,
+        onnx.TensorProto.UINT16,
+        onnx.TensorProto.UINT32,
+        onnx.TensorProto.UINT64,
+    }
+)
+
+
+def _plain_builder(b: Any) -> bool:
+    """``b`` is a :class:`onnxsim.qat_graph.GraphBuilder` whose emitting
+    methods are the stock ones, i.e. one the C++ builder can stand in for."""
+    cls = type(b)
+    base = qat_graph.GraphBuilder
+    return isinstance(b, base) and all(
+        getattr(cls, m) is getattr(base, m) for m in ("name", "const", "op", "call")
+    )
+
+
+def _build_backward_cpp(
+    b: qat_graph.GraphBuilder,
+    nodes: Sequence[onnx.NodeProto],
+    shapes: Dict[str, Sequence[Union[int, str]]],
+    grad_outputs: Dict[str, str],
+    targets: Sequence[str],
+) -> Optional[Dict[str, str]]:
+    """:func:`build_backward`'s default-table walk, run by the C++
+    ``graph_grad_build_backward`` pass; ``None`` when this call has to stay
+    on the Python walk (see the module docstring's "Where the walk actually
+    runs"), including when the C++ walk refuses the slice -- the Python walk
+    then raises the same refusal, in the wording callers already match on."""
+    if not _plain_builder(b):
+        return None
+    touched: Dict[str, None] = {}
+    for node in nodes:
+        op = node.op_type
+        if op != "Constant":
+            if op in _MULTI_OUTPUT_RULES:
+                rule: Any = _MULTI_OUTPUT_RULES[op]
+            elif op in _CUSTOM_RULES:
+                return None
+            elif op in _PYTHON_ONLY_RULES:
+                rule = _PYTHON_ONLY_RULES[op]
+            else:
+                rule = _RULES.get(op)
+            if rule is None or rule is not _CPP_TWINS.get(op):
+                return None
+        for name in itertools.chain(node.input, node.output):
+            if name:
+                touched[name] = None
+
+    slice_model = onnx.ModelProto()
+    graph = slice_model.graph
+    graph.node.extend(nodes)
+    for name in touched:
+        dims = shapes.get(name)
+        if dims is None:
+            continue
+        vi = graph.value_info.add()
+        vi.name = name
+        shape = vi.type.tensor_type.shape
+        shape.SetInParent()  # a rank-0 shape is present, just empty
+        for d in dims:
+            if isinstance(d, str):
+                return None
+            try:
+                shape.dim.add().dim_value = int(d)
+            except (TypeError, ValueError):
+                return None
+    seen = set()
+    for tensor in b.initializer:
+        if tensor.name not in touched or tensor.name in seen:
+            continue
+        seen.add(tensor.name)
+        if tensor.data_type in _READABLE_CONSTANT_TYPES:
+            graph.initializer.append(tensor)
+        else:
+            stub = graph.initializer.add()
+            stub.name = tensor.name
+            stub.data_type = tensor.data_type
+            stub.dims.extend(tensor.dims)
+
+    try:
+        result = run_pass(
+            "graph_grad_build_backward",
+            slice_model,
+            grad_outputs=[[k, v] for k, v in grad_outputs.items()],
+            targets=list(targets),
+            prefix=b._prefix,
+            counter=b._counter,
+        )
+    except ValueError:
+        # A refusal (an UnsupportedOpError, a missing shape, an unreachable
+        # target). Nothing was absorbed into ``b`` yet.
+        return None
+    assert result.model is not None
+    qat_graph._absorb_fragment(b, result.model, result.info)
+    return {target: grad for target, grad in result.info["gradients"]}
+
+
 def build_backward(
     b: qat_graph.GraphBuilder,
     nodes: Sequence[onnx.NodeProto],
@@ -3150,10 +3506,15 @@ def build_backward(
             relationship :func:`torch.autograd.Function.backward` has to a
             custom torch op.
     """
+    if rules is None:
+        delegated = _build_backward_cpp(b, nodes, shapes, grad_outputs, targets)
+        if delegated is not None:
+            return delegated
     rules = (
         dict(_RULES, **_PYTHON_ONLY_RULES, **_CUSTOM_RULES) if rules is None else rules
     )
     ctx = _Backward(b, shapes)
+    ctx.add_constants(nodes)
     grads: Dict[str, str] = dict(grad_outputs)
 
     def accumulate(node: onnx.NodeProto, contributions: List[Optional[str]]) -> None:
@@ -3175,6 +3536,9 @@ def build_backward(
             )
 
     for node in reversed(nodes):
+        # A Constant has no inputs, so it passes no gradient on; the rules that use its value read it through the context.
+        if node.op_type == "Constant":
+            continue
         multi_rule = _MULTI_OUTPUT_RULES.get(node.op_type)
         if multi_rule is not None:
             # A different dispatch path from the single-output one below:

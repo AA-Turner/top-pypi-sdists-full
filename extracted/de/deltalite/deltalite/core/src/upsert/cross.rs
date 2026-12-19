@@ -36,13 +36,12 @@ use deltalake::kernel::Action;
 use deltalake::table::state::DeltaTableState;
 use deltalake::DeltaTable;
 use futures::TryStreamExt;
-use serde_json::Value;
 use tracing::debug;
 
 use super::{
     commit_partition_overwrite, file_cannot_match, note_snapshot_scan, probe_file, source_pk_range,
-    source_pkset, target_file, Budgets, Committed, PartitionSource, PartitionWork, PruneStrategy,
-    RowSel, TargetFile, UpsertOptions, UpsertStats,
+    source_pkset, target_file, Budgets, Committed, PartitionSource, PartitionWork, PkRange,
+    PruneStrategy, RowSel, TargetFile, UpsertOptions, UpsertStats,
 };
 use crate::errors::{Error, Result};
 use crate::pkindex::resolve::IndexDecision;
@@ -73,7 +72,7 @@ pub(super) struct CrossPartition {
     /// Every source key, shared by every partition worker; it counts the keys it matches.
     pub(super) pkset: Arc<PkSet>,
     /// Min/max of the first key column over the whole source, for stats pruning.
-    pub(super) source_range: Option<(Value, Value)>,
+    pub(super) source_range: Option<PkRange>,
     batches: Arc<Vec<RecordBatch>>,
     source_partitions: usize,
     /// Files carried over without a worker: those of the NULL partition and of the
@@ -243,7 +242,7 @@ pub(super) async fn commit(
     partition_columns: &[String],
     opts: &UpsertOptions,
     pkset: &PkSet,
-    source_range: Option<&(Value, Value)>,
+    source_range: Option<&PkRange>,
     table_schema: &SchemaRef,
     budgets: &Budgets,
 ) -> Result<Committed> {

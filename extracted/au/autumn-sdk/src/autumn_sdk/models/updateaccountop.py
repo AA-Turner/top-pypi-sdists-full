@@ -119,35 +119,50 @@ class UpdateAccountParams(BaseModel):
 
 
 class UpdateAccountCustomerTypedDict(TypedDict):
-    id: Nullable[str]
+    id: NotRequired[Nullable[str]]
     r"""The customer's ID."""
-    name: Nullable[str]
+    name: NotRequired[Nullable[str]]
     r"""The customer's name."""
-    email: Nullable[str]
+    email: NotRequired[Nullable[str]]
     r"""The customer's email."""
 
 
 class UpdateAccountCustomer(BaseModel):
-    id: Nullable[str]
+    id: OptionalNullable[str] = None
     r"""The customer's ID."""
 
-    name: Nullable[str]
+    name: OptionalNullable[str] = None
     r"""The customer's name."""
 
-    email: Nullable[str]
+    email: OptionalNullable[str] = None
     r"""The customer's email."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["id", "name", "email"])
+        nullable_fields = set(["id", "name", "email"])
+        null_default_fields = set(["id", "name", "email"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -155,24 +170,18 @@ class UpdateAccountCustomer(BaseModel):
 class UpdateAccountResponseTypedDict(TypedDict):
     r"""OK"""
 
-    id: Nullable[str]
-    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
-    name: Nullable[str]
-    r"""The account's name, if set."""
     customers: List[UpdateAccountCustomerTypedDict]
     r"""Customers linked to the account, oldest link first."""
     created_at: float
     r"""When the account was created, ms since epoch."""
+    id: NotRequired[Nullable[str]]
+    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
+    name: NotRequired[Nullable[str]]
+    r"""The account's name, if set."""
 
 
 class UpdateAccountResponse(BaseModel):
     r"""OK"""
-
-    id: Nullable[str]
-    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
-
-    name: Nullable[str]
-    r"""The account's name, if set."""
 
     customers: List[UpdateAccountCustomer]
     r"""Customers linked to the account, oldest link first."""
@@ -180,16 +189,37 @@ class UpdateAccountResponse(BaseModel):
     created_at: float
     r"""When the account was created, ms since epoch."""
 
+    id: OptionalNullable[str] = None
+    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
+
+    name: OptionalNullable[str] = None
+    r"""The account's name, if set."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["id", "name"])
+        nullable_fields = set(["id", "name"])
+        null_default_fields = set(["id", "name"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m

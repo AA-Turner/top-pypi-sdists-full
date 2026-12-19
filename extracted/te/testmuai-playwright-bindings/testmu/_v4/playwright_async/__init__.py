@@ -94,6 +94,7 @@ async def _default_heal(page, description, method_name, original_locator, *args,
     # AH2 gate is a GLOBAL binding config (mirror kane_version), not per-step:
     # set once via configure(auto_heal_version="AH2"), read here via _configure.get.
     from testmu import _configure
+    from testmu._step import mark_autoheal
     global _ah_version_warned
     ah_version = _configure.get("auto_heal_version", "")
     use_ax = ah_version == "AH2"
@@ -177,6 +178,9 @@ async def _default_heal(page, description, method_name, original_locator, *args,
                 "[heal] %s '%s' → fresh locator %s",
                 method_name, description, selector[:80],
             )
+            # A reprobe re-locates on every run by design, so it is not a heal to report.
+            if not _reprobe:
+                mark_autoheal()
             return result
         finally:
             _in_heal.reset(token)

@@ -1719,8 +1719,6 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1T
     r"""Number of units per price increment. Usage is rounded UP to the nearest billing_units when billed (e.g. billing_units=100 means 101 usage rounds to 200)."""
     billing_method: PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1BillingMethod
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     amount: NotRequired[float]
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
     additional_currencies: NotRequired[
@@ -1741,6 +1739,8 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1T
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
     interval_count: NotRequired[float]
     r"""Number of intervals per billing cycle. Defaults to 1."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
     processors: NotRequired[
         PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1ProcessorsTypedDict
     ]
@@ -1771,9 +1771,6 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1(
     billing_method: PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1BillingMethod
     r"""'prepaid' for features like seats where customers pay upfront, 'usage_based' for pay-as-you-go after included usage."""
 
-    max_purchase: Nullable[float]
-    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
-
     amount: Optional[float] = None
     r"""Price per billing_units after included usage is consumed. Mutually exclusive with tiers."""
 
@@ -1798,6 +1795,9 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1(
 
     interval_count: Optional[float] = None
     r"""Number of intervals per billing cycle. Defaults to 1."""
+
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum units a customer can purchase beyond included. E.g. if included=100 and max_purchase=300, customer can use up to 400 total before usage is capped. Null for no limit."""
 
     processors: Optional[
         PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1Processors
@@ -1833,6 +1833,7 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1(
                 "tiers",
                 "tier_behavior",
                 "interval_count",
+                "max_purchase",
                 "processors",
                 "group_by",
                 "volume_discount",
@@ -1840,6 +1841,7 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1(
             ]
         )
         nullable_fields = set(["max_purchase"])
+        null_default_fields = set(["max_purchase"])
         serialized = handler(self)
         m = {}
 
@@ -1848,7 +1850,10 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemPrice1(
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1916,10 +1921,10 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRollove
 ):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
     expiry_duration_type: PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRolloverExpiryDurationType
     r"""When rolled over units expire."""
+    max: NotRequired[Nullable[float]]
+    r"""Maximum rollover units. Null for unlimited rollover."""
     max_percentage: NotRequired[Nullable[float]]
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
     expiry_duration_length: NotRequired[float]
@@ -1931,11 +1936,11 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRollove
 ):
     r"""Rollover configuration for unused units. If set, unused included units roll over to the next period."""
 
-    max: Nullable[float]
-    r"""Maximum rollover units. Null for unlimited rollover."""
-
     expiry_duration_type: PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRolloverExpiryDurationType
     r"""When rolled over units expire."""
+
+    max: OptionalNullable[float] = None
+    r"""Maximum rollover units. Null for unlimited rollover."""
 
     max_percentage: OptionalNullable[float] = UNSET
     r"""Maximum rollover as a percentage (0-100) of included + prepaid grant. Mutually exclusive with max."""
@@ -1945,8 +1950,9 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRollove
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["max_percentage", "expiry_duration_length"])
+        optional_fields = set(["max", "max_percentage", "expiry_duration_length"])
         nullable_fields = set(["max", "max_percentage"])
+        null_default_fields = set(["max"])
         serialized = handler(self)
         m = {}
 
@@ -1955,7 +1961,10 @@ class PreviewUpdateCatalogResponsePlansItemPlanChange1ItemChangesItemItemRollove
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

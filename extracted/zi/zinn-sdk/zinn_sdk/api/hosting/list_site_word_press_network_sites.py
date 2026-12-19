@@ -90,8 +90,8 @@ def sync_detailed(
 
      The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
     On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
-    "single site" from an empty list. A network whose database did not answer is an error, never an
-    empty list.
+    "single site" from an empty list; a site with no WordPress installed answers the same single-site
+    shape (it has no network). A network whose database did not answer is an error, never an empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -125,8 +125,8 @@ def sync(
 
      The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
     On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
-    "single site" from an empty list. A network whose database did not answer is an error, never an
-    empty list.
+    "single site" from an empty list; a site with no WordPress installed answers the same single-site
+    shape (it has no network). A network whose database did not answer is an error, never an empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -155,8 +155,8 @@ async def asyncio_detailed(
 
      The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
     On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
-    "single site" from an empty list. A network whose database did not answer is an error, never an
-    empty list.
+    "single site" from an empty list; a site with no WordPress installed answers the same single-site
+    shape (it has no network). A network whose database did not answer is an error, never an empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -188,8 +188,8 @@ async def asyncio(
 
      The sub-sites of the site's WordPress multisite network, read from the site with one `wp site list`.
     On a single-site install `is_multisite` is `false` and `data` is empty, so a client never infers
-    "single site" from an empty list. A network whose database did not answer is an error, never an
-    empty list.
+    "single site" from an empty list; a site with no WordPress installed answers the same single-site
+    shape (it has no network). A network whose database did not answer is an error, never an empty list.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

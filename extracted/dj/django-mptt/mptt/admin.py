@@ -66,7 +66,7 @@ class MPTTModelAdmin(ModelAdmin):
                 "queryset": db_field.remote_field.model._default_manager.using(
                     db
                 ).complex_filter(limit_choices_to),
-                "required": False,
+                "required": not db_field.blank,
             }
             defaults.update(kwargs)
             kwargs = defaults
@@ -255,7 +255,7 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
         try:
             cut_item = queryset.get(pk=request.POST.get("cut_item"))
             pasted_on = queryset.get(pk=request.POST.get("pasted_on"))
-        except (self.model.DoesNotExist, TypeError, ValueError):
+        except (self.model.DoesNotExist, TypeError, ValueError, ValidationError):
             self.message_user(
                 request, _("Objects have disappeared, try again."), level=messages.ERROR
             )

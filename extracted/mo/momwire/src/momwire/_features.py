@@ -298,14 +298,14 @@ class Feature:
     # one. The maintainer marks it, in its own PR.
     pragma: bool = False
     # The issue whose measurement shows the off route UNCONVERGED, for a
-    # promoted feature that corrects the default answer rather than
-    # approximating it (0: none). Its `drift` is then the off route's
-    # measured error against the converged answer, which the feature
-    # reaches, so DEFAULT_DRIFT_MAX does not bound it: the bar is the
-    # convergence evidence in the entry. The maintainer's call, in its own
-    # PR. Never pragma-eligible (a default-on feature never is), and never a
+    # feature that corrects the answer rather than approximating it (0:
+    # none), promoted or still opt-in (feed_break, momwire#2407, Steve
+    # 12-18). Its `drift` is then the off route's measured error against
+    # the converged answer, which the feature reaches, so DEFAULT_DRIFT_MAX
+    # does not bound it: the bar is the convergence evidence in the entry.
+    # The maintainer's call, in its own PR. Never a pragma, and never a
     # "faster" switch to a front end: it moves the printed answer, toward
-    # the converged one.
+    # the converged one, and a front end labels it "more accurate".
     corrects: int = 0
 
     @property
@@ -1400,7 +1400,11 @@ FEATURES: dict[str, Feature] = {
         # 8e-7 m). `drift` is unchanged and still means what it measured: a
         # deck that reads as N sectors at 1e-9 (`_rotational_symmetry.
         # EXACT_REL`), every deck above among them, is read exactly as before
-        # and its Z is the same bits. A deck between 1e-9 and 1e-6 is solved
+        # and its Z is the same bits, unless the 1e-6 reading finds a multiple
+        # of N (momwire#2340: radials about the origin typed at fixed
+        # decimals are exactly 4-fold); that deck, like one between 1e-9 and
+        # 1e-6, is solved at the higher order as below. A deck between 1e-9
+        # and 1e-6 is solved
         # as its exactly symmetric idealisation (the mean of its N copies,
         # rotated) and says so (RotationalSymmetryIdealised, with the largest
         # move). The model is the MEAN of the copies, so for a drive on the
@@ -1501,6 +1505,95 @@ FEATURES: dict[str, Feature] = {
             ),
             drift=1e-9,
             offer=False,
+        ),
+        # A C0 break in bs2's basis at a point feed (momwire#2407). bs2's
+        # degree-2 spline is C1 along a wire, so a delta gap inside one wire
+        # forces dI/ds continuous across the gap: on a symmetric drive the
+        # charge at the feed is held at zero, where a real gap carries a
+        # charge of each sign. On, a point feed on one of the wire's interior
+        # knots gets that knot at multiplicity d, so the basis is C0 there and
+        # its slope is free on each side: the space of the same wire spelled
+        # as two wires meeting at the feed with a node gap. A point feed at a
+        # segment's CENTRE (where every NEC-2/4 deck, and antennaknobs' odd
+        # meshes, feed) has that segment solved as two of half its length with
+        # the break between them; readouts stay on the caller's segments. Off
+        # is the flag-off route, bit for bit. A feed neither on a knot nor on a
+        # centre is solved as off with a FeedBreakDeclined warning; the break
+        # never acts on the segment or smoothed feed models, or at degree 1
+        # (already C0), and a deck it acts on declines the sector route.
+        #
+        # It CORRECTS an unconverged term rather than approximating one. On a
+        # 10 m dipole at 14 MHz against licensed NEC-5's limit in R, the off
+        # error is order ~0.8 in N at both parities (+8.2e-3 even, +4.4e-3 odd
+        # at 10 a half); on, -4.8e-4 and -6.1e-4, and it matches the fair
+        # two-wire spelling (n + n, or n + h/2 + h/2 + n) to 1e-10. The same
+        # holds over radius 0.1 to 5 mm, 3.5 and 28 MHz, and a Sommerfeld
+        # ground. It is NOT a fix where bs2's node gap itself goes wrong: at a
+        # segment only ~3 radii long in a dielectric (a 0.5 m dipole buried at
+        # 300 MHz, refined to 321) bs2's reduced kernel adds an excess on the
+        # node gap's own segments, and on inherits it; halving the fed segment
+        # gets there a doubling sooner. No gap-fed engine converges in R there
+        # (licensed NEC-5 included; momwire#2418), so compare G
+        # (docs/2026-12-17-bs2-feed-break-2407.md).
+        #
+        # `drift`, |dZin|/|Zin| on against off (Rocketlake, avx2, 2026-12-17):
+        #   invented half-wave dipoles, inverted Vs, a yagi, an off-centre-fed
+        #     dipole at 10 a half, knot fed              4.5e-3 to 6e-3
+        #   the same at odd counts, centre fed           2.9e-3 to 5e-3
+        #   a delta loop fed mid-side                    1.2e-2 (7.2e-3 odd)
+        #   a 10 m dipole at 28 MHz (near a full wave)   6.5e-1 at 10 a half
+        #   a quarter-wave dipole tuned by a coil        4.5e-1 (2.4e-1 odd)
+        #   the stable corpus: 33 of its NEC-4.2-dialect bs2 rows move,
+        #     1.3e-3 to 1.8e-1, and 5.8e-1 on the buried dipole above
+        # 0.7 bounds them. The NEC-5 corpus moves 0 of 108: its seam already
+        # cuts a wire at a knot feed into a node gap (this feature's basis).
+        #
+        # Reach 1, the hosted app, the lowest a new feature takes. Python-kind:
+        # a basis built from the shipped kernels, so a drop-in runs it stamped
+        # uncertified, and so does Python on any platform below its reach.
+        #
+        # The executables' C++ route carries it (momwire#2407 follow-up): bs2's
+        # front (`BSplineSeamEngine::build`, `_bspline_front_core.cpp`, both
+        # dialects, so nec5-bs2 and nec42-bs2) halves a fed segment centre,
+        # raises the break knot to multiplicity d, and reads back on the
+        # caller's mesh (`spline_readout`), as `BSplineSolver` does. It is
+        # requested through the C++ feature set (`ni_eval::Features::
+        # feed_break`), and the in-process hook `bspline_nec4_printout(features=
+        # ["feed_break"])` holds that route to the Python slot byte for byte,
+        # arrays to the bit, in every lane (tests/test_feed_break_cxx_2407.py).
+        # At reach 1 it has no EXE_FEATURES row, so a release executable still
+        # refuses the variable (exit 2, its one sentence); a certification
+        # build (CMake MW_EXE_CERTIFY=feed_break on bspline_nec5 or
+        # bspline_nec42) runs it and stamps it uncertified on line 2, as the
+        # drop-in does, which is how its bytes are held to the launcher's
+        # before the reach is raised. On the NEC-5 dialect it never acts: the
+        # seam already cuts a knot feed into a node gap, so only line 2 moves.
+        Feature(
+            name="feed_break",
+            reach=1,
+            env="MOMWIRE_X_FEED_BREAK",
+            solvers=("bspline",),
+            kind="python",
+            issue=2407,
+            since="2026-12-17",
+            kwarg="feed_break",
+            paths=(
+                "tests/test_feed_break_2407.py",
+                "tests/test_feed_break_cxx_2407.py",
+                "tests/data/feed_break_2407/*",
+            ),
+            label="bs2: C0 basis at the feed",
+            summary=(
+                "Lets bs2's current bend at a point feed, as a real gap's "
+                "charge does, instead of holding it smooth there. A feed at a "
+                "segment's centre has that segment solved as two halves. On "
+                "ordinary wires the answer converges faster and moves toward "
+                "the converged one; it is not an approximation. Segments only a "
+                "few radii long, in a buried wire above all, are not helped."
+            ),
+            drift=0.7,
+            offer=True,
+            corrects=2407,
         ),
     )
 }

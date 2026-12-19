@@ -1104,6 +1104,8 @@ from .affiliate_money import AffiliateMoney
 from .affiliate_referral import AffiliateReferral
 from .affiliate_referral_plan import AffiliateReferralPlan
 from .affiliate_referral_state import AffiliateReferralState
+from .affiliate_stats import AffiliateStats
+from .affiliate_stats_series_item import AffiliateStatsSeriesItem
 from .affiliate_totals import AffiliateTotals
 from .affiliate_totals_by_currency_item import AffiliateTotalsByCurrencyItem
 from .affiliate_update import AffiliateUpdate
@@ -2213,6 +2215,12 @@ from .compute_server_cluster_role import ComputeServerClusterRole
 from .compute_server_console import ComputeServerConsole
 from .compute_server_console_kind import ComputeServerConsoleKind
 from .compute_server_create_snapshot_request import ComputeServerCreateSnapshotRequest
+from .compute_server_daemon import ComputeServerDaemon
+from .compute_server_daemon_create import ComputeServerDaemonCreate
+from .compute_server_daemons import ComputeServerDaemons
+from .compute_server_daemons_reason_type_1 import ComputeServerDaemonsReasonType1
+from .compute_server_daemons_reason_type_2_type_1 import ComputeServerDaemonsReasonType2Type1
+from .compute_server_daemons_reason_type_3_type_1 import ComputeServerDaemonsReasonType3Type1
 from .compute_server_database import ComputeServerDatabase
 from .compute_server_database_create import ComputeServerDatabaseCreate
 from .compute_server_database_created import ComputeServerDatabaseCreated
@@ -2466,6 +2474,8 @@ from .connector_backup_job import ConnectorBackupJob
 from .connector_brand import ConnectorBrand
 from .contact_marketplace_freelancer_body import ContactMarketplaceFreelancerBody
 from .contact_marketplace_freelancer_response_201 import ContactMarketplaceFreelancerResponse201
+from .container_abuse_state import ContainerAbuseState
+from .container_abuse_state_state import ContainerAbuseStateState
 from .container_app import ContainerApp
 from .container_app_create import ContainerAppCreate
 from .container_app_create_env import ContainerAppCreateEnv
@@ -2522,6 +2532,7 @@ from .convert_site_word_press_to_network_body import ConvertSiteWordPressToNetwo
 from .convert_site_word_press_to_network_response_201 import ConvertSiteWordPressToNetworkResponse201
 from .convert_site_word_press_to_network_response_201_data_item import ConvertSiteWordPressToNetworkResponse201DataItem
 from .converted_purse import ConvertedPurse
+from .correct_site_translation_string_body import CorrectSiteTranslationStringBody
 from .count_public_social_bio_click_body import CountPublicSocialBioClickBody
 from .coupon_quote import CouponQuote
 from .coupon_quote_item import CouponQuoteItem
@@ -3485,6 +3496,7 @@ from .get_client_portal_response_200_outstanding_by_currency import GetClientPor
 from .get_client_portal_response_200_reports_item import GetClientPortalResponse200ReportsItem
 from .get_compute_server_add_on_response_200 import GetComputeServerAddOnResponse200
 from .get_compute_server_backup_tier_response_200 import GetComputeServerBackupTierResponse200
+from .get_compute_server_daemon_log_response_200 import GetComputeServerDaemonLogResponse200
 from .get_compute_server_logs_source import GetComputeServerLogsSource
 from .get_compute_server_malware_clean_response_200 import GetComputeServerMalwareCleanResponse200
 from .get_compute_server_managed_care_response_200 import GetComputeServerManagedCareResponse200
@@ -4134,6 +4146,8 @@ from .list_public_guest_post_sites_sort import ListPublicGuestPostSitesSort
 from .list_public_hosting_regions_response_200 import ListPublicHostingRegionsResponse200
 from .list_public_tld_pricing_category import ListPublicTldPricingCategory
 from .list_public_tld_pricing_order import ListPublicTldPricingOrder
+from .list_push_device_notifications_response_200 import ListPushDeviceNotificationsResponse200
+from .list_push_device_notifications_response_200_data_item import ListPushDeviceNotificationsResponse200DataItem
 from .list_push_devices_response_200 import ListPushDevicesResponse200
 from .list_reseller_clients_status import ListResellerClientsStatus
 from .list_reseller_support_tickets_status import ListResellerSupportTicketsStatus
@@ -4174,6 +4188,7 @@ from .list_site_support_recommendations_response_200 import ListSiteSupportRecom
 from .list_site_support_recommendations_response_200_code_care_type_1 import (
     ListSiteSupportRecommendationsResponse200CodeCareType1,
 )
+from .list_site_translation_strings_response_200 import ListSiteTranslationStringsResponse200
 from .list_site_word_press_network_sites_response_200 import ListSiteWordPressNetworkSitesResponse200
 from .list_site_word_press_network_sites_response_200_data_item import ListSiteWordPressNetworkSitesResponse200DataItem
 from .list_sites_ordering import ListSitesOrdering
@@ -5680,6 +5695,9 @@ from .receive_ads_stock_webhook_response_200_data import ReceiveAdsStockWebhookR
 from .receive_ads_stock_webhook_response_200_data_note import ReceiveAdsStockWebhookResponse200DataNote
 from .receive_ads_telnyx_voice_body import ReceiveAdsTelnyxVoiceBody
 from .receive_ads_telnyx_voice_response_200 import ReceiveAdsTelnyxVoiceResponse200
+from .receive_app_sumo_licensing_event_body import ReceiveAppSumoLicensingEventBody
+from .receive_app_sumo_licensing_event_body_extra import ReceiveAppSumoLicensingEventBodyExtra
+from .receive_app_sumo_licensing_event_response_200 import ReceiveAppSumoLicensingEventResponse200
 from .receive_campaign_delivery_webhook_body import ReceiveCampaignDeliveryWebhookBody
 from .receive_campaigns_telnyx_inbound_body import ReceiveCampaignsTelnyxInboundBody
 from .receive_campaigns_telnyx_inbound_response_200 import ReceiveCampaignsTelnyxInboundResponse200
@@ -5715,6 +5733,7 @@ from .record_ads_budget_decision_body_kind import RecordAdsBudgetDecisionBodyKin
 from .record_ads_budget_decision_response_201 import RecordAdsBudgetDecisionResponse201
 from .record_ads_shield_claim_outcome_body import RecordAdsShieldClaimOutcomeBody
 from .record_ads_shield_claim_outcome_body_outcome import RecordAdsShieldClaimOutcomeBodyOutcome
+from .record_affiliate_click_body import RecordAffiliateClickBody
 from .record_repo_translations_body import RecordRepoTranslationsBody
 from .record_repo_translations_body_items_item import RecordRepoTranslationsBodyItemsItem
 from .record_repo_translations_response_200 import RecordRepoTranslationsResponse200
@@ -5827,6 +5846,7 @@ from .report_trial_guest_body import ReportTrialGuestBody
 from .report_trial_guest_response_200 import ReportTrialGuestResponse200
 from .report_trial_guest_response_200_data import ReportTrialGuestResponse200Data
 from .request_connected_server_panel_body import RequestConnectedServerPanelBody
+from .request_container_abuse_review_body import RequestContainerAbuseReviewBody
 from .request_domain_vetting_bulk_body import RequestDomainVettingBulkBody
 from .request_marketplace_listing_data_room_access_body import RequestMarketplaceListingDataRoomAccessBody
 from .request_marketplace_listing_data_room_access_response_201 import (
@@ -5871,6 +5891,8 @@ from .reseller_brand_write_nav_position import ResellerBrandWriteNavPosition
 from .reseller_brand_write_palette import ResellerBrandWritePalette
 from .reseller_client import ResellerClient
 from .reseller_client_counts import ResellerClientCounts
+from .reseller_client_extra_order import ResellerClientExtraOrder
+from .reseller_client_extra_purchase import ResellerClientExtraPurchase
 from .reseller_client_owed_item import ResellerClientOwedItem
 from .reseller_client_page import ResellerClientPage
 from .reseller_client_plan import ResellerClientPlan
@@ -5898,6 +5920,14 @@ from .reseller_edge_vendor import ResellerEdgeVendor
 from .reseller_edge_vendor_category import ResellerEdgeVendorCategory
 from .reseller_edge_vendor_ref import ResellerEdgeVendorRef
 from .reseller_edge_vendor_ref_category import ResellerEdgeVendorRefCategory
+from .reseller_extra_group_write import ResellerExtraGroupWrite
+from .reseller_extra_group_write_group import ResellerExtraGroupWriteGroup
+from .reseller_extra_price_item import ResellerExtraPriceItem
+from .reseller_extra_price_item_group import ResellerExtraPriceItemGroup
+from .reseller_extra_price_item_price_source import ResellerExtraPriceItemPriceSource
+from .reseller_extra_price_list import ResellerExtraPriceList
+from .reseller_extra_price_list_groups import ResellerExtraPriceListGroups
+from .reseller_extra_price_write import ResellerExtraPriceWrite
 from .reseller_fair_use import ResellerFairUse
 from .reseller_gateway import ResellerGateway
 from .reseller_gateway_connect import ResellerGatewayConnect
@@ -6004,6 +6034,7 @@ from .reseller_vendor_policy_write_seo_data_mode import ResellerVendorPolicyWrit
 from .reseller_vendor_service_draw import ResellerVendorServiceDraw
 from .reseller_vendor_usage import ResellerVendorUsage
 from .reseller_vendor_usage_seo_data_mode import ResellerVendorUsageSeoDataMode
+from .reseller_webhook_list import ResellerWebhookList
 from .resolved_malware_detection import ResolvedMalwareDetection
 from .resolved_malware_detection_resolution import ResolvedMalwareDetectionResolution
 from .restore_ads_zaraz_version_response_200 import RestoreAdsZarazVersionResponse200
@@ -7204,6 +7235,7 @@ from .site_migration_detail import SiteMigrationDetail
 from .site_migration_fit_shortfall_type_0 import SiteMigrationFitShortfallType0
 from .site_migration_fit_shortfall_type_0_plan_type_0 import SiteMigrationFitShortfallType0PlanType0
 from .site_migration_fit_shortfall_type_0_resource import SiteMigrationFitShortfallType0Resource
+from .site_migration_fit_shortfall_type_0_storage_type_0 import SiteMigrationFitShortfallType0StorageType0
 from .site_migration_fit_shortfall_type_0_unit import SiteMigrationFitShortfallType0Unit
 from .site_migration_hold import SiteMigrationHold
 from .site_migration_list import SiteMigrationList
@@ -7530,6 +7562,7 @@ from .site_translation_source_document import SiteTranslationSourceDocument
 from .site_translation_source_field import SiteTranslationSourceField
 from .site_translation_source_submission import SiteTranslationSourceSubmission
 from .site_translation_state import SiteTranslationState
+from .site_translation_string import SiteTranslationString
 from .site_translation_tier import SiteTranslationTier
 from .site_translation_tryout import SiteTranslationTryout
 from .site_translation_update import SiteTranslationUpdate
@@ -7889,6 +7922,7 @@ from .status_page_post_update_input import StatusPagePostUpdateInput
 from .status_page_snapshot import StatusPageSnapshot
 from .status_page_snapshot_colours import StatusPageSnapshotColours
 from .status_page_snapshot_incidents_item import StatusPageSnapshotIncidentsItem
+from .status_page_snapshot_maintenance_item import StatusPageSnapshotMaintenanceItem
 from .status_page_snapshot_monitors_item import StatusPageSnapshotMonitorsItem
 from .status_page_snapshot_monitors_item_days_item import StatusPageSnapshotMonitorsItemDaysItem
 from .status_page_snapshot_posts_item import StatusPageSnapshotPostsItem
@@ -8018,6 +8052,8 @@ from .subscription_renewal_options import SubscriptionRenewalOptions
 from .subscription_renewal_options_page import SubscriptionRenewalOptionsPage
 from .subscription_sites import SubscriptionSites
 from .subscription_status import SubscriptionStatus
+from .subscription_term_schedule import SubscriptionTermSchedule
+from .subscription_term_schedule_reason import SubscriptionTermScheduleReason
 from .subscription_term_switch_offer import SubscriptionTermSwitchOffer
 from .subscription_term_switch_offer_reason import SubscriptionTermSwitchOfferReason
 from .support_first_answer import SupportFirstAnswer
@@ -8348,6 +8384,8 @@ from .update_ai_move_access_body import UpdateAiMoveAccessBody
 from .update_ai_move_access_body_mailbox_passwords import UpdateAiMoveAccessBodyMailboxPasswords
 from .update_campaign_site_source_body import UpdateCampaignSiteSourceBody
 from .update_campaign_site_source_body_status import UpdateCampaignSiteSourceBodyStatus
+from .update_compute_server_daemon_body import UpdateComputeServerDaemonBody
+from .update_compute_server_daemon_body_action import UpdateComputeServerDaemonBodyAction
 from .update_compute_server_scheduled_task_body import UpdateComputeServerScheduledTaskBody
 from .update_current_principal_body import UpdateCurrentPrincipalBody
 from .update_current_principal_body_date_format import UpdateCurrentPrincipalBodyDateFormat
@@ -8423,6 +8461,10 @@ from .uptime_incident_story_data_affected import UptimeIncidentStoryDataAffected
 from .uptime_incident_story_steps_item import UptimeIncidentStoryStepsItem
 from .uptime_incident_story_steps_item_code import UptimeIncidentStoryStepsItemCode
 from .uptime_incident_story_steps_item_params import UptimeIncidentStoryStepsItemParams
+from .uptime_maintenance_repeat import UptimeMaintenanceRepeat
+from .uptime_maintenance_window import UptimeMaintenanceWindow
+from .uptime_maintenance_window_input import UptimeMaintenanceWindowInput
+from .uptime_maintenance_window_list import UptimeMaintenanceWindowList
 from .uptime_migration_offer import UptimeMigrationOffer
 from .uptime_migration_offer_reason import UptimeMigrationOfferReason
 from .uptime_monitor import UptimeMonitor
@@ -8500,6 +8542,7 @@ from .visibility_run_price import VisibilityRunPrice
 from .visibility_run_price_currency import VisibilityRunPriceCurrency
 from .visibility_run_price_funding import VisibilityRunPriceFunding
 from .visibility_sample import VisibilitySample
+from .visibility_sample_list import VisibilitySampleList
 from .visibility_sample_summary import VisibilitySampleSummary
 from .visibility_target import VisibilityTarget
 from .visibility_target_credit_holds import VisibilityTargetCreditHolds
@@ -9747,6 +9790,8 @@ __all__ = (
     "AffiliateReferral",
     "AffiliateReferralPlan",
     "AffiliateReferralState",
+    "AffiliateStats",
+    "AffiliateStatsSeriesItem",
     "AffiliateTotals",
     "AffiliateTotalsByCurrencyItem",
     "AffiliateUpdate",
@@ -10856,6 +10901,12 @@ __all__ = (
     "ComputeServerConsole",
     "ComputeServerConsoleKind",
     "ComputeServerCreateSnapshotRequest",
+    "ComputeServerDaemon",
+    "ComputeServerDaemonCreate",
+    "ComputeServerDaemons",
+    "ComputeServerDaemonsReasonType1",
+    "ComputeServerDaemonsReasonType2Type1",
+    "ComputeServerDaemonsReasonType3Type1",
     "ComputeServerDatabase",
     "ComputeServerDatabaseCreate",
     "ComputeServerDatabaseCreated",
@@ -11103,6 +11154,8 @@ __all__ = (
     "ConnectSocialCanvaResponse200",
     "ContactMarketplaceFreelancerBody",
     "ContactMarketplaceFreelancerResponse201",
+    "ContainerAbuseState",
+    "ContainerAbuseStateState",
     "ContainerApp",
     "ContainerAppCreate",
     "ContainerAppCreateEnv",
@@ -11159,6 +11212,7 @@ __all__ = (
     "ConvertSiteWordPressToNetworkBody",
     "ConvertSiteWordPressToNetworkResponse201",
     "ConvertSiteWordPressToNetworkResponse201DataItem",
+    "CorrectSiteTranslationStringBody",
     "CountPublicSocialBioClickBody",
     "CouponQuote",
     "CouponQuoteItem",
@@ -12084,6 +12138,7 @@ __all__ = (
     "GetClientPortalResponse200ReportsItem",
     "GetComputeServerAddOnResponse200",
     "GetComputeServerBackupTierResponse200",
+    "GetComputeServerDaemonLogResponse200",
     "GetComputeServerLogsSource",
     "GetComputeServerMalwareCleanResponse200",
     "GetComputeServerManagedCareResponse200",
@@ -12679,6 +12734,8 @@ __all__ = (
     "ListPublicHostingRegionsResponse200",
     "ListPublicTldPricingCategory",
     "ListPublicTldPricingOrder",
+    "ListPushDeviceNotificationsResponse200",
+    "ListPushDeviceNotificationsResponse200DataItem",
     "ListPushDevicesResponse200",
     "ListResellerClientsStatus",
     "ListResellerSupportTicketsStatus",
@@ -12712,6 +12769,7 @@ __all__ = (
     "ListSitesOrdering",
     "ListSiteSupportRecommendationsResponse200",
     "ListSiteSupportRecommendationsResponse200CodeCareType1",
+    "ListSiteTranslationStringsResponse200",
     "ListSiteWordPressNetworkSitesResponse200",
     "ListSiteWordPressNetworkSitesResponse200DataItem",
     "ListSmsMarketingCampaignsChannel",
@@ -14137,6 +14195,9 @@ __all__ = (
     "ReceiveAdsStockWebhookResponse200DataNote",
     "ReceiveAdsTelnyxVoiceBody",
     "ReceiveAdsTelnyxVoiceResponse200",
+    "ReceiveAppSumoLicensingEventBody",
+    "ReceiveAppSumoLicensingEventBodyExtra",
+    "ReceiveAppSumoLicensingEventResponse200",
     "ReceiveCampaignDeliveryWebhookBody",
     "ReceiveCampaignsTelnyxInboundBody",
     "ReceiveCampaignsTelnyxInboundResponse200",
@@ -14168,6 +14229,7 @@ __all__ = (
     "RecordAdsBudgetDecisionResponse201",
     "RecordAdsShieldClaimOutcomeBody",
     "RecordAdsShieldClaimOutcomeBodyOutcome",
+    "RecordAffiliateClickBody",
     "RecordRepoTranslationsBody",
     "RecordRepoTranslationsBodyItemsItem",
     "RecordRepoTranslationsResponse200",
@@ -14280,6 +14342,7 @@ __all__ = (
     "ReportTrialGuestResponse200",
     "ReportTrialGuestResponse200Data",
     "RequestConnectedServerPanelBody",
+    "RequestContainerAbuseReviewBody",
     "RequestDomainVettingBulkBody",
     "RequestMarketplaceListingDataRoomAccessBody",
     "RequestMarketplaceListingDataRoomAccessResponse201",
@@ -14320,6 +14383,8 @@ __all__ = (
     "ResellerBrandWritePalette",
     "ResellerClient",
     "ResellerClientCounts",
+    "ResellerClientExtraOrder",
+    "ResellerClientExtraPurchase",
     "ResellerClientOwedItem",
     "ResellerClientPage",
     "ResellerClientPlan",
@@ -14347,6 +14412,14 @@ __all__ = (
     "ResellerEdgeVendorCategory",
     "ResellerEdgeVendorRef",
     "ResellerEdgeVendorRefCategory",
+    "ResellerExtraGroupWrite",
+    "ResellerExtraGroupWriteGroup",
+    "ResellerExtraPriceItem",
+    "ResellerExtraPriceItemGroup",
+    "ResellerExtraPriceItemPriceSource",
+    "ResellerExtraPriceList",
+    "ResellerExtraPriceListGroups",
+    "ResellerExtraPriceWrite",
     "ResellerFairUse",
     "ResellerGateway",
     "ResellerGatewayConnect",
@@ -14451,6 +14524,7 @@ __all__ = (
     "ResellerVendorServiceDraw",
     "ResellerVendorUsage",
     "ResellerVendorUsageSeoDataMode",
+    "ResellerWebhookList",
     "ResolvedMalwareDetection",
     "ResolvedMalwareDetectionResolution",
     "RestoreAdsZarazVersionResponse200",
@@ -15613,6 +15687,7 @@ __all__ = (
     "SiteMigrationFitShortfallType0",
     "SiteMigrationFitShortfallType0PlanType0",
     "SiteMigrationFitShortfallType0Resource",
+    "SiteMigrationFitShortfallType0StorageType0",
     "SiteMigrationFitShortfallType0Unit",
     "SiteMigrationHold",
     "SiteMigrationList",
@@ -15939,6 +16014,7 @@ __all__ = (
     "SiteTranslationSourceField",
     "SiteTranslationSourceSubmission",
     "SiteTranslationState",
+    "SiteTranslationString",
     "SiteTranslationTier",
     "SiteTranslationTryout",
     "SiteTranslationUpdate",
@@ -16296,6 +16372,7 @@ __all__ = (
     "StatusPageSnapshot",
     "StatusPageSnapshotColours",
     "StatusPageSnapshotIncidentsItem",
+    "StatusPageSnapshotMaintenanceItem",
     "StatusPageSnapshotMonitorsItem",
     "StatusPageSnapshotMonitorsItemDaysItem",
     "StatusPageSnapshotPostsItem",
@@ -16421,6 +16498,8 @@ __all__ = (
     "SubscriptionRenewalOptionsPage",
     "SubscriptionSites",
     "SubscriptionStatus",
+    "SubscriptionTermSchedule",
+    "SubscriptionTermScheduleReason",
     "SubscriptionTermSwitchOffer",
     "SubscriptionTermSwitchOfferReason",
     "SupportFirstAnswer",
@@ -16751,6 +16830,8 @@ __all__ = (
     "UpdateAiMoveAccessBodyMailboxPasswords",
     "UpdateCampaignSiteSourceBody",
     "UpdateCampaignSiteSourceBodyStatus",
+    "UpdateComputeServerDaemonBody",
+    "UpdateComputeServerDaemonBodyAction",
     "UpdateComputeServerScheduledTaskBody",
     "UpdateCurrentPrincipalBody",
     "UpdateCurrentPrincipalBodyDateFormat",
@@ -16822,6 +16903,10 @@ __all__ = (
     "UptimeIncidentStoryStepsItem",
     "UptimeIncidentStoryStepsItemCode",
     "UptimeIncidentStoryStepsItemParams",
+    "UptimeMaintenanceRepeat",
+    "UptimeMaintenanceWindow",
+    "UptimeMaintenanceWindowInput",
+    "UptimeMaintenanceWindowList",
     "UptimeMigrationOffer",
     "UptimeMigrationOfferReason",
     "UptimeMonitor",
@@ -16897,6 +16982,7 @@ __all__ = (
     "VisibilityRunPriceCurrency",
     "VisibilityRunPriceFunding",
     "VisibilitySample",
+    "VisibilitySampleList",
     "VisibilitySampleSummary",
     "VisibilityTarget",
     "VisibilityTargetCreditHolds",

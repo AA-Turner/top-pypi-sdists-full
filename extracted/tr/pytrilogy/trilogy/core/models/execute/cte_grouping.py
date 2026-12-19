@@ -19,6 +19,13 @@ from trilogy.core.models.build.concept import (
     BuildConceptArgs,
     get_concept_row_arguments,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_utility import (
+    contains_window,
+    is_scalar_condition,
+    references_any_concept,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
 from trilogy.core.models.build.lineage import BuildMultiSelectLineage, BuildRowsetItem
@@ -44,8 +51,6 @@ def filter_case_elided(cte: CTEFields | UnionCTE, lineage: BuildFilterItem) -> b
     (`_atom_holds`). One predicate may be held partly by the CTE's own WHERE
     and partly by parents, as when pushdown moves some atoms of the WHERE
     into a parent's HAVING."""
-    from trilogy.core.processing.condition_atoms import decompose_condition
-    from trilogy.core.processing.condition_implication import condition_implies
 
     where_cond = lineage.where.conditional
     own = cte.condition
@@ -64,7 +69,6 @@ def _atom_holds(
     CTE parents where it holds: a group parent's HAVING holding the filter's
     aggregate condition, or a projection passing that column through from
     one."""
-    from trilogy.core.processing.condition_implication import condition_implies
 
     if not isinstance(cte, CTEFields):
         return False
@@ -139,8 +143,7 @@ class CTEGrouping(CTEReads):
         with, re-decided where the optimizer regroups it (`regroup`), and
         carried where it folds a child in (`carry_child_state`). The WHERE and
         elision half reads the final CTE, since pushdown moves conditions
-        after planning (seams 47-49 of
-        `docs/query_gen_simplification_audit_2026_10.md`)."""
+        after planning."""
         if c.address not in self.collapsed or not isinstance(
             c.lineage, BuildFilterItem
         ):
@@ -155,12 +158,6 @@ class CTEGrouping(CTEReads):
 
     @property
     def condition_placement(self) -> ConditionPlacement:
-        from trilogy.core.processing.condition_atoms import decompose_condition
-        from trilogy.core.processing.condition_utility import (
-            contains_window,
-            is_scalar_condition,
-            references_any_concept,
-        )
 
         if not self.condition:
             return ConditionPlacement()

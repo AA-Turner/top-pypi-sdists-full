@@ -24,7 +24,10 @@ class AgencyInvoiceCheckout:
         client_token (None | str | Unset): A short-lived client-side credential for the gateway's browser SDK. ⛔ Never
             persisted anywhere.
         redirect_url (None | str | Unset): Where to send the payer for rails that use an approval or hosted page.
-        action_kind (AgencyInvoiceCheckoutActionKind | Unset):
+        action_kind (AgencyInvoiceCheckoutActionKind | Unset): `card_form`: mount the gateway's card form with
+            `client_token` and `publishable_key`; the agency's signed webhook settles the invoice.
+        publishable_key (str | Unset): With `action_kind: card_form`, the AGENCY's own Stripe publishable key (public by
+            design). The platform's own key cannot confirm an intent on the agency's account.
     """
 
     status: str
@@ -34,6 +37,7 @@ class AgencyInvoiceCheckout:
     client_token: None | str | Unset = UNSET
     redirect_url: None | str | Unset = UNSET
     action_kind: AgencyInvoiceCheckoutActionKind | Unset = UNSET
+    publishable_key: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,6 +65,8 @@ class AgencyInvoiceCheckout:
         if not isinstance(self.action_kind, Unset):
             action_kind = self.action_kind.value
 
+        publishable_key = self.publishable_key
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -78,6 +84,8 @@ class AgencyInvoiceCheckout:
             field_dict["redirect_url"] = redirect_url
         if action_kind is not UNSET:
             field_dict["action_kind"] = action_kind
+        if publishable_key is not UNSET:
+            field_dict["publishable_key"] = publishable_key
 
         return field_dict
 
@@ -117,6 +125,8 @@ class AgencyInvoiceCheckout:
         else:
             action_kind = AgencyInvoiceCheckoutActionKind(_action_kind)
 
+        publishable_key = d.pop("publishable_key", UNSET)
+
         agency_invoice_checkout = cls(
             status=status,
             amount_minor=amount_minor,
@@ -125,6 +135,7 @@ class AgencyInvoiceCheckout:
             client_token=client_token,
             redirect_url=redirect_url,
             action_kind=action_kind,
+            publishable_key=publishable_key,
         )
 
         agency_invoice_checkout.additional_properties = d

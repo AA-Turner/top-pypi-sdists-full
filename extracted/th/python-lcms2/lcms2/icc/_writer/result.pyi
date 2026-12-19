@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Any
 
 @dataclass(frozen=True)
 class SampledError:
@@ -20,4 +19,3 @@ class ICCWriteResult:
     @property
     def exact(self) -> bool: ...
     def __bytes__(self) -> bytes: ...
-    def __getitem__(self, key: str) -> Any: ...

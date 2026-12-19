@@ -647,26 +647,27 @@ r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined 
 class BalanceResetTypedDict(TypedDict):
     interval: BalanceIntervalUnionTypedDict
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
     interval_count: NotRequired[float]
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
+    resets_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the balance will next reset."""
 
 
 class BalanceReset(BaseModel):
     interval: BalanceIntervalUnion
     r"""The reset interval (hour, day, week, month, etc.) or 'multiple' if combined from different intervals."""
 
-    resets_at: Nullable[float]
-    r"""Timestamp when the balance will next reset."""
-
     interval_count: Optional[float] = None
     r"""Number of intervals between resets (eg. 2 for bi-monthly)."""
 
+    resets_at: OptionalNullable[float] = None
+    r"""Timestamp when the balance will next reset."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["interval_count"])
+        optional_fields = set(["interval_count", "resets_at"])
         nullable_fields = set(["resets_at"])
+        null_default_fields = set(["resets_at"])
         serialized = handler(self)
         m = {}
 
@@ -675,7 +676,10 @@ class BalanceReset(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -753,14 +757,14 @@ class BalancePriceTypedDict(TypedDict):
     r"""The number of units per billing increment (eg. $9 / 250 units)."""
     billing_method: BalanceBillingMethod
     r"""Whether usage is prepaid or billed pay-per-use."""
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased, or null for unlimited."""
     amount: NotRequired[float]
     r"""The per-unit price amount."""
     tiers: NotRequired[List[BreakdownTierTypedDict]]
     r"""Tiered pricing configuration if applicable."""
     tier_behavior: NotRequired[BalanceTierBehavior]
     r"""How tiers are applied: graduated (split across bands) or volume (flat rate for the matched tier)."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum quantity that can be purchased, or null for unlimited."""
 
 
 class BalancePrice(BaseModel):
@@ -769,9 +773,6 @@ class BalancePrice(BaseModel):
 
     billing_method: BalanceBillingMethod
     r"""Whether usage is prepaid or billed pay-per-use."""
-
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased, or null for unlimited."""
 
     amount: Optional[float] = None
     r"""The per-unit price amount."""
@@ -782,10 +783,14 @@ class BalancePrice(BaseModel):
     tier_behavior: Optional[BalanceTierBehavior] = None
     r"""How tiers are applied: graduated (split across bands) or volume (flat rate for the matched tier)."""
 
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum quantity that can be purchased, or null for unlimited."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "tiers", "tier_behavior"])
+        optional_fields = set(["amount", "tiers", "tier_behavior", "max_purchase"])
         nullable_fields = set(["max_purchase"])
+        null_default_fields = set(["max_purchase"])
         serialized = handler(self)
         m = {}
 
@@ -794,7 +799,10 @@ class BalancePrice(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -831,14 +839,8 @@ class BalanceAllocation(BaseModel):
 
 class ListTTypedDict(TypedDict):
     id: str
-    entity_id: Nullable[str]
-    r"""Entity holding the contributing plan. Null for customer-level plans."""
-    entity_name: Nullable[str]
-    r"""Display name of the contributing entity."""
     plan_id: str
     r"""The plan contributing to the pool."""
-    plan_name: Nullable[str]
-    r"""Display name of the contributing plan."""
     current_contribution: float
     r"""Amount this source contributes to the pool this cycle."""
     next_cycle_contribution: float
@@ -848,22 +850,19 @@ class ListTTypedDict(TypedDict):
     unlimited: bool
     r"""True when this source grants unlimited usage, either as a competing source or as an unlimited share riding a limited pool."""
     created_at: float
+    entity_id: NotRequired[Nullable[str]]
+    r"""Entity holding the contributing plan. Null for customer-level plans."""
+    entity_name: NotRequired[Nullable[str]]
+    r"""Display name of the contributing entity."""
+    plan_name: NotRequired[Nullable[str]]
+    r"""Display name of the contributing plan."""
 
 
 class ListT(BaseModel):
     id: str
 
-    entity_id: Nullable[str]
-    r"""Entity holding the contributing plan. Null for customer-level plans."""
-
-    entity_name: Nullable[str]
-    r"""Display name of the contributing entity."""
-
     plan_id: str
     r"""The plan contributing to the pool."""
-
-    plan_name: Nullable[str]
-    r"""Display name of the contributing plan."""
 
     current_contribution: float
     r"""Amount this source contributes to the pool this cycle."""
@@ -879,17 +878,41 @@ class ListT(BaseModel):
 
     created_at: float
 
+    entity_id: OptionalNullable[str] = None
+    r"""Entity holding the contributing plan. Null for customer-level plans."""
+
+    entity_name: OptionalNullable[str] = None
+    r"""Display name of the contributing entity."""
+
+    plan_name: OptionalNullable[str] = None
+    r"""Display name of the contributing plan."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["entity_id", "entity_name", "plan_name"])
+        nullable_fields = set(["entity_id", "entity_name", "plan_name"])
+        null_default_fields = set(["entity_id", "entity_name", "plan_name"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -914,8 +937,6 @@ class Contributions(BaseModel):
 
 
 class BreakdownTypedDict(TypedDict):
-    plan_id: Nullable[str]
-    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
     included_grant: float
     r"""Amount granted from the plan's included usage."""
     prepaid_grant: float
@@ -930,10 +951,12 @@ class BreakdownTypedDict(TypedDict):
     r"""Reset configuration for this balance, or null if no reset."""
     price: Nullable[BalancePriceTypedDict]
     r"""Pricing configuration if this balance has usage-based pricing."""
-    expires_at: Nullable[float]
-    r"""Timestamp when this balance expires, or null for no expiration."""
     id: NotRequired[str]
     r"""The unique identifier for this balance breakdown."""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when this balance expires, or null for no expiration."""
     source: NotRequired[BalanceSource]
     r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
     allocation: NotRequired[Nullable[BalanceAllocationTypedDict]]
@@ -943,9 +966,6 @@ class BreakdownTypedDict(TypedDict):
 
 
 class Breakdown(BaseModel):
-    plan_id: Nullable[str]
-    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
-
     included_grant: float
     r"""Amount granted from the plan's included usage."""
 
@@ -967,11 +987,14 @@ class Breakdown(BaseModel):
     price: Nullable[BalancePrice]
     r"""Pricing configuration if this balance has usage-based pricing."""
 
-    expires_at: Nullable[float]
-    r"""Timestamp when this balance expires, or null for no expiration."""
-
     id: Optional[str] = ""
     r"""The unique identifier for this balance breakdown."""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan ID this balance originates from, or null for standalone and pooled balances."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when this balance expires, or null for no expiration."""
 
     source: Optional[BalanceSource] = None
     r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
@@ -984,8 +1007,11 @@ class Breakdown(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["id", "source", "allocation", "contributions"])
+        optional_fields = set(
+            ["id", "plan_id", "expires_at", "source", "allocation", "contributions"]
+        )
         nullable_fields = set(["plan_id", "reset", "price", "expires_at", "allocation"])
+        null_default_fields = set(["plan_id", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -994,7 +1020,10 @@ class Breakdown(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1046,12 +1075,12 @@ class BalanceTypedDict(TypedDict):
     r"""Whether this feature has unlimited usage."""
     overage_allowed: bool
     r"""Whether usage beyond the granted balance is allowed (with overage charges)."""
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased as a top-up, or null for unlimited."""
-    next_reset_at: Nullable[float]
-    r"""Timestamp when the balance will reset, or null for no reset."""
     feature: NotRequired[BalanceFeatureTypedDict]
     r"""The full feature object if expanded."""
+    max_purchase: NotRequired[Nullable[float]]
+    r"""Maximum quantity that can be purchased as a top-up, or null for unlimited."""
+    next_reset_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the balance will reset, or null for no reset."""
     breakdown: NotRequired[List[BreakdownTypedDict]]
     r"""Detailed breakdown of balance sources when stacking multiple plans or grants."""
     rollovers: NotRequired[List[BalanceRolloverTypedDict]]
@@ -1081,14 +1110,14 @@ class Balance(BaseModel):
     overage_allowed: bool
     r"""Whether usage beyond the granted balance is allowed (with overage charges)."""
 
-    max_purchase: Nullable[float]
-    r"""Maximum quantity that can be purchased as a top-up, or null for unlimited."""
-
-    next_reset_at: Nullable[float]
-    r"""Timestamp when the balance will reset, or null for no reset."""
-
     feature: Optional[BalanceFeature] = None
     r"""The full feature object if expanded."""
+
+    max_purchase: OptionalNullable[float] = None
+    r"""Maximum quantity that can be purchased as a top-up, or null for unlimited."""
+
+    next_reset_at: OptionalNullable[float] = None
+    r"""Timestamp when the balance will reset, or null for no reset."""
 
     breakdown: Optional[List[Breakdown]] = None
     r"""Detailed breakdown of balance sources when stacking multiple plans or grants."""
@@ -1105,9 +1134,18 @@ class Balance(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["feature", "breakdown", "rollovers", "allocated", "unallocated"]
+            [
+                "feature",
+                "max_purchase",
+                "next_reset_at",
+                "breakdown",
+                "rollovers",
+                "allocated",
+                "unallocated",
+            ]
         )
         nullable_fields = set(["max_purchase", "next_reset_at"])
+        null_default_fields = set(["max_purchase", "next_reset_at"])
         serialized = handler(self)
         m = {}
 
@@ -1116,7 +1154,10 @@ class Balance(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

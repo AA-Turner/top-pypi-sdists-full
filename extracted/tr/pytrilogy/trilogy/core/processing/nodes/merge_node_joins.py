@@ -8,24 +8,28 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
-from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildConceptArgs,
+    BuildGrain,
+)
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    gather_or_groups,
+    non_null_proofs,
+    side_padding_proofs,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.functional_dependency import row_keys
 from trilogy.core.models.build.lineage import BuildOrderBy
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_absence import holds_on_absent_group
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import (
-    gather_non_null_proofs,
-    gather_or_groups,
-    non_null_proofs,
-    side_padding_proofs,
-)
-from trilogy.core.processing.functional_dependency import row_keys
 from trilogy.core.processing.join_proofs import JoinProofs
 from trilogy.core.processing.join_resolution import (
     PlannedPairs,
@@ -229,6 +233,7 @@ def _request_filtered(
         for atom in decompose_condition(preexisting_conditions)
         if not any(atom == r for r in rendered)
     ] + [atom for atom in rendered if holds_on_absent_group(atom)]
+    request_atoms = [a for a in request_atoms if not _reads_no_row(a)]
     filtered_ids: set[str] = set()
     padding_proofs: dict[str, list[list[set[str]]]] = {}
     for source in final_datasets:
@@ -241,6 +246,12 @@ def _request_filtered(
                 side_padding_proofs(atom, columns) for atom in own
             ]
     return filtered_ids, padding_proofs
+
+
+def _reads_no_row(atom: BoolExpr) -> bool:
+    """A constant atom (`1 = 1`) passes a side's padding as it passes its
+    rows: it makes no side the population."""
+    return isinstance(atom, BuildConceptArgs) and not atom.concept_arguments
 
 
 def _drop_self_joins(node_joins: list[NodeJoin]) -> list[NodeJoin]:

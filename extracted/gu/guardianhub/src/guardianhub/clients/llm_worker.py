@@ -356,6 +356,9 @@ class LLMWorker(SovereignBaseClient):
                 LLM_CALL_META.reset(meta_token)
             obs.end_generation(generation, response_data, cost=llm_meta.get("cost"))
             generation = None
+            # The mission's running usage (cost, tokens, calls) for its budget check; best effort, ~1 s at most
+            from guardianhub.agents import mission_usage
+            await mission_usage.count_call(obs.MISSION.get(), payload["model"], response_data, llm_meta.get("cost"))
 
             logger.debug(f"Received response data: {response_data}")
 

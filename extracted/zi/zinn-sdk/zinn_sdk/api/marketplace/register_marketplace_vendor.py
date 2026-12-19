@@ -100,6 +100,10 @@ def sync_detailed(
     guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
     never first-party: registering is not approval, and approval is not verification.
 
+    ⛔⛔ **Selling moved to Zinn Hub®.** A NEW registration is refused `422` with detail code
+    `MOVED_TO_ZINNHUB` and a message naming https://zinnhub.com/sell/; no row is created. An org that is
+    already registered still gets `200` and its existing row.
+
     Args:
         x_zinn_org (UUID | Unset):
         body (MarketplaceVendorRegistration):
@@ -145,6 +149,10 @@ def sync(
     guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
     never first-party: registering is not approval, and approval is not verification.
 
+    ⛔⛔ **Selling moved to Zinn Hub®.** A NEW registration is refused `422` with detail code
+    `MOVED_TO_ZINNHUB` and a message naming https://zinnhub.com/sell/; no row is created. An org that is
+    already registered still gets `200` and its existing row.
+
     Args:
         x_zinn_org (UUID | Unset):
         body (MarketplaceVendorRegistration):
@@ -184,6 +192,10 @@ async def asyncio_detailed(
     direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
     guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
     never first-party: registering is not approval, and approval is not verification.
+
+    ⛔⛔ **Selling moved to Zinn Hub®.** A NEW registration is refused `422` with detail code
+    `MOVED_TO_ZINNHUB` and a message naming https://zinnhub.com/sell/; no row is created. An org that is
+    already registered still gets `200` and its existing row.
 
     Args:
         x_zinn_org (UUID | Unset):
@@ -227,6 +239,10 @@ async def asyncio(
     direct membership, else the one org in scope; anything else is `422 ORG_REQUIRED` rather than a
     guess (it used to take the first org by sorted id). ⛔ The row is always created `registered` and
     never first-party: registering is not approval, and approval is not verification.
+
+    ⛔⛔ **Selling moved to Zinn Hub®.** A NEW registration is refused `422` with detail code
+    `MOVED_TO_ZINNHUB` and a message naming https://zinnhub.com/sell/; no row is created. An org that is
+    already registered still gets `200` and its existing row.
 
     Args:
         x_zinn_org (UUID | Unset):

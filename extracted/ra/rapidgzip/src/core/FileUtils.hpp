@@ -1,30 +1,39 @@
 #pragma once
 
 #include <cassert>
+#include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #ifdef __APPLE_CC__
     #include <AvailabilityMacros.h>
 #endif
 
 #ifdef _MSC_VER
-    #define NOMINMAX
-    #include <Windows.h>
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
 
-    #include <fcntl.h>  // _O_BINARY
-    #include <stdio.h>  // stdout
-    #include <io.h>     // _setmode
+    #include <fcntl.h>     // _O_BINARY
+    #include <stdio.h>     // stdout
+    #include <sys/stat.h>  // _fstat64
+    #include <io.h>        // _setmode
 #else
     #ifndef _GNU_SOURCE
         #define _GNU_SOURCE
@@ -39,37 +48,146 @@
     #endif
     #include <unistd.h>
 
-    //#if not defined( HAVE_VMSPLICE ) and defined( __linux__ ) and defined( F_GETPIPE_SZ )
-    //    #define HAVE_VMSPLICE
-    //#endif
+    #if defined( LIBRAPIDARCHIVE_WITH_VMSPLICE ) && ( !defined( __linux__ ) || !defined( F_GETPIPE_SZ ) )
+        #error "LIBRAPIDARCHIVE_WITH_VMSPLICE requires Linux and F_GETPIPE_SZ."
+    #endif
 
     #if not defined( HAVE_IOVEC ) and defined( __linux__ )
         #define HAVE_IOVEC
     #endif
 #endif
 
+#if defined( _WIN32 ) && !defined( _MSC_VER )
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <io.h>  // _setmode, _get_osfhandle
+#endif
+
 /**
- * Disable vmsplice because it STILL has bugs. In this case it seems to happen because rapidgzip quits
- * before everything has been read. This seems to cause a free and possible reuse of the memory section
- * during the shutdown process and causes invalid output. I guess the only real way to get this to work
- * is as stated below with a custom mmap allocator + vmsplice gift.
- * Too bad, because it gave quite some performance, but it's no use when the results are wrong.
+ * vmsplice is opt-in via LIBRAPIDARCHIVE_WITH_VMSPLICE because it is still experimental. The kernel does
+ * not copy the pages at the vmsplice call. They must not be modified or reused until the reader has
+ * consumed them. The current implementation uses FIONREAD to release chunks only after the reader has
+ * consumed them, and intentionally leaks the final tail at process exit.
+ *
+ * A future implementation can use mmap-allocated buffers and unmap them directly after vmsplice.
+ * SPLICE_F_GIFT is only needed if a later splice should steal the pages.
  * https://github.com/mxmlnkn/rapidgzip/issues/39
  */
-#undef HAVE_VMSPLICE
 
 
-#if defined( HAVE_VMSPLICE )
+#if defined( LIBRAPIDARCHIVE_WITH_VMSPLICE )
+    #include <sys/ioctl.h>
+
     #include <algorithm>
     #include <any>
+    #include <cstdint>
     #include <deque>
-
-    #include "AtomicMutex.hpp"
+    #include <memory>
+    #include <tuple>
 #endif
 
 
 namespace rapidgzip
 {
+class SpliceVault;
+
+struct BrokenPipeException :
+    public std::exception
+{
+    [[nodiscard]] const char*
+    what() const noexcept override
+    {
+        return "Broken pipe";
+    }
+};
+
+
+#if defined( _WIN32 )
+/**
+ * Converts a path to UTF-16 for the Windows wide-character file APIs.
+ *
+ * Python encodes paths as UTF-8 on Windows, while direct CLI arguments from the C runtime are in the
+ * active ANSI code page. Valid UTF-8 is therefore tried first and ANSI is used as a fallback.
+ */
+[[nodiscard]] inline std::wstring
+pathToWide( const std::string& filePath )
+{
+    if ( filePath.find( '\0' ) != std::string::npos ) {
+        throw std::invalid_argument( "Embedded null byte in file path!" );
+    }
+    if ( filePath.empty() ) {
+        return {};
+    }
+    if ( filePath.size() > static_cast<size_t>( std::numeric_limits<int>::max() ) ) {
+        throw std::invalid_argument( "File path is too long!" );
+    }
+
+    const auto convert =
+        [&filePath] ( const UINT codePage, const DWORD flags ) -> std::wstring
+        {
+            const auto length = MultiByteToWideChar( codePage, flags, filePath.data(),
+                                                     static_cast<int>( filePath.size() ), nullptr, 0 );
+            if ( length <= 0 ) {
+                return {};
+            }
+            std::wstring result( static_cast<size_t>( length ), L'\0' );
+            if ( MultiByteToWideChar( codePage, flags, filePath.data(), static_cast<int>( filePath.size() ),
+                                      result.data(), length ) != length ) {
+                return {};
+            }
+            return result;
+        };
+
+    auto result = convert( CP_UTF8, MB_ERR_INVALID_CHARS );
+    if ( !result.empty() ) {
+        return result;
+    }
+    result = convert( CP_ACP, 0 );
+    if ( result.empty() ) {
+        throw std::invalid_argument( "Could not convert file path to UTF-16!" );
+    }
+    return result;
+}
+#endif
+
+
+[[nodiscard]] inline std::filesystem::path
+pathFromString( const std::string& filePath )
+{
+#if defined( _WIN32 )
+    return std::filesystem::path( pathToWide( filePath ) );
+#else
+    return std::filesystem::path( filePath );
+#endif
+}
+
+
+[[nodiscard]] inline std::string
+pathToUtf8( const std::filesystem::path& filePath )
+{
+#if defined( _WIN32 )
+#if defined( __cpp_char8_t )
+    const auto u8Path = filePath.u8string();
+    return std::string( u8Path.begin(), u8Path.end() );
+#else
+    return filePath.u8string();
+#endif
+#else
+    return filePath.string();
+#endif
+}
+
+
+[[nodiscard]] inline bool
+pathContainsNullByte( const std::filesystem::path& filePath )
+{
+    using PathChar = std::filesystem::path::value_type;
+    return filePath.native().find( PathChar{ 0 } ) != std::filesystem::path::string_type::npos;
+}
+
+
 #ifdef _MSC_VER
 [[nodiscard]] inline bool
 stdinHasInput()
@@ -149,37 +267,24 @@ originToString( int origin )
 }
 
 
-inline bool
-fileExists( const std::string& filePath )
-{
-    return std::ifstream( filePath, std::ios_base::in | std::ios_base::binary ).good();
-}
-
-
-inline size_t
-fileSize( const std::string& filePath )
-{
-    return std::filesystem::file_size( filePath );
-}
-
-
-inline size_t
+inline uintmax_t
 filePosition( std::FILE* file )
 {
     if ( file == nullptr ) {
         throw std::runtime_error( "File pointer to call tell on must not be null!" );
     }
 
-#if defined(_MSC_VER)
-    /* On Windows, std::ftell STILL (2025!) cannot handle files > 4 GiB because 'long int' is 32-bit! */
+#if defined( _WIN32 ) && !defined( __CYGWIN__ )
+    /* On native Windows, std::ftell STILL (2025!) cannot handle files > 4 GiB because 'long int' is 32-bit!
+     * Cygwin provides POSIX ftello/fseeko with 64-bit off_t. */
     const auto offset = _ftelli64( file );
 #else
-    const auto offset = std::ftell( file );
+    const auto offset = ::ftello( file );
 #endif
     if ( offset < 0 ) {
         throw std::runtime_error( "Could not get the file position!" );
     }
-    return static_cast<size_t>( offset );
+    return static_cast<uintmax_t>( offset );
 }
 
 
@@ -192,15 +297,16 @@ fileSeek( std::FILE*    file,
         throw std::runtime_error( "File pointer to call seek on must not be null!" );
     }
 
-#if defined(_MSC_VER)
-    /* On Windows, std::fseek STILL (2025!) cannot handle files > 4 GiB because 'long int' is 32-bit! */
+#if defined( _WIN32 ) && !defined( __CYGWIN__ )
+    /* On native Windows, std::fseek STILL (2025!) cannot handle files > 4 GiB because 'long int' is 32-bit! */
     const auto returnCode = _fseeki64( file, offset, origin );
 #else
-    if ( offset > static_cast<long long int>( std::numeric_limits<long int>::max() ) ) {
-        throw std::out_of_range( "std::fseek only takes long int, try compiling for 64 bit." );
+    if ( ( offset > static_cast<long long int>( std::numeric_limits<off_t>::max() ) )
+         || ( offset < static_cast<long long int>( std::numeric_limits<off_t>::lowest() ) ) ) {
+        throw std::out_of_range( "Seek offset does not fit into off_t." );
     }
 
-    const auto returnCode = std::fseek( file, static_cast<long int>( offset ), origin );
+    const auto returnCode = ::fseeko( file, static_cast<off_t>( offset ), origin );
 #endif
 
     if ( returnCode != 0 ) {
@@ -212,7 +318,6 @@ fileSeek( std::FILE*    file,
 }
 
 
-#ifndef _MSC_VER
 struct unique_file_descriptor
 {
     explicit
@@ -257,7 +362,11 @@ struct unique_file_descriptor
     close()
     {
         if ( m_fd >= 0 ) {
+        #if defined( _WIN32 )
+            _close( m_fd );
+        #else
             ::close( m_fd );
+        #endif
             m_fd = -1;
         }
     }
@@ -271,7 +380,6 @@ struct unique_file_descriptor
 private:
     int m_fd{ -1 };
 };
-#endif  // ifndef _MSC_VER
 
 
 using unique_file_ptr = std::unique_ptr<std::FILE, std::function<void ( std::FILE* )> >;
@@ -291,13 +399,21 @@ make_unique_file_ptr( std::FILE* file )
 
 
 inline unique_file_ptr
-make_unique_file_ptr( char const* const filePath,
-                      char const* const mode )
+make_unique_file_ptr( const std::filesystem::path& filePath,
+                      char const* const            mode )
 {
-    if ( ( filePath == nullptr ) || ( mode == nullptr ) || ( std::strlen( filePath ) == 0 ) ) {
+    if ( ( mode == nullptr ) || filePath.empty() ) {
         return {};
     }
-    return make_unique_file_ptr( std::fopen( filePath, mode ) );  // NOLINT
+    if ( pathContainsNullByte( filePath ) ) {
+        throw std::invalid_argument( "Embedded null byte in file path!" );
+    }
+#if defined( _WIN32 )
+    const std::wstring wideMode( mode, mode + std::strlen( mode ) );
+    return make_unique_file_ptr( _wfopen( filePath.c_str(), wideMode.c_str() ) );  // NOLINT
+#else
+    return make_unique_file_ptr( std::fopen( filePath.c_str(), mode ) );  // NOLINT
+#endif
 }
 
 
@@ -308,22 +424,33 @@ make_unique_file_ptr( int         fileDescriptor,
     if ( fileDescriptor < 0 ) {
         return nullptr;
     }
-    return make_unique_file_ptr( fdopen( fileDescriptor, mode ) );
+
+    if ( auto* const file = fdopen( fileDescriptor, mode ); file != nullptr ) {
+        return make_unique_file_ptr( file );
+    }
+
+    /* POSIX leaves the descriptor open when fdopen fails, but this function takes ownership of it. */
+#ifdef _MSC_VER
+    _close( fileDescriptor );
+#else
+    ::close( fileDescriptor );
+#endif
+    return nullptr;
 }
 
 
 inline unique_file_ptr
-throwingOpen( const std::string& filePath,
-              const char*        mode )
+throwingOpen( const std::filesystem::path& filePath,
+              const char*                  mode )
 {
     if ( mode == nullptr ) {
         throw std::invalid_argument( "Mode must be a C-String and not null!" );
     }
 
-    auto file = make_unique_file_ptr( filePath.c_str(), mode );
+    auto file = make_unique_file_ptr( filePath, mode );
     if ( file == nullptr ) {
         std::stringstream msg;
-        msg << "Opening file '" << filePath << "' with mode '" << mode << "' failed!";
+        msg << "Opening file '" << pathToUtf8( filePath ) << "' with mode '" << mode << "' failed!";
         throw std::invalid_argument( std::move( msg ).str() );
     }
 
@@ -360,36 +487,20 @@ fdFilePath( int fileDescriptor )
 }
 
 
-template<typename Container = std::vector<char> >
-[[nodiscard]] Container
-readFile( const std::string& fileName )
-{
-    Container contents( fileSize( fileName ) );
-    const auto file = throwingOpen( fileName, "rb" );
-    const auto nBytesRead = std::fread( contents.data(), sizeof( contents[0] ), contents.size(), file.get() );
-
-    if ( nBytesRead != contents.size() ) {
-        throw std::logic_error( "Did read less bytes than file is large!" );
-    }
-
-    return contents;
-}
-
-
 /* Missing std::filesystem::path support in wheels.
  * https://opensource.apple.com/source/xnu/xnu-2050.7.9/EXTERNAL_HEADERS/AvailabilityMacros.h.auto.html */
 #if !defined(__APPLE_CC__ ) || ( defined(MAC_OS_X_VERSION_MIN_REQUIRED) \
     && MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_15 )
-[[nodiscard]] inline std::string
-findParentFolderContaining( const std::string& folder,
-                            const std::string& relativeFilePath )
+[[nodiscard]] inline std::filesystem::path
+findParentFolderContaining( const std::filesystem::path& folder,
+                            const std::filesystem::path& relativeFilePath )
 {
     auto parentFolder = std::filesystem::absolute( folder );
     while ( !parentFolder.empty() )
     {
         const auto filePath = parentFolder / relativeFilePath;
         if ( std::filesystem::exists( filePath ) ) {
-            return parentFolder.string();
+            return parentFolder;
         }
 
         if ( parentFolder.parent_path() == parentFolder ) {
@@ -402,35 +513,26 @@ findParentFolderContaining( const std::string& folder,
 }
 
 
-inline unique_file_ptr
-throwingOpen( const std::filesystem::path& filePath,
-              const char*                  mode )
-{
-    return throwingOpen( filePath.string(), mode );
-}
-
-
-inline size_t
-fileSize( const std::filesystem::path& filePath )
-{
-    return fileSize( filePath.string() );
-}
-
-
 template<typename Container = std::vector<char> >
 [[nodiscard]] Container
 readFile( const std::filesystem::path& filePath )
 {
-    return readFile<Container>( filePath.string() );
+    Container contents( std::filesystem::file_size( filePath ) );
+    const auto file = throwingOpen( filePath, "rb" );
+    const auto nBytesRead = std::fread( contents.data(), sizeof( contents[0] ), contents.size(), file.get() );
+    if ( nBytesRead != contents.size() ) {
+        throw std::logic_error( "Did read less bytes than file is large!" );
+    }
+    return contents;
 }
 #endif
 
 
-inline size_t
+inline uintmax_t
 fileSize( const int fileDescriptor )
 {
-#if defined(_MSC_VER)
-    /* On Windows, fstat STILL (2025!) cannot handle files > 4 GiB! */
+#if defined( _WIN32 ) && !defined( __CYGWIN__ )
+    /* On native Windows, fstat STILL (2025!) cannot handle files > 4 GiB! */
     struct _stat64 fileStats{};
     const auto result = _fstat64( fileDescriptor, &fileStats );
 #else
@@ -443,11 +545,63 @@ fileSize( const int fileDescriptor )
         message << "Failed to get file size because of: " << strerror( errno ) << " (" << errno << ")";
         throw std::runtime_error( std::move( message ).str() );
     }
-    return fileStats.st_size;
+    if ( fileStats.st_size < 0 ) {
+        throw std::runtime_error( "The file size is negative!" );
+    }
+    return static_cast<uintmax_t>( fileStats.st_size );
 }
 
 
-#if defined( HAVE_VMSPLICE )
+/**
+ * Removes duplicate file descriptors, including different integers that refer to the same stream.
+ * fstat is called at most once per descriptor. The relative order of the remaining descriptors is kept.
+ *
+ * This works on already opened descriptors, for example stdout and the output file, to avoid writing the same
+ * stream twice. Pre-open path collisions such as input == output are checked separately by
+ * pathsReferToSameFile(), which must also handle paths that do not exist yet.
+ */
+inline void
+deduplicateFileDescriptors( std::vector<int>& fileDescriptors )
+{
+    std::unordered_set<int> seenFileDescriptors;
+    std::set<std::pair<uint64_t, uint64_t>> seenIdentities;
+    size_t outputIndex = 0;
+    for ( const auto fileDescriptor : fileDescriptors ) {
+        if ( !seenFileDescriptors.insert( fileDescriptor ).second ) {
+            continue;
+        }
+
+        bool hasIdentity = false;
+        std::pair<uint64_t, uint64_t> identity{};
+    #if defined( _WIN32 )
+        const auto handleValue = _get_osfhandle( fileDescriptor );
+        if ( handleValue != -1 ) {
+            BY_HANDLE_FILE_INFORMATION fileInformation{};
+            if ( GetFileInformationByHandle( reinterpret_cast<HANDLE>( handleValue ), &fileInformation ) != 0 ) {
+                identity = { static_cast<uint64_t>( fileInformation.dwVolumeSerialNumber ),
+                             ( static_cast<uint64_t>( fileInformation.nFileIndexHigh ) << 32 )
+                             | static_cast<uint64_t>( fileInformation.nFileIndexLow ) };
+                hasIdentity = true;
+            }
+        }
+    #else
+        struct stat fileStats{};
+        if ( ( ::fstat( fileDescriptor, &fileStats ) == 0 ) && ( fileStats.st_ino != 0 ) ) {
+            identity = { static_cast<uint64_t>( fileStats.st_dev ), static_cast<uint64_t>( fileStats.st_ino ) };
+            hasIdentity = true;
+        }
+    #endif
+        if ( hasIdentity && !seenIdentities.insert( identity ).second ) {
+            continue;
+        }
+
+        fileDescriptors[outputIndex++] = fileDescriptor;
+    }
+    fileDescriptors.erase( fileDescriptors.begin() + outputIndex, fileDescriptors.end() );
+}
+
+
+#if defined( LIBRAPIDARCHIVE_WITH_VMSPLICE )
 
 /**
  * Short overview of syscalls that optimize copies by instead copying full page pointers into the
@@ -504,54 +658,70 @@ fileSize( const int fileDescriptor )
  * Or maybe try setting the pipe buffer size to some forced value and
  * then only free the last data after pipe size more has been written.
  *
- * @return 0 if successful and errno if it could not be spliced from the beginning, e.g., because the file
- *         descriptor is not a pipe or because the file descriptor triggered a SIGPIPE.
+ * @return The number of bytes accepted by vmsplice and an error code. bytesWritten can be positive even
+ *         when the splice failed part-way through.
  */
-[[nodiscard]] inline int
-writeAllSpliceUnsafe( [[maybe_unused]] const int         outputFileDescriptor,
-                      [[maybe_unused]] const void* const dataToWrite,
-                      [[maybe_unused]] const size_t      dataToWriteSize )
+struct SpliceResult
+{
+    size_t bytesWritten{ 0 };
+    int errorCode{ 0 };
+};
+
+
+[[nodiscard]] inline SpliceResult
+writeAllSpliceUnsafe( const int         outputFileDescriptor,
+                      const void* const dataToWrite,
+                      const size_t      dataToWriteSize )
 {
     ::iovec dataToSplice{};
     /* The const_cast should be safe because vmsplice should not modify the input data. */
-    dataToSplice.iov_base = const_cast<void*>( reinterpret_cast<const void*>( dataToWrite ) );
+    dataToSplice.iov_base = const_cast<void*>( dataToWrite );
     dataToSplice.iov_len = dataToWriteSize;
+
+    size_t totalWritten = 0;
     while ( dataToSplice.iov_len > 0 ) {
-        /* Note: On a broken pipe signal (EPIPE), the C++ CLI will directly exit and will not resume
-         * on the following line while with the Python wrapper, it will resume!
-         * @see https://stackoverflow.com/a/18963142/2191065 */
         const auto nBytesWritten = ::vmsplice( outputFileDescriptor, &dataToSplice, 1, /* flags */ 0 );
         if ( nBytesWritten < 0 ) {
-            return errno;
+            if ( errno == EINTR ) {
+                continue;
+            }
+            return { totalWritten, errno };
         }
-        dataToSplice.iov_base = reinterpret_cast<char*>( dataToSplice.iov_base ) + nBytesWritten;
-        dataToSplice.iov_len -= nBytesWritten;
+        if ( nBytesWritten == 0 ) {
+            return { totalWritten, EIO };
+        }
+
+        totalWritten += static_cast<size_t>( nBytesWritten );
+        dataToSplice.iov_base = static_cast<char*>( dataToSplice.iov_base ) + nBytesWritten;
+        dataToSplice.iov_len -= static_cast<size_t>( nBytesWritten );
     }
-    return 0;
+    return { totalWritten, 0 };
 }
 
 
-[[nodiscard]] inline int
-writeAllSpliceUnsafe( [[maybe_unused]] const int                   outputFileDescriptor,
-                      [[maybe_unused]] const std::vector<::iovec>& dataToWrite )
+[[nodiscard]] inline SpliceResult
+writeAllSpliceUnsafe( const int                   outputFileDescriptor,
+                      const std::vector<::iovec>& dataToWrite )
 {
+    size_t totalWritten = 0;
     for ( size_t i = 0; i < dataToWrite.size(); ) {
         const auto segmentCount = std::min( static_cast<size_t>( IOV_MAX ), dataToWrite.size() - i );
-        auto nBytesWritten = ::vmsplice( outputFileDescriptor, &dataToWrite[i], segmentCount, /* flags */ 0 );
-
-        if ( nBytesWritten < 0 ) {
-            if ( i == 0 ) {
-                return errno;
+        const auto vmspliceResult = ::vmsplice( outputFileDescriptor, &dataToWrite[i], segmentCount, /* flags */ 0 );
+        if ( vmspliceResult < 0 ) {
+            if ( errno == EINTR ) {
+                continue;
             }
-
-            std::stringstream message;
-            message << "Failed to write all bytes because of: " << strerror( errno ) << " (" << errno << ")";
-            throw std::runtime_error( std::move( message ).str() );
+            return { totalWritten, errno };
+        }
+        if ( vmspliceResult == 0 ) {
+            return { totalWritten, EIO };
         }
 
+        auto nBytesWritten = static_cast<size_t>( vmspliceResult );
+        totalWritten += nBytesWritten;
+
         /* Skip over buffers that were written fully. */
-        for ( ; ( i < dataToWrite.size() ) && ( dataToWrite[i].iov_len <= static_cast<size_t>( nBytesWritten ) );
-              ++i ) {
+        for ( ; ( i < dataToWrite.size() ) && ( dataToWrite[i].iov_len <= nBytesWritten ); ++i ) {
             nBytesWritten -= dataToWrite[i].iov_len;
         }
 
@@ -560,155 +730,174 @@ writeAllSpliceUnsafe( [[maybe_unused]] const int                   outputFileDes
         if ( ( i < dataToWrite.size() ) && ( nBytesWritten > 0 ) ) {
             const auto& iovBuffer = dataToWrite[i];
 
-            assert( iovBuffer.iov_len > static_cast<size_t>( nBytesWritten ) );
-            const auto size = iovBuffer.iov_len - nBytesWritten;
+            assert( iovBuffer.iov_len > nBytesWritten );
+            const auto remainingSize = iovBuffer.iov_len - nBytesWritten;
 
-            const auto remainingData = reinterpret_cast<char*>( iovBuffer.iov_base ) + nBytesWritten;
-            const auto errorCode = writeAllSpliceUnsafe( outputFileDescriptor, remainingData, size );
-            if ( errorCode != 0 ) {
-                return errorCode;
+            const auto remainingData = static_cast<char*>( iovBuffer.iov_base ) + nBytesWritten;
+            const auto result = writeAllSpliceUnsafe( outputFileDescriptor, remainingData, remainingSize );
+            totalWritten += result.bytesWritten;
+            if ( result.errorCode != 0 ) {
+                return { totalWritten, result.errorCode };
             }
             ++i;
         }
     }
 
-    return 0;
+    return { totalWritten, 0 };
 }
 
 
 /**
- * Keeps shared pointers to spliced objects until an amount of bytes equal to the pipe buffer size
- * has been spliced into the pipe.
- * It implements a singleton-like (singleton per file descriptor) interface as a performance optimization.
- * Without a global ledger, the effectively held back objects would be overestimated by the number of actual ledgers.
+ * Keeps shared pointers to spliced objects until the reader has consumed the corresponding bytes from the
+ * pipe. Entries are released using FIONREAD so that pipe resizing and partial writes do not invalidate the
+ * accounting. The vaults and their final tail are intentionally leaked at process exit because the pipe can
+ * still reference the pages after the writer has closed its file descriptor.
  */
 class SpliceVault
 {
 public:
-    using VaultLock = std::unique_lock<AtomicMutex>;
-
-public:
-    [[nodiscard]] static std::pair<SpliceVault*, VaultLock>
-    getInstance( int fileDescriptor )
+    explicit
+    SpliceVault( const int fileDescriptor ) :
+        m_fileDescriptor( fileDescriptor )
     {
-        static AtomicMutex mutex;
-        static std::unordered_map<int, std::unique_ptr<SpliceVault> > vaults;
+        struct stat fileStats{};
+        m_isPipe = ( ::fstat( fileDescriptor, &fileStats ) == 0 ) && S_ISFIFO( fileStats.st_mode );
+    }
 
-        const std::scoped_lock lock{ mutex };
-        auto vault = vaults.find( fileDescriptor );
-        if ( vault == vaults.end() ) {
-            /* try_emplace cannot be used because the SpliceVault constructor is private. */
-            vault = vaults.emplace( fileDescriptor,
-                                    std::unique_ptr<SpliceVault>( new SpliceVault( fileDescriptor ) ) ).first;
+    /* The pipe can still reference the last spliced pages after the writer has closed its end. Leak the
+     * retained tail at process exit. Library users that know the reader has drained can call drain(). */
+    ~SpliceVault()
+    {
+        if ( m_splicedData && !m_splicedData->empty() ) {
+            m_splicedData.release();
         }
-        return std::make_pair( vault->second.get(), vault->second->lock() );
+    }
+
+    /** Release entries that the reader has already consumed according to FIONREAD. */
+    void
+    drain()
+    {
+        releaseConsumed();
     }
 
     /**
      * @param dataToWrite A pointer to the start of the data to write. This pointer should be part of @p splicedData!
-     * @param splicedData This owning shared pointer will be stored until enough other data has been spliced into
-     *                    the pipe.
+     * @param splicedData This owning shared pointer will be stored until the reader has consumed the data.
      */
     template<typename T>
-    [[nodiscard]] int
+    [[nodiscard]] SpliceResult
     splice( const void* const         dataToWrite,
-            size_t const              dataToWriteSize,
+            const size_t              dataToWriteSize,
             const std::shared_ptr<T>& splicedData )
     {
-        if ( m_pipeBufferSize < 0 ) {
-            return -1;
+        if ( !m_isPipe ) {
+            return { 0, EINVAL };
+        }
+        if ( dataToWriteSize == 0 ) {
+            return { 0, 0 };
         }
 
-        const auto errorCode = writeAllSpliceUnsafe( m_fileDescriptor, dataToWrite, dataToWriteSize );
-        if ( errorCode != 0 ) {
-            return errorCode;
-        }
-
-        account( splicedData, dataToWriteSize );
-        return 0;
+        const auto wasAppended = retain( splicedData );
+        const auto result = writeAllSpliceUnsafe( m_fileDescriptor, dataToWrite, dataToWriteSize );
+        finishSplice( result.bytesWritten, wasAppended );
+        return result;
     }
 
     /**
      * Overload that works for iovec structures directly.
      */
     template<typename T>
-    [[nodiscard]] int
+    [[nodiscard]] SpliceResult
     splice( const std::vector<::iovec>& buffersToWrite,
             const std::shared_ptr<T>&   splicedData )
     {
-        if ( m_pipeBufferSize < 0 ) {
-            return -1;
+        if ( !m_isPipe ) {
+            return { 0, EINVAL };
+        }
+        if ( buffersToWrite.empty() ) {
+            return { 0, 0 };
         }
 
-        const auto errorCode = writeAllSpliceUnsafe( m_fileDescriptor, buffersToWrite );
-        if ( errorCode != 0 ) {
-            return errorCode;
-        }
-
-        const auto dataToWriteSize = std::accumulate(
-            buffersToWrite.begin(), buffersToWrite.end(), size_t( 0 ),
-            [] ( size_t sum, const auto& buffer ) { return sum + buffer.iov_len; } );
-
-        account( splicedData, dataToWriteSize );
-        return 0;
+        const auto wasAppended = retain( splicedData );
+        const auto result = writeAllSpliceUnsafe( m_fileDescriptor, buffersToWrite );
+        finishSplice( result.bytesWritten, wasAppended );
+        return result;
     }
 
 private:
+    using Entry = std::tuple</* packed RAII resource */ std::any,
+                             /* raw pointer of RAII resource for comparison */ const void*,
+                             /* cumulative end offset in the pipe */ uint64_t>;
+
     template<typename T>
-    void
-    account( const std::shared_ptr<T>& splicedData,
-             size_t const              dataToWriteSize )
+    bool
+    retain( const std::shared_ptr<T>& splicedData )
     {
-        m_totalSplicedBytes += dataToWriteSize;
-        /* Append written size to last shared pointer if it is the same one or add a new data set. */
-        if ( !m_splicedData.empty() && ( std::get<1>( m_splicedData.back() ) == splicedData.get() ) ) {
-            std::get<2>( m_splicedData.back() ) += dataToWriteSize;
-        } else {
-            m_splicedData.emplace_back( splicedData, splicedData.get(), dataToWriteSize );
+        if ( !m_splicedData->empty() && ( std::get<1>( m_splicedData->back() ) == splicedData.get() ) ) {
+            return false;
         }
 
-        /* Never fully clear the shared pointers even if the size of the last is larger than the pipe buffer
-         * because part of that last large chunk will still be in the pipe buffer! */
-        while ( !m_splicedData.empty()
-                && ( m_totalSplicedBytes - std::get<2>( m_splicedData.front() )
-                     >= static_cast<size_t>( m_pipeBufferSize ) ) ) {
-            m_totalSplicedBytes -= std::get<2>( m_splicedData.front() );
-            m_splicedData.pop_front();
-        }
+        /* Add the provisional entry before writing so that even a partial write keeps the data alive. */
+        m_splicedData->emplace_back( splicedData, splicedData.get(), m_bytesWritten );
+        return true;
     }
 
-    explicit
-    SpliceVault( int fileDescriptor ) :
-        m_fileDescriptor( fileDescriptor ),
-        m_pipeBufferSize( fcntl( fileDescriptor, F_GETPIPE_SZ ) )
-    {}
-
-    [[nodiscard]] VaultLock
-    lock()
+    void
+    finishSplice( const size_t bytesWritten,
+                  const bool   wasAppended )
     {
-        return VaultLock( m_mutex );
+        if ( bytesWritten > 0 ) {
+            m_bytesWritten += bytesWritten;
+            if ( !m_splicedData->empty() ) {
+                std::get<2>( m_splicedData->back() ) = m_bytesWritten;
+            }
+        } else if ( wasAppended ) {
+            m_splicedData->pop_back();
+        }
+
+        releaseConsumed();
+    }
+
+    void
+    releaseConsumed()
+    {
+        int pendingBytes = 0;
+        if ( ( ::ioctl( m_fileDescriptor, FIONREAD, &pendingBytes ) != 0 ) || ( pendingBytes < 0 ) ) {
+            /* If the exact pending size is unknown, retain conservatively. */
+            return;
+        }
+        if ( static_cast<uint64_t>( pendingBytes ) > m_bytesWritten ) {
+            /* Another writer has put data into the same pipe. Retain conservatively. */
+            return;
+        }
+
+        const auto consumedBytes = m_bytesWritten - static_cast<uint64_t>( pendingBytes );
+        while ( !m_splicedData->empty() && ( std::get<2>( m_splicedData->front() ) <= consumedBytes ) ) {
+            m_splicedData->pop_front();
+        }
     }
 
 private:
     const int m_fileDescriptor;
-    /** We are assuming here that the pipe buffer size does not change to avoid frequent calls to fcntl. */
-    const int m_pipeBufferSize;
+    bool m_isPipe{ false };
 
-    /**
-     * Contains shared_ptr to extend lifetime and amount of bytes that have been spliced to determine
-     * when the shared_ptr can be removed from this list.
-     */
-    std::deque<std::tuple</* packed RAII resource */ std::any,
-                          /* raw pointer of RAII resource for comparison */ const void*,
-                          /* spliced bytes */ size_t> > m_splicedData;
-    /**
-     * This data is redundant but helps to avoid O(N) recalculation of this value from @ref m_splicedData.
-     */
-    size_t m_totalSplicedBytes{ 0 };
-
-    AtomicMutex m_mutex;
+    /** Contains the shared_ptr to extend the lifetime and the cumulative pipe offset up to which the
+     *  corresponding bytes have been spliced. */
+    std::unique_ptr<std::deque<Entry>> m_splicedData = std::make_unique<std::deque<Entry>>();
+    /** Total number of bytes spliced into this pipe. */
+    uint64_t m_bytesWritten{ 0 };
 };
-#endif  // HAVE_VMSPLICE
+
+
+template<typename T>
+[[nodiscard]] inline SpliceResult
+writeAllSplice( SpliceVault&                vault,
+                const std::shared_ptr<T>&   splicedData,
+                const std::vector<::iovec>& buffersToWrite )
+{
+    return vault.splice( buffersToWrite, splicedData );
+}
+#endif  // LIBRAPIDARCHIVE_WITH_VMSPLICE
 
 
 /**
@@ -729,8 +918,14 @@ writeAllToFd( const int         outputFileDescriptor,
                           dataToWriteSize - nTotalWritten ) );
 
         const auto nBytesWritten = ::write( outputFileDescriptor, currentBufferPosition, nBytesToWritePerCall );
-        if ( nBytesWritten <= 0 ) {
+        if ( nBytesWritten < 0 ) {
+            if ( errno == EINTR ) {
+                continue;
+            }
             return errno;
+        }
+        if ( nBytesWritten == 0 ) {
+            return EIO;
         }
         nTotalWritten += static_cast<uint64_t>( nBytesWritten );
     }
@@ -746,12 +941,23 @@ pwriteAllToFd( const int         outputFileDescriptor,
                const uint64_t    dataToWriteSize,
                const uint64_t    fileOffset )
 {
+    const auto maximumOffset = static_cast<uint64_t>( std::numeric_limits<off_t>::max() );
+    if ( ( fileOffset > maximumOffset ) || ( dataToWriteSize > maximumOffset - fileOffset ) ) {
+        throw std::overflow_error( "The pwrite file range does not fit into off_t!" );
+    }
+
     for ( uint64_t nTotalWritten = 0; nTotalWritten < dataToWriteSize; ) {
         const auto* const currentBufferPosition = reinterpret_cast<const uint8_t*>( dataToWrite ) + nTotalWritten;
+        const auto nBytesToWrite = static_cast<size_t>(
+            std::min<uint64_t>( dataToWriteSize - nTotalWritten,
+                                static_cast<uint64_t>( std::numeric_limits<size_t>::max() ) ) );
         const auto nBytesWritten = ::pwrite( outputFileDescriptor,
                                              currentBufferPosition,
-                                             dataToWriteSize - nTotalWritten,
-                                             fileOffset + nTotalWritten );  // NOLINT
+                                             nBytesToWrite,
+                                             static_cast<off_t>( fileOffset + nTotalWritten ) );  // NOLINT
+        if ( ( nBytesWritten < 0 ) && ( errno == EINTR ) ) {
+            continue;
+        }
         if ( nBytesWritten <= 0 ) {
             std::stringstream message;
             message << "Unable to write all data to the given file descriptor. Wrote " << nTotalWritten << " out of "
@@ -773,7 +979,13 @@ writeAllToFdVector( const int                   outputFileDescriptor,
         auto nBytesWritten = ::writev( outputFileDescriptor, &dataToWrite[i], segmentCount );  // NOLINT
 
         if ( nBytesWritten < 0 ) {
+            if ( errno == EINTR ) {
+                continue;
+            }
             return errno;
+        }
+        if ( nBytesWritten == 0 ) {
+            return EIO;
         }
 
         /* Skip over buffers that were written fully. */
@@ -832,60 +1044,125 @@ writeAll( const int         outputFileDescriptor,
 
 
 /**
- * Wrapper to open either stdout, a given existing file without truncation for better performance, or a new file.
+ * Wrapper to open either stdout/stderr, a given existing file without truncation for better performance, or a new file.
  */
 class OutputFile
 {
 public:
     explicit
-    OutputFile( const std::string& filePath ) :
-        m_writingToStdout( filePath.empty() )
+    OutputFile( const std::filesystem::path& filePath,
+                const bool                   useStderr = false ) :
+        m_writingToStdout( filePath.empty() && !useStderr ),
+        m_writingToStandardStream( filePath.empty() )
     {
+        const auto pathString = pathToUtf8( filePath );
+        if ( !filePath.empty() && pathContainsNullByte( filePath ) ) {
+            throw std::invalid_argument( "Embedded null byte in file path!" );
+        }
         if ( filePath.empty() ) {
-        #ifdef _MSC_VER
-            m_fileDescriptor = _fileno( stdout );
+        #ifdef _WIN32
+            m_fileDescriptor = _fileno( useStderr ? stderr : stdout );
             _setmode( m_fileDescriptor, _O_BINARY );
         #else
-            m_fileDescriptor = ::fileno( stdout );
+            m_fileDescriptor = ::fileno( useStderr ? stderr : stdout );
         #endif
         } else {
-        #ifndef _MSC_VER
-            if ( fileExists( filePath ) ) {
+            if ( std::filesystem::exists( filePath ) ) {
                 try {
-                    m_oldOutputFileSize = fileSize( filePath );
+                    m_oldOutputFileSize = std::filesystem::file_size( filePath );
                 } catch ( const std::filesystem::filesystem_error& ) {
                     /* This happens, e.g., when trying to write to /dev/null. */
                 }
                 /* Opening an existing file and overwriting its data can be much slower because posix_fallocate
                  * can be relatively slow compared to the decoding speed and memory bandwidth! Note that std::fopen
                  * would open a file with O_TRUNC, deallocating all its contents before it has to be reallocated. */
+            #if defined( _WIN32 )
+                m_fileDescriptor = _wopen( filePath.c_str(), _O_WRONLY | _O_BINARY );  // NOLINT
+            #else
                 m_fileDescriptor = ::open( filePath.c_str(), O_WRONLY );  // NOLINT
+            #endif
                 m_ownedFd = unique_file_descriptor( m_fileDescriptor );
             }
-        #endif
 
             if ( m_fileDescriptor == -1 ) {
-                m_outputFile = make_unique_file_ptr( filePath.c_str(), "wb" );
+                m_outputFile = make_unique_file_ptr( filePath, "wb" );
                 if ( !m_outputFile ) {
-                    std::cerr << "Could not open output file: " << filePath << " for writing!\n";
+                    std::cerr << "Could not open output file: " << pathString << " for writing!\n";
                     throw std::runtime_error( "File could not be opened." );
                 }
+            #if defined( _WIN32 )
+                m_fileDescriptor = _fileno( m_outputFile.get() );
+            #else
                 m_fileDescriptor = ::fileno( m_outputFile.get() );
+            #endif
             }
         }
     }
 
-    void
-    truncate( size_t size )  // NOLINT
+    /**
+     * Best-effort cleanup for a failed decode that partially overwrote a larger pre-existing file.
+     * Only trims when at least one byte was written so a failure before the first write keeps the old file.
+     */
+    ~OutputFile()
     {
-    #ifndef _MSC_VER
-        if ( ( m_fileDescriptor != -1 ) && ( size < m_oldOutputFileSize ) ) {
-            if ( ::ftruncate( m_fileDescriptor, size ) == -1 ) {  // NOLINT
-                std::cerr << "[Error] Failed to truncate file because of: " << strerror( errno )
-                          << " (" << errno << ")\n";
-            }
+        if ( m_writingToStandardStream || ( m_fileDescriptor == -1 ) || ( m_oldOutputFileSize == 0 ) ) {
+            return;
         }
-    #endif
+        uintmax_t writtenSize = 0;
+        if ( ( currentFileOffset( m_fileDescriptor, writtenSize ) == 0 )
+             && ( writtenSize > 0 ) && ( writtenSize < m_oldOutputFileSize ) ) {
+            static_cast<void>( truncateFile( m_fileDescriptor, writtenSize ) );
+        }
+    }
+
+    void
+    write( const void*  data,
+           const size_t size )
+    {
+        const auto errorCode = writeAllToFd( m_fileDescriptor, data, size );
+        if ( errorCode == EPIPE ) {
+            throw BrokenPipeException();
+        }
+
+        if ( errorCode != 0 ) {
+            std::stringstream message;
+            message << "Failed to write all bytes because of: " << strerror( errorCode )
+                    << " (" << errorCode << ")";
+            throw std::runtime_error( std::move( message ).str() );
+        }
+    }
+
+    void
+    truncateToWrittenSize()
+    {
+        if ( m_writingToStandardStream || ( m_fileDescriptor == -1 ) || ( m_oldOutputFileSize == 0 ) ) {
+            return;
+        }
+        uintmax_t writtenSize = 0;
+        const auto errorCode = currentFileOffset( m_fileDescriptor, writtenSize );
+        if ( errorCode != 0 ) {
+            std::stringstream message;
+            message << "Failed to determine output file position because of: " << strerror( errorCode )
+                    << " (" << errorCode << ")";
+            throw std::runtime_error( std::move( message ).str() );
+        }
+        truncate( writtenSize );
+    }
+
+    void
+    truncate( const uintmax_t size )
+    {
+        if ( ( m_fileDescriptor == -1 ) || ( size >= m_oldOutputFileSize ) ) {
+            return;
+        }
+
+        const auto errorCode = truncateFile( m_fileDescriptor, size );
+        if ( errorCode != 0 ) {
+            std::stringstream message;
+            message << "Failed to truncate file because of: " << strerror( errorCode )
+                    << " (" << errorCode << ")";
+            throw std::runtime_error( std::move( message ).str() );
+        }
     }
 
     [[nodiscard]] bool
@@ -901,12 +1178,46 @@ public:
     }
 
 private:
+    int
+    currentFileOffset( const int fileDescriptor, uintmax_t& offset ) noexcept
+    {
+    #if defined( _WIN32 )
+        const auto result = _lseeki64( fileDescriptor, 0, SEEK_CUR );
+    #else
+        const auto result = ::lseek( fileDescriptor, 0, SEEK_CUR );
+    #endif
+        if ( result < 0 ) {
+            return errno;
+        }
+        offset = static_cast<uintmax_t>( result );
+        return 0;
+    }
+
+    static int
+    truncateFile( const int fileDescriptor, const uintmax_t size ) noexcept
+    {
+    #if defined( _WIN32 )
+        if ( size > static_cast<uintmax_t>( std::numeric_limits<std::int64_t>::max() ) ) {
+            return EOVERFLOW;
+        }
+        return ( _chsize_s( fileDescriptor, static_cast<std::int64_t>( size ) ) == 0 ) ? 0 : errno;
+    #else
+        if ( size > static_cast<uintmax_t>( std::numeric_limits<off_t>::max() ) ) {
+            return EOVERFLOW;
+        }
+        return ( ::ftruncate( fileDescriptor, static_cast<off_t>( size ) ) == 0 ) ? 0 : errno;
+    #endif
+    }
+
     const bool m_writingToStdout;
+
+    /** Also set when writing to stderr, so the destructor never truncates a standard stream. */
+    const bool m_writingToStandardStream;
 
     int m_fileDescriptor{ -1 };  // Use this for file access.
 
     /** This is used to decide whether to truncate the file to a smaller (decompressed) size before closing. */
-    size_t m_oldOutputFileSize{ 0 };
+    uintmax_t m_oldOutputFileSize{ 0 };
 
     /**
      * These should not be used. They are only for automatic closing!
@@ -914,8 +1225,6 @@ private:
      * which does not fit into unique_file_ptr, or it might be newly created.
      */
     unique_file_ptr m_outputFile;
-#ifndef _MSC_VER
     unique_file_descriptor m_ownedFd;  // This should not be used, it is only for automatic closing!
-#endif
 };
 }  // namespace rapidgzip

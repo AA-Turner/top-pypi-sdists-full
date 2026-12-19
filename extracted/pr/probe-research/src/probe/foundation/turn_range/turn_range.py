@@ -1,5 +1,5 @@
-"""A branch's turns as a person writes them, `"a-b"` (`b` excluded), `"a-"` or `"a"`: one parse for the MCP
-`episodes` view `branch` and `probe episodes branch --turns`; and the outline an episode read cuts text to."""
+"""A sample's turns as a person writes them, `"a-b"` (`b` excluded), `"a-"` or `"a"`: one parse for the MCP
+`samples` view `show` and `probe samples show --turns`; and the outline an episode read cuts text to."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ _TURN_RANGE = re.compile(r"(\d+)(?:\s*(-)\s*(\d*))?")
 
 
 def parse_turn_range(text: str) -> tuple[int, int | None]:
-    """``(start, end)`` for `get_branch_turns`: `"3-7"` is turns 3 to 6, `"3-"` from 3 on (the server's window),
+    """``(start, end)`` for `get_sample_turns`: `"3-7"` is turns 3 to 6, `"3-"` from 3 on (the server's window),
     `"3"` turn 3 alone. Raises ValueError with a sentence naming the form."""
     value = (text or "").strip()
     match = _TURN_RANGE.fullmatch(value) if len(value) <= _MAX_CHARS else None

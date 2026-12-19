@@ -91,6 +91,17 @@ class _McpWiringMixin:
 
     _ZCODE_CLONE_SUFFIX = "-tokensafe"
 
+    # ZCode account plans (Start Plan, Individual/Team Coding Plan) are not
+    # proxied — see `_wire_zcode_account_plans`. This header is what 5.17.3 put
+    # in a plan's rule to route it; it is known only so that it can be taken out.
+    ZCODE_PLAN_UPSTREAM_HEADER = "x-tokensafe-upstream"
+
+    _ZCODE_PLANS_NOT_PROXIED = (
+        "ZCode account plans are not proxied: the plan gateway only serves the official ZCode client"
+    )
+
+    ZCODE_LOG_DIR = os.path.join(HOME, ".zcode", "cli", "log")
+
     @classmethod
     def proxy_health(cls, timeout: float = 1.5) -> bool:
         """True when the local proxy answers /health."""
@@ -522,7 +533,188 @@ class _McpWiringMixin:
         cls._atomic_write_json(cls.ZCODE_V2_CONFIG, data)
         return (True, f"ZCode unwired: {len(clone_keys)} provider clone(s) removed (restart the app)")
 
+    @staticmethod
+    def _zcode_plan_rules(data: Dict[str, Any], create: bool) -> Optional[List[Any]]:
+        """ZCode's `providerRules` list, created when `create` asks for it."""
+        config = data.get("config")
+        if not isinstance(config, dict):
+            if not create:
+                return None
+            config = {}
+            data["config"] = config
+        box = config.get("providerConfigRules")
+        if not isinstance(box, dict):
+            if not create:
+                return None
+            box = {}
+            config["providerConfigRules"] = box
+        rules = box.get("providerRules")
+        if not isinstance(rules, list):
+            if not create:
+                return None
+            rules = []
+            box["providerRules"] = rules
+        return rules
+
+    @classmethod
+    def _wire_zcode_account_plans(cls) -> Tuple[bool, str]:
+        """Leaves ZCode's account plans (Start Plan, Coding Plan) alone and takes
+        out the overlay 5.17.3 wrote into their rules.
+
+        5.17.3 pointed every plan at the proxy through an `api` overlay plus a
+        routing header. The plan gateway (`zcode.z.ai`) answers anything but the
+        official ZCode client with 405 «Unsupported client» — with every client
+        header forwarded verbatim (live, 2026-12-19) — so after a ZCode restart
+        each plan turn failed. The plans are not proxied; install, update and
+        `proxy on` call this to unwind what that version left behind.
+        """
+        left = cls._zcode_account_plans_wired()
+        ok, msg = cls._unwire_zcode_account_plans()
+        if not ok:
+            return (False, msg)
+        if left:
+            return (True, f"{cls._ZCODE_PLANS_NOT_PROXIED}; the 5.17.3 overlay was removed "
+                          f"from {len(left)} plan(s) — restart the ZCode app")
+        return (True, cls._ZCODE_PLANS_NOT_PROXIED)
+
+    @classmethod
+    def _zcode_plan_overlays_remembered(cls) -> Dict[str, Any]:
+        try:
+            with open(cls._wiring_backup_path(), "r", encoding="utf-8") as f:
+                data = fget("json", json).load(f)
+            section = data.get("zcode_account_plans") if isinstance(data, dict) else None
+            return section if isinstance(section, dict) else {}
+        except Exception:
+            return {}
+
+    @classmethod
+    def _strip_zcode_plan_overlay(cls, rule: Dict[str, Any]) -> bool:
+        """Takes the proxy overlay out of one plan rule; True when it held one."""
+        rule_config = rule.get("config")
+        api = rule_config.get("api") if isinstance(rule_config, dict) else None
+        headers = api.get("headers") if isinstance(api, dict) else None
+        header = cls.ZCODE_PLAN_UPSTREAM_HEADER
+        if not isinstance(headers, dict) or header not in headers:
+            return False
+        was = cls._zcode_plan_overlays_remembered().get(str(rule.get("providerId") or ""))
+        previous = was if isinstance(was, dict) else {}
+        headers.pop(header, None)
+        if headers:
+            api["headers"] = headers
+        else:
+            api.pop("headers", None)
+        if previous.get("baseUrl"):
+            api["baseUrl"] = previous["baseUrl"]
+        else:
+            api.pop("baseUrl", None)
+        if not api:
+            rule_config.pop("api", None)
+        if not rule_config:
+            rule.pop("config", None)
+        return True
+
+    @classmethod
+    def _remove_zcode_plan_overlay(cls, rules: List[Any], rule: Dict[str, Any]) -> bool:
+        """Strips one plan rule and drops it when the overlay was all it held."""
+        if not cls._strip_zcode_plan_overlay(rule):
+            return False
+        if set(rule) <= {"providerId"} and rule in rules:
+            rules.remove(rule)
+        return True
+
+    @classmethod
+    def _unwire_zcode_account_plans(cls) -> Tuple[bool, str]:
+        """Removes the account-plan overlay and restores what each rule had before."""
+        path = cls.ZCODE_PROVIDER_CONFIG
+        if not fget("os", os).path.isfile(path):
+            return (True, "ZCode account plans not wired (no provider_config.json)")
+        data, err = cls._load_json_with_backup(path)
+        if err or not isinstance(data, dict):
+            return (False, err or f"Failed to parse {path}")
+        rules = cls._zcode_plan_rules(data, create=False)
+        if rules is None:
+            return (True, "ZCode account plans not wired")
+        removed: List[str] = []
+        for rule in list(rules):
+            if isinstance(rule, dict) and cls._remove_zcode_plan_overlay(rules, rule):
+                removed.append(str(rule.get("providerId") or "?"))
+        if not removed:
+            return (True, "ZCode account plans not wired")
+        cls._atomic_write_json(path, data)
+        return (True, f"ZCode account plans unwired: {', '.join(removed)} (restart the ZCode app)")
+
+    @classmethod
+    def _zcode_account_plans_wired(cls) -> List[str]:
+        """Account plans whose rule currently points at the proxy."""
+        try:
+            if not fget("os", os).path.isfile(cls.ZCODE_PROVIDER_CONFIG):
+                return []
+            with open(cls.ZCODE_PROVIDER_CONFIG, "r", encoding="utf-8") as f:
+                rules = cls._zcode_plan_rules(fget("json", json).load(f), create=False) or []
+        except Exception:
+            return []
+        wired: List[str] = []
+        for rule in rules:
+            if not isinstance(rule, dict) or not isinstance(rule.get("config"), dict):
+                continue
+            api = rule["config"].get("api")
+            headers = api.get("headers") if isinstance(api, dict) else None
+            if (isinstance(api, dict) and api.get("baseUrl") == cls.PROXY_BASE_URL
+                    and isinstance(headers, dict) and headers.get(cls.ZCODE_PLAN_UPSTREAM_HEADER)):
+                wired.append(str(rule.get("providerId") or ""))
+        return wired
+
+    @staticmethod
+    def _zcode_log_field(line: str, name: str) -> str:
+        """`\"name\":\"value\"` of one JSON log line, spaced after the colon or not."""
+        for needle in (f'"{name}":"', f'"{name}": "'):
+            value = line.partition(needle)[2].partition('"')[0]
+            if value:
+                return value
+        return ""
+
+    @staticmethod
+    def _zcode_log_tail(path: str, max_bytes: int) -> List[str]:
+        """The last `max_bytes` of a log file as lines (the cut first record dropped)."""
+        try:
+            with open(path, "rb") as f:
+                size = f.seek(0, 2)
+                f.seek(max(0, size - max_bytes))
+                raw = f.read()
+        except OSError:
+            return []
+        lines = raw.decode("utf-8", "replace").split("\n")
+        return lines[1:] if size > max_bytes else lines
+
+    @classmethod
+    def _zcode_direct_traffic_today(cls, tail_bytes: int = 2000000) -> Dict[str, int]:
+        """ZCode model requests that went straight to a provider today: `profile -> host: n`.
+
+        `proxy status` reads the provider clones and calls ZCode wired while a
+        session runs on a profile that was never routed (2026-12-12, 12-15 and
+        12-18). The host's own log says which profile actually made requests, so
+        the status can name it. Only the tail of today's log is read, and
+        nothing here raises.
+        """
+        counts: Dict[str, int] = {}
+        try:
+            day = fget("time", time).strftime("%Y-%m-%d", fget("time", time).localtime())
+            path = fget("os", os).path.join(cls.ZCODE_LOG_DIR, f"zcode-{day}.jsonl")
+            for line in cls._zcode_log_tail(path, tail_bytes):
+                if cls._zcode_log_field(line, "event") != "model.sdk.stream.completed":
+                    continue
+                base = cls._zcode_log_field(line, "baseURL")
+                if not base or cls._is_proxy_url(base):
+                    continue
+                profile = cls._zcode_log_field(line, "providerId") or "?"
+                label = f"{profile} -> {urlparse(base).hostname or '?'}"
+                counts[label] = counts.get(label, 0) + 1
+        except Exception:
+            return counts
+        return counts
+
     CODEX_CONFIG = os.path.join(HOME, ".codex", "config.toml")
+
 
     _CODEX_BLOCK_START = "# --- TokenSafe proxy (managed) ---"
 
@@ -1176,6 +1368,9 @@ WantedBy=default.target
             report["wiring"] = {"ok": w_ok, "message": w_msg}
             z_ok, z_msg = cls._wire_zcode_provider()
             report["wiring_zcode"] = {"ok": z_ok, "message": z_msg}
+            left = cls._zcode_account_plans_wired()
+            p_ok, p_msg = cls._wire_zcode_account_plans()
+            report["wiring_zcode_plans"] = {"ok": p_ok, "message": p_msg, "removed": len(left)}
             c_ok, c_msg = cls._wire_codex_provider()
             report["wiring_codex"] = {"ok": c_ok, "message": c_msg}
             cu_ok, cu_msg = cls._wire_cursor_provider()
@@ -1197,6 +1392,8 @@ WantedBy=default.target
         report["unwired"] = {"ok": u_ok, "message": u_msg}
         z_ok, z_msg = cls._unwire_zcode_provider()
         report["unwired_zcode"] = {"ok": z_ok, "message": z_msg}
+        p_ok, p_msg = cls._unwire_zcode_account_plans()
+        report["unwired_zcode_plans"] = {"ok": p_ok, "message": p_msg}
         c_ok, c_msg = cls._unwire_codex_provider()
         report["unwired_codex"] = {"ok": c_ok, "message": c_msg}
         cu_ok, cu_msg = cls._unwire_cursor_provider()
@@ -1228,23 +1425,29 @@ WantedBy=default.target
                     heartbeat_age = int(fget("time", time).time()) - int(f.read().strip() or 0)
         except Exception:
             pass
-        # A live daemon with an old log is the "wired but unused" state: the host
-        # was never pointed at it, or points a profile whose key cannot be cloned
-        # (custom providers keep theirs encrypted in credentials.json).
-        traffic_age = None
-        try:
-            from tokensafe.paths import resolve_data_dir
-            log_path = fget("os", os).path.join(resolve_data_dir(), "proxy.log")
-            if fget("os", os).path.exists(log_path):
-                traffic_age = int(fget("time", time).time() - fget("os", os).path.getmtime(log_path))
-        except Exception:
-            pass
+        # The daemon rewrites `.proxy_active` on every model request, so that
+        # stamp is the real last-traffic time. proxy.log only gets a line when
+        # the proxy CHANGES something (a fold, a quarantine, an image shrink):
+        # a quiet healthy session never touched the file, so its mtime read as
+        # "nothing reaches the daemon". The log mtime stays as the fallback
+        # for a daemon that predates the marker.
+        traffic_age = heartbeat_age
+        if traffic_age is None:
+            try:
+                from tokensafe.paths import resolve_data_dir
+                log_path = fget("os", os).path.join(resolve_data_dir(), "proxy.log")
+                if fget("os", os).path.exists(log_path):
+                    traffic_age = int(fget("time", time).time() - fget("os", os).path.getmtime(log_path))
+            except Exception:
+                pass
         return {
             "health": cls.proxy_health(),
             "opted_out": cls.proxy_opted_out(),
             "claude_code_wired": env_present == cls.PROXY_BASE_URL,
             "claude_code_env_value": env_present,
             "zcode_providers": cls._zcode_wired_providers(),
+            "zcode_account_plans": cls._zcode_account_plans_wired(),
+            "zcode_direct": cls._zcode_direct_traffic_today(),
             "codex_wired": cls._codex_wired(),
             "cursor_wired": cls._cursor_wired(),
             "cursor_base_url": (cls._read_cursor_state(cls._cursor_state_db()) or {}).get("openAIBaseUrl"),
@@ -1318,6 +1521,17 @@ WantedBy=default.target
                 print(f"  {GREEN}✔{RESET} Proxy model routes: {routes_added} registered for ZCode custom providers")
             for note in route_notes:
                 print(f"    {DIM}{note}{RESET}")
+            left = cls._zcode_account_plans_wired()
+            plans_ok, plans_msg = cls._wire_zcode_account_plans()
+            # Plans are not proxied: to a ZCode install the line is the reason,
+            # and after 5.17.3 it is also the note that the overlay came out.
+            if fget("os", os).path.isfile(cls.ZCODE_PROVIDER_CONFIG) and plans_msg:
+                if not plans_ok:
+                    print(f"  {YELLOW}⚠{RESET} ZCode account plans: {plans_msg}")
+                elif left:
+                    print(f"  {GREEN}✔{RESET} {plans_msg}")
+                else:
+                    print(f"  {DIM}ℹ{RESET} {plans_msg}")
             if cls._wait_proxy_health(10.0):
                 if wired_ok and zcode_ok:
                     print(f"  {GREEN}✔{RESET} TokenSafe proxy daemon active — Claude Code / ZCode routed through the local optimizer.")

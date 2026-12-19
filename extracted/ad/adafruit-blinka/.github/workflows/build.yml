@@ -53,9 +53,13 @@ jobs:
           tests/test_mcp2222_spi.py \
           tests/test_mcp2221_vref.py \
           tests/test_u2if_pwmout.py \
+          tests/test_rp2040_u2if_streaming.py \
+          tests/test_u2if_analogio_boards.py \
           tests/test_sysfs_pwmout_fork.py \
           tests/test_mip_package.py \
           tests/test_usb_hid.py \
+          tests/test_supervisor.py \
+          tests/test_rp2040_u2if_board_selection.py \
           tests/test_load_settings_toml.py \
           tests/test_pwm_chip_aliases.py \
           tests/test_agnostic_time.py \
@@ -65,6 +69,7 @@ jobs:
           tests/test_mcp2221_i2c.py \
           tests/test_mcp2221_hid.py \
           tests/test_mcp2221_led_modes.py \
+          tests/test_mcp2221_board_selection.py \
           tests/test_circuitpython_api.py \
           tests/test_pin_repr.py \
           tests/test_rainbowio.py \

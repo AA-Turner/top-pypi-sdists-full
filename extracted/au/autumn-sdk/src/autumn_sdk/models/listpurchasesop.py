@@ -194,8 +194,6 @@ r"""Current status of the purchase."""
 class ListPurchasesListTypedDict(TypedDict):
     plan_id: str
     r"""The unique identifier of the purchased plan."""
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
     started_at: float
     r"""Timestamp when the purchase was made."""
     quantity: float
@@ -206,24 +204,23 @@ class ListPurchasesListTypedDict(TypedDict):
     r"""Current status of the purchase."""
     customer_id: str
     r"""The customer this row belongs to."""
-    entity_id: Nullable[str]
-    r"""The entity this row is scoped to, or null."""
     created_at: float
     r"""Timestamp when this row was created."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
     scope: NotRequired[ListPurchasesScope]
     r"""Whether this purchase is attached at the customer level or entity level."""
     processor: NotRequired[Nullable[ListPurchasesProcessorTypedDict]]
     r"""The billing processor behind this plan. Null when no processor bills it, such as a free plan."""
     plan: NotRequired[PlanTypedDict]
+    entity_id: NotRequired[Nullable[str]]
+    r"""The entity this row is scoped to, or null."""
 
 
 class ListPurchasesList(BaseModel):
     plan_id: str
     r"""The unique identifier of the purchased plan."""
 
-    expires_at: Nullable[float]
-    r"""Timestamp when the purchase expires, or null for lifetime access."""
-
     started_at: float
     r"""Timestamp when the purchase was made."""
 
@@ -239,11 +236,11 @@ class ListPurchasesList(BaseModel):
     customer_id: str
     r"""The customer this row belongs to."""
 
-    entity_id: Nullable[str]
-    r"""The entity this row is scoped to, or null."""
-
     created_at: float
     r"""Timestamp when this row was created."""
+
+    expires_at: OptionalNullable[float] = None
+    r"""Timestamp when the purchase expires, or null for lifetime access."""
 
     scope: Optional[ListPurchasesScope] = None
     r"""Whether this purchase is attached at the customer level or entity level."""
@@ -253,10 +250,14 @@ class ListPurchasesList(BaseModel):
 
     plan: Optional[Plan] = None
 
+    entity_id: OptionalNullable[str] = None
+    r"""The entity this row is scoped to, or null."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["scope", "processor", "plan"])
+        optional_fields = set(["expires_at", "scope", "processor", "plan", "entity_id"])
         nullable_fields = set(["expires_at", "processor", "entity_id"])
+        null_default_fields = set(["expires_at", "entity_id"])
         serialized = handler(self)
         m = {}
 
@@ -265,7 +266,10 @@ class ListPurchasesList(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -286,7 +290,7 @@ class ListPurchasesResponseTypedDict(TypedDict):
     r"""Rows on this page."""
     has_more: bool
     r"""Whether more results exist. A page may hold fewer than `limit` items (even zero) while `has_more` is true, so paginate until `has_more` is false."""
-    next_cursor: Nullable[str]
+    next_cursor: NotRequired[Nullable[str]]
     r"""Pass as start_cursor to fetch the next page. Null when has_more is false."""
 
 
@@ -299,19 +303,34 @@ class ListPurchasesResponse(BaseModel):
     has_more: bool
     r"""Whether more results exist. A page may hold fewer than `limit` items (even zero) while `has_more` is true, so paginate until `has_more` is false."""
 
-    next_cursor: Nullable[str]
+    next_cursor: OptionalNullable[str] = None
     r"""Pass as start_cursor to fetch the next page. Null when has_more is false."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["next_cursor"])
+        nullable_fields = set(["next_cursor"])
+        null_default_fields = set(["next_cursor"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m

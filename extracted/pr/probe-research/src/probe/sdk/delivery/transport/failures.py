@@ -290,7 +290,17 @@ class ErrorMappingMixin:
             if error.other_machine_key is not None:
                 save_refused_key(error.other_machine_key)
         _add_refusal_cause(error, resp)
+        if resp.status_code == 401 and resp.headers.get(RUN_TOKEN_ENDED_HEADER) == "ended":
+            error.is_run_token_ended = True
+            error.reason = error.reason or RUN_TOKEN_ENDED_REASON
         return _with_retry_after(error, resp)
+
+#: On the 401 of a run token whose generation ended (its job's last writer ended, 24 h after a quiet one, or
+#: `--revoke-all`; twin: app/accounts/auth/tokens/run_tokens.py `ENDED_TOKEN_HEADERS`).
+RUN_TOKEN_ENDED_HEADER = "X-Probe-Run-Token"
+#: The refusal reason its dead letter is filed under when the server named none.
+RUN_TOKEN_ENDED_REASON = "run_token_ended"
+
 
 def _get_sent_bearer(response: httpx.Response) -> tuple[str | None, str]:
     """The bearer the refused request carried and the server it went to: an ingest door's key or a team key

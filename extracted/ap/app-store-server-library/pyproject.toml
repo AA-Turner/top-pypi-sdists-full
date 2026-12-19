@@ -6,11 +6,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "app-store-server-library"
-version = "3.1.2"
+version = "4.0.0"
 description = "The App Store Server Library"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = {text = "MIT"}
-requires-python = ">=3.7, <4"
+requires-python = ">=3.8, <4"
 classifiers = [
     "License :: OSI Approved :: MIT License"
 ]
@@ -20,12 +20,18 @@ dependencies = [
     "requests>=2.28.0,<3",
     "cryptography>=43.0.0",
     "pyOpenSSL>=23.1.1",
-    "asn1==3.2.0",
+    "asn1==3.3.0",
     "cattrs>=23.1.2",
 ]
 
 [project.optional-dependencies]
 async = ["httpx"]
+
+[project.urls]
+Documentation = "https://apple.github.io/app-store-server-library-python/"
+Repository = "https://github.com/apple/app-store-server-library-python"
+Issues = "https://github.com/apple/app-store-server-library-python/issues"
+Changelog = "https://github.com/apple/app-store-server-library-python/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 packages = {find = {exclude = ["tests"]}}

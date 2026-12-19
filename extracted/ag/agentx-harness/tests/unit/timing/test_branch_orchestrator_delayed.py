@@ -16,6 +16,7 @@ Covers the delayed-join semantics:
 from __future__ import annotations
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -29,6 +30,7 @@ from aiperf.common.models import (
     TurnMetadata,
     TurnPrerequisite,
 )
+from aiperf.credit.dispatch import ChildDispatchResult
 from aiperf.plugin.enums import DatasetSamplingStrategy
 from aiperf.timing.branch_orchestrator import BranchOrchestrator
 from aiperf.timing.trajectory_source import ConversationState
@@ -43,6 +45,7 @@ def _mk_credit(conv_id: str, corr_id: str, turn_index: int):
         agent_depth=0,
         parent_correlation_id=None,
         branch_mode=ConversationBranchMode.FORK,
+        finite_replay=False,
     )
 
 
@@ -242,10 +245,11 @@ async def test_join_deadline_uses_shared_scheduler_idle_cap() -> None:
 @pytest.mark.asyncio
 async def test_phase_stop_drains_join_whose_child_already_finished() -> None:
     """Cancelling a future deadline cannot strand a satisfied active join."""
-    orch, issuer, _ = _timed_join_orchestrator()
+    orch, issuer, scheduler = _timed_join_orchestrator()
     issuer.dispatch_join_turn.return_value = False
 
     assert await orch.intercept(_mk_credit("root", "corr-root", 0)) is True
+    scheduler.schedule_later.call_args.args[1].close()
     await orch.on_child_leaf_reached("corr-child")
     assert orch.has_pending_branch_work()
 
@@ -259,10 +263,11 @@ async def test_phase_stop_drains_join_whose_child_already_finished() -> None:
 @pytest.mark.asyncio
 async def test_phase_stop_then_child_completion_drains_join() -> None:
     """A child returning after phase stop still closes the gated parent."""
-    orch, issuer, _ = _timed_join_orchestrator()
+    orch, issuer, scheduler = _timed_join_orchestrator()
     issuer.dispatch_join_turn.return_value = False
 
     assert await orch.intercept(_mk_credit("root", "corr-root", 0)) is True
+    scheduler.schedule_later.call_args.args[1].close()
     await orch.expire_replay_deadlines()
     issuer.dispatch_join_turn.assert_not_awaited()
 
@@ -364,10 +369,170 @@ async def test_delayed_join_k5_parent_progresses():
 
 
 @pytest.mark.asyncio
+async def test_breeze_through_applies_between_round_think_time():
+    """Regression: when children drain before the parent reaches a request-free
+    spine gate, the orchestrator must still apply the gate's authored
+    between-round think-time before dispatching the gated turn -- rather than
+    letting the strategy breeze through with no wait."""
+    metadata = _k5_metadata()
+    # Make the gated turn (index 5) a request-free spine gate with a think-time.
+    gate_turn = metadata[0].turns[5]
+    gate_turn.no_request = True
+    gate_turn.delay_ms = 400.0
+
+    cs = _mk_source(metadata)
+
+    def _start(
+        parent_correlation_id, child_conversation_id, agent_depth, branch_mode, **kwargs
+    ):
+        s = MagicMock()
+        s.x_correlation_id = f"corr-{child_conversation_id}"
+        return s
+
+    cs.start_branch_child = MagicMock(side_effect=_start)
+
+    issuer = MagicMock()
+    issuer.dispatch_first_turn = AsyncMock(return_value=True)
+    issuer.dispatch_join_turn = AsyncMock(return_value=True)
+
+    orch = BranchOrchestrator(conversation_source=cs, credit_issuer=issuer)
+
+    slept: list[float] = []
+
+    async def _capture(seconds: float, _still_sendable: object) -> None:
+        slept.append(seconds)
+
+    orch._sleep_think_ms = _capture
+
+    # Turn 0 spawns; both children finish before the parent nears the gate.
+    await orch.intercept(_mk_credit("root", "corr-root", 0))
+    await orch.on_child_leaf_reached("corr-c0")
+    await orch.on_child_leaf_reached("corr-c1")
+
+    # Parent walks turns 1..3 (no gate), then turn 4's return dispatches the
+    # satisfied turn-5 gate -- honoring its 400 ms authored think-time.
+    for t in range(1, 4):
+        await orch.intercept(_mk_credit("root", "corr-root", t))
+    suspended = await orch.intercept(_mk_credit("root", "corr-root", 4))
+
+    assert suspended is True
+    issuer.dispatch_join_turn.assert_awaited_once()
+    assert slept == [0.4]  # 400 ms authored think-time honored on the breeze path
+
+
+def _spine_gate_harness(
+    think_ms: float, *, with_scheduler: bool = True
+) -> tuple[BranchOrchestrator, MagicMock, LoopScheduler | None]:
+    """K=5 parent whose turn-5 gate is a request-free spine gate with ``think_ms`` of think-time.
+
+    Without a scheduler no replay-deadline timer is armed, so the join releases
+    as soon as its children finish and goes straight into the think-time sleep.
+    """
+    metadata = _k5_metadata()
+    gate_turn = metadata[0].turns[5]
+    gate_turn.no_request = True
+    gate_turn.delay_ms = think_ms
+    cs = _mk_source(metadata)
+
+    def _start(
+        parent_correlation_id, child_conversation_id, agent_depth, branch_mode, **kwargs
+    ):
+        s = MagicMock()
+        s.x_correlation_id = f"corr-{child_conversation_id}"
+        return s
+
+    cs.start_branch_child = MagicMock(side_effect=_start)
+    issuer = MagicMock()
+    issuer.dispatch_first_turn = AsyncMock(return_value=True)
+    issuer.dispatch_join_turn = AsyncMock(return_value=ChildDispatchResult.REJECTED)
+    issuer.can_dispatch_join = MagicMock(return_value=True)
+    scheduler = LoopScheduler() if with_scheduler else None
+    orch = BranchOrchestrator(
+        conversation_source=cs, credit_issuer=issuer, scheduler=scheduler
+    )
+    return orch, issuer, scheduler
+
+
+async def _suspend_parent_at_gate(orch: BranchOrchestrator) -> None:
+    await orch.intercept(_mk_credit("root", "corr-root", 0))
+    for t in range(1, 4):
+        await orch.intercept(_mk_credit("root", "corr-root", t))
+    assert await orch.intercept(_mk_credit("root", "corr-root", 4)) is True
+
+
+@pytest.mark.asyncio
+async def test_join_released_at_sending_cutoff_skips_think_time():
+    """A spine join released by a cutoff that refuses its gated turn (duration, cancel, request cap) must not sleep its think-time first: the sleep would only hold PhaseRunner's sending-complete step."""
+    orch, issuer, scheduler = _spine_gate_harness(think_ms=1e9)
+    assert scheduler is not None
+    await _suspend_parent_at_gate(orch)
+    orch.park_child_turn("corr-c0")
+    orch.park_child_turn("corr-c1")
+
+    issuer.can_dispatch_join.return_value = False
+    scheduler.cancel_all_pending()
+    await asyncio.wait_for(orch.expire_replay_deadlines(), timeout=1.0)
+
+    issuer.dispatch_join_turn.assert_awaited_once()
+    assert orch.stats.joins_suppressed == 1
+
+
+@pytest.mark.asyncio
+async def test_think_time_sleep_running_at_sending_cutoff_wakes():
+    """A think-time sleep that began before a cutoff refusing its gated turn wakes instead of running out its full interval."""
+    orch, issuer, _ = _spine_gate_harness(think_ms=1e9, with_scheduler=False)
+    await _suspend_parent_at_gate(orch)
+    await orch.on_child_leaf_reached("corr-c0")
+    release = asyncio.create_task(orch.on_child_leaf_reached("corr-c1"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not release.done(), "the join release should be sleeping its think-time"
+    issuer.dispatch_join_turn.assert_not_awaited()
+
+    issuer.can_dispatch_join.return_value = False
+    await orch.expire_replay_deadlines()
+    await asyncio.wait_for(release, timeout=1.0)
+
+    issuer.dispatch_join_turn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_think_time_kept_when_join_still_sendable_at_cutoff():
+    """When sending stops but the gated turn is still admissible (a nested spine
+    after --num-conversations stops root sending), the cutoff wake must not
+    shorten the think-time before the next round."""
+    orch, issuer, _ = _spine_gate_harness(think_ms=200.0, with_scheduler=False)
+    issuer.dispatch_join_turn = AsyncMock(return_value=ChildDispatchResult.ISSUED)
+    await _suspend_parent_at_gate(orch)
+    await orch.on_child_leaf_reached("corr-c0")
+    start = time.perf_counter()
+    release = asyncio.create_task(orch.on_child_leaf_reached("corr-c1"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    await orch.expire_replay_deadlines()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not release.done(), "a still-sendable join must keep sleeping"
+    issuer.dispatch_join_turn.assert_not_awaited()
+
+    await asyncio.wait_for(release, timeout=1.0)
+    # The full think-time must elapse. asyncio may fire a timer up to one
+    # loop-clock resolution early, under 1 us on every supported loop
+    # (Windows < 3.13 included, via PerfCounterSelectorEventLoop).
+    assert time.perf_counter() - start >= 0.2 - 1e-6
+    issuer.dispatch_join_turn.assert_awaited_once()
+    issuer.can_dispatch_join.assert_called_with(0)
+    assert orch.stats.parents_resumed == 1
+
+
+@pytest.mark.asyncio
 async def test_delayed_join_children_finish_before_parent_arrives():
-    """Children complete before the parent returns from turn 4. When the
-    parent reaches turn 4's return (about to dispatch turn 5), the future
-    gate is already satisfied -> popped -> intercept returns False."""
+    """Children complete before the parent returns from turn 4. This is a
+    NORMAL DAG gate (no request-free think-time), so a gate satisfied before
+    the parent arrives is popped and the parent breezes through the strategy
+    path -> intercept returns False and no dispatch_join_turn fires. (Spine
+    gates, which carry think-time, take the retain-and-dispatch path instead.)"""
     cs = _mk_source(_k5_metadata())
 
     def _start(
@@ -547,6 +712,33 @@ async def test_overlap_dispatch_skips_fork_branches() -> None:
     assert orch._overlap_dispatched_branches == set()
 
 
+def test_close_replay_root_drops_only_that_roots_markers() -> None:
+    def credit(root: str, parent: str) -> MagicMock:
+        return MagicMock(effective_root_correlation_id=root, x_correlation_id=parent)
+
+    orch = BranchOrchestrator(
+        conversation_source=_mk_source([_mk_conv("root", [], [])]),
+        credit_issuer=MagicMock(),
+    )
+    orch._mark_overlap_dispatched(credit("root-a", "root-a"), ["b0", "b1"])
+    orch._mark_overlap_dispatched(credit("root-a", "child-a"), ["b2"])
+    orch._mark_overlap_dispatched(credit("root-b", "child-b"), ["b0"])
+    orch._mark_overlap_dispatched(credit("root-c", "root-c"), [])
+
+    assert orch._overlap_dispatched_branches == {
+        ("root-a", "root-a", "b0"),
+        ("root-a", "root-a", "b1"),
+        ("root-a", "child-a", "b2"),
+        ("root-b", "child-b", "b0"),
+    }
+    assert "root-c" not in orch._overlap_by_root
+
+    orch.close_replay_root("root-a")
+
+    assert orch._overlap_dispatched_branches == {("root-b", "child-b", "b0")}
+    assert set(orch._overlap_by_root) == {"root-b"}
+
+
 @pytest.mark.asyncio
 async def test_delayed_join_stop_condition_fires_during_gap_suppresses_join():
     """If the issuer reports ``dispatch_join_turn`` returned False (stop
@@ -578,6 +770,46 @@ async def test_delayed_join_stop_condition_fires_during_gap_suppresses_join():
 
     assert orch.stats.joins_suppressed == 1
     assert orch.stats.parents_resumed == 0
+
+
+@pytest.mark.asyncio
+async def test_delayed_join_admission_defer_stays_pending_until_retry():
+    """A temporary join deferral retains the gate and retries without suppression."""
+    cs = _mk_source(_k5_metadata())
+
+    def _start(
+        parent_correlation_id, child_conversation_id, agent_depth, branch_mode, **kwargs
+    ):
+        session = MagicMock()
+        session.x_correlation_id = f"corr-{child_conversation_id}"
+        return session
+
+    cs.start_branch_child = MagicMock(side_effect=_start)
+    issuer = MagicMock()
+    issuer.dispatch_first_turn = AsyncMock(return_value=ChildDispatchResult.ISSUED)
+    issuer.dispatch_join_turn = AsyncMock(
+        side_effect=[
+            ChildDispatchResult.DEFERRED,
+            ChildDispatchResult.ISSUED,
+        ]
+    )
+    orch = BranchOrchestrator(conversation_source=cs, credit_issuer=issuer)
+
+    await orch.intercept(_mk_credit("root", "corr-root", 0))
+    await orch.intercept(_mk_credit("root", "corr-root", 4))
+    await orch.on_child_leaf_reached("corr-c0")
+    await orch.on_child_leaf_reached("corr-c1")
+
+    assert "corr-root" in orch._active_joins
+    assert orch.stats.parents_resumed == 0
+    assert orch.stats.joins_suppressed == 0
+
+    await orch.expire_replay_deadlines()
+
+    assert issuer.dispatch_join_turn.await_count == 2
+    assert "corr-root" not in orch._active_joins
+    assert orch.stats.parents_resumed == 1
+    assert orch.stats.joins_suppressed == 0
 
 
 @pytest.mark.asyncio

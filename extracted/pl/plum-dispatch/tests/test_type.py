@@ -1,4 +1,5 @@
 import abc
+import enum
 import sys
 import typing
 from numbers import Number
@@ -6,16 +7,21 @@ from typing import Annotated, Any, Literal, Union
 
 import pytest
 
+from plum._bear import is_bearable
 from plum._type import (
     ModuleType,
     PromisedType,
     ResolvableType,
     TypeHintWrapper,
     _is_hint,
+    _literals,
+    _OpaqueHint,
     _substitute_any,
     _type_hint_eq,
     _type_hint_le,
     _wrap_type_hint,
+    cache_key,
+    is_cacheable,
     is_faithful,
     resolve_type_hint,
     type_mapping,
@@ -133,6 +139,24 @@ def test_is_hint():
     assert _is_hint(typing.Union[int, float])  # noqa: UP007
     assert _is_hint(int | float)
     assert _is_hint(Callable)
+    assert _is_hint(type[int])
+    assert _is_hint(Annotated[Number, "units"])
+
+
+def test_is_hint_class_declared_with_exec():
+    """Test that a class declared with `exec` is not a hint.
+
+    Such a class has `__module__ == "builtins"`, like `list[int]`.
+    """
+    ns = {}
+    exec("import typing\nclass Proto(typing.Protocol):\n    def foo(self): ...\n", ns)
+    assert ns["Proto"].__module__ == "builtins"
+    assert not _is_hint(ns["Proto"])
+    assert not is_faithful(ns["Proto"])
+    # Subscripted built-ins are still hints.
+    assert _is_hint(list[int])
+    assert _is_hint(type[int])
+    assert not _is_hint(list)
 
 
 @skip_if_less_than_py310
@@ -209,6 +233,14 @@ def test_resolve_type_hint_new_union():
     assert resolve_type_hint(float | int) == float | int
 
 
+def test_resolve_type_hint_annotated(recwarn):
+    # The metadata must be left alone, even when it looks like a resolvable type.
+    metadata = ModuleType("builtins", "float")
+    hint = Annotated[ModuleType("builtins", "int"), "units", metadata]
+    assert resolve_type_hint(hint) == Annotated[int, "units", metadata]
+    assert len(recwarn) == 0
+
+
 def test_is_faithful():
     # Example of a not faithful type.
     t_nf = Callable[[int], int]
@@ -233,12 +265,28 @@ def test_is_faithful():
     assert not is_faithful(typing.Union[int, t_nf])  # noqa: UP007
     assert is_faithful(int | float)  # noqa: UP007
     assert not is_faithful(int | t_nf)
+    # `tuple[()]` matches only the empty tuple:
+    assert not is_faithful(tuple[()])
+    assert not is_faithful(typing.Tuple[()])  # noqa: UP006
+    assert is_faithful(tuple)
+    assert is_faithful(typing.Tuple)  # noqa: UP006
 
     # Test warning.
     with pytest.warns(
         Warning, match=r"(?i)could not determine whether `(.*)` is faithful or not"
     ):
         assert not is_faithful(1)
+
+
+def test_is_faithful_does_not_call_eq():
+    """Test that `is_faithful` does not call `__eq__` on the hint."""
+
+    class NoEq:
+        def __eq__(self, other):
+            raise AssertionError("`__eq__` must not be called.")
+
+    with pytest.warns(Warning, match="(?i)could not determine"):
+        assert not is_faithful(NoEq())
 
 
 def test_is_faithful_custom_metaclass():
@@ -325,14 +373,15 @@ def test_type_hint_le():
 def test_type_hint_eq_nested_any():
     """`Any` nested inside a parameterised hint must not collide either.
 
-    `beartype>=0.23` collapses `list[Any]` onto `list[int]` exactly as it collapses
-    `Any` onto `int`, so the rewrite in `_substitute_nested_any` has to reach every
-    level, not just the root.
+    The rewrite in `_substitute_any` has to reach every level, not just the root.
     """
     assert not _type_hint_eq(list[Any], list[int])
     assert not _type_hint_eq(dict[str, Any], dict[str, int])
     assert not _type_hint_eq(list[list[Any]], list[list[int]])
     assert not _type_hint_eq(tuple[int, Any], tuple[int, str])
+
+    # `Any` inside a `Union` must not collapse the `Union` onto a concrete type.
+    assert not _type_hint_eq(int, int | Any)
 
     # A nested `Any` stays the least specific argument, as at the root.
     assert _type_hint_le(list[int], list[Any])
@@ -370,3 +419,180 @@ def test_wrap_type_hint_unhashable_hint():
     assert _wrap_type_hint(hint) == TypeHintWrapper(Annotated[list[object], {"a": 1}])
     # A hashable one is cached, which is the point of the helper.
     assert _wrap_type_hint(list[Any]) is _wrap_type_hint(list[Any])
+
+
+def test_wrap_type_hint_unwrappable_hint():
+    """Regression test for https://github.com/beartype/plum/discussions/298.
+
+    A hint that `beartype.door.TypeHint` refuses to parse at all - such as a Sphinx
+    `autodoc_mock_imports` placeholder, which fakes just enough of a class to be used
+    as an annotation - must not raise. It is wrapped as opaque instead, comparing
+    equal only to an opaque wrapper around an equal hint.
+    """
+    hint_a = object()
+    hint_b = object()
+
+    with pytest.warns(Warning, match=r"(?i)could not wrap the type hint"):
+        assert _wrap_type_hint(hint_a) == _OpaqueHint(hint_a)
+    assert _wrap_type_hint(hint_a) != _OpaqueHint(hint_b)
+    assert _type_hint_le(hint_a, hint_a)
+
+    # Comparisons against an ordinary, wrappable hint must not raise either,
+    # regardless of which side is unwrappable.
+    assert not _type_hint_eq(hint_a, int)
+    assert not _type_hint_le(hint_a, int)
+    assert not _type_hint_le(int, hint_a)
+
+
+class _Unfaithful:
+    __faithful__ = False
+
+
+@pytest.mark.parametrize(
+    "hint, faithful, cacheable",
+    [
+        (int, True, True),
+        (typing.Tuple, True, True),  # noqa: UP006
+        (type[int], False, True),
+        (typing.Type[int], False, True),  # noqa: UP006
+        (typing.Union[type[int], str], False, True),  # noqa: UP007
+        ((type[int], int), False, True),
+        (tuple[()], False, False),
+        (typing.Union[tuple[()], int], False, False),  # noqa: UP007
+        (typing.Literal[1], False, True),
+        (typing.Union[typing.Literal[1], type[int]], False, True),  # noqa: UP007
+        (list[typing.Literal[1]], False, False),
+        (list[type[int]], False, False),
+        (type[_Unfaithful], False, False),
+        (type[list[int]], False, False),
+    ],
+)
+def test_is_faithful_is_cacheable(hint, faithful, cacheable):
+    """Test `is_faithful` and `is_cacheable` on hints where the two can differ."""
+    assert is_faithful(hint) is faithful
+    assert is_cacheable(hint) is cacheable
+
+
+def test_cache_key():
+    """Test that `cache_key` tells apart values of different types and classes."""
+    assert cache_key(1) == cache_key(2)
+    assert cache_key(1) != cache_key("x")
+    assert cache_key(True) != cache_key(1)
+    assert cache_key(int) == cache_key(int)
+    assert cache_key(int) != cache_key(str)
+    # Values that are not classes share the key of their type. For `type[t]`, this is
+    # only valid because nothing but a class can match it.
+    if sys.version_info >= (3, 11):  # On 3.10, `isinstance(list[int], type)` is true.
+        assert cache_key(list[int]) == cache_key(tuple[int])
+    assert not is_bearable(list[int], type[list])
+
+
+def test_cache_key_metaclass_eq():
+    """Test `cache_key` for classes whose metaclass overrides `__eq__`."""
+
+    class MetaUnhashable(type):
+        def __eq__(cls, other):
+            return cls is other
+
+    class Unhashable(metaclass=MetaUnhashable):
+        pass
+
+    assert hash(cache_key(Unhashable)) == hash(cache_key(Unhashable))
+    assert cache_key(Unhashable) == cache_key(Unhashable)
+
+    class MetaAlwaysEqual(type):
+        def __eq__(cls, other):
+            return True
+
+        __hash__ = type.__hash__
+
+    class A(metaclass=MetaAlwaysEqual):
+        pass
+
+    class B(metaclass=MetaAlwaysEqual):
+        pass
+
+    assert cache_key(A) != cache_key(B)
+
+
+def test_cache_key_literals():
+    """Test that `cache_key` keys a value by itself only if `literals` names it."""
+    literals = frozenset({1, "a"})
+    assert cache_key(1, literals) != cache_key(2, literals)
+    assert cache_key(2, literals) == cache_key(3, literals)
+    assert cache_key("a", literals) != cache_key("b", literals)
+    # `True == 1`, so `True in literals`, but the type keeps them apart.
+    assert cache_key(True, literals) != cache_key(1, literals)
+    # Values that can match no `Literal` share a key, even if they are unhashable.
+    assert cache_key(1.5, literals) == cache_key(2.5, literals)
+    assert cache_key([1], literals) == cache_key([2], literals)
+    assert hash(cache_key([1], literals)) == hash(cache_key([2], literals))
+    # Without literals, values are not captured.
+    assert cache_key(1) == cache_key(2)
+
+
+def test_cache_key_literals_subclass():
+    """Test that an instance of a subclass is keyed by identity."""
+    literals = frozenset({1, "a"})
+
+    class MyInt(int):
+        pass
+
+    class Unhashable(str):
+        __hash__ = None  # type: ignore[assignment]
+
+    one = MyInt(1)
+    assert cache_key(one, literals) == cache_key(one, literals)
+    assert cache_key(one, literals) != cache_key(MyInt(1), literals)
+    a = Unhashable("a")
+    assert hash(cache_key(a, literals)) == hash(cache_key(a, literals))
+
+    class MyEnum(enum.Enum):
+        A = 1
+        B = 2
+
+    assert cache_key(MyEnum.A, literals) != cache_key(MyEnum.B, literals)
+    # Without literals, an instance of a subclass is not keyed by identity.
+    assert cache_key(one) == cache_key(MyInt(1))
+
+
+def test_literals():
+    """Test that `_literals` collects the values of nested `Literal`s."""
+    assert _literals(int) == frozenset()
+    assert _literals(Literal[1, "a"]) == {1, "a"}
+    assert _literals(Union[Literal[1], Literal[2], int]) == {1, 2}  # noqa: UP007
+    assert _literals((Literal[1], Literal[True])) == {1}
+
+
+def test_type_hint_eq_generic_origin(dispatch):
+    """Regression test for https://github.com/beartype/beartype/issues/745.
+
+    Generic aliases with equal arguments but different origins must differ.
+    """
+    T = typing.TypeVar("T")
+
+    class Base(typing.Generic[T]):
+        pass
+
+    class Sub(Base[T]):
+        pass
+
+    class Unrelated(typing.Generic[T]):
+        pass
+
+    assert not _type_hint_eq(Base[int], Sub[int])
+    assert not _type_hint_eq(Base[int], Unrelated[int])
+    assert not _type_hint_eq(list[Base[int]], list[Sub[int]])
+    assert _type_hint_eq(Base[int], Base[int])
+
+    @dispatch
+    def f(x: Base[int]):
+        return "base"
+
+    @dispatch
+    def f(x: Sub[int]):
+        return "sub"
+
+    assert len(f.methods) == 2
+    assert f(Base[int]()) == "base"
+    assert f(Sub[int]()) == "sub"

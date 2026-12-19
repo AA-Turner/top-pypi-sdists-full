@@ -188,13 +188,15 @@ def build_server_metrics(cli: CLIConfig) -> dict[str, Any]:
     if cli.no_server_metrics:
         return {"enabled": False}
     sm_urls = [
-        normalize_metrics_endpoint_url(_url(i))
+        normalize_metrics_endpoint_url(_url(i), preserve_explicit_path=True)
         for i in cli.server_metrics or []
         if i.startswith("http") or ":" in i
     ]
     server_metrics: dict[str, Any] = {"enabled": True, "urls": sm_urls}
     if cli.server_metrics_formats:
         server_metrics["formats"] = list(cli.server_metrics_formats)
+    if cli.server_metrics_headers:
+        server_metrics["headers"] = dict(cli.server_metrics_headers)
     return server_metrics
 
 
@@ -236,7 +238,13 @@ def build_network_latency(cli: CLIConfig) -> dict[str, Any]:
             )
         return {"enabled": False}
 
-    network_latency: dict[str, Any] = {"enabled": True}
+    # ``mean_ms: None`` is load-bearing, not a redundant default: automatic mode
+    # is encoded as the *absence* of a mean (``NetworkLatencyConfig.should_probe``),
+    # and in the YAML+CLI path this dict is deep-merged onto the config file. An
+    # omitted key would leave a YAML ``meanMs`` in place and silently disable the
+    # probing the flag asked for -- the exact combination the CLI rejects as
+    # mutually exclusive above.
+    network_latency: dict[str, Any] = {"enabled": True, "mean_ms": None}
     if interval_set and cli.network_latency_ping_interval is not None:
         network_latency["ping_interval"] = cli.network_latency_ping_interval
     return network_latency

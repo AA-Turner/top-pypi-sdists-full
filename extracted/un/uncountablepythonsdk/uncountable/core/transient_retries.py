@@ -23,7 +23,10 @@ def _log_retry(*, logger: Logger | None, attempt: int, failure: str) -> None:
 
 
 def send_with_transient_retries(
-    *, send: Callable[[], requests.Response], logger: Logger | None
+    *,
+    send: Callable[[], requests.Response],
+    logger: Logger | None,
+    backoff_base_secs: int,
 ) -> requests.Response:
     for attempt in range(1, TRANSIENT_MAX_ATTEMPTS):
         try:
@@ -38,5 +41,5 @@ def send_with_transient_retries(
             _log_retry(
                 logger=logger, attempt=attempt, failure=f"HTTP {response.status_code}"
             )
-        time.sleep(TRANSIENT_BACKOFF_BASE_SECONDS * 2 ** (attempt - 1))
+        time.sleep(backoff_base_secs * 2 ** (attempt - 1))
     return send()

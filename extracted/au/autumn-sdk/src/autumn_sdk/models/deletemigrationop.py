@@ -13,7 +13,7 @@ from .migrationplanfilteroutput import (
     MigrationPlanFilterOutput,
     MigrationPlanFilterOutputTypedDict,
 )
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL
+from autumn_sdk.types import BaseModel, Nullable, OptionalNullable, UNSET_SENTINEL
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
@@ -95,12 +95,12 @@ class DeleteMigrationMigrationTypedDict(TypedDict):
     r"""Which customers the migration applies to."""
     operations: Nullable[MigrationOperationsOutputTypedDict]
     r"""What the migration changes on each matched customer."""
-    no_billing_changes: Nullable[bool]
-    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
     archived: bool
     created_at: float
     r"""Milliseconds since epoch."""
-    updated_at: Nullable[float]
+    no_billing_changes: NotRequired[Nullable[bool]]
+    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
+    updated_at: NotRequired[Nullable[float]]
     r"""Milliseconds since epoch."""
     url: NotRequired[str]
     r"""The migration's page in the Autumn dashboard."""
@@ -118,15 +118,15 @@ class DeleteMigrationMigration(BaseModel):
     operations: Nullable[MigrationOperationsOutput]
     r"""What the migration changes on each matched customer."""
 
-    no_billing_changes: Nullable[bool]
-    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
-
     archived: bool
 
     created_at: float
     r"""Milliseconds since epoch."""
 
-    updated_at: Nullable[float]
+    no_billing_changes: OptionalNullable[bool] = None
+    r"""`true` keeps the migration off Stripe, `false` always goes through Stripe, and `null` decides from the operations."""
+
+    updated_at: OptionalNullable[float] = None
     r"""Milliseconds since epoch."""
 
     url: Optional[str] = None
@@ -134,10 +134,11 @@ class DeleteMigrationMigration(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["url"])
+        optional_fields = set(["no_billing_changes", "updated_at", "url"])
         nullable_fields = set(
             ["filter", "operations", "no_billing_changes", "updated_at"]
         )
+        null_default_fields = set(["no_billing_changes", "updated_at"])
         serialized = handler(self)
         m = {}
 
@@ -146,7 +147,10 @@ class DeleteMigrationMigration(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

@@ -64,7 +64,7 @@ struct BSplineFrontInputs {
     std::vector<double> conductivity;
     struct RLC {
         int kind = 0;
-        double r = 0, l = 0, c = 0;
+        double r = 0, l = 0, c = 0, skin = 0;
     };
     bool has_rlc = false;
     std::vector<RLC> rlc;
@@ -73,6 +73,9 @@ struct BSplineFrontInputs {
     double ground_z = 0;
     bool ground_eps_given = false;
     double ground_eps_r = 0, ground_sigma = 0;
+    // `wire_labels` (momwire#2111): per piece, the deck's own GW tags, which
+    // the front's refusals name; empty: none (a tag past 64 bits)
+    std::vector<std::vector<int64_t>> labels;
 };
 
 // The constructor's front half for one preparation (`BSplineSeamEngine::

@@ -38,6 +38,9 @@ class ResellerProgram:
         refused_reason (ResellerProgramRefusedReason | Unset): Why a `refused` application was declined; empty for every
             other status.
         legal_entity_id (None | Unset | UUID): Your own issuing entity for invoices to your clients.
+        has_hosting_plan (bool | Unset): Whether any plan grants you hosting. `can_sell` is only your programme's
+            status: an active programme with no reseller plan has `can_sell: true` and `has_hosting_plan: false`, and its
+            first client order is refused with `PLAN_REQUIRED`. The billing modules' connection test reads both.
         bills_clients_directly (bool | Unset): Whether you invoice your own clients outside our system. When `true` we
             raise no document to them at all, and `has_invoicing_entity` being false is then a finished state rather than
             something still to do.
@@ -67,6 +70,7 @@ class ResellerProgram:
     enrolled: bool | Unset = UNSET
     refused_reason: ResellerProgramRefusedReason | Unset = UNSET
     legal_entity_id: None | Unset | UUID = UNSET
+    has_hosting_plan: bool | Unset = UNSET
     bills_clients_directly: bool | Unset = UNSET
     collect_on_platform_gateway: bool | Unset = UNSET
     client_free_domain: bool | Unset = UNSET
@@ -108,6 +112,8 @@ class ResellerProgram:
             legal_entity_id = str(self.legal_entity_id)
         else:
             legal_entity_id = self.legal_entity_id
+
+        has_hosting_plan = self.has_hosting_plan
 
         bills_clients_directly = self.bills_clients_directly
 
@@ -154,6 +160,8 @@ class ResellerProgram:
             field_dict["refused_reason"] = refused_reason
         if legal_entity_id is not UNSET:
             field_dict["legal_entity_id"] = legal_entity_id
+        if has_hosting_plan is not UNSET:
+            field_dict["has_hosting_plan"] = has_hosting_plan
         if bills_clients_directly is not UNSET:
             field_dict["bills_clients_directly"] = bills_clients_directly
         if collect_on_platform_gateway is not UNSET:
@@ -209,6 +217,8 @@ class ResellerProgram:
             return cast(None | Unset | UUID, data)
 
         legal_entity_id = _parse_legal_entity_id(d.pop("legal_entity_id", UNSET))
+
+        has_hosting_plan = d.pop("has_hosting_plan", UNSET)
 
         bills_clients_directly = d.pop("bills_clients_directly", UNSET)
 
@@ -292,6 +302,7 @@ class ResellerProgram:
             enrolled=enrolled,
             refused_reason=refused_reason,
             legal_entity_id=legal_entity_id,
+            has_hosting_plan=has_hosting_plan,
             bills_clients_directly=bills_clients_directly,
             collect_on_platform_gateway=collect_on_platform_gateway,
             client_free_domain=client_free_domain,

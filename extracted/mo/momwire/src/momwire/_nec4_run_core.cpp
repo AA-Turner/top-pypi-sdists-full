@@ -33,8 +33,11 @@ namespace rp = nec5::replay;
 
 const double kPi = 3.141592653589793;
 const double kCLight = 299792458.0;        // momwire._constants.C_LIGHT
+// `deck._networks._LINE_WAVELENGTH_SCALE` (momwire#2239): NEC_C_MHZ_M * 1e6 / C_LIGHT
+const double kLineWavelengthScale = 299.8 * 1e6 / kCLight;
 const double kCMhzM = 299.8;               // _nec4._C_MHZ_M
 const double kChargeResidualFloor = 1e-8;  // portal._CHARGE_RESIDUAL_FLOOR
+const double kCurrentResidualFloor = 1e-13;  // portal._CURRENT_RESIDUAL_FLOOR
 const double kSmin = 1e-3;                 // deck._nec2_geometry._SMIN
 
 [[noreturn]] void decline(const std::string &m) { throw Declined(m); }
@@ -509,16 +512,51 @@ std::vector<cd> load_impedances(const BuildTables &bt, ll n_ports, double omega,
     return z;
 }
 
-// `DeckSolver.loaded_twice(group_index)` (momwire#1807): two loads in force
-// at one position share one port, so a repeated port is a stacked pair (no
-// nec4 basis carries its loads natively, so every load has a port).
-bool loaded_twice(const BuildTables &bt, ll group_index) {
+// `portal.ld_card_segments(card, segments)` (momwire#1814): the global
+// segment numbers an LD card names, a THRU of 0 being FROM alone
+std::set<ll> ld_card_segments(const nec5::Card &card, const std::vector<SegmentRow> &segments) {
+    const Int tag = card.i(1), first = card.i(2);
+    const Int last = card.i(3).is_zero() ? first : card.i(3);
+    std::set<ll> hits;
+    ll count = 0;
+    for (const SegmentRow &seg : segments) {
+        if (!tag.is_zero()) {
+            if (!(seg.tag == tag)) continue;
+            count++;
+            if (!first.is_zero() && !(first <= Int(count) && Int(count) <= last)) continue;
+        } else if (!first.is_zero() && !(first <= Int(seg.number) && Int(seg.number) <= last)) {
+            continue;
+        }
+        hits.insert(seg.number);
+    }
+    return hits;
+}
+
+// `DeckSolver.loaded_twice(group_index, cards)` (momwire#1807, momwire#1814):
+// two loads in force at one position share one port, so a repeated port is a
+// stacked pair (no nec4 basis carries its loads natively, so every load has a
+// port); a wire material (LD 2, 3, 5) is no port, so `material_loaded_twice`
+// reads it off the group's LD cards
+bool loaded_twice(const BuildTables &bt, ll group_index, const std::vector<nec5::Card> &cards) {
     for (const auto &g : bt.group_loads) {
         if (g.first != group_index) continue;
         std::set<ll> seen;
         for (ll k : g.second)
             if (!seen.insert(bt.model_loads.at(static_cast<std::size_t>(k)).first).second) return true;
     }
+    std::vector<std::pair<bool, std::set<ll>>> named;
+    for (const nec5::Card &card : cards) {
+        const Int t = card.i(0);
+        if (t == Int(-1)) continue;
+        if (!(card.f(4) != 0.0 || card.f(5) != 0.0 || card.f(6) != 0.0)) continue;
+        named.push_back({t == Int(2) || t == Int(3) || t == Int(5), ld_card_segments(card, bt.segments)});
+    }
+    for (std::size_t i = 0; i < named.size(); i++)
+        for (std::size_t j = i + 1; j < named.size(); j++) {
+            if (!named[i].first && !named[j].first) continue;
+            for (ll s : named[i].second)
+                if (named[j].second.count(s)) return true;
+        }
     return false;
 }
 
@@ -738,16 +776,30 @@ std::size_t point_for(const StructureBuild &sb, double freq, bool ek, const Envi
     decline("an operating point the build did not make");
 }
 
-// `DeckSolver._segment_currents(solver, coeffs)`
+// `DeckSolver._element_centres(solver)`: per solved wire, each element's
+// centre arc, the mean of its two knots' arcs
+std::vector<std::vector<double>> element_centres(const Walk &w) {
+    std::vector<std::vector<double>> centres;
+    for (const std::vector<double> &k : w.knots) {
+        const std::vector<double> arc = arc_at_knot(k);
+        std::vector<double> ce;
+        for (std::size_t q = 0; q + 1 < arc.size(); q++) ce.push_back(0.5 * (arc[q] + arc[q + 1]));
+        centres.push_back(ce);
+    }
+    return centres;
+}
+
+// `DeckSolver._segment_currents(solver, coeffs)`: the basis read at each
+// element's centre (momwire#2240), not the mean of its two knots
 std::vector<cd> segment_currents(Ctx &c, std::size_t point, const std::vector<cd> &coeffs) {
     const Walk &w = c.walk(point);
     const std::vector<std::size_t> &nearest = c.match(point);
-    const std::vector<std::vector<cd>> knots = c.engine->currents_at_knots(point, coeffs);
-    std::vector<cd> vals;  // `_element_values`: 0.5 * (v[1:] + v[:-1])
+    const std::vector<std::vector<double>> centres = element_centres(w);
+    std::vector<cd> vals;
     std::vector<const double *> dirs;
-    for (std::size_t p = 0; p < knots.size(); p++) {
-        for (std::size_t q = 0; q + 1 < knots[p].size(); q++)
-            vals.push_back(cm(cd(0.5, 0.0), cadd(knots[p][q + 1], knots[p][q])));
+    for (std::size_t p = 0; p < centres.size(); p++) {
+        const std::vector<cd> at = c.engine->currents_at_arcs(point, coeffs, p, centres[p]);
+        vals.insert(vals.end(), at.begin(), at.end());
         for (std::size_t q = 0; q < w.dirs[p].size() / 3; q++) dirs.push_back(&w.dirs[p][3 * q]);
     }
     if (vals.size() != dirs.size()) decline("an engine's knots that do not match the walk");
@@ -762,6 +814,18 @@ std::vector<cd> segment_currents(Ctx &c, std::size_t point, const std::vector<cd
         const double sign = dot >= 0 ? 1.0 : -1.0;
         out.push_back(scmul(cd(sign, 0.0), vals[j]));
     }
+    // `_CURRENT_RESIDUAL_FLOOR`: a zero's round-off prints 0+0j. np.max over
+    // np.abs, so a NaN anywhere leaves the scale NaN and snaps nothing.
+    double scale = 0.0;
+    bool nan = false;
+    for (const cd &v : out) {
+        const double a = std::hypot(v.real(), v.imag());
+        if (std::isnan(a)) nan = true;
+        if (a > scale) scale = a;
+    }
+    if (!nan && scale > 0.0)
+        for (cd &v : out)
+            if (std::hypot(v.real(), v.imag()) < kCurrentResidualFloor * scale) v = cd(0.0, 0.0);
     return out;
 }
 
@@ -769,13 +833,7 @@ std::vector<cd> segment_currents(Ctx &c, std::size_t point, const std::vector<cd
 std::vector<cd> segment_charges(Ctx &c, std::size_t point, const std::vector<cd> &coeffs, double omega) {
     const Walk &w = c.walk(point);
     const std::vector<std::size_t> &nearest = c.match(point);
-    std::vector<std::vector<double>> centres;
-    for (const std::vector<double> &k : w.knots) {
-        const std::vector<double> arc = arc_at_knot(k);
-        std::vector<double> ce;
-        for (std::size_t q = 0; q + 1 < arc.size(); q++) ce.push_back(0.5 * (arc[q] + arc[q + 1]));
-        centres.push_back(ce);
-    }
+    const std::vector<std::vector<double>> centres = element_centres(w);
     const std::vector<std::vector<cd>> slopes = c.engine->current_slopes(point, coeffs, centres);
     const cd jw = py_mul(cd(0.0, 1.0), cd(omega, 0.0));
     std::vector<cd> flat;
@@ -992,7 +1050,10 @@ RunResult solve_group(Ctx &c, const PortalGroup &group, double freq, ll group_in
             return;
         }
         std::vector<int64_t> h(held.begin(), held.end()), dv(driven_ports.begin(), driven_ports.end());
-        const rp::NetState ns = rp::composed(cards, y, z_load, v, h, dv, op.wavelength, *c.np);
+        // `nec_line_wavelength(wavelength)` (momwire#2239): NEC phases its
+        // lines at 299.8/f, not at the SI wavelength the antenna solves at
+        const double line_wavelength = op.wavelength * kLineWavelengthScale;
+        const rp::NetState ns = rp::composed(cards, y, z_load, v, h, dv, line_wavelength, *c.np);
         v_applied = ns.v_applied;
         i_port = ns.i_port;
         i_source = ns.i_source;
@@ -1527,7 +1588,7 @@ PrintRun run(Ctx &c, const PortalGroup &group, ll index, double freq, const RunR
             }
         }
         for (const nec5::Card &ld : group.loads) p.loads.push_back(load_row(ld));
-        p.loaded_twice = loaded_twice(c.sb->tables, index);
+        p.loaded_twice = loaded_twice(c.sb->tables, index, group.loads);
         p.fill_seconds = static_cast<double>(static_cast<ll>(std::nearbyint(r.fill_seconds * 1000.0))) / 1000.0;
         p.factor_seconds =
             static_cast<double>(static_cast<ll>(std::nearbyint(r.factor_seconds * 1000.0))) / 1000.0;
@@ -1903,8 +1964,8 @@ PrintNearBlock PortalSolve::near_field(const nec5::Card &card, const PortalRun &
     return nec4::near_field(impl_->c, card, rr);
 }
 
-bool PortalSolve::loaded_twice(long long group_index) const {
-    return nec4::loaded_twice(impl_->sb->tables, group_index);
+bool PortalSolve::loaded_twice(long long group_index, const std::vector<nec5::Card> &cards) const {
+    return nec4::loaded_twice(impl_->sb->tables, group_index, cards);
 }
 
 long long PortalSolve::global_segment(const nec5::Int &tag, const nec5::Int &seg) const {

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: x-transformers
-Version: 2.35.3
+Version: 2.35.5
 Summary: X-Transformers
 Project-URL: Homepage, https://pypi.org/project/x-transformers/
 Project-URL: Repository, https://codeberg.org/lucidrains/x-transformers
@@ -3043,6 +3043,18 @@ ids_out, num_out, is_number_mask = model.generate(start_ids, start_nums, 17)
     archivePrefix = {arXiv},
     primaryClass  = {cs.LG},
     url           = {https://arxiv.org/abs/1805.09786}
+}
+```
+
+```bibtex
+@misc{duvvuri2026lucid,
+    title         = {LUCID: Attention with Preconditioned Representations},
+    author        = {Sai Surya Duvvuri and Nirmal Patel and Nilesh Gupta and Inderjit S. Dhillon},
+    year          = {2026},
+    eprint        = {2602.10410},
+    archivePrefix = {arXiv},
+    primaryClass  = {cs.LG},
+    url           = {https://arxiv.org/abs/2602.10410}
 }
 ```
 

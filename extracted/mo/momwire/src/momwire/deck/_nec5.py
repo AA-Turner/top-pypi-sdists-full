@@ -870,6 +870,10 @@ class _Nec5Parser:
         self._gx_block: int = 0
         self.ge_flag: int | None = None
         self.ge_second: int = -1
+        # The connection tolerance, relative to the element length at a node:
+        # NEC-5's default until a geometry-section `TL` card (momwire#2426)
+        # names another.
+        self.join_fraction: float = _JOIN_FRACTION
         self.geometry_file: bool = False
         # Free space until a ground card says otherwise.  Every one of the 49
         # captures carries exactly one GN or GD, so this default is armor
@@ -955,7 +959,13 @@ class _Nec5Parser:
         return Nec5Node(tag=tag, node=node)
 
     def _end_coded_address(
-        self, card: Card, k: int, *, field_name: str, range_note: str = ""
+        self,
+        card: Card,
+        k: int,
+        *,
+        field_name: str,
+        range_note: str = "",
+        any_end_code: bool = False,
     ) -> tuple[Nec5Node, int]:
         """Fields ``k``/``k+1``/``k+2`` of a connection card as a
         :class:`Nec5Node` plus the value a printout echoes for it.
@@ -991,10 +1001,19 @@ class _Nec5Parser:
         — the momwire#1085 probe's loading-table rows print ``5  5`` for
         segment 5 end 1 (node 4), and the momwire#1092 probe's excitation
         rows the same way (this module's ``_ex``).
+
+        ``any_end_code`` is ``LD``'s wider reading (momwire#1891), measured
+        black box on licensed NEC-5 (``tests/fixtures/ld_end_code_1891/``):
+        a nonzero field other than 1 reads as end 2, and the middle field's
+        SIGN is ignored once the field is nonzero (``…,-3,2,…`` is node 3,
+        ``…,-3,1,…`` node 2).  ``EX`` keeps the strict reading: licensed
+        NEC-5 rejects an ``EX`` whose field is 3.
         """
         end_code = card.i(k + 2)
         if end_code == 0:
             return self._address(card, k), abs(card.i(k + 1))
+        if any_end_code:
+            return self._any_end_code_address(card, k, end_code, field_name)
         if end_code not in (1, 2):
             raise DeckError(
                 f"{card.mnemonic} carries {end_code} in its {field_name} "
@@ -1042,7 +1061,43 @@ class _Nec5Parser:
             field_name="LDTAGT",
             range_note=", and a discrete load is one point, never a range "
             "(a range is one LD card per element)",
+            any_end_code=True,
         )
+
+    def _any_end_code_address(
+        self, card: Card, k: int, end_code: int, field_name: str
+    ) -> tuple[Nec5Node, int]:
+        """A nonzero end code read as licensed NEC-5 reads it on ``LD``
+        (momwire#1891): 1 is end 1 of segment ``|LDTAGF|`` (node
+        ``|LDTAGF| - 1``), every other nonzero value end 2 (node
+        ``|LDTAGF|``), and the loading table prints ``|LDTAGF|``.  Still ONE
+        load: ``LD 4,1,5,7`` solves as ``LD 4,1,5,2``, never as a range.
+
+        A zero middle field is refused (licensed NEC-5 stops on it), and so
+        is a segment past the wire's end (licensed NEC-5 runs it as no load
+        at all, an answer with no meaning)."""
+        tag = card.i(k)
+        written = card.i(k + 1)
+        if written == 0:
+            raise DeckError(
+                f"{card.mnemonic} names segment 0 with {end_code} in its "
+                f"{field_name} field; once {field_name} is nonzero the middle "
+                f"field is an element number, and NEC-5 refuses 0 there"
+            )
+        segment = abs(written)
+        wire = self._by_tag.get(tag)
+        if wire is None:
+            raise DeckError(
+                f"{card.mnemonic} names tag {tag}, which no GW card in this "
+                f"deck declares"
+            )
+        if segment > wire.segment_count:
+            raise DeckError(
+                f"{card.mnemonic} addresses segment {segment} of tag {tag}, "
+                f"which has {wire.segment_count} segments"
+            )
+        node = segment - 1 if end_code == 1 else segment
+        return Nec5Node(tag=tag, node=node), segment
 
     # -- geometry ----------------------------------------------------------
 
@@ -1802,6 +1857,40 @@ class _Nec5Parser:
         self.conductivities.append(conductivity)
         self._load_cards.append(conductivity)
 
+    def _geometry_tl(self, card: Card) -> None:
+        """``TL 0 0 TNODE`` before ``GE`` -- the connection tolerance (momwire#2426).
+
+        Before ``GE`` NEC-5's ``TL`` is not a transmission line: its third
+        field is the relative tolerance within which two wire ends are one
+        node, a fraction of the length of the segments at the node (default
+        ``1e-4``, :data:`_JOIN_FRACTION`).  The card may stand anywhere in the
+        geometry section, applies to the whole geometry, and a later one
+        replaces an earlier one (licensed NEC-5, black box on invented decks,
+        ``tests/fixtures/geometry_tl_2426``).  After ``GE`` it is the
+        transmission-line card, as ever (:meth:`_tl`).
+        """
+        card.i(0)
+        card.i(1)
+        tnode = card.f(2)
+        if not math.isfinite(tnode):
+            raise DeckError(
+                f"geometry tolerance card TL needs a finite TNODE (field 3, the "
+                f"connection tolerance as a fraction of the segment length at a "
+                f"node), got {tnode:g}; before GE, TL is the tolerance card, not a "
+                f"transmission line"
+            )
+        if tnode > _MAX_TNODE:
+            raise DeckError(
+                f"geometry tolerance card TL asks for a tolerance of {tnode:g} "
+                f"times the segment length, which leaves an element with no edge "
+                f"length: NEC-5 stops on it, reporting that the edge length of an "
+                f"element is zero after applying the tolerance"
+            )
+        self.geometry_cards.append(card)
+        # A missing, zero or negative TNODE is NEC-5's default (licensed NEC-5,
+        # black box: a 5e-5 m gap on 1 m segments still joins under each).
+        self.join_fraction = tnode if tnode > 0.0 else _JOIN_FRACTION
+
     def _tl(self, card: Card) -> None:
         end_a = self._address(card, 0)
         end_b = self._address(card, 2)
@@ -2066,6 +2155,9 @@ class _Nec5Parser:
             card.mnemonic, () if self.ge_flag is None else range(4)
         ):
             card.i(k)
+        if card.mnemonic == "TL" and self.ge_flag is None:
+            self._geometry_tl(card)
+            return
         handler = {
             "GW": self._gw,
             "GA": self._ga,
@@ -2161,7 +2253,7 @@ class _Nec5Parser:
             comments=tuple(self.comments),
             ce_text=self.ce_text or "",
             source_text=source_text,
-            wires=_joined(self.wires),
+            wires=_joined(self.wires, self.join_fraction),
             geometry_cards=tuple(self.geometry_cards),
             symmetry=self._symmetry(),
             ge_flag=self.ge_flag,
@@ -2221,6 +2313,12 @@ _GX_CODES = frozenset({0, 1, 10, 11, 100, 101, 110, 111})
 # joins at 5e-5 m where a 1 m wire after a 0.1 m one does not join at 2e-5).
 _JOIN_FRACTION = 1e-4
 
+# The largest TNODE a geometry-section TL may carry: past one whole segment
+# length the tolerance swallows an element and NEC-5 stops (momwire#2426; 1 and
+# 0.9 solve, 2 and 5 stop on invented decks.  Where it stops between 0.9 and 1
+# depends on the geometry, which this reader does not model).
+_MAX_TNODE = 1.0
+
 
 def _element_length(wire: Nec5Wire, end: int) -> float:
     """The length of the element at ``wire``'s end 1 (``end`` 0) or end 2."""
@@ -2230,9 +2328,12 @@ def _element_length(wire: Nec5Wire, end: int) -> float:
     return math.dist(wire.end1, wire.end2) / wire.segment_count
 
 
-def _joined(wires: list[Nec5Wire]) -> tuple[Nec5Wire, ...]:
+def _joined(
+    wires: list[Nec5Wire], join_fraction: float = _JOIN_FRACTION
+) -> tuple[Nec5Wire, ...]:
     """``wires`` with every end that NEC-5 would join to an earlier end moved
-    onto it exactly (:data:`_JOIN_FRACTION`).
+    onto it exactly (:data:`_JOIN_FRACTION`, or a geometry-section ``TL``
+    card's ``TNODE`` as ``join_fraction``, momwire#2426).
 
     EZNEC writes a shared end as the same decimal string twice, so its decks
     never move here.  A 4nec2 deck is typed: a ``GW`` meeting a ``GA`` arc's
@@ -2252,12 +2353,12 @@ def _joined(wires: list[Nec5Wire]) -> tuple[Nec5Wire, ...]:
             )
             if target is not None:
                 ends[k] = target
-            elif k == 1 and math.dist(
-                point, ends[0]
-            ) < _JOIN_FRACTION * _element_length(wire, 0):
+            elif k == 1 and math.dist(point, ends[0]) < join_fraction * _element_length(
+                wire, 0
+            ):
                 ends[k] = ends[0]  # a closed GA: its own end 1
             else:
-                nodes.append((point, _JOIN_FRACTION * _element_length(wire, k)))
+                nodes.append((point, join_fraction * _element_length(wire, k)))
         if (ends[0], ends[1]) != (wire.end1, wire.end2):
             path = wire.path
             if path:

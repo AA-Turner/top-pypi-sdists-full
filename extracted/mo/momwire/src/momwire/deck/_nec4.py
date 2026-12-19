@@ -509,6 +509,9 @@ class _Nec4Parser(_Nec2Parser):
     # NEC-2's KH (`nec2_far_approx`) is not this dialect's: KH refuses here
     # whatever that feature says.
     _reads_kh = False
+    # NEC-4.2's LD 5 is the exact internal impedance, not nec2c's surface
+    # impedance (momwire#2400).
+    _nec2c_skin = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -519,6 +522,22 @@ class _Nec4Parser(_Nec2Parser):
         # A port's kind is fixed for the deck because the model's feed list is
         # one port set across every execute group.
         self._source_kind: dict[tuple[int, int], int] = {}
+
+    def card(self, card: Card) -> None:
+        if card.mnemonic == "TL" and not any(
+            c.mnemonic == "GE" for c in self._geometry_cards
+        ):
+            # Licensed NEC-4.2, black box (momwire#2426,
+            # tests/fixtures/geometry_tl_2426): a TL inside the geometry
+            # section halts it with a structure geometry data error.  NEC-5's
+            # connection-tolerance card is not a NEC-4.2 card.
+            raise DeckError(
+                "TL arrives before GE; before GE a TL card is NEC-5's "
+                "connection-tolerance card, which NEC-4.2 does not read (it stops "
+                "on the card with a structure geometry data error), and a "
+                "transmission line comes after GE"
+            )
+        super().card(card)
 
     def _geometry(self, card: Card) -> None:
         if card.mnemonic == "GE":

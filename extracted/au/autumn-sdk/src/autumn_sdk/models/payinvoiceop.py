@@ -142,23 +142,20 @@ class PayInvoiceEntityFeature(BaseModel):
 class PayInvoiceEntityGroupTierTypedDict(TypedDict):
     from_: float
     r"""Where this tier starts, in the price's units"""
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
     quantity: float
     r"""Units of this line that fell inside the tier"""
     unit_price: float
     r"""Price per unit inside the tier"""
     amount: float
     r"""What the units inside the tier cost"""
+    to: NotRequired[Nullable[float]]
+    r"""Where this tier ends. Null on the last one."""
 
 
 class PayInvoiceEntityGroupTier(BaseModel):
     from_: Annotated[float, pydantic.Field(alias="from")]
     r"""Where this tier starts, in the price's units"""
 
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
-
     quantity: float
     r"""Units of this line that fell inside the tier"""
 
@@ -168,29 +165,47 @@ class PayInvoiceEntityGroupTier(BaseModel):
     amount: float
     r"""What the units inside the tier cost"""
 
+    to: OptionalNullable[float] = None
+    r"""Where this tier ends. Null on the last one."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["to"])
+        nullable_fields = set(["to"])
+        null_default_fields = set(["to"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class PayInvoiceEntityGroupTypedDict(TypedDict):
-    value: Nullable[str]
-    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
     quantity: float
     r"""Quantity attributed to this value"""
     amount: float
     r"""Amount attributed to this value, pre-discount and pre-tax"""
-    stripe_line_id: Nullable[str]
+    value: NotRequired[Nullable[str]]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+    stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
@@ -203,16 +218,16 @@ class PayInvoiceEntityGroupTypedDict(TypedDict):
 
 
 class PayInvoiceEntityGroup(BaseModel):
-    value: Nullable[str]
-    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
-
     quantity: float
     r"""Quantity attributed to this value"""
 
     amount: float
     r"""Amount attributed to this value, pre-discount and pre-tax"""
 
-    stripe_line_id: Nullable[str]
+    value: OptionalNullable[str] = None
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+
+    stripe_line_id: OptionalNullable[str] = None
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
 
     credits_applied: Optional[float] = None
@@ -230,9 +245,17 @@ class PayInvoiceEntityGroup(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["credits_applied", "discount_allocated", "features", "tiers"]
+            [
+                "value",
+                "stripe_line_id",
+                "credits_applied",
+                "discount_allocated",
+                "features",
+                "tiers",
+            ]
         )
         nullable_fields = set(["value", "stripe_line_id"])
+        null_default_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
 
@@ -241,7 +264,10 @@ class PayInvoiceEntityGroup(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -258,23 +284,20 @@ class PayInvoiceEntityGroup(BaseModel):
 class PayInvoiceEntityTierTypedDict(TypedDict):
     from_: float
     r"""Where this tier starts, in the price's units"""
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
     quantity: float
     r"""Units of this line that fell inside the tier"""
     unit_price: float
     r"""Price per unit inside the tier"""
     amount: float
     r"""What the units inside the tier cost"""
+    to: NotRequired[Nullable[float]]
+    r"""Where this tier ends. Null on the last one."""
 
 
 class PayInvoiceEntityTier(BaseModel):
     from_: Annotated[float, pydantic.Field(alias="from")]
     r"""Where this tier starts, in the price's units"""
 
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
-
     quantity: float
     r"""Units of this line that fell inside the tier"""
 
@@ -284,17 +307,35 @@ class PayInvoiceEntityTier(BaseModel):
     amount: float
     r"""What the units inside the tier cost"""
 
+    to: OptionalNullable[float] = None
+    r"""Where this tier ends. Null on the last one."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["to"])
+        nullable_fields = set(["to"])
+        null_default_fields = set(["to"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -302,10 +343,10 @@ class PayInvoiceEntityTier(BaseModel):
 class PayInvoiceEntityTypedDict(TypedDict):
     entity_id: str
     r"""The entity this share of the line item is attributed to"""
-    quantity: Nullable[float]
-    r"""Quantity charged to this entity. Null on fixed-price lines."""
     amount: float
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
+    quantity: NotRequired[Nullable[float]]
+    r"""Quantity charged to this entity. Null on fixed-price lines."""
     credits_applied: NotRequired[float]
     r"""The part of this entity's amount paid from a monetary credit balance"""
     discount_allocated: NotRequired[float]
@@ -322,11 +363,11 @@ class PayInvoiceEntity(BaseModel):
     entity_id: str
     r"""The entity this share of the line item is attributed to"""
 
-    quantity: Nullable[float]
-    r"""Quantity charged to this entity. Null on fixed-price lines."""
-
     amount: float
     r"""Amount attributed to this entity, pre-discount and pre-tax"""
+
+    quantity: OptionalNullable[float] = None
+    r"""Quantity charged to this entity. Null on fixed-price lines."""
 
     credits_applied: Optional[float] = None
     r"""The part of this entity's amount paid from a monetary credit balance"""
@@ -347,6 +388,7 @@ class PayInvoiceEntity(BaseModel):
     def serialize_model(self, handler):
         optional_fields = set(
             [
+                "quantity",
                 "credits_applied",
                 "discount_allocated",
                 "groups",
@@ -355,6 +397,7 @@ class PayInvoiceEntity(BaseModel):
             ]
         )
         nullable_fields = set(["quantity", "stripe_line_id"])
+        null_default_fields = set(["quantity"])
         serialized = handler(self)
         m = {}
 
@@ -363,7 +406,10 @@ class PayInvoiceEntity(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -432,23 +478,20 @@ class PayInvoiceGroupFeature(BaseModel):
 class PayInvoiceGroupTierTypedDict(TypedDict):
     from_: float
     r"""Where this tier starts, in the price's units"""
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
     quantity: float
     r"""Units of this line that fell inside the tier"""
     unit_price: float
     r"""Price per unit inside the tier"""
     amount: float
     r"""What the units inside the tier cost"""
+    to: NotRequired[Nullable[float]]
+    r"""Where this tier ends. Null on the last one."""
 
 
 class PayInvoiceGroupTier(BaseModel):
     from_: Annotated[float, pydantic.Field(alias="from")]
     r"""Where this tier starts, in the price's units"""
 
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
-
     quantity: float
     r"""Units of this line that fell inside the tier"""
 
@@ -458,29 +501,47 @@ class PayInvoiceGroupTier(BaseModel):
     amount: float
     r"""What the units inside the tier cost"""
 
+    to: OptionalNullable[float] = None
+    r"""Where this tier ends. Null on the last one."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["to"])
+        nullable_fields = set(["to"])
+        null_default_fields = set(["to"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
 
 class PayInvoiceGroupTypedDict(TypedDict):
-    value: Nullable[str]
-    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
     quantity: float
     r"""Quantity attributed to this value"""
     amount: float
     r"""Amount attributed to this value, pre-discount and pre-tax"""
-    stripe_line_id: Nullable[str]
+    value: NotRequired[Nullable[str]]
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+    stripe_line_id: NotRequired[Nullable[str]]
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
     credits_applied: NotRequired[float]
     r"""The part of the amount paid from a monetary credit balance. Only present on lines of a monetary credit system."""
@@ -493,16 +554,16 @@ class PayInvoiceGroupTypedDict(TypedDict):
 
 
 class PayInvoiceGroup(BaseModel):
-    value: Nullable[str]
-    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
-
     quantity: float
     r"""Quantity attributed to this value"""
 
     amount: float
     r"""Amount attributed to this value, pre-discount and pre-tax"""
 
-    stripe_line_id: Nullable[str]
+    value: OptionalNullable[str] = None
+    r"""The value of the line's `group_by` property. Null for usage tracked without the property."""
+
+    stripe_line_id: OptionalNullable[str] = None
     r"""The Stripe invoice line this value was billed on. Values share a line when Stripe's line limit merged them. Null when the value's amount is 0."""
 
     credits_applied: Optional[float] = None
@@ -520,9 +581,17 @@ class PayInvoiceGroup(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["credits_applied", "discount_allocated", "features", "tiers"]
+            [
+                "value",
+                "stripe_line_id",
+                "credits_applied",
+                "discount_allocated",
+                "features",
+                "tiers",
+            ]
         )
         nullable_fields = set(["value", "stripe_line_id"])
+        null_default_fields = set(["value", "stripe_line_id"])
         serialized = handler(self)
         m = {}
 
@@ -531,7 +600,10 @@ class PayInvoiceGroup(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -589,23 +661,20 @@ class PayInvoiceFeature(BaseModel):
 class PayInvoiceTier2TypedDict(TypedDict):
     from_: float
     r"""Where this tier starts, in the price's units"""
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
     quantity: float
     r"""Units of this line that fell inside the tier"""
     unit_price: float
     r"""Price per unit inside the tier"""
     amount: float
     r"""What the units inside the tier cost"""
+    to: NotRequired[Nullable[float]]
+    r"""Where this tier ends. Null on the last one."""
 
 
 class PayInvoiceTier2(BaseModel):
     from_: Annotated[float, pydantic.Field(alias="from")]
     r"""Where this tier starts, in the price's units"""
 
-    to: Nullable[float]
-    r"""Where this tier ends. Null on the last one."""
-
     quantity: float
     r"""Units of this line that fell inside the tier"""
 
@@ -615,59 +684,14 @@ class PayInvoiceTier2(BaseModel):
     amount: float
     r"""What the units inside the tier cost"""
 
-    @model_serializer(mode="wrap")
-    def serialize_model(self, handler):
-        serialized = handler(self)
-        m = {}
-
-        for n, f in type(self).model_fields.items():
-            k = f.alias or n
-            val = serialized.get(k, serialized.get(n))
-
-            if val != UNSET_SENTINEL:
-                m[k] = val
-
-        return m
-
-
-class PayInvoiceTier1TypedDict(TypedDict):
-    from_: float
-    r"""Where this threshold starts, in spend at list price"""
-    to: Nullable[float]
-    r"""Where this threshold ends. Null on the last one."""
-    percent_off: float
-    r"""Percent taken off spend inside this threshold"""
-    spend: float
-    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
-    discount: float
-    r"""What came off that spend"""
-    label: NotRequired[str]
-    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
-
-
-class PayInvoiceTier1(BaseModel):
-    from_: Annotated[float, pydantic.Field(alias="from")]
-    r"""Where this threshold starts, in spend at list price"""
-
-    to: Nullable[float]
-    r"""Where this threshold ends. Null on the last one."""
-
-    percent_off: float
-    r"""Percent taken off spend inside this threshold"""
-
-    spend: float
-    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
-
-    discount: float
-    r"""What came off that spend"""
-
-    label: Optional[str] = None
-    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+    to: OptionalNullable[float] = None
+    r"""Where this tier ends. Null on the last one."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["label"])
+        optional_fields = set(["to"])
         nullable_fields = set(["to"])
+        null_default_fields = set(["to"])
         serialized = handler(self)
         m = {}
 
@@ -676,7 +700,74 @@ class PayInvoiceTier1(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
+class PayInvoiceTier1TypedDict(TypedDict):
+    from_: float
+    r"""Where this threshold starts, in spend at list price"""
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+    spend: float
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
+    discount: float
+    r"""What came off that spend"""
+    to: NotRequired[Nullable[float]]
+    r"""Where this threshold ends. Null on the last one."""
+    label: NotRequired[str]
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+
+class PayInvoiceTier1(BaseModel):
+    from_: Annotated[float, pydantic.Field(alias="from")]
+    r"""Where this threshold starts, in spend at list price"""
+
+    percent_off: float
+    r"""Percent taken off spend inside this threshold"""
+
+    spend: float
+    r"""This invoice's spend that fell inside this threshold. On a line with a `discount_id`: the charge of the entry's `applies_to` features the percent applied to."""
+
+    discount: float
+    r"""What came off that spend"""
+
+    to: OptionalNullable[float] = None
+    r"""Where this threshold ends. Null on the last one."""
+
+    label: Optional[str] = None
+    r"""How the threshold reads, e.g. `$10 free` or `20% off`. Absent on a 0% threshold."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["to", "label"])
+        nullable_fields = set(["to"])
+        null_default_fields = set(["to"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -706,22 +797,22 @@ class PayInvoiceItemTypedDict(TypedDict):
     r"""The Autumn invoice line item ID. Stable across reads, and can be used to reference this line in later calls."""
     description: str
     r"""Description of the invoice line item"""
-    period_start: Nullable[float]
-    r"""Timestamp when the billing period starts"""
-    period_end: Nullable[float]
-    r"""Timestamp when the billing period ends"""
-    plan_id: Nullable[str]
-    r"""The plan this line item came from. Null for lines with no Autumn plan behind them."""
-    feature_id: Nullable[str]
-    r"""The ID of the feature associated with this line item"""
-    feature_name: Nullable[str]
-    r"""The name of the feature associated with this line item"""
-    quantity: Nullable[float]
-    r"""Quantity actually charged on this line. Null on fixed-price lines."""
     amount: float
     r"""Amount charged on this line, pre-discount and pre-tax. Negative for credits."""
     entities: List[PayInvoiceEntityTypedDict]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
+    period_start: NotRequired[Nullable[float]]
+    r"""Timestamp when the billing period starts"""
+    period_end: NotRequired[Nullable[float]]
+    r"""Timestamp when the billing period ends"""
+    plan_id: NotRequired[Nullable[str]]
+    r"""The plan this line item came from. Null for lines with no Autumn plan behind them."""
+    feature_id: NotRequired[Nullable[str]]
+    r"""The ID of the feature associated with this line item"""
+    feature_name: NotRequired[Nullable[str]]
+    r"""The name of the feature associated with this line item"""
+    quantity: NotRequired[Nullable[float]]
+    r"""Quantity actually charged on this line. Null on fixed-price lines."""
     type: NotRequired[PayInvoiceType]
     r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
     unit_price: NotRequired[Nullable[float]]
@@ -765,29 +856,29 @@ class PayInvoiceItem(BaseModel):
     description: str
     r"""Description of the invoice line item"""
 
-    period_start: Nullable[float]
-    r"""Timestamp when the billing period starts"""
-
-    period_end: Nullable[float]
-    r"""Timestamp when the billing period ends"""
-
-    plan_id: Nullable[str]
-    r"""The plan this line item came from. Null for lines with no Autumn plan behind them."""
-
-    feature_id: Nullable[str]
-    r"""The ID of the feature associated with this line item"""
-
-    feature_name: Nullable[str]
-    r"""The name of the feature associated with this line item"""
-
-    quantity: Nullable[float]
-    r"""Quantity actually charged on this line. Null on fixed-price lines."""
-
     amount: float
     r"""Amount charged on this line, pre-discount and pre-tax. Negative for credits."""
 
     entities: List[PayInvoiceEntity]
     r"""How this line splits by entity. Empty for customer-level lines. Only populated for invoices finalized after entity attribution shipped."""
+
+    period_start: OptionalNullable[float] = None
+    r"""Timestamp when the billing period starts"""
+
+    period_end: OptionalNullable[float] = None
+    r"""Timestamp when the billing period ends"""
+
+    plan_id: OptionalNullable[str] = None
+    r"""The plan this line item came from. Null for lines with no Autumn plan behind them."""
+
+    feature_id: OptionalNullable[str] = None
+    r"""The ID of the feature associated with this line item"""
+
+    feature_name: OptionalNullable[str] = None
+    r"""The name of the feature associated with this line item"""
+
+    quantity: OptionalNullable[float] = None
+    r"""Quantity actually charged on this line. Null on fixed-price lines."""
 
     type: Optional[PayInvoiceType] = None
     r"""What the line is: `usage` for a usage charge, `discount` for a credit system's volume discount or one of its price's `discounts`, `credits_applied` for the negative line that draws a monetary credit balance down. Absent on other lines."""
@@ -844,6 +935,12 @@ class PayInvoiceItem(BaseModel):
     def serialize_model(self, handler):
         optional_fields = set(
             [
+                "period_start",
+                "period_end",
+                "plan_id",
+                "feature_id",
+                "feature_name",
+                "quantity",
                 "type",
                 "unit_price",
                 "credit_system_id",
@@ -876,6 +973,16 @@ class PayInvoiceItem(BaseModel):
                 "stripe_line_id",
             ]
         )
+        null_default_fields = set(
+            [
+                "period_start",
+                "period_end",
+                "plan_id",
+                "feature_id",
+                "feature_name",
+                "quantity",
+            ]
+        )
         serialized = handler(self)
         m = {}
 
@@ -884,7 +991,10 @@ class PayInvoiceItem(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -909,24 +1019,24 @@ class PayInvoiceInvoiceTypedDict(TypedDict):
     r"""The status of the invoice"""
     total: float
     r"""The total amount of the invoice"""
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
     currency: str
     r"""The currency code for the invoice"""
     created_at: float
     r"""Timestamp when the invoice was created"""
-    customer_id: Nullable[str]
-    r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
-    entity_id: Nullable[str]
-    r"""The ID of the entity this invoice belongs to, if entity-scoped"""
     metadata: Nullable[Dict[str, str]]
     r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
     processor_type: NotRequired[PayInvoiceProcessorType]
     r"""The billing processor that owns this invoice."""
+    amount_paid: NotRequired[Nullable[float]]
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
     hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the Stripe-hosted invoice page"""
+    customer_id: NotRequired[Nullable[str]]
+    r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
+    entity_id: NotRequired[Nullable[str]]
+    r"""The ID of the entity this invoice belongs to, if entity-scoped"""
     items: NotRequired[List[PayInvoiceItemTypedDict]]
     r"""Line items on the invoice, one per line as shown in Stripe. Capped at 100. Empty for invoices recorded before line item storage."""
     discount_total: NotRequired[float]
@@ -951,9 +1061,6 @@ class PayInvoiceInvoice(BaseModel):
     total: float
     r"""The total amount of the invoice"""
 
-    amount_paid: Nullable[float]
-    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
-
     refunded_amount: float
     r"""The total amount refunded on the invoice, in major currency units"""
 
@@ -963,20 +1070,23 @@ class PayInvoiceInvoice(BaseModel):
     created_at: float
     r"""Timestamp when the invoice was created"""
 
-    customer_id: Nullable[str]
-    r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
-
-    entity_id: Nullable[str]
-    r"""The ID of the entity this invoice belongs to, if entity-scoped"""
-
     metadata: Nullable[Dict[str, str]]
     r"""Your metadata on this invoice: the `metadata` passed to the `billing.attach` or `billing.set_plans` call that created it (also set on the Stripe invoice), without Autumn's own keys. Null when there is none."""
 
     processor_type: Optional[PayInvoiceProcessorType] = "stripe"
     r"""The billing processor that owns this invoice."""
 
+    amount_paid: OptionalNullable[float] = None
+    r"""The amount paid on the invoice, in major currency units. Null on invoices recorded before amounts paid were tracked."""
+
     hosted_invoice_url: OptionalNullable[str] = UNSET
     r"""URL to the Stripe-hosted invoice page"""
+
+    customer_id: OptionalNullable[str] = None
+    r"""The ID of the customer this invoice belongs to. Null for customers created without an ID."""
+
+    entity_id: OptionalNullable[str] = None
+    r"""The ID of the entity this invoice belongs to, if entity-scoped"""
 
     items: Optional[List[PayInvoiceItem]] = None
     r"""Line items on the invoice, one per line as shown in Stripe. Capped at 100. Empty for invoices recorded before line item storage."""
@@ -990,7 +1100,16 @@ class PayInvoiceInvoice(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["processor_type", "hosted_invoice_url", "items", "discount_total", "tax"]
+            [
+                "processor_type",
+                "amount_paid",
+                "hosted_invoice_url",
+                "customer_id",
+                "entity_id",
+                "items",
+                "discount_total",
+                "tax",
+            ]
         )
         nullable_fields = set(
             [
@@ -1001,6 +1120,7 @@ class PayInvoiceInvoice(BaseModel):
                 "metadata",
             ]
         )
+        null_default_fields = set(["amount_paid", "customer_id", "entity_id"])
         serialized = handler(self)
         m = {}
 
@@ -1009,7 +1129,10 @@ class PayInvoiceInvoice(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -1069,42 +1192,57 @@ class PayInvoiceRequiredAction(BaseModel):
 class PayInvoiceErrorTypedDict(TypedDict):
     r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
 
-    code: Nullable[str]
+    code: NotRequired[Nullable[str]]
     r"""Stripe's error code, e.g. card_declined."""
-    decline_code: Nullable[str]
+    decline_code: NotRequired[Nullable[str]]
     r"""The card issuer's decline code, e.g. insufficient_funds. Null when the failure was not a card decline."""
-    message: Nullable[str]
+    message: NotRequired[Nullable[str]]
     r"""A human-readable description of the failure."""
-    type: Nullable[str]
+    type: NotRequired[Nullable[str]]
     r"""Stripe's error type, e.g. card_error."""
 
 
 class PayInvoiceError(BaseModel):
     r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
 
-    code: Nullable[str]
+    code: OptionalNullable[str] = None
     r"""Stripe's error code, e.g. card_declined."""
 
-    decline_code: Nullable[str]
+    decline_code: OptionalNullable[str] = None
     r"""The card issuer's decline code, e.g. insufficient_funds. Null when the failure was not a card decline."""
 
-    message: Nullable[str]
+    message: OptionalNullable[str] = None
     r"""A human-readable description of the failure."""
 
-    type: Nullable[str]
+    type: OptionalNullable[str] = None
     r"""Stripe's error type, e.g. card_error."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["code", "decline_code", "message", "type"])
+        nullable_fields = set(["code", "decline_code", "message", "type"])
+        null_default_fields = set(["code", "decline_code", "message", "type"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -1114,10 +1252,10 @@ class PaymentTypedDict(TypedDict):
 
     status: PayInvoicePaymentStatus
     r"""'paid' means the charge succeeded, 'requires_action' means the customer must complete an action such as 3D Secure at payment_url, 'processing' means the payment was started and is still settling, 'failed' means the charge was declined or there was no payment method to charge."""
-    payment_url: Nullable[str]
-    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
     required_action: NotRequired[PayInvoiceRequiredActionTypedDict]
     r"""What is needed to complete the payment. Present unless the payment succeeded."""
+    payment_url: NotRequired[Nullable[str]]
+    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
     error: NotRequired[PayInvoiceErrorTypedDict]
     r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
 
@@ -1128,19 +1266,20 @@ class Payment(BaseModel):
     status: PayInvoicePaymentStatus
     r"""'paid' means the charge succeeded, 'requires_action' means the customer must complete an action such as 3D Secure at payment_url, 'processing' means the payment was started and is still settling, 'failed' means the charge was declined or there was no payment method to charge."""
 
-    payment_url: Nullable[str]
-    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
-
     required_action: Optional[PayInvoiceRequiredAction] = None
     r"""What is needed to complete the payment. Present unless the payment succeeded."""
+
+    payment_url: OptionalNullable[str] = None
+    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
 
     error: Optional[PayInvoiceError] = None
     r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["required_action", "error"])
+        optional_fields = set(["required_action", "payment_url", "error"])
         nullable_fields = set(["payment_url"])
+        null_default_fields = set(["payment_url"])
         serialized = handler(self)
         m = {}
 
@@ -1149,7 +1288,10 @@ class Payment(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

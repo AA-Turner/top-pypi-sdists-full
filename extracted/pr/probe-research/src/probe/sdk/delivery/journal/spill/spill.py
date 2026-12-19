@@ -13,7 +13,9 @@ from typing import Any
 import uuid
 import weakref
 
-from probe.foundation.durable.durable import SYNC_FILE, SYNC_FULL, AppendLockBusy, fsync_directory, write_text_atomic
+from probe.foundation.durable.durable import (
+    SYNC_FILE, SYNC_FULL, AppendLockBusy, fsync_directory, read_plain_file, write_text_atomic,
+)
 from probe.foundation.os_backend import os_backend as oscompat
 
 SPILL_DIR = "spill"
@@ -147,6 +149,44 @@ def count_spilled(outbox_dir: str | Path) -> int:
         return sum(1 for _ in (Path(outbox_dir) / SPILL_DIR).glob("*/*.json"))
     except OSError:
         return 0
+
+
+def read_spilled(outbox_dir: str | Path) -> tuple[list[dict], list[str]]:
+    """(each spilled write not landed yet -- `count_spilled`'s files -- as its op, the paths that could not be read:
+    a folder whose listing failed other than by not existing, a torn file, a link, a FIFO). Read only; a file is never
+    followed or blocked on. A file landed meanwhile is in the queue, so it is left out. Never raises."""
+    ops: list[dict] = []
+    unreadable: list[str] = []
+    root = Path(outbox_dir) / SPILL_DIR
+    try:
+        names = sorted(os.listdir(root))
+    except FileNotFoundError:
+        return ops, unreadable
+    except OSError:
+        return ops, [str(root)]
+    for name in names:
+        folder = root / name
+        if name.startswith(".") or not folder.is_dir():
+            continue  # a folder still being set up holds no write yet
+        try:
+            files = sorted(entry for entry in os.listdir(folder) if entry.endswith(".json"))
+        except FileNotFoundError:
+            continue  # emptied and removed meanwhile
+        except OSError:
+            unreadable.append(str(folder))
+            continue
+        for entry in files:
+            try:
+                op = json.loads(read_plain_file(folder / entry))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                op = None
+            if isinstance(op, dict):
+                ops.append(op)
+            else:
+                unreadable.append(str(folder / entry))
+    return ops, unreadable
 
 
 def holds_live_spill(outbox_dir: str | Path) -> bool:

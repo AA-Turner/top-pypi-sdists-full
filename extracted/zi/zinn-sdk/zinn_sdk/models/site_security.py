@@ -106,6 +106,9 @@ class SiteSecurity:
             clean_failed_at (datetime.datetime | None | Unset): Since when a clean has been **failing** (a finding the
                 platform could neither clean nor move aside, such as an infected `wp-config.php`). `null` = not failing. Only
                 this lets the platform restrict a site for malware.
+            scheduled_scans_start_when_paid (bool | Unset): The org is on a free trial only, so the automatic daily scan
+                does not run until it moves to a paid plan (the first one runs at once then). "Scan now" still works. False for
+                an infected or enforced site, which stays in the rotation.
     """
 
     status: MalwareStatus
@@ -120,6 +123,7 @@ class SiteSecurity:
     runtime: SiteRuntimeSecurity
     last_clean_at: datetime.datetime | None | Unset = UNSET
     clean_failed_at: datetime.datetime | None | Unset = UNSET
+    scheduled_scans_start_when_paid: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -170,6 +174,8 @@ class SiteSecurity:
         else:
             clean_failed_at = self.clean_failed_at
 
+        scheduled_scans_start_when_paid = self.scheduled_scans_start_when_paid
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -190,6 +196,8 @@ class SiteSecurity:
             field_dict["last_clean_at"] = last_clean_at
         if clean_failed_at is not UNSET:
             field_dict["clean_failed_at"] = clean_failed_at
+        if scheduled_scans_start_when_paid is not UNSET:
+            field_dict["scheduled_scans_start_when_paid"] = scheduled_scans_start_when_paid
 
         return field_dict
 
@@ -282,6 +290,8 @@ class SiteSecurity:
 
         clean_failed_at = _parse_clean_failed_at(d.pop("clean_failed_at", UNSET))
 
+        scheduled_scans_start_when_paid = d.pop("scheduled_scans_start_when_paid", UNSET)
+
         site_security = cls(
             status=status,
             last_scan_at=last_scan_at,
@@ -295,6 +305,7 @@ class SiteSecurity:
             runtime=runtime,
             last_clean_at=last_clean_at,
             clean_failed_at=clean_failed_at,
+            scheduled_scans_start_when_paid=scheduled_scans_start_when_paid,
         )
 
         site_security.additional_properties = d

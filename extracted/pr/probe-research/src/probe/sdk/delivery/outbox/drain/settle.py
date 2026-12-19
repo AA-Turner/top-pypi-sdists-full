@@ -13,6 +13,8 @@ from probe.foundation.durable.durable import fsync_directory, now_iso, write_tex
 from probe.sdk import errors, session_marker
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
+from probe.sdk.delivery.ops.ops import UPLOADER_SESSION_KEY
+from probe.sdk.delivery.uploader_slot import is_run_token_ended, mark_ended_token
 from probe.sdk.secret_gate import CredentialBlocked
 
 
@@ -483,6 +485,8 @@ class DrainSettleMixin:
         _stamp_shape_refusal(op, exc)
         _stamp_waits_for_run(op, exc)
         _stamp_refused_status(op, exc)
+        if is_run_token_ended(exc):
+            mark_ended_token(op, exc)  # counted, hinted, never sent again by itself; `classify` makes it a dead letter
         if op.get(CREATE_DISCARDED_KEY):
             self._set_aside_own_waiters(op)
         verdict = classify(exc)
@@ -495,7 +499,7 @@ class DrainSettleMixin:
         ):
             return self._settle_already_there(path, op, exc, lane)
         op["attempts"] = _attempts(op) + 1
-        op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        op["last_error"] = op["last_error"] if is_run_token_ended(exc) else _redact(f"{type(exc).__name__}: {exc}")
         # Sent: a rename's mark left on it (`outbox_rename._move_into_queue`) must never make a later refusal of it read
         # as a stopped rename's letter.
         op.pop(RENAME_PENDING_KEY, None)
@@ -723,6 +727,8 @@ class DrainSettleMixin:
             # An adopted credential's refused upload: nothing may write for it with the
             # adopting login, a fallback row included.
             and not isinstance(exc, (CredentialBlocked, AdoptedRouteRefused))
+            # Its token ended: a reference row would go with the same token and be refused too.
+            and not is_run_token_ended(exc)
             # A name Probe refuses can never be stored, a reference under it neither: no second request, no
             # second letter (T2). Only the name: a valid one refused for another field keeps its reference.
             and get_name_refusal(get_artifact_name(op)) is None
@@ -835,7 +841,7 @@ class DrainSettleMixin:
                 row = self.journal._base_op("http", op.get("run_ref"), path=shaped[0])
                 # Sent as the upload would have been: its credential and attribution, not this drain's.
                 row.update(context=op.get("context"), attribution=op.get("attribution", row["attribution"]))
-                for key in ("agent_session", "event_at", "write_origin"):
+                for key in ("agent_session", "event_at", "write_origin", UPLOADER_SESSION_KEY):
                     if key in op:
                         row[key] = op[key]
                     else:

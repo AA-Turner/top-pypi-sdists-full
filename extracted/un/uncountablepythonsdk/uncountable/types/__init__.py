@@ -135,6 +135,7 @@ from . import response_t as response_t
 from .api.triggers import run_trigger as run_trigger_t
 from . import runsheet_format_t as runsheet_format_t
 from . import runsheet_t as runsheet_t
+from . import sandboxes_t as sandboxes_t
 from . import secret_retrieval_t as secret_retrieval_t
 from .api.entity import set_barcode as set_barcode_t
 from .api.permissions import set_core_permissions as set_core_permissions_t
@@ -312,6 +313,7 @@ __all__: list[str] = [
     "run_trigger_t",
     "runsheet_format_t",
     "runsheet_t",
+    "sandboxes_t",
     "secret_retrieval_t",
     "set_barcode_t",
     "set_core_permissions_t",

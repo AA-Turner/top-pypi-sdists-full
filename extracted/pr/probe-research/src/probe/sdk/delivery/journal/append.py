@@ -293,6 +293,8 @@ class AppendMixin:
         typed = _typed_ref.get()
         if typed is not None and typed != run_ref:
             op[TYPED_REF_KEY] = typed
+        if self.uploader_slot is not None:
+            self.uploader_slot(self, op, run_ref or anchor_run or path_run)
         return op
 
     def _is_another_runs_path(self, path: str) -> bool:

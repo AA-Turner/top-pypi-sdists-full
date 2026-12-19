@@ -135,14 +135,43 @@ Shape BroadcastShapes(const Shape& a, const Shape& b) {
 // _Backward: build-time state shared by the rules
 // ---------------------------------------------------------------------------
 
-class Backward {
+class Backward : public BackwardContext {
  public:
   Backward(GraphBuilder& b, const std::map<std::string, Shape>& shapes)
       : b_(b), shapes_(shapes) {}
 
-  GraphBuilder& b() { return b_; }
+  GraphBuilder& b() override { return b_; }
 
-  const Shape& ShapeOf(const std::string& name) const {
+  // The "value" tensor of every Constant node of the forward graph, by output
+  // name. The first Constant of a name wins, as the first initializer does.
+  // Called once by BuildBackwardImpl, before any rule runs.
+  void AddConstants(const std::vector<onnx::NodeProto>& nodes) {
+    for (const onnx::NodeProto& node : nodes) {
+      if (node.op_type() != "Constant" || node.output_size() == 0) continue;
+      for (const onnx::AttributeProto& attr : node.attribute()) {
+        if (attr.name() == "value" &&
+            attr.type() == onnx::AttributeProto::TENSOR) {
+          constants_.emplace(node.output(0), &attr.t());
+          break;
+        }
+      }
+    }
+  }
+  const std::map<std::string, const onnx::TensorProto*>& constants() const {
+    return constants_;
+  }
+
+  // An initializer of the builder, else a Constant node's value -- the same
+  // lookup FindConstantTensor below does, for the extra rules.
+  const onnx::TensorProto* Constant(const std::string& name) override {
+    for (const onnx::TensorProto& tensor : b_.initializer()) {
+      if (tensor.name() == name) return &tensor;
+    }
+    const auto it = constants_.find(name);
+    return it == constants_.end() ? nullptr : it->second;
+  }
+
+  const Shape& ShapeOf(const std::string& name) const override {
     const auto it = shapes_.find(name);
     if (it == shapes_.end()) {
       throw std::invalid_argument(
@@ -155,7 +184,7 @@ class Backward {
   // Sums `grad` back down to `target_shape`, undoing a numpy-style
   // broadcast. See _Backward.reduce_to in graph_grad.py.
   std::string ReduceTo(const std::string& grad, const Shape& grad_shape,
-                       const Shape& target_shape) {
+                       const Shape& target_shape) override {
     if (grad_shape == target_shape) return grad;
 
     const int64_t offset = static_cast<int64_t>(grad_shape.size()) -
@@ -217,19 +246,18 @@ class Backward {
   // tensor name rather than GraphBuilder::GreaterMask's float.
   std::string MaskGreater(const std::string& x, const std::string& bound) {
     const std::string gt = b_.Op("Greater", {x, bound}, "greater");
-    return b_.Op("Cast", {gt}, {IntAttr("to", onnx::TensorProto::FLOAT)},
-                 "cast");
+    return b_.Op("Cast", {gt}, {IntAttr("to", b_.float_type())}, "cast");
   }
 
   std::string MaskLess(const std::string& x, const std::string& bound) {
     const std::string lt = b_.Op("Less", {x, bound}, "less");
-    return b_.Op("Cast", {lt}, {IntAttr("to", onnx::TensorProto::FLOAT)},
-                 "cast");
+    return b_.Op("Cast", {lt}, {IntAttr("to", b_.float_type())}, "cast");
   }
 
  private:
   GraphBuilder& b_;
   const std::map<std::string, Shape>& shapes_;
+  std::map<std::string, const onnx::TensorProto*> constants_;
 };
 
 // A rule takes the build context, the forward node, and the name of the
@@ -1341,15 +1369,10 @@ std::vector<OptStr> GradReduce(Backward& ctx, const onnx::NodeProto& node,
     fill = 1.0 / count;
   }
   Shape ones_shape = in_shape;
-  int64_t elements = 1;
   for (size_t i = 0; i < ones_shape.size(); ++i) {
     if (axes.count(static_cast<int64_t>(i)) == 0) ones_shape[i] = 1;
-    elements *= ones_shape[i];
   }
-  const std::string ones =
-      ctx.b().Const(std::vector<float>(static_cast<size_t>(elements),
-                                       static_cast<float>(fill)),
-                    ones_shape, "bcast");
+  const std::string ones = ctx.b().ConstFill(fill, ones_shape, "bcast");
   std::vector<OptStr> grads{ctx.b().Mul(grad, ones)};
   grads.insert(grads.end(), rest.begin(), rest.end());
   return grads;
@@ -1373,6 +1396,93 @@ std::vector<OptStr> GradSoftmax(Backward& ctx, const onnx::NodeProto& node,
                                        {IntAttr("keepdims", 1)}, "reducesum");
   const std::string centred = ctx.b().Sub(g, total);
   return {ctx.b().Mul(y, centred)};
+}
+
+std::vector<OptStr> GradReduceExtreme(Backward& ctx,
+                                      const onnx::NodeProto& node,
+                                      const std::string& g) {
+  // ReduceMax and ReduceMin. See _grad_reduce_extreme in graph_grad.py: the
+  // mask of arg-extreme elements is 1 - (x strictly beyond y), and the
+  // incoming gradient is split evenly over the tie count.
+  const std::string& x = node.input(0);
+  const std::string& y_out = node.output(0);
+  const Shape in_shape = ctx.ShapeOf(x);
+  const Shape out_shape = ctx.ShapeOf(y_out);
+  std::vector<OptStr> rest(static_cast<size_t>(node.input_size() - 1),
+                           std::nullopt);
+  const std::vector<int64_t> axes_list = ReducedAxes(node, in_shape, out_shape);
+  const std::set<int64_t> axes(axes_list.begin(), axes_list.end());
+  if (axes.empty()) {
+    std::vector<OptStr> grads{g};
+    grads.insert(grads.end(), rest.begin(), rest.end());
+    return grads;
+  }
+
+  Shape keepdims_shape = in_shape;
+  for (int64_t axis : axes) keepdims_shape[static_cast<size_t>(axis)] = 1;
+  std::string y = y_out;
+  std::string grad = g;
+  if (out_shape != keepdims_shape) {
+    const std::string shape_const = ctx.b().ConstInt64(keepdims_shape, "shape");
+    y = ctx.b().Op("Reshape", {y, shape_const}, "reshape");
+    grad = ctx.b().Op("Reshape", {grad, shape_const}, "reshape");
+  }
+
+  const std::string not_extreme = node.op_type() == "ReduceMax"
+                                      ? ctx.MaskLess(x, y)
+                                      : ctx.MaskGreater(x, y);
+  const std::string hit = ctx.b().Sub(ctx.b().Const(1.0f), not_extreme);
+  const std::string axes_const = ctx.b().ConstInt64(
+      std::vector<int64_t>(axes.begin(), axes.end()), "axes");
+  const std::string count = ctx.b().Op("ReduceSum", {hit, axes_const},
+                                       {IntAttr("keepdims", 1)}, "reducesum");
+  std::vector<OptStr> grads{ctx.b().Mul(ctx.b().Div(grad, count), hit)};
+  grads.insert(grads.end(), rest.begin(), rest.end());
+  return grads;
+}
+
+std::vector<OptStr> GradLogSoftmax(Backward& ctx, const onnx::NodeProto& node,
+                                   const std::string& g) {
+  // dx = g - exp(y) * sum(g) along the axis, written from the forward output
+  // y. See _grad_logsoftmax in graph_grad.py.
+  const std::string& y = node.output(0);
+  const int64_t rank = static_cast<int64_t>(ctx.ShapeOf(node.input(0)).size());
+  if (rank == 0) {
+    throw UnsupportedOpError("LogSoftmax over a rank-0 input (node " +
+                             Quoted(node.output(0)) + ") has no axis to sum");
+  }
+  const int64_t raw_axis = AttrInt(node, "axis", -1);
+  const int64_t axis = ((raw_axis % rank) + rank) % rank;
+  const std::string axes_const = ctx.b().ConstInt64({axis}, "axes");
+  const std::string total = ctx.b().Op("ReduceSum", {g, axes_const},
+                                       {IntAttr("keepdims", 1)}, "reducesum");
+  const std::string soft = ctx.b().Op("Exp", {y}, "exp");
+  return {ctx.b().Sub(g, ctx.b().Mul(soft, total))};
+}
+
+std::vector<OptStr> GradCast(Backward& ctx, const onnx::NodeProto& node,
+                             const std::string& g) {
+  // Cast between float types: the gradient is cast back to the builder's
+  // float type, which is the input's type under the same assumption
+  // graph_grad.py's _grad_cast states. See that docstring for the refusal
+  // of a Cast to the float type itself and for the rounding direction.
+  const int64_t to = AttrInt(node, "to", -1);
+  const int64_t input_type = ctx.b().float_type();
+  if ((to != onnx::TensorProto::FLOAT16 && to != onnx::TensorProto::FLOAT &&
+       to != onnx::TensorProto::DOUBLE) ||
+      to == input_type) {
+    throw UnsupportedOpError(
+        "Cast to " + std::to_string(to) + " is not differentiated here (node " +
+        Quoted(node.output(0)) +
+        "): only a Cast to a float type other than the builder's float type "
+        "is, because the input of a Cast is taken to be the builder's float "
+        "type and that cannot be checked for a Cast to that type itself");
+  }
+  std::vector<OptStr> grads{
+      ctx.b().Op("Cast", {g}, {IntAttr("to", input_type)}, "cast")};
+  grads.insert(grads.end(), static_cast<size_t>(node.input_size() - 1),
+               std::nullopt);
+  return grads;
 }
 
 std::vector<OptStr> GradLayerNormalization(Backward& ctx,
@@ -1651,6 +1761,79 @@ std::vector<OptStr> GradClip(Backward& ctx, const onnx::NodeProto& node,
   return grads;
 }
 
+// Abs: dX = g * sign(X), sign(0) = 0. See _grad_abs in graph_grad.py for the
+// convention at zero and why the sign is built from two strict masks.
+std::vector<OptStr> GradAbs(Backward& ctx, const onnx::NodeProto& node,
+                            const std::string& g) {
+  const std::string& x = node.input(0);
+  const std::string zero = ctx.b().Const(0.0f);
+  const std::string gt = ctx.MaskGreater(x, zero);
+  const std::string lt = ctx.MaskLess(x, zero);
+  const std::string sign = ctx.b().Sub(gt, lt);
+  return {ctx.b().Mul(g, sign)};
+}
+
+// Max and Min on two inputs: the gradient goes to the selected input, split
+// evenly on an exact tie. See _grad_max_min in graph_grad.py.
+std::vector<OptStr> GradMaxMin(Backward& ctx, const onnx::NodeProto& node,
+                               const std::string& g, bool is_max) {
+  if (node.input_size() != 2) {
+    throw UnsupportedOpError(
+        node.op_type() + " with " + std::to_string(node.input_size()) +
+        " inputs is not differentiated here: only the two-input elementwise "
+        "form has a rule (node " +
+        Quoted(node.output(0)) + ")");
+  }
+  const std::string& a = node.input(0);
+  const std::string& b = node.input(1);
+  const Shape out = ctx.ShapeOf(node.output(0));
+  const std::string a_wins =
+      is_max ? ctx.MaskGreater(a, b) : ctx.MaskLess(a, b);
+  const std::string b_wins =
+      is_max ? ctx.MaskGreater(b, a) : ctx.MaskLess(b, a);
+  const std::string diff = ctx.b().Sub(a_wins, b_wins);
+  const std::string one = ctx.b().Const(1.0f);
+  const std::string half = ctx.b().Const(0.5f);
+  const std::string shifted = ctx.b().Add(diff, one);
+  const std::string w_a = ctx.b().Mul(shifted, half);
+  const std::string w_b = ctx.b().Sub(one, w_a);
+  const std::string da_times = ctx.b().Mul(g, w_a);
+  const std::string da = ctx.ReduceTo(da_times, out, ctx.ShapeOf(a));
+  const std::string db_times = ctx.b().Mul(g, w_b);
+  const std::string db = ctx.ReduceTo(db_times, out, ctx.ShapeOf(b));
+  return {da, db};
+}
+
+std::vector<OptStr> GradMax(Backward& ctx, const onnx::NodeProto& node,
+                            const std::string& g) {
+  return GradMaxMin(ctx, node, g, /*is_max=*/true);
+}
+
+std::vector<OptStr> GradMin(Backward& ctx, const onnx::NodeProto& node,
+                            const std::string& g) {
+  return GradMaxMin(ctx, node, g, /*is_max=*/false);
+}
+
+// Where(cond, X, Z): dX and dZ are the incoming gradient split by a float 0/1
+// mask built from cond; cond takes no gradient. See _grad_where in
+// graph_grad.py.
+std::vector<OptStr> GradWhere(Backward& ctx, const onnx::NodeProto& node,
+                              const std::string& g) {
+  const std::string& cond = node.input(0);
+  const std::string& x = node.input(1);
+  const std::string& z = node.input(2);
+  const Shape out = ctx.ShapeOf(node.output(0));
+  const std::string mask = ctx.b().Op(
+      "Cast", {cond}, {IntAttr("to", onnx::TensorProto::FLOAT)}, "cast");
+  const std::string one = ctx.b().Const(1.0f);
+  const std::string not_mask = ctx.b().Sub(one, mask);
+  const std::string dx_times = ctx.b().Mul(g, mask);
+  const std::string dx = ctx.ReduceTo(dx_times, out, ctx.ShapeOf(x));
+  const std::string dz_times = ctx.b().Mul(g, not_mask);
+  const std::string dz = ctx.ReduceTo(dz_times, out, ctx.ShapeOf(z));
+  return {std::nullopt, dx, dz};
+}
+
 std::vector<OptStr> GradGather(Backward& ctx, const onnx::NodeProto& node,
                                const std::string& g) {
   // Gather's gradient: a scatter-add into `data`, `indices` itself untouched
@@ -1694,7 +1877,7 @@ std::vector<OptStr> GradGather(Backward& ctx, const onnx::NodeProto& node,
   const std::string flat_idx =
       ctx.b().Op("Reshape", {indices, flat_shape}, "reshape");
   const std::string idx_f = ctx.b().Op(
-      "Cast", {flat_idx}, {IntAttr("to", onnx::TensorProto::FLOAT)}, "cast");
+      "Cast", {flat_idx}, {IntAttr("to", ctx.b().float_type())}, "cast");
   const std::string zero = ctx.b().Const(0.0f);
   const std::string is_negative = ctx.MaskLess(idx_f, zero);
   const std::string count_const = ctx.b().Const(static_cast<float>(count));
@@ -1844,17 +2027,21 @@ std::vector<OptStr> GradBatchNormalizationTemplated(Backward& ctx,
 
   Shape bshape{1, channels};
   for (int64_t i = 2; i < rank; ++i) bshape.push_back(1);
+
+  // The Python names channel_axes *before* the three broadcasts (it is bound
+  // ahead of the call whose argument list emits them), so it is emitted
+  // first here too -- otherwise every later name is off by one.
+  Shape channel_axes{0};
+  for (int64_t i = 2; i < rank; ++i) channel_axes.push_back(i);
+  const std::string channel_axes_const =
+      ctx.b().ConstInt64(channel_axes, "axes");
+
   const std::string mean_b = ctx.b().Op(
       "Reshape", {mean, ctx.b().ConstInt64(bshape, "shape")}, "reshape");
   const std::string var_b = ctx.b().Op(
       "Reshape", {var, ctx.b().ConstInt64(bshape, "shape")}, "reshape");
   const std::string scale_b = ctx.b().Op(
       "Reshape", {scale, ctx.b().ConstInt64(bshape, "shape")}, "reshape");
-
-  Shape channel_axes{0};
-  for (int64_t i = 2; i < rank; ++i) channel_axes.push_back(i);
-  const std::string channel_axes_const =
-      ctx.b().ConstInt64(channel_axes, "axes");
   const std::string eps_const = ctx.b().Const(eps);
   const std::string one_const = ctx.b().Const(1.0f);
   const std::string neg_half_const = ctx.b().Const(-0.5f);
@@ -2077,37 +2264,461 @@ std::vector<OptStr> GradDivTemplated(Backward& ctx, const onnx::NodeProto& node,
   return {ga, gb};
 }
 
+// ---------------------------------------------------------------------------
+// Rules over structural operators: Concat, Expand, Pad, Slice, Squeeze and
+// Unsqueeze. Each is a transcription of the same-named rule in graph_grad.py,
+// including the emission order. The shape, axes and pads operands are read from
+// constant initializers at build time (ConstInts below), so none of these
+// rules needs a runtime Shape/Gather.
+// ---------------------------------------------------------------------------
+
+// The tensor a shape, axes, pads or index operand names: an initializer, or the
+// value of a Constant node.
+const onnx::TensorProto* FindConstantTensor(Backward& ctx,
+                                            const std::string& name) {
+  for (const onnx::TensorProto& tensor : ctx.b().initializer()) {
+    if (tensor.name() == name) return &tensor;
+  }
+  const auto it = ctx.constants().find(name);
+  return it == ctx.constants().end() ? nullptr : it->second;
+}
+
+// Reads a little-endian integer of `width` bytes at `offset` of `raw`.
+int64_t ReadRawInt(const std::string& raw, size_t offset, size_t width,
+                   bool is_signed) {
+  uint64_t value = 0;
+  for (size_t i = 0; i < width; ++i) {
+    value |= static_cast<uint64_t>(static_cast<uint8_t>(raw[offset + i]))
+             << (8 * i);
+  }
+  if (is_signed && width < 8 && (value >> (8 * width - 1)) != 0) {
+    value |= ~((uint64_t{1} << (8 * width)) - 1);
+  }
+  return static_cast<int64_t>(value);
+}
+
+// The integer values of a constant initializer, flattened -- _constant_ints in
+// graph_grad.py. Every integer dtype is read, raw_data or typed field alike,
+// because numpy_helper.to_array accepts them all.
+std::vector<int64_t> ConstInts(Backward& ctx, const std::string& name,
+                               const onnx::NodeProto& node) {
+  const onnx::TensorProto* tensor = FindConstantTensor(ctx, name);
+  if (tensor == nullptr) {
+    throw UnsupportedOpError(
+        node.op_type() + " parameter " + Quoted(name) +
+        " must be a constant initializer or a Constant node (node " +
+        Quoted(node.output(0)) + ")");
+  }
+  const int32_t type = tensor->data_type();
+  bool is_signed = true;
+  size_t width = 0;
+  switch (type) {
+    case onnx::TensorProto::INT8:
+      width = 1;
+      break;
+    case onnx::TensorProto::INT16:
+      width = 2;
+      break;
+    case onnx::TensorProto::INT32:
+      width = 4;
+      break;
+    case onnx::TensorProto::INT64:
+      width = 8;
+      break;
+    case onnx::TensorProto::UINT8:
+      width = 1;
+      is_signed = false;
+      break;
+    case onnx::TensorProto::UINT16:
+      width = 2;
+      is_signed = false;
+      break;
+    case onnx::TensorProto::UINT32:
+      width = 4;
+      is_signed = false;
+      break;
+    case onnx::TensorProto::UINT64:
+      width = 8;
+      is_signed = false;
+      break;
+    default:
+      throw UnsupportedOpError(node.op_type() + " parameter " + Quoted(name) +
+                               " must have integer dtype (node " +
+                               Quoted(node.output(0)) + ")");
+  }
+  std::vector<int64_t> values;
+  if (!tensor->raw_data().empty()) {
+    const std::string& raw = tensor->raw_data();
+    for (size_t offset = 0; offset + width <= raw.size(); offset += width) {
+      values.push_back(ReadRawInt(raw, offset, width, is_signed));
+    }
+  } else if (type == onnx::TensorProto::INT64) {
+    values.assign(tensor->int64_data().begin(), tensor->int64_data().end());
+  } else if (type == onnx::TensorProto::UINT32 ||
+             type == onnx::TensorProto::UINT64) {
+    for (uint64_t v : tensor->uint64_data()) {
+      values.push_back(static_cast<int64_t>(v));
+    }
+  } else {
+    for (int32_t v : tensor->int32_data()) values.push_back(v);
+  }
+  return values;
+}
+
+std::vector<OptStr> GradConcat(Backward& ctx, const onnx::NodeProto& node,
+                               const std::string& g) {
+  // One Gather per input, each pulling that input's own contiguous slice of g
+  // back out along the concat axis: Split's adjoint, reached the other way.
+  // See _grad_concat in graph_grad.py for why Gather rather than a MatMul.
+  const Shape out_shape = ctx.ShapeOf(node.output(0));
+  const int64_t rank = static_cast<int64_t>(out_shape.size());
+  if (rank == 0) {
+    throw UnsupportedOpError("Concat of a scalar has no axis (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  const int64_t axis = ((AttrInt(node, "axis", 0) % rank) + rank) % rank;
+  std::vector<OptStr> grads;
+  int64_t offset = 0;
+  for (const std::string& input : node.input()) {
+    const Shape shape = ctx.ShapeOf(input);
+    const int64_t width = shape[static_cast<size_t>(axis)];
+    std::vector<int64_t> indices;
+    for (int64_t i = offset; i < offset + width; ++i) indices.push_back(i);
+    const std::string idx = ctx.b().ConstInt64(indices, "idx");
+    grads.push_back(
+        ctx.b().Op("Gather", {g, idx}, {IntAttr("axis", axis)}, "gather"));
+    offset += width;
+  }
+  return grads;
+}
+
+std::vector<OptStr> GradExpand(Backward& ctx, const onnx::NodeProto& node,
+                               const std::string& g) {
+  // The gradient sums over exactly the axes Expand broadcast. See _grad_expand
+  // in graph_grad.py.
+  if (node.input_size() != 2 || node.input(0).empty() ||
+      node.input(1).empty()) {
+    throw UnsupportedOpError("Expand requires data and shape inputs (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  const std::string& x = node.input(0);
+  const std::string& shape_name = node.input(1);
+  const Shape target_shape = ConstInts(ctx, shape_name, node);
+  const onnx::TensorProto* shape_tensor = FindConstantTensor(ctx, shape_name);
+  const Shape shape_tensor_shape(shape_tensor->dims().begin(),
+                                 shape_tensor->dims().end());
+  if (shape_tensor_shape != Shape{static_cast<int64_t>(target_shape.size())}) {
+    throw UnsupportedOpError("Expand shape input must be a 1-D tensor with " +
+                             std::to_string(target_shape.size()) +
+                             " elements, got " + ShapeStr(shape_tensor_shape) +
+                             " (node " + Quoted(node.output(0)) + ")");
+  }
+  if (shape_tensor->data_type() != onnx::TensorProto::INT64) {
+    throw UnsupportedOpError("Expand shape input must have int64 dtype (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  for (int64_t dim : target_shape) {
+    if (dim < 0) {
+      throw UnsupportedOpError(
+          "Expand target dimensions must be nonnegative, "
+          "got " +
+          ShapeStr(target_shape) + " (node " + Quoted(node.output(0)) + ")");
+    }
+  }
+
+  const Shape x_shape = ctx.ShapeOf(x);
+  const Shape y_shape = ctx.ShapeOf(node.output(0));
+  const size_t rank = std::max(x_shape.size(), target_shape.size());
+  Shape x_broadcast(rank - x_shape.size(), 1);
+  x_broadcast.insert(x_broadcast.end(), x_shape.begin(), x_shape.end());
+  Shape target_broadcast(rank - target_shape.size(), 1);
+  target_broadcast.insert(target_broadcast.end(), target_shape.begin(),
+                          target_shape.end());
+  Shape expected;
+  for (size_t i = 0; i < rank; ++i) {
+    const int64_t x_dim = x_broadcast[i];
+    const int64_t target_dim = target_broadcast[i];
+    if (x_dim != target_dim && x_dim != 1 && target_dim != 1) {
+      throw UnsupportedOpError("Expand data shape " + ShapeStr(x_shape) +
+                               " is incompatible with target shape " +
+                               ShapeStr(target_shape) + " (node " +
+                               Quoted(node.output(0)) + ")");
+    }
+    expected.push_back(x_dim == 1 ? target_dim : x_dim);
+  }
+  if (expected != y_shape) {
+    throw UnsupportedOpError(
+        "Expand inferred output shape " + ShapeStr(y_shape) +
+        " disagrees with broadcast shape " + ShapeStr(expected) + " (node " +
+        Quoted(node.output(0)) + ")");
+  }
+  return {ctx.ReduceTo(g, y_shape, x_shape), std::nullopt};
+}
+
+std::vector<OptStr> GradPad(Backward& ctx, const onnx::NodeProto& node,
+                            const std::string& g) {
+  // Crop g back to the unpadded input with constant-index Gathers, one per
+  // padded axis. See _grad_pad in graph_grad.py.
+  std::string mode = "constant";
+  if (const onnx::AttributeProto* attr = FindAttr(node, "mode")) {
+    mode = attr->s();
+  }
+  if (mode != "constant") {
+    throw UnsupportedOpError("Pad mode " + Quoted(mode) +
+                             " is unsupported (node " + Quoted(node.output(0)) +
+                             ")");
+  }
+  if (node.input_size() < 2 || node.input(1).empty()) {
+    throw UnsupportedOpError("Pad requires constant pads (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  const std::vector<int64_t> pads = ConstInts(ctx, node.input(1), node);
+  const Shape in_shape = ctx.ShapeOf(node.input(0));
+  const size_t rank = in_shape.size();
+  if (pads.size() != 2 * rank) {
+    throw UnsupportedOpError("Pad requires 2*rank pad values (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  const std::vector<int64_t> begins(pads.begin(), pads.begin() + rank);
+  const std::vector<int64_t> ends(pads.begin() + rank, pads.end());
+  for (int64_t p : pads) {
+    if (p < 0) {
+      throw UnsupportedOpError("Pad with negative pads is unsupported (node " +
+                               Quoted(node.output(0)) + ")");
+    }
+  }
+  if (node.input_size() > 2 && !node.input(2).empty()) {
+    const onnx::TensorProto* value = FindConstantTensor(ctx, node.input(2));
+    if (value == nullptr) {
+      throw UnsupportedOpError(
+          "Pad constant_value must be a constant initializer or a Constant "
+          "node (node " +
+          Quoted(node.output(0)) + ")");
+    }
+    int64_t elements = 1;
+    for (int64_t d : value->dims()) elements *= d;
+    if (elements != 1) {
+      throw UnsupportedOpError("Pad constant_value must be scalar (node " +
+                               Quoted(node.output(0)) + ")");
+    }
+  }
+  const Shape out_shape = ctx.ShapeOf(node.output(0));
+  Shape expected;
+  for (size_t i = 0; i < rank; ++i) {
+    expected.push_back(in_shape[i] + begins[i] + ends[i]);
+  }
+  if (expected != out_shape) {
+    throw UnsupportedOpError("Pad values do not match inferred output shape " +
+                             ShapeStr(out_shape) + " (computed " +
+                             ShapeStr(expected) + ", node " +
+                             Quoted(node.output(0)) + ")");
+  }
+  std::string out = g;
+  for (size_t axis = 0; axis < rank; ++axis) {
+    if (begins[axis] == 0 && ends[axis] == 0) continue;
+    std::vector<int64_t> indices;
+    for (int64_t i = begins[axis]; i < begins[axis] + in_shape[axis]; ++i) {
+      indices.push_back(i);
+    }
+    const std::string idx = ctx.b().ConstInt64(indices, "pad_vjp_idx");
+    out = ctx.b().Op("Gather", {out, idx},
+                     {IntAttr("axis", static_cast<int64_t>(axis))}, "gather");
+  }
+  std::vector<OptStr> grads = {out};
+  grads.resize(node.input_size(), std::nullopt);
+  return grads;
+}
+
+std::vector<OptStr> GradSlice(Backward& ctx, const onnx::NodeProto& node,
+                              const std::string& g) {
+  // The selected values are embedded back into the input by a constant
+  // selection MatMul along each sliced axis. A non-unit positive step is exact
+  // in this form, since the selection matrix simply has its ones at the
+  // strided positions. See _grad_slice in graph_grad.py.
+  const Shape in_shape = ctx.ShapeOf(node.input(0));
+  const int64_t rank = static_cast<int64_t>(in_shape.size());
+  if (rank == 0) {
+    throw UnsupportedOpError("Slice of a scalar is not supported (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+
+  std::vector<int64_t> starts, ends, axes, steps;
+  if (node.input_size() < 3 || node.input(1).empty() || node.input(2).empty()) {
+    starts = AttrInts(node, "starts", {});
+    ends = AttrInts(node, "ends", {});
+    std::vector<int64_t> default_axes, default_steps;
+    for (size_t i = 0; i < starts.size(); ++i) {
+      default_axes.push_back(static_cast<int64_t>(i));
+      default_steps.push_back(1);
+    }
+    axes = AttrInts(node, "axes", default_axes);
+    steps = AttrInts(node, "steps", default_steps);
+  } else {
+    starts = ConstInts(ctx, node.input(1), node);
+    ends = ConstInts(ctx, node.input(2), node);
+    if (node.input_size() > 3 && !node.input(3).empty()) {
+      axes = ConstInts(ctx, node.input(3), node);
+    } else {
+      for (size_t i = 0; i < starts.size(); ++i) {
+        axes.push_back(static_cast<int64_t>(i));
+      }
+    }
+    if (node.input_size() > 4 && !node.input(4).empty()) {
+      steps = ConstInts(ctx, node.input(4), node);
+    } else {
+      steps.assign(starts.size(), 1);
+    }
+  }
+  if (!(starts.size() == ends.size() && ends.size() == axes.size() &&
+        axes.size() == steps.size())) {
+    throw UnsupportedOpError("Slice parameter lengths disagree (node " +
+                             Quoted(node.output(0)) + ")");
+  }
+
+  // Per-axis (start, end, step) after ONNX's positive-step clipping. Axes not
+  // named by the Slice keep their full extent.
+  struct Span {
+    int64_t start;
+    int64_t end;
+    int64_t step;
+  };
+  std::map<int64_t, Span> specs;
+  for (size_t i = 0; i < starts.size(); ++i) {
+    int64_t axis = axes[i] < 0 ? axes[i] + rank : axes[i];
+    if (axis < 0 || axis >= rank || specs.count(axis) != 0) {
+      throw UnsupportedOpError("Slice axes must be unique and in range (node " +
+                               Quoted(node.output(0)) + ")");
+    }
+    if (steps[i] <= 0) {
+      throw UnsupportedOpError("Slice requires positive steps (node " +
+                               Quoted(node.output(0)) + ")");
+    }
+    const int64_t size = in_shape[static_cast<size_t>(axis)];
+    auto clip = [size](int64_t v) {
+      if (v < 0) v += size;
+      return std::max<int64_t>(0, std::min<int64_t>(size, v));
+    };
+    specs[axis] = Span{clip(starts[i]), clip(ends[i]), steps[i]};
+  }
+  auto span_of = [&](int64_t axis) {
+    const auto it = specs.find(axis);
+    if (it != specs.end()) return it->second;
+    return Span{0, in_shape[static_cast<size_t>(axis)], 1};
+  };
+
+  const Shape expected = ctx.ShapeOf(node.output(0));
+  Shape computed;
+  for (int64_t axis = 0; axis < rank; ++axis) {
+    const Span s = span_of(axis);
+    computed.push_back(s.end > s.start ? (s.end - s.start + s.step - 1) / s.step
+                                       : 0);
+  }
+  if (computed != expected) {
+    throw UnsupportedOpError(
+        "Slice parameters do not match inferred output "
+        "shape " +
+        ShapeStr(expected) + " (computed " + ShapeStr(computed) + ", node " +
+        Quoted(node.output(0)) + ")");
+  }
+
+  std::string out = g;
+  for (int64_t axis = 0; axis < rank; ++axis) {
+    const Span s = span_of(axis);
+    const int64_t dim = in_shape[static_cast<size_t>(axis)];
+    std::vector<int64_t> indices;
+    for (int64_t i = s.start; i < s.end; i += s.step) indices.push_back(i);
+    if (static_cast<int64_t>(indices.size()) == dim) continue;
+
+    // Move `axis` last, multiply by the selection matrix, move it back.
+    std::vector<int64_t> perm;
+    for (int64_t i = 0; i < rank; ++i) {
+      if (i != axis) perm.push_back(i);
+    }
+    perm.push_back(axis);
+    std::vector<int64_t> inverse(static_cast<size_t>(rank), 0);
+    for (int64_t i = 0; i < rank; ++i) {
+      inverse[static_cast<size_t>(i)] = static_cast<int64_t>(
+          std::find(perm.begin(), perm.end(), i) - perm.begin());
+    }
+    const int64_t count = static_cast<int64_t>(indices.size());
+    if (axis != rank - 1) out = ctx.b().Transpose(out, perm);
+    std::vector<float> selector(static_cast<size_t>(count * dim), 0.0f);
+    for (int64_t k = 0; k < count; ++k) {
+      selector[static_cast<size_t>(k * dim + indices[static_cast<size_t>(k)])] =
+          1.0f;
+    }
+    const std::string selector_const =
+        ctx.b().Const(selector, {count, dim}, "slice_vjp");
+    out = ctx.b().MatMul(out, selector_const);
+    if (axis != rank - 1) out = ctx.b().Transpose(out, inverse);
+  }
+  std::vector<OptStr> grads = {out};
+  grads.resize(node.input_size(), std::nullopt);
+  return grads;
+}
+
+std::vector<OptStr> GradSqueezeOrUnsqueeze(Backward& ctx,
+                                           const onnx::NodeProto& node,
+                                           const std::string& g) {
+  // Squeeze and Unsqueeze only remove or insert size-1 axes, so the adjoint is
+  // a Reshape back to the input's own shape. The axes operand must still be a
+  // constant, per _grad_squeeze_or_unsqueeze in graph_grad.py.
+  if (node.input_size() > 1 && !node.input(1).empty()) {
+    ConstInts(ctx, node.input(1), node);
+  }
+  const Shape shape = ctx.ShapeOf(node.input(0));
+  const std::string shape_const = ctx.b().ConstInt64(shape, "shape");
+  std::vector<OptStr> grads = {
+      ctx.b().Op("Reshape", {g, shape_const}, "reshape")};
+  grads.resize(node.input_size(), std::nullopt);
+  return grads;
+}
+
 const std::map<std::string, Rule>& Rules() {
   static const std::map<std::string, Rule>* rules =
       new std::map<std::string, Rule>{
+          {"Abs", &GradAbs},
           {"Add", &GradAddTemplated},
           {"AveragePool", &GradAveragePool},
           {"BatchNormalization", &GradBatchNormalizationTemplated},
+          {"Cast", &GradCast},
           {"Clip", &GradClip},
+          {"Concat", &GradConcat},
           {"Conv", &GradConv},
           {"Div", &GradDivTemplated},
           {"Erf", &GradErfTemplated},
           {"Exp", &GradExpTemplated},
+          {"Expand", &GradExpand},
           {"Gather", &GradGather},
           {"Gemm", &GradGemm},
           {"Identity", &GradIdentity},
           {"InstanceNormalization", &GradInstanceNormalization},
           {"LayerNormalization", &GradLayerNormalization},
           {"Log", &GradLogTemplated},
+          {"LogSoftmax", &GradLogSoftmax},
+          {"Max", &GradMax},
           {"MatMul", &GradMatMul},
           {"MaxPool", &GradMaxPool},
+          {"Min", &GradMin},
           {"Mul", &GradMulTemplated},
           {"Neg", &GradNegTemplated},
+          {"ReduceMax", &GradReduceExtreme},
+          {"Pad", &GradPad},
           {"ReduceMean", &GradReduce},
+          {"ReduceMin", &GradReduceExtreme},
           {"ReduceSum", &GradReduce},
           {"Relu", &GradRelu},
           {"Reshape", &GradReshape},
           {"Sigmoid", &GradSigmoidTemplated},
+          {"Slice", &GradSlice},
           {"Softmax", &GradSoftmax},
           {"Sqrt", &GradSqrtTemplated},
+          {"Squeeze", &GradSqueezeOrUnsqueeze},
           {"Sub", &GradSub},
           {"Tanh", &GradTanhTemplated},
           {"Transpose", &GradTranspose},
+          {"Where", &GradWhere},
+          {"Unsqueeze", &GradSqueezeOrUnsqueeze},
       };
   return *rules;
 }
@@ -2116,13 +2727,25 @@ const std::map<std::string, Rule>& Rules() {
 // its refusal message. `rules` rather than the global Rules()/SupportedOps()
 // so a caller with a different rule table (BuildBackwardWithTemplatedRules)
 // gets an accurate list too; std::map already iterates in key order.
-std::string SupportedOpsList(const std::map<std::string, Rule>& rules) {
+// With `extra`, the Python's sorted(rules) + sorted(_MULTI_OUTPUT_RULES):
+// the single-output extras merged into the sorted run, the multi-output ones
+// appended after it.
+std::string SupportedOpsList(const std::map<std::string, Rule>& rules,
+                             const ExtraGradRules* extra = nullptr) {
+  std::set<std::string> single;
+  for (const auto& entry : rules) single.insert(entry.first);
+  std::vector<std::string> names(single.begin(), single.end());
+  if (extra != nullptr) {
+    for (const auto& entry : extra->single_output) single.insert(entry.first);
+    names.assign(single.begin(), single.end());
+    for (const auto& entry : extra->multi_output) names.push_back(entry.first);
+  }
   std::string out = "[";
   bool first = true;
-  for (const auto& entry : rules) {
+  for (const std::string& name : names) {
     if (!first) out += ", ";
     first = false;
-    out += Quoted(entry.first);
+    out += Quoted(name);
   }
   return out + "]";
 }
@@ -2144,50 +2767,14 @@ std::map<std::string, std::string> BuildBackwardImpl(
     const std::map<std::string, Shape>& shapes,
     const std::map<std::string, std::string>& grad_outputs,
     const std::vector<std::string>& targets,
-    const std::map<std::string, Rule>& rules) {
+    const std::map<std::string, Rule>& rules,
+    const ExtraGradRules* extra = nullptr) {
   Backward ctx(b, shapes);
+  ctx.AddConstants(nodes);
   std::map<std::string, std::string> grads(grad_outputs);
 
-  // Reverse topological order, which is what makes the accumulation below
-  // correct: every reader of a tensor is visited before its producer, so by
-  // the time a producer asks for its output gradient the sum is complete.
-  for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
-    const onnx::NodeProto& node = *it;
-    const auto rule = rules.find(node.op_type());
-    if (rule == rules.end()) {
-      // The name a refusal points at: the node's own name where it has one,
-      // its output otherwise. The Python indexes output[0] unconditionally;
-      // a node with no outputs at all would make that an IndexError, so this
-      // falls back to the empty string rather than reading past the end.
-      const std::string where =
-          !node.name().empty()
-              ? node.name()
-              : (node.output_size() > 0 ? node.output(0) : std::string());
-      const std::string hint =
-          IsControlFlowOp(node.op_type())
-              ? " -- if its condition/trip-count is actually static, "
-                "onnx_simplifier's simplify() may eliminate it before this "
-                "module ever sees it (see IsControlFlowOp's own comment)"
-              : "";
-      throw UnsupportedOpError(
-          "no gradient rule for op type " + Quoted(node.op_type()) + " (node " +
-          Quoted(where) + ")" + hint + "; graph_grad differentiates " +
-          SupportedOpsList(rules));
-    }
-    if (node.output_size() != 1) {
-      throw UnsupportedOpError(
-          node.op_type() + " has " + std::to_string(node.output_size()) +
-          " outputs; only single-output nodes are differentiated here");
-    }
-    const auto seed = grads.find(node.output(0));
-    if (seed == grads.end()) {
-      // Nothing downstream depends on this node, so every gradient it would
-      // produce is zero. Emitting those zeros would be correct and pure
-      // waste.
-      continue;
-    }
-    const std::string g = seed->second;
-    const std::vector<OptStr> contributions = rule->second(ctx, node, g);
+  const auto accumulate = [&](const onnx::NodeProto& node,
+                              const std::vector<OptStr>& contributions) {
     if (contributions.size() != static_cast<size_t>(node.input_size())) {
       throw std::logic_error("the " + node.op_type() + " rule returned " +
                              std::to_string(contributions.size()) +
@@ -2209,6 +2796,78 @@ std::map<std::string, std::string> BuildBackwardImpl(
         existing->second = b.Add(existing->second, contribution);
       }
     }
+  };
+
+  // Reverse topological order, which is what makes the accumulation below
+  // correct: every reader of a tensor is visited before its producer, so by
+  // the time a producer asks for its output gradient the sum is complete.
+  for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
+    const onnx::NodeProto& node = *it;
+    // A Constant has no inputs, so it passes no gradient on; the rules that use
+    // its value read it through the context.
+    if (node.op_type() == "Constant") continue;
+    if (extra != nullptr) {
+      // Multi-output rules first, as build_backward checks
+      // _MULTI_OUTPUT_RULES before its single-output table.
+      const auto multi = extra->multi_output.find(node.op_type());
+      if (multi != extra->multi_output.end()) {
+        GradList gs;
+        bool any = false;
+        for (const std::string& out : node.output()) {
+          const auto found = grads.find(out);
+          if (found == grads.end()) {
+            gs.emplace_back(std::nullopt);
+          } else {
+            gs.emplace_back(found->second);
+            any = true;
+          }
+        }
+        if (!any) continue;
+        accumulate(node, multi->second(ctx, node, gs));
+        continue;
+      }
+    }
+    const auto rule = rules.find(node.op_type());
+    const ExtraGradRule* extra_rule = nullptr;
+    if (rule == rules.end() && extra != nullptr) {
+      const auto found = extra->single_output.find(node.op_type());
+      if (found != extra->single_output.end()) extra_rule = &found->second;
+    }
+    if (rule == rules.end() && extra_rule == nullptr) {
+      // The name a refusal points at: the node's own name where it has one,
+      // its output otherwise. The Python indexes output[0] unconditionally;
+      // a node with no outputs at all would make that an IndexError, so this
+      // falls back to the empty string rather than reading past the end.
+      const std::string where =
+          !node.name().empty()
+              ? node.name()
+              : (node.output_size() > 0 ? node.output(0) : std::string());
+      const std::string hint =
+          IsControlFlowOp(node.op_type())
+              ? " -- if its condition/trip-count is actually static, "
+                "onnx_simplifier's simplify() may eliminate it before this "
+                "module ever sees it (see IsControlFlowOp's own comment)"
+              : "";
+      throw UnsupportedOpError(
+          "no gradient rule for op type " + Quoted(node.op_type()) + " (node " +
+          Quoted(where) + ")" + hint + "; graph_grad differentiates " +
+          SupportedOpsList(rules, extra));
+    }
+    if (node.output_size() != 1) {
+      throw UnsupportedOpError(
+          node.op_type() + " has " + std::to_string(node.output_size()) +
+          " outputs; only single-output nodes are differentiated here");
+    }
+    const auto seed = grads.find(node.output(0));
+    if (seed == grads.end()) {
+      // Nothing downstream depends on this node, so every gradient it would
+      // produce is zero. Emitting those zeros would be correct and pure
+      // waste.
+      continue;
+    }
+    const std::string g = seed->second;
+    accumulate(node, extra_rule != nullptr ? (*extra_rule)(ctx, node, {g})
+                                           : rule->second(ctx, node, g));
   }
 
   std::map<std::string, std::string> result;
@@ -2316,4 +2975,13 @@ std::map<std::string, std::string> BuildBackwardWithHandWrittenRules(
   rules["Mul"] = &GradMul;
   rules["Div"] = &GradDiv;
   return BuildBackwardImpl(b, nodes, shapes, grad_outputs, targets, rules);
+}
+
+std::map<std::string, std::string> BuildBackwardWithExtraRules(
+    GraphBuilder& b, const std::vector<onnx::NodeProto>& nodes,
+    const std::map<std::string, std::vector<int64_t>>& shapes,
+    const std::map<std::string, std::string>& grad_outputs,
+    const std::vector<std::string>& targets, const ExtraGradRules& extra) {
+  return BuildBackwardImpl(b, nodes, shapes, grad_outputs, targets, Rules(),
+                           &extra);
 }

@@ -17,6 +17,7 @@
 #include "blockfinder/Bgzf.hpp"
 #include "gzip/deflate.hpp"
 #include "gzip/format.hpp"
+#include "AdaptiveChunkSchedule.hpp"
 
 
 namespace rapidgzip
@@ -35,37 +36,26 @@ class GzipBlockFinder final :
     public BlockFinderInterface
 {
 public:
-    using BlockOffsets = std::vector<size_t>;
+    using BlockOffsets = std::vector<uint64_t>;
 
 public:
     explicit
     GzipBlockFinder( UniqueFileReader fileReader,
-                     size_t           spacing ) :
+                     uint64_t         spacing ) :
         m_file( std::move( fileReader ) ),
-        m_fileSizeInBits( m_file->size()
-                          ? std::make_optional( *m_file->size() * CHAR_BIT )
-                          : std::nullopt ),
-        m_spacingInBits( spacing * CHAR_BIT )
+        m_fileSizeInBits( optional::transform( m_file ? m_file->size() : std::nullopt,
+                                               [] ( auto size ) { return size * BYTE_SIZE; } ) ),
+        /* The spacing is in the compressed stream, so it is hard to gauge the minimum size that makes sense.
+         * Furthermore, this is also used for bzip2. But even the compressed block size has a minimum size for
+         * magic bits, so anything smaller than 4 (for deflate Fixed Huffman blocks), or 48 bzip2 magic bits
+         * makes no sense at all. For this helper, it is only important to have a non-zero positive spacing. */
+        m_spacingInBits( std::max( uint64_t( 1_Ki ), spacing ) * BYTE_SIZE )
     {
-        if ( m_spacingInBits < 32_Ki ) {
-            /* Well, actually, it could make sense because this is about the spacing in the compressed data but
-             * then even more! A spacing of 32 KiB in uncompressed data can lead to index sizes up to the
-             * decompressed file. A spacing of 32 KiB in the compressed data can only lead to an index equal that
-             * of the compressed file, so it behaves much more reasonable! */
-            throw std::invalid_argument( "A spacing smaller than the window size makes no sense!" );
-        }
-
-        const auto detectedFormat = determineFileTypeAndOffset( m_file );
-        if ( !detectedFormat ) {
-            throw std::invalid_argument( "Failed to detect a valid file format." );
-        }
-
-        m_fileType = detectedFormat->first;
-        if ( m_fileType == FileType::BGZF ) {
+        if ( fileType() == FileType::BGZF ) {
             m_bgzfBlockFinder = std::make_unique<blockfinder::Bgzf>( m_file->clone() );
         }
 
-        m_blockOffsets.push_back( detectedFormat->second );
+        m_blockOffsets.push_back( /* header end is the first block offset */ m_detectedFileTypeAndHeaderEnd.second );
     }
 
     /**
@@ -95,7 +85,21 @@ public:
     [[nodiscard]] FileType
     fileType() const noexcept
     {
-        return m_fileType;
+        return m_detectedFileTypeAndHeaderEnd.first;
+    }
+
+    /**
+     * Feed the confirmed block offsets to the adaptive schedule.
+     * @param verbose Print the new spacing and ratio when the spacing changes.
+     * @return Whether the spacing changed.
+     */
+    [[nodiscard]] bool
+    updateChunkSchedule( const BlockMap& blockMap,
+                         uint64_t        maxDecodedChunkSize,
+                         bool            verbose = false )
+    {
+        const std::scoped_lock lock( m_mutex );
+        return m_chunkSchedule.update( blockMap, maxDecodedChunkSize, verbose );
     }
 
     /**
@@ -103,7 +107,7 @@ public:
      * partitioning will be done before the largest inserted block offset.
      */
     void
-    insert( size_t blockOffset )
+    insert( uint64_t blockOffset )
     {
         const std::scoped_lock lock( m_mutex );
         insertUnsafe( blockOffset );
@@ -117,13 +121,13 @@ public:
      *         be returned based on @ref m_spacingInBits.
      * @todo ADD TESTS FOR THIS
      */
-    [[nodiscard]] std::pair<std::optional<size_t>, GetReturnCode>
+    [[nodiscard]] std::pair<std::optional<uint64_t>, GetReturnCode>
     get( size_t                  blockIndex,
          [[maybe_unused]] double timeoutInSeconds ) override
     {
         const std::scoped_lock lock( m_mutex );
 
-        if ( m_fileType == FileType::BGZF ) {
+        if ( fileType() == FileType::BGZF ) {
             return getBgzfBlock( blockIndex );
         }
 
@@ -131,63 +135,68 @@ public:
             return { m_blockOffsets[blockIndex], GetReturnCode::SUCCESS };
         }
 
-        assert( !m_blockOffsets.empty() );
-        const auto blockIndexOutside = blockIndex - m_blockOffsets.size();  // >= 0
-        const auto partitionIndex = firstPartitionIndex() + blockIndexOutside;
-        const auto blockOffset = partitionIndex * m_spacingInBits;
-
-        if ( !m_fileSizeInBits ) {
-            if ( const auto fileSize = m_file->size() ) {
-                m_fileSizeInBits = *fileSize * CHAR_BIT;
-            }
+        if ( m_blockOffsets.empty() ) {
+            return { std::nullopt, GetReturnCode::FAILURE };
         }
-        if ( !m_fileSizeInBits || ( blockOffset < *m_fileSizeInBits ) ) {
-            return { blockOffset, GetReturnCode::SUCCESS };
+        const auto size = fileSize();
+        if ( m_finalized ) {
+            return { size, GetReturnCode::FAILURE };
         }
-
-        /* Return the file size as offset for all indexes past the file.
-         * This avoids:
-         *  - the BlockFetcher waiting until this index becomes "available"
-         *  - the previous index offset not being used because there is no untilOffset for it */
-        if ( partitionIndex > 0 ) {
-            return { *m_fileSizeInBits, GetReturnCode::FAILURE };
+        const auto blockOffset = m_chunkSchedule.get( blockIndex - m_blockOffsets.size(), m_blockOffsets.back(), size );
+        if ( !blockOffset ) {
+            /* Return the file size as offset for all indexes past the file.
+             * This avoids:
+             *  - the BlockFetcher waiting until this index becomes "available"
+             *  - the previous index offset not being used because there is no untilOffset for it */
+            return { size, GetReturnCode::FAILURE };
         }
-
-        /* This shouldn't happen. */
-        return { 0, GetReturnCode::FAILURE };
+        if ( size && ( *blockOffset >= *size ) ) {
+            return { *size, GetReturnCode::FAILURE };
+        }
+        return { blockOffset, GetReturnCode::SUCCESS };
     }
 
     /**
      * @return Index for the block at the requested offset.
      */
     [[nodiscard]] size_t
-    find( size_t encodedBlockOffsetInBits ) const override
+    find( uint64_t encodedBlockOffsetInBits ) const override
     {
         const std::scoped_lock lock( m_mutex );
 
-        /* Find in sorted vector by bisection. */
-        const auto match = std::lower_bound( m_blockOffsets.begin(), m_blockOffsets.end(), encodedBlockOffsetInBits );
-        if ( ( match != m_blockOffsets.end() ) && ( *match == encodedBlockOffsetInBits ) ) {
-            return std::distance( m_blockOffsets.begin(), match );
+        if ( m_blockOffsets.empty() ) {
+            throw std::out_of_range( "No blocks were found for the requested offset "
+                                     + std::to_string( encodedBlockOffsetInBits ) + "!" );
         }
 
-        if ( ( encodedBlockOffsetInBits > m_blockOffsets.back() )
-             && ( encodedBlockOffsetInBits % m_spacingInBits == 0 ) )
+        if ( encodedBlockOffsetInBits < m_blockOffsets.front() ) {
+            throw std::out_of_range( "No block with the specified offset "
+                                     + std::to_string( encodedBlockOffsetInBits ) + " exists!" );
+        }
+
+        if ( encodedBlockOffsetInBits <= m_blockOffsets.back() ) {
+            /* Find the last confirmed block at or before the requested offset by bisection. */
+            const auto upper = std::upper_bound( m_blockOffsets.begin(), m_blockOffsets.end(),
+                                                 encodedBlockOffsetInBits );
+            return static_cast<size_t>( std::distance( m_blockOffsets.begin(), std::prev( upper ) ) );
+        }
+
+        /* Offset inside the range of a guessed chunk. */
+        if ( const auto relativeIndex = m_chunkSchedule.find( encodedBlockOffsetInBits, m_blockOffsets.back() );
+             relativeIndex.has_value() )
         {
-            const auto blockIndex = m_blockOffsets.size()
-                                    + ( encodedBlockOffsetInBits / m_spacingInBits - firstPartitionIndex() );
-            assert( ( firstPartitionIndex() + ( blockIndex - m_blockOffsets.size() ) ) * m_spacingInBits
-                    == encodedBlockOffsetInBits /* see get for the inverse calculation this is taken from. */ );
-            return blockIndex;
+            return m_blockOffsets.size() + *relativeIndex;
         }
 
-        throw std::out_of_range( "No block with the specified offset " + std::to_string( encodedBlockOffsetInBits )
-                                 + " exists in the block finder map!" );
+        /* Between the last confirmed block and the first unconfirmed guess. */
+        return m_blockOffsets.size() - 1;
     }
 
     void
-    setBlockOffsets( const std::vector<size_t>& blockOffsets )
+    setBlockOffsets( const std::vector<uint64_t>& blockOffsets )
     {
+        /* An empty list is valid for an empty archive. get() returns FAILURE and find() throws a clear
+         * out_of_range, so no caller dereferences the empty vector. */
         /* Replace all state under the same lock that get(), find(), and size() use. Calling finalize() here
          * would take the non-recursive mutex a second time. */
         const std::scoped_lock lock( m_mutex );
@@ -195,21 +204,15 @@ public:
         m_finalized = true;
     }
 
-    [[nodiscard]] size_t
-    partitionOffsetContainingOffset( size_t blockOffset ) const
+    [[nodiscard]] uint64_t
+    partitionOffsetContainingOffset( uint64_t blockOffset ) const
     {
-        /* Round down to m_spacingInBits grid. */
-        return ( blockOffset / m_spacingInBits ) * m_spacingInBits;
-    }
-
-    [[nodiscard]] constexpr size_t
-    spacingInBits() const noexcept
-    {
-        return m_spacingInBits;
+        const std::scoped_lock lock( m_mutex );
+        return m_chunkSchedule.partitionContaining( blockOffset );
     }
 
 private:
-    [[nodiscard]] std::optional<size_t>
+    [[nodiscard]] std::optional<uint64_t>
     fileSize()
     {
         if ( m_fileSizeInBits ) {
@@ -226,14 +229,8 @@ private:
     }
 
     bool
-    insertUnsafe( size_t blockOffset )
+    insertUnsafe( uint64_t blockOffset )
     {
-        /* The Bgzf finder returns this sentinel at EOF. A file with unknown size must not store it as a block
-         * offset because the finder would then keep returning it forever. */
-        if ( blockOffset == std::numeric_limits<size_t>::max() ) {
-            return false;
-        }
-
         const auto size = fileSize();
         if ( size.has_value() && ( blockOffset >= *size ) ) {
             return false;
@@ -256,19 +253,19 @@ private:
     {
         while ( blockIndex + m_batchFetchCount >= m_blockOffsets.size() ) {
             const auto nextOffset = m_bgzfBlockFinder->find();
-            if ( nextOffset == std::numeric_limits<size_t>::max() ) {
+            if ( !nextOffset ) {
                 break;
             }
-            if ( nextOffset < m_blockOffsets.back() + m_spacingInBits ) {
+            if ( *nextOffset < m_blockOffsets.back() + m_spacingInBits ) {
                 continue;
             }
-            if ( !insertUnsafe( nextOffset ) ) {
+            if ( !insertUnsafe( *nextOffset ) ) {
                 break;
             }
         }
     }
 
-    [[nodiscard]] std::pair<std::optional<size_t>, GetReturnCode>
+    [[nodiscard]] std::pair<std::optional<uint64_t>, GetReturnCode>
     getBgzfBlock( size_t blockIndex )
     {
         if ( m_bgzfBlockFinder && !m_finalized ) {
@@ -285,36 +282,35 @@ private:
         return { std::nullopt, GetReturnCode::FAILURE };
     }
 
-    /**
-     * @return the "index" corresponding to the first "guessed" block offset given by the formula i * m_spacingInBits
-     *         for i in N_0 with the requirement that it must be larger (not equal) than the last confirmed offset.
-     */
-    [[nodiscard]] size_t
-    firstPartitionIndex() const
-    {
-        /* Consider a spacing of 2. The guesses would return offsets at 0, 2, 4, 6, ...
-         * If the last confirmed offset was 0 or 1 , then the next partition offset would be 2, i.e.,
-         * we should return the index 1. If the last confirmed offset was 2 or 3, we should return 2 and so on.
-         * This means we want to divide by the spacing and round the result down and add plus 1 to that. */
-        return m_blockOffsets.back() / m_spacingInBits + 1;
-    }
-
 private:
     mutable std::mutex m_mutex;
 
     const UniqueFileReader m_file;
-    std::optional<size_t> m_fileSizeInBits;
-    bool m_finalized{ false };
-    const size_t m_spacingInBits;
+    std::optional<uint64_t> m_fileSizeInBits;
+    std::atomic<bool> m_finalized{ false };
+    const uint64_t m_spacingInBits;
+
+    /** Detected early because the adaptive schedule needs the file type during construction. */
+    const std::pair<FileType, /* offset */ size_t> m_detectedFileTypeAndHeaderEnd =
+        [] ( const auto& file )
+        {
+            auto gzipHeaderError = Error::NONE;
+            const auto detectedFormat = determineFileTypeAndOffset( file, &gzipHeaderError );
+            if ( !detectedFormat ) {
+                throw std::invalid_argument( formatFileTypeDetectionError( gzipHeaderError ) );
+            }
+            return *detectedFormat;
+        } ( m_file );
+
+    AdaptiveChunkSchedule m_chunkSchedule{ m_spacingInBits, m_detectedFileTypeAndHeaderEnd.first };
 
     /**
      * These should only contain confirmed block offsets in order. Use a deque to avoid having to move all
      * subsequent elements when inserting into the sorted container.
      */
-    std::deque<size_t> m_blockOffsets;
+    std::deque<uint64_t> m_blockOffsets;
 
     /** Only used for Bgzf files in which case it will gather offsets in chunks of this. */
-    FileType m_fileType{ FileType::NONE };
     std::unique_ptr<blockfinder::Bgzf> m_bgzfBlockFinder;
     const size_t m_batchFetchCount = std::max<size_t>( 16, 3ULL * std::thread::hardware_concurrency() );
 };

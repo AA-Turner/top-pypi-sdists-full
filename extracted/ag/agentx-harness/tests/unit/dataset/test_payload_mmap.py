@@ -25,27 +25,6 @@ def _make_raw_conversation(
     return Conversation(session_id=session_id, turns=turns)
 
 
-class _RacingCursorMmap:
-    """Expose deterministic shared-cursor races while preserving slice reads."""
-
-    def __init__(self, data: bytes) -> None:
-        self._data = data
-        self._position = 0
-        self._seek_barrier = Barrier(2)
-
-    def __getitem__(self, key: slice) -> bytes:
-        return self._data[key]
-
-    def seek(self, offset: int) -> None:
-        self._position = offset
-        self._seek_barrier.wait(timeout=5)
-
-    def read(self, size: int) -> bytes:
-        start = self._position
-        self._position += size
-        return self._data[start : start + size]
-
-
 @pytest.mark.asyncio
 async def test_payload_mmap_round_trip(tmp_path, monkeypatch):
     """Test writing and reading payload bytes through the mmap backing store."""
@@ -119,24 +98,19 @@ async def test_conversation_format_returns_none_for_payload_bytes(
 
 
 @pytest.mark.asyncio
-async def test_conversation_mmap_parallel_reads_do_not_share_cursor(
+async def test_concurrent_conversation_reads_do_not_share_mmap_cursor(
     tmp_path, monkeypatch
 ):
-    """Parallel conversation reads must use independent mmap byte ranges."""
+    """Executor reads use independent slices instead of the mmap file position."""
     monkeypatch.setenv("AIPERF_DATASET_MMAP_BASE_PATH", str(tmp_path))
-
-    store = MemoryMapDatasetBackingStore(benchmark_id="test_parallel_reads")
+    store = MemoryMapDatasetBackingStore(benchmark_id="test_concurrent_reads")
     await store.initialize()
-
-    conversations = {
-        "conv-1": _make_raw_conversation(
-            "conv-1", [{"messages": [{"role": "user", "content": "a" * 1024}]}]
-        ),
-        "conv-2": _make_raw_conversation(
-            "conv-2", [{"messages": [{"role": "user", "content": "b" * 2048}]}]
-        ),
-    }
-    await store.add_conversations(conversations)
+    await store.add_conversation(
+        "conv-1", Conversation(session_id="conv-1", turns=[Turn(role="user")])
+    )
+    await store.add_conversation(
+        "conv-2", Conversation(session_id="conv-2", turns=[Turn(role="user")])
+    )
     await store.finalize()
 
     metadata = store.get_client_metadata()
@@ -144,27 +118,35 @@ async def test_conversation_mmap_parallel_reads_do_not_share_cursor(
         metadata.data_file_path,
         metadata.index_file_path,
     )
-    original_mmap = client.data_mmap
-    client.data_mmap = _RacingCursorMmap(bytes(original_mmap[:]))
 
+    original_mmap = client.data_mmap
+    raw_data = bytes(original_mmap[:])
+    read_barrier = Barrier(2)
+
+    class ConcurrentSliceProbe:
+        def __getitem__(self, key: slice) -> bytes:
+            read_barrier.wait(timeout=5)
+            return raw_data[key]
+
+        def seek(self, offset: int) -> None:
+            raise AssertionError(f"shared mmap cursor seek attempted: {offset}")
+
+        def read(self, size: int) -> bytes:
+            raise AssertionError(f"shared mmap cursor read attempted: {size}")
+
+    client.data_mmap = ConcurrentSliceProbe()
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = {
-                conversation_id: executor.submit(
-                    client.get_conversation, conversation_id
-                )
-                for conversation_id in conversations
-            }
-            loaded = {
-                conversation_id: future.result(timeout=5)
-                for conversation_id, future in futures.items()
-            }
-
-        assert loaded == conversations
+            results = list(executor.map(client.get_conversation, ("conv-1", "conv-2")))
     finally:
         client.data_mmap = original_mmap
-        client.close()
-        await store.stop()
+
+    assert [conversation.session_id for conversation in results] == [
+        "conv-1",
+        "conv-2",
+    ]
+    client.close()
+    await store.stop()
 
 
 @pytest.mark.asyncio
@@ -429,6 +411,37 @@ async def test_payload_mmap_persists_turn_scalars(tmp_path, monkeypatch):
     await store.stop()
 
 
+@pytest.mark.asyncio
+async def test_payload_mmap_persists_sequence_count(tmp_path, monkeypatch):
+    """The index counts sequences at build time, so the worker can restore
+    them after stripping payload bytes without decoding each request."""
+    from aiperf.dataset.memory_map_utils import PayloadOffset
+
+    monkeypatch.setenv("AIPERF_DATASET_MMAP_BASE_PATH", str(tmp_path))
+    store = MemoryMapDatasetBackingStore(
+        benchmark_id="test_payload_choices", format=MemoryMapFormat.PAYLOAD_BYTES
+    )
+    await store.initialize()
+    payloads = [{"prompt": ["a", "b"], "n": 2}, {"messages": [], "model": "m"}]
+    conv = Conversation(
+        session_id="conv-1",
+        turns=[Turn(role="user", raw_payload=p) for p in payloads],
+    )
+    await store.add_conversation("conv-1", conv)
+    await store.finalize()
+
+    metadata = store.get_client_metadata()
+    client = MemoryMapDatasetClient(metadata.data_file_path, metadata.index_file_path)
+    assert [client.get_payload_turn("conv-1", i).num_choices for i in (0, 1)] == [
+        4,
+        1,
+    ]
+    assert PayloadOffset(offset=0, size=0).num_choices == 1
+
+    client.close()
+    await store.stop()
+
+
 @pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
 def test_payload_offset_audio_duration_seconds_rejects_non_positive_or_non_finite(
     value,
@@ -437,3 +450,45 @@ def test_payload_offset_audio_duration_seconds_rejects_non_positive_or_non_finit
 
     with pytest.raises(ValueError):
         PayloadOffset(offset=0, size=0, audio_duration_seconds=value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fmt", [MemoryMapFormat.CONVERSATION, MemoryMapFormat.PAYLOAD_BYTES]
+)  # fmt: skip
+async def test_add_conversations_shares_one_write_across_small_conversations(
+    tmp_path, monkeypatch, fmt
+):
+    """A batch of small conversations is one write and still reads back."""
+    monkeypatch.setenv("AIPERF_DATASET_MMAP_BASE_PATH", str(tmp_path))
+    store = MemoryMapDatasetBackingStore(benchmark_id=f"test_batch_{fmt}", format=fmt)
+    await store.initialize()
+    payloads = {f"conv-{i}": [{"i": i}, {"text": "x" * i}] for i in range(200)}
+    writes = []
+    original_write = store._write_bytes
+
+    async def record_write(data: bytes) -> None:
+        writes.append(data)
+        await original_write(data)
+
+    monkeypatch.setattr(store, "_write_bytes", record_write)
+    await store.add_conversations(
+        {sid: _make_raw_conversation(sid, turns) for sid, turns in payloads.items()}
+    )
+    await store.finalize()
+    assert len(writes) == 1
+
+    metadata = store.get_client_metadata()
+    client = MemoryMapDatasetClient(metadata.data_file_path, metadata.index_file_path)
+    try:
+        assert client.index.conversation_ids == list(payloads)
+        for sid, turns in payloads.items():
+            if fmt == MemoryMapFormat.PAYLOAD_BYTES:
+                for index, payload in enumerate(turns):
+                    assert orjson.loads(client.get_payload_bytes(sid, index)) == payload
+            else:
+                conversation = client.get_conversation(sid)
+                assert [turn.raw_payload for turn in conversation.turns] == turns
+    finally:
+        client.close()
+        await store.stop()

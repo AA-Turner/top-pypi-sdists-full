@@ -112,6 +112,117 @@ def seg_radius(radius_per_wire, segs_per_wire):
     return np.repeat(radius_per_wire, segs_per_wire)
 
 
+def check_polylines(wires_polylines):
+    """Refuse a wire that is not an ``(M, 3)`` polyline with ``M >= 2``.
+    `wires_polylines` are arrays already."""
+    for i, pl in enumerate(wires_polylines):
+        if pl.ndim != 2 or pl.shape[0] < 2 or pl.shape[1] != 3:
+            raise ValueError(f"wire {i}: polyline must be (M, 3) with M >= 2")
+
+
+def normalize_mesh(
+    wires_polylines, n_per_edge_per_wire, nsegs, *, int_counts, every_edge, terse
+):
+    """`n_per_edge_per_wire` → one list of per-edge segment counts per wire.
+
+    A wire's entry is None (every edge `nsegs`), a scalar (every edge that
+    count, as ``int``) or one count per edge. The families differ, and each
+    keeps its own behaviour (sharing audit FE-1, held by
+    tests/test_constructor_spec_fe1.py):
+
+    - `int_counts`: a per-edge sequence is cast entry by entry to ``int``;
+      False keeps its entries as given (``list(npe)``).
+    - `every_edge`: refuse a count below 1, after the length check.
+    - `terse`: the length messages say ``n_wires`` / ``n_edges`` and not
+      ``number of wires`` / ``number of edges``.
+    """
+    n_w = len(wires_polylines)
+    if n_per_edge_per_wire is None:
+        n_per_edge_per_wire = [None] * n_w
+    if len(n_per_edge_per_wire) != n_w:
+        wires_word = "n_wires" if terse else "number of wires"
+        raise ValueError(
+            f"n_per_edge_per_wire length {len(n_per_edge_per_wire)} "
+            f"!= {wires_word} {n_w}"
+        )
+    edges_word = "n_edges" if terse else "number of edges"
+    out = []
+    for i, (pl, npe) in enumerate(zip(wires_polylines, n_per_edge_per_wire)):
+        n_edges_w = pl.shape[0] - 1
+        if npe is None:
+            npe = nsegs
+        if np.isscalar(npe):
+            npe = [int(npe)] * n_edges_w
+        npe = [int(v) for v in npe] if int_counts else list(npe)
+        if len(npe) != n_edges_w:
+            raise ValueError(
+                f"wire {i}: n_per_edge length {len(npe)} != {edges_word} {n_edges_w}"
+            )
+        if every_edge and any(v < 1 for v in npe):
+            raise ValueError(f"wire {i}: every edge needs >= 1 segment")
+        out.append(npe)
+    return out
+
+
+FEEDS_EMPTY_REFUSAL = "feeds must contain at least one entry"
+
+
+def normalize_feeds(
+    feeds,
+    feed_wire_index,
+    feed_arclength,
+    n_wires,
+    *,
+    other_ports=(),
+    empty_refusal=FEEDS_EMPTY_REFUSAL,
+    empty_after_entries=False,
+):
+    """`feeds` → ``[(wire_index, arclength or None, complex voltage), ...]``.
+
+    ``feeds=None`` is one 1 V feed on `feed_wire_index` at `feed_arclength`.
+    An empty list is refused with `empty_refusal` unless one of
+    `other_ports` (the family's other drive specs) is truthy; their
+    truthiness is read only for an empty list, in order, stopping at the
+    first truthy one. Emptiness is tested with ``len(feeds)`` before the
+    entries are read, or, with `empty_after_entries`, on the normalised list
+    after them, which is razor2p's order.
+    """
+    if feeds is None:
+        if not (0 <= feed_wire_index < n_wires):
+            raise ValueError(f"feed_wire_index {feed_wire_index} out of range")
+        return [(int(feed_wire_index), feed_arclength, 1.0 + 0.0j)]
+    if not empty_after_entries and len(feeds) == 0 and _no_port(other_ports):
+        raise ValueError(empty_refusal)
+    norm = []
+    for i, f in enumerate(feeds):
+        if len(f) != 3:
+            raise ValueError(
+                f"feeds[{i}]: expected (wire_index, arclength, voltage), got {f!r}"
+            )
+        w_i, arc_i, v_i = f
+        if not (0 <= w_i < n_wires):
+            raise ValueError(
+                f"feeds[{i}]: wire_index {w_i} out of range [0, {n_wires})"
+            )
+        norm.append((int(w_i), None if arc_i is None else float(arc_i), complex(v_i)))
+    if empty_after_entries and not norm and _no_port(other_ports):
+        raise ValueError(empty_refusal)
+    return norm
+
+
+def _no_port(ports):
+    return all(not p for p in ports)
+
+
+def check_feed_model(feed_model, allowed):
+    """Refuse a `feed_model` outside the two-entry `allowed`, which the
+    message names in the family's own order."""
+    if feed_model not in allowed:
+        raise ValueError(
+            f"feed_model must be {allowed[0]!r} or {allowed[1]!r}, got {feed_model!r}"
+        )
+
+
 def check_junction_coincidence(wires_polylines, n_per_edge_per_wire, junctions):
     """Refuse junction groups whose member wire-ends do not coincide.
 
@@ -1367,21 +1478,25 @@ def _short_segment_wires(wires_polylines, n_per_edge_per_wire, radius_per_wire):
     return found
 
 
-def short_segment_message(family, found):
-    """The advisory sentence for `short_segment_wires`' result."""
+def short_segment_message(family, found, wire_labels=None):
+    """The advisory sentence for `short_segment_wires`' result, naming each
+    wire by the deck's own tags when `wire_labels` carries them, else by its
+    index, called that (momwire#2111, `wire_name`)."""
     w0, worst, _ = found[0]
+    first = wire_name(wire_labels, w0)
     if len(found) == 1:
-        who = f"wire {w0} has segments {worst:.3g} radii long (shortest)"
+        who = f"{first} has segments {worst:.3g} radii long (shortest)"
     else:
         named = [
-            f"{w} ({ratio:.3g} radii)" for w, ratio, _n in found[:_SHORT_SEGMENT_NAMED]
+            f"{wire_name(wire_labels, w)} ({ratio:.3g} radii)"
+            for w, ratio, _n in found[:_SHORT_SEGMENT_NAMED]
         ]
         more = len(found) - _SHORT_SEGMENT_NAMED
         if more > 0:
             named.append(f"and {more} more")
         who = (
-            f"wires {', '.join(named)} have segments shorter than "
-            f"{SHORT_SEGMENT_FLOOR:g} radii, worst {worst:.3g} on wire {w0}"
+            f"{', '.join(named)} have segments shorter than "
+            f"{SHORT_SEGMENT_FLOOR:g} radii, worst {worst:.3g} on {first}"
         )
     return (
         f"{family}: {who}; below {SHORT_SEGMENT_FLOOR:g} radii the thin-wire "
@@ -1391,14 +1506,21 @@ def short_segment_message(family, found):
 
 
 def advise_short_segments(
-    family, wires_polylines, n_per_edge_per_wire, radius_per_wire, *, exact_kernel=False
+    family,
+    wires_polylines,
+    n_per_edge_per_wire,
+    radius_per_wire,
+    *,
+    exact_kernel=False,
+    wire_labels=None,
 ):
     """Warn `ShortSegments` once, naming the wires and the worst delta/a.
     Called from every solver's constructor once the mesh is final.
     `exact_kernel`: the exact ring kernel runs in this solve (resolved, not
     requested), which silences it (see `ShortSegments`) -- or, per wire, a
     tuple of bools (`exact_kernel_wires()`, momwire#1619): only the wires it
-    reaches are silent."""
+    reaches are silent. `wire_labels`: per wire, the deck's own tags, which
+    the advisory names (momwire#2111)."""
     per_wire = isinstance(exact_kernel, (tuple, list))
     if exact_kernel and not per_wire:
         return
@@ -1406,7 +1528,11 @@ def advise_short_segments(
     if per_wire:
         found = [f for f in found if not exact_kernel[f[0]]]
     if found:
-        warnings.warn(short_segment_message(family, found), ShortSegments, stacklevel=3)
+        warnings.warn(
+            short_segment_message(family, found, wire_labels),
+            ShortSegments,
+            stacklevel=3,
+        )
 
 
 def solver_gaps(solver, *, junctions_are_gaps=False, end_ports_are_gaps=True):
@@ -1417,16 +1543,26 @@ def solver_gaps(solver, *, junctions_are_gaps=False, end_ports_are_gaps=True):
 
     `end_ports_are_gaps=False` leaves out the ports on a ONE-member junction
     (a lone wire end: the end-port feed), whose gap is geometric rather than
-    the mesh's -- under the exact ring kernel it converges (momwire#1412)."""
+    the mesh's -- under the exact ring kernel it converges (momwire#1412).
+
+    Each wire is named by the deck's own tags when the solver carries them
+    (`_wire_labels`, momwire#2111), else by its index, called that."""
+    labels = getattr(solver, "_wire_labels", None)
     gaps = []
     for i, (w, arc, _v) in enumerate(getattr(solver, "feeds", None) or []):
         pos = "its midpoint" if arc is None else f"{float(arc):.4g} m"
-        gaps.append((f"source {i} (wire {w} at {pos})", [(int(w), arc)]))
+        gaps.append(
+            (f"source {i} ({wire_name(labels, int(w))} at {pos})", [(int(w), arc)])
+        )
     for i, (w, arc, _z) in enumerate(getattr(solver, "lumped_loads", None) or []):
         pos = "its midpoint" if arc is None else f"{float(arc):.4g} m"
-        gaps.append((f"load {i} (wire {w} at {pos})", [(int(w), arc)]))
+        gaps.append(
+            (f"load {i} ({wire_name(labels, int(w))} at {pos})", [(int(w), arc)])
+        )
     for i, (w, end, _v) in enumerate(getattr(solver, "node_gaps", None) or []):
-        gaps.append((f"node gap {i} (wire {w} {end})", [(int(w), end)]))
+        gaps.append(
+            (f"node gap {i} ({wire_name(labels, int(w))} {end})", [(int(w), end)])
+        )
     junctions = getattr(solver, "junctions", None) or []
     ported = set()
     for kind, ports in (

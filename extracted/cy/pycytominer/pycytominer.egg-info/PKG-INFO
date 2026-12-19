@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycytominer
-Version: 1.7.1
+Version: 1.8.0
 Summary: Python package for processing image-based profiling data
 Author: Adeniyi Adeboye, Alexandr A. Kalinin, Allen Goodman, Anne E. Carpenter, Beth A. Cimini, Charlotte Bunne, Dave Bunten, Erik Serrano, Erin Weisbart, Gregory P. Way, Hillary Tsang, Jenna Tomkinson, John Arevalo, Juan Caicedo, Kenneth I. Brewer, Michael Bornholdt, Nasim Jamali, Niranj Chandrasekaran, Rebecca Senft, Roshan Kern, Ruifan Pei, Shantanu Singh, Stephen Fleming, Stephen J. Taylor, Vincent Rubinetti
 Maintainer-email: Dave Bunten <dave.bunten@cuanschutz.edu>, "Gregory P. Way" <gregory.way@cuanschutz.edu>, "Kenneth I. Brewer" <ken@kenbrewer.com>
@@ -8,12 +8,11 @@ License-Expression: BSD-3-Clause
 Project-URL: Homepage, https://pycytominer.readthedocs.io/
 Project-URL: Repository, https://github.com/cytomining/pycytominer
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: <3.15,>=3.10
+Requires-Python: <3.15,>=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.md
 Requires-Dist: clevercsv<0.9,>=0.8.5
@@ -23,14 +22,11 @@ Requires-Dist: pandas>=1.2
 Requires-Dist: pyarrow>=8
 Requires-Dist: pyyaml>=6
 Requires-Dist: scikit-learn>=0.21.2
-Requires-Dist: scipy>=1.5; python_version == "3.10"
-Requires-Dist: scipy>=1.16.1; python_version >= "3.11"
+Requires-Dist: scipy>=1.16.1
 Requires-Dist: sqlalchemy<3,>=1.3.6
 Provides-Extra: anndata
-Requires-Dist: anndata<0.12.2; python_version < "3.11" and extra == "anndata"
-Requires-Dist: anndata>=0.12.2; python_version >= "3.11" and extra == "anndata"
-Requires-Dist: zarr<3.1.1; python_version < "3.11" and extra == "anndata"
-Requires-Dist: zarr>=3.1.1; python_version >= "3.11" and extra == "anndata"
+Requires-Dist: anndata>=0.12.2; extra == "anndata"
+Requires-Dist: zarr>=3.1.1; extra == "anndata"
 Provides-Extra: cell-locations
 Requires-Dist: boto3>=1.26.79; extra == "cell-locations"
 Requires-Dist: fsspec>=2023.1; extra == "cell-locations"
@@ -38,7 +34,10 @@ Requires-Dist: s3fs>=2023.4; extra == "cell-locations"
 Provides-Extra: collate
 Requires-Dist: csvkit<2,>=1; extra == "collate"
 Requires-Dist: cytominer-database==0.3.4; extra == "collate"
-Requires-Dist: setuptools<84,>=65; extra == "collate"
+Requires-Dist: setuptools<85,>=65; extra == "collate"
+Provides-Extra: onnx
+Requires-Dist: onnx>=1.23.2; extra == "onnx"
+Requires-Dist: onnxruntime>=1.31; extra == "onnx"
 Dynamic: license-file
 
 <img height="200" src="https://raw.githubusercontent.com/cytomining/pycytominer/main/logo/with-text-for-light-bg.png?raw=true">
@@ -46,7 +45,7 @@ Dynamic: license-file
 # Data processing for image-based profiling
 
 [![Build Status](https://github.com/cytomining/pycytominer/actions/workflows/integration-test.yml/badge.svg?branch=main)](https://github.com/cytomining/pycytominer/actions/workflows/integration-test.yml?query=branch%3Amain)
-[![Python](https://img.shields.io/badge/python-3.10--3.14-blue)](https://pypi.org/project/pycytominer/)
+[![Python](https://img.shields.io/badge/python-3.11--3.14-blue)](https://pypi.org/project/pycytominer/)
 [![codecov](https://codecov.io/gh/cytomining/pycytominer/graph/badge.svg)](https://codecov.io/gh/cytomining/pycytominer)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![RTD](https://readthedocs.org/projects/pycytominer/badge/?version=latest&style=flat)](https://pycytominer.readthedocs.io/)
@@ -143,6 +142,19 @@ We'd love to hear from you so that we can learn how to best support broad and mu
 
 ## API
 
+### What is a profile?
+
+A **profile** is one row of a table: metadata columns describing an observation plus its feature measurements.
+Pycytominer works with profiles at three levels:
+
+- **Single-cell profiles:** one row per cell.
+- **Aggregated profiles:** one row per group of cells (most often a well).
+- **Consensus profiles:** one row per condition, after collapsing replicates.
+
+Each function's documentation states which level of profiles it expects.
+
+### Processing functions
+
 Pycytominer has five major processing functions:
 
 1. Aggregate - Average single-cell profiles based on metadata information (most often "well").
@@ -185,9 +197,7 @@ url = f"https://media.githubusercontent.com/media/broadinstitute/lincs-cell-pain
 df = pd.read_csv(url)
 
 normalized_df = pycytominer.normalize(
-    profiles=df,
-    method="standardize",
-    samples="Metadata_broad_sample == 'DMSO'"
+    profiles=df, method="standardize", samples="Metadata_broad_sample == 'DMSO'"
 )
 ```
 
@@ -197,9 +207,7 @@ For CytoTable warehouse layouts, you can either load the profile table directory
 from pycytominer import normalize
 from pycytominer.cyto_utils import load_cytotable_profiles, load_profiles
 
-profiles_from_root_df = load_profiles(
-    "path/to/warehouse_root"
-)
+profiles_from_root_df = load_profiles("path/to/warehouse_root")
 
 profiles_from_helper_df = load_cytotable_profiles(
     "path/to/warehouse_root",
@@ -232,15 +240,16 @@ Before using the CLI, keep in mind the following conventions:
   strings.
 - The CLI executes one Pycytominer function per command and writes results to
   disk. For full pipeline orchestration, chain commands in your workflow manager.
-- Output format is controlled by `--output_type` (for example `parquet`); this is
-  not inferred from the filename extension.
+- Output format is inferred from the `--output_file` extension (`.csv`, `.tsv`
+  or `.gz` give CSV, `.h5ad` or `.zarr` give AnnData; anything else is written
+  as parquet). CSV output is gzip-compressed when the name ends in `.gz`. Use `--output_type` to override the
+  format.
 
 ```bash
-# Aggregate profiles (note the parquet output type)
+# Aggregate profiles (the .parquet extension selects Parquet output)
 pycytominer aggregate \
   --profiles path/to/profiles.csv.gz \
   --output_file path/to/profiles_aggregated.parquet \
-  --output_type parquet \
   --strata Metadata_Plate,Metadata_Well \
   --features Cells_AreaShape_Area,Cytoplasm_AreaShape_Area
 
@@ -248,7 +257,6 @@ pycytominer aggregate \
 pycytominer annotate \
   --profiles path/to/profiles_aggregated.parquet \
   --platemap path/to/platemap.csv \
-  --output_type parquet \
   --output_file path/to/profiles_augmented.parquet \
   --join_on Metadata_well_position,Metadata_Well
 
@@ -256,7 +264,6 @@ pycytominer annotate \
 pycytominer normalize \
   --profiles path/to/profiles_augmented.csv.gz \
   --output_file path/to/profiles_normalized.parquet \
-  --output_type parquet \
   --features Cells_AreaShape_Area,Cytoplasm_AreaShape_Area \
   --meta_features Metadata_Plate,Metadata_Well \
   --samples "Metadata_treatment == 'control'" \
@@ -266,7 +273,6 @@ pycytominer normalize \
 pycytominer feature_select \
   --profiles path/to/profiles_normalized.parquet \
   --output_file path/to/profiles_feature_selected.parquet \
-  --output_type parquet
   --features Cells_AreaShape_Area,Cytoplasm_AreaShape_Area \
   --operation variance_threshold,correlation_threshold
 
@@ -274,7 +280,6 @@ pycytominer feature_select \
 pycytominer consensus \
   --profiles path/to/profiles_feature_selected.csv.gz \
   --output_file path/to/profiles_consensus.parquet \
-  --output_type parquet \
   --replicate_columns Metadata_Plate,Metadata_Well \
   --features Cells_AreaShape_Area,Cytoplasm_AreaShape_Area \
   --operation median
@@ -302,6 +307,19 @@ pip install "pycytominer[collate] @ git+https://github.com/cytomining/pycytomine
 ```
 
 If using `pycytominer` in a conda environment, in order to run `collate.py`, you will also want to make sure to add `cytominer-database=0.3.4` to your list of dependencies.
+
+### Saving and reapplying a fitted normalization
+
+`normalize` can save a fitted transform with `transform_output_file` and reapply it later with `fitted_transform_file`.
+Transforms are stored as [ONNX](https://onnx.ai/) files (plain data, so loading never executes code, unlike pickles).
+An existing transform file is never replaced unless you pass `overwrite_transform=True`.
+ONNX support is an optional extra, which keeps the core installation lightweight:
+
+```bash
+pip install "pycytominer[onnx]"
+```
+
+Using `transform_output_file` or `fitted_transform_file` without the extra raises an `ImportError` with this instruction.
 
 ### Creating a cell locations lookup table
 
@@ -357,10 +375,7 @@ url = f"https://media.githubusercontent.com/media/broadinstitute/lincs-cell-pain
 df = pd.read_csv(url)
 output_file = f"{plate}.gct"
 
-pycytominer.cyto_utils.write_gct(
-    profiles=df,
-    output_file=output_file
-)
+pycytominer.cyto_utils.write_gct(profiles=df, output_file=output_file)
 ```
 
 ## Citing Pycytominer

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: python-sbom
-Version: 0.7.0
+Version: 0.7.1
 Import-Name: python_sbom
 Summary: SBOMs for Python distributions: write PEP 770 CycloneDX SBOMs into wheels.
 Project-URL: Changelog, https://python-sbom.readthedocs.io/en/latest/changelog.html

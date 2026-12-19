@@ -179,6 +179,9 @@ class Delivery:
             if not body.get("points"):
                 return None
         policy = resolve_policy(client, strict=strict, sync=sync, durable=durable, raise_permanent=raise_permanent)
+        slots = getattr(client, "_uploader_slots", None)
+        if slots is not None and method.upper() != "GET":
+            slots.note_write(routes.run_ref_of(path))  # before it is queued (D19b); a send opens it in the transport
         validation_error = None
         try:
             unstorable.validate_nuls(body, path=path, method=method)

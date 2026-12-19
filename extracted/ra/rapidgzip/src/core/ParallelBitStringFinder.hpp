@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -29,7 +30,7 @@ namespace rapidgzip
  * No matter the input, the data is read from an input buffer.
  * If a file is given, then that input buffer will be refilled when the input buffer empties.
  * It is less a file object and acts more like an iterator.
- * It offers a @ref find method returning the next match or std::numeric_limits<size_t>::max() if the end was reached.
+ * It offers a @ref find method returning the next match or std::nullopt if the end was reached.
  */
 template<uint8_t bitStringSize>
 class ParallelBitStringFinder :
@@ -43,38 +44,36 @@ public:
 public:
     ParallelBitStringFinder( UniqueFileReader fileReader,
                              uint64_t         bitStringToFind,
-                             size_t           parallelization = std::max( 1U, availableCores() / 8U ),
+                             size_t           parallelization = 0,
                              size_t           requestedBytes = 0,
                              size_t           fileBufferSizeBytes = 1_Mi ) :
         BaseType( std::move( fileReader ),
                   bitStringToFind,
-                  chunkSize( fileBufferSizeBytes, requestedBytes, parallelization ) ),
-        m_threadPool( parallelization )
+                  chunkSize( fileBufferSizeBytes, requestedBytes, resolveParallelization( parallelization ) ) ),
+        m_threadPool( resolveParallelization( parallelization ) )
     {}
-
-    /** @note This overload is used for the tests but can also be useful for other things. */
-    ParallelBitStringFinder( const char* buffer,
-                             size_t      size,
-                             uint64_t    bitStringToFind,
-                             size_t      parallelization ) :
-        BaseType( UniqueFileReader(), bitStringToFind ),
-        m_threadPool( parallelization )
-    {
-        this->m_buffer.assign( buffer, buffer + size );
-    }
 
     ~ParallelBitStringFinder() override = default;
 
     void
     stopThreads() override
     {
+        /* ThreadPool::stop() stops its workers without running queued tasks. A subchunk task submitted by
+         * find() but not picked up yet would then leave its future permanently pending, and a later find()
+         * would wait on it forever. Wait for all submitted scans while the pool is still running, but keep
+         * their results so that the next find() can still return the offsets found in those subchunks. */
+        for ( auto& result : m_threadResults ) {
+            if ( result.future.valid() ) {
+                result.future.wait();
+            }
+        }
         m_threadPool.stop();
     }
 
     /**
-     * @return the next match and the requested bytes or std::numeric_limits<size_t>::max() if at end of file.
+     * @return the next match and the requested bytes or std::nullopt if at end of file.
      */
-    [[nodiscard]] size_t
+    [[nodiscard]] std::optional<uint64_t>
     find() override;
 
 private:
@@ -86,13 +85,22 @@ private:
      */
     struct ThreadResults
     {
-        std::queue<size_t>      foundOffsets;
+        std::queue<uint64_t>    foundOffsets;
         std::mutex              mutex;
         std::future<void>       future;
         std::condition_variable changed;
     };
 
 private:
+    /* Zero selects the automatic thread count: one finder thread per eight available logical cores. */
+    [[nodiscard]] static size_t
+    resolveParallelization( const size_t parallelization )
+    {
+        return parallelization > 0
+               ? parallelization
+               : std::max( size_t{ 1 }, static_cast<size_t>( availableCores() ) / 8U );
+    }
+
     [[nodiscard]] static constexpr size_t
     chunkSize( size_t const fileBufferSizeBytes,
                size_t const requestedBytes,
@@ -111,7 +119,7 @@ private:
     /**
      * Calls findBitStrings and handles all the parallel synchronization stuff like sending
      * the results to the reading thread through the result buffer.
-     * When it is finished, it will return std::numeric_limits<size_t>::max() to signal that the future can be waited
+     * When it is finished, it will return std::numeric_limits<uint64_t>::max() to signal that the future can be waited
      * for.
      *
      * @param buffer pointer data to look for bitstrings. [buffer, buffer+size) will be searched.
@@ -125,7 +133,7 @@ private:
                 size_t         const bufferSizeInBytes,
                 uint8_t        const firstBitsToIgnore,
                 uint64_t       const bitStringToFind,
-                size_t         const bitOffsetToAdd,
+                uint64_t       const bitOffsetToAdd,
                 ThreadResults* const result )
     {
         auto offsets = BaseType::findBitStrings( { buffer, bufferSizeInBytes }, bitStringToFind );
@@ -137,7 +145,7 @@ private:
                 result->foundOffsets.push( bitOffsetToAdd + offset );
             }
         }
-        result->foundOffsets.push( std::numeric_limits<size_t>::max() );
+        result->foundOffsets.push( std::numeric_limits<uint64_t>::max() );
         result->changed.notify_one();
     }
 
@@ -164,7 +172,7 @@ private:
  *      More than one chunk should not be necessary for this! This is ensured in the chunkSize method.
  */
 template<uint8_t bitStringSize>
-size_t
+std::optional<uint64_t>
 ParallelBitStringFinder<bitStringSize>::find()
 {
 #ifdef WITH_PYTHON_SUPPORT
@@ -183,7 +191,7 @@ ParallelBitStringFinder<bitStringSize>::find()
             while ( !result.foundOffsets.empty() || result.future.valid() ) {
                 /* In the easiest case we have something to return already. */
                 if ( !result.foundOffsets.empty() ) {
-                    if ( result.foundOffsets.front() == std::numeric_limits<size_t>::max() ) {
+                    if ( result.foundOffsets.front() == std::numeric_limits<uint64_t>::max() ) {
                         result.foundOffsets.pop();
                         if ( result.future.valid() ) {
                             result.future.get();
@@ -221,7 +229,7 @@ ParallelBitStringFinder<bitStringSize>::find()
         if ( this->bufferEof() ) {
             const auto nBytesRead = BaseType::refillBuffer();
             if ( nBytesRead == 0 ) {
-                return std::numeric_limits<size_t>::max();
+                return std::nullopt;
             }
         }
 
@@ -256,20 +264,20 @@ ParallelBitStringFinder<bitStringSize>::find()
 
             auto& result = m_threadResults.emplace_back();
             result.future = m_threadPool.submit(
-                [=, &result] ()
+                [this, &result, subChunkSizeInBytes, bufferOffsetInBytes, subChunkOffsetInBits] ()
                 {
                     workerMain(
                         /* sub chunk buffer */ this->m_buffer.data() + bufferOffsetInBytes,
                         subChunkSizeInBytes,
                         subChunkOffsetInBits,
                         this->m_bitStringToFind,
-                        ( this->m_nTotalBytesRead + bufferOffsetInBytes ) * CHAR_BIT,
+                        ( this->m_bufferStartByte + bufferOffsetInBytes ) * CHAR_BIT,
                         &result
                     );
                 } );
         }
     }
 
-    return std::numeric_limits<size_t>::max();
+    return std::nullopt;
 }
 }  // namespace rapidgzip

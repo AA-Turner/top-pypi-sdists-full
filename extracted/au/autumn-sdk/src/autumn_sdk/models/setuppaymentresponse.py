@@ -1900,10 +1900,10 @@ class SetupPaymentResponseTypedDict(TypedDict):
 
     customer_id: str
     r"""The ID of the customer"""
-    url: Nullable[str]
-    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
     entity_id: NotRequired[str]
     r"""The ID of the entity the plan (if specified) will be attached to after setup."""
+    url: NotRequired[Nullable[str]]
+    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
     client_secret: NotRequired[str]
     r"""The Stripe Checkout Session's client_secret for Stripe Elements. Only returned when redirect_mode is 'elements'."""
     stripe_account_id: NotRequired[Nullable[str]]
@@ -1918,11 +1918,11 @@ class SetupPaymentResponse(BaseModel):
     customer_id: str
     r"""The ID of the customer"""
 
-    url: Nullable[str]
-    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
-
     entity_id: Optional[str] = None
     r"""The ID of the entity the plan (if specified) will be attached to after setup."""
+
+    url: OptionalNullable[str] = None
+    r"""URL to redirect the customer to setup their payment. Null when redirect_mode is 'elements'."""
 
     client_secret: Optional[str] = None
     r"""The Stripe Checkout Session's client_secret for Stripe Elements. Only returned when redirect_mode is 'elements'."""
@@ -1938,12 +1938,14 @@ class SetupPaymentResponse(BaseModel):
         optional_fields = set(
             [
                 "entity_id",
+                "url",
                 "client_secret",
                 "stripe_account_id",
                 "stripe_publishable_key",
             ]
         )
         nullable_fields = set(["url", "stripe_account_id", "stripe_publishable_key"])
+        null_default_fields = set(["url"])
         serialized = handler(self)
         m = {}
 
@@ -1952,7 +1954,10 @@ class SetupPaymentResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

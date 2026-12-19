@@ -1024,6 +1024,7 @@ bool *feature_slot(Features &f, const std::string &name) {
     if (name == "crossing_cheb") return &f.crossing_cheb;
     if (name == "transmitted_anchors") return &f.transmitted_anchors;
     if (name == "pair_reuse") return &f.pair_reuse;
+    if (name == "feed_break") return &f.feed_break;
     return nullptr;
 }
 }  // namespace
@@ -1065,6 +1066,7 @@ std::string requested_stamp() {
     if (f.exact_kernel_series) s += "+exact_kernel_series";
     if (f.crossing_anchors) s += "+crossing_anchors";
     if (f.crossing_cheb) s += "+crossing_cheb";
+    if (f.feed_break) s += "+feed_break";
     if (!s.empty() && g_stamp_uncertified) s += " uncertified on this platform";
     return s;
 }
@@ -2788,6 +2790,15 @@ bool CrossingCheb::settled(const double *re, const double *z, const double *zp, 
         if (!p_->exact.count(row_key(r))) return false;
     }
     return true;
+}
+
+bool CrossingCheb::settled_range(const double lo[3], const double hi[3], size_t budget) const {
+    for (int a = 0; a < 3; a++)
+        if (!(std::isfinite(lo[a]) && std::isfinite(hi[a]))) return false;
+    // `serve`'s table rows: z >= 0 >= z', located at (rho, z, -z')
+    if (!(lo[1] >= 0.0 && hi[2] <= 0.0)) return false;
+    const double tlo[3] = {lo[0], lo[1], -hi[2]}, thi[3] = {hi[0], hi[1], -lo[2]};
+    return p_->tab.range_built(tlo, thi, budget);
 }
 
 void CrossingCheb::rows(const double *rows, size_t m, Six *out) const {

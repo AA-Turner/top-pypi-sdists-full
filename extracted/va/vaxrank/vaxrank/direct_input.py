@@ -24,7 +24,7 @@ def has_direct_input(args):
 def direct_input_paths(args):
     """File-backed variant and RNA evidence; inline alleles are hashed separately."""
     paths = []
-    for name in ('vcf', 'maf', 'json_variants', 'germline_vcf', 'bam'):
+    for name in ('vcf', 'maf', 'json_variants', 'germline_vcf', 'bam', 'normal_bam', 'normal_cram_reference'):
         value = getattr(args, name, None)
         paths.extend([value] if isinstance(value, str) else value or ())
     return list(dict.fromkeys(paths))
@@ -113,11 +113,19 @@ def prepare_direct_report(args, reports, epitope_config, *, prepared_input=None)
     args._input_species_scope = scope_dict(shared)
     from .selection_policy import canonical_digest
     content_hash, hashes = direct_content_identity(args, variants)
+    report_declarations = dict(provisional.report_declarations, file_sha256=hashes)
+    if getattr(args, 'normal_bam', None):
+        from isovar.cli.rna_args import normal_rna_kwargs_from_args
+        report_declarations['normal_rna'] = normal_rna_kwargs_from_args(args)
+    sample = getattr(args, 'rna_sample', None)
+    if sample is not None:
+        report_declarations['rna_libraries'] = {
+            lib.library_id: str(lib.path) for lib in sample.libraries}
     provenance = replace(
         provisional, input_id='vcf_bam:' + content_hash + ':' + canonical_digest(scope_dict(scope)),
         content_sha256=content_hash, manifest_path=str(Path(manifest).resolve()) if manifest else None,
         manifest_declarations=declarations,
-        report_declarations=dict(provisional.report_declarations, file_sha256=hashes))
+        report_declarations=report_declarations)
     dataset = EpitopeDataset.from_predictions((), config=epitope_config)
     dataset.provenance = (provenance,)
     run_kwargs = dict(

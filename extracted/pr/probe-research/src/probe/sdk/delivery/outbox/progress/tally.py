@@ -64,6 +64,28 @@ class _OpFacts:
     is_final: bool = False
     is_stale_epoch: bool = False
     is_unsent: bool = False
+    #: An upload's file name, its run anchor (`upload.anchor_id`) and whether it is a checkpoint file (a checkpoint
+    #: kind in any spelling `normalize_artifact_kind` takes, or a member of a checkpoint set): `UnsentWrite`.
+    name: str | None = None
+    anchor: str | None = None
+    is_checkpoint: bool = False
+    #: (server, team, credential) the write was queued for, kept only when its ref or upload anchor is a petname
+    #: (unique per team only); an id or a `local:` ref names one run on its own.
+    service: tuple | None = None
+    #: A big-file dead letter its run's landing still requeues (`multipart.is_resent_when_its_run_lands`): not
+    #: counted (multipart writes never hold the result), only listed for a caller that waits for every file.
+    is_resent_when_run_lands: bool = False
+
+
+@dataclass(frozen=True)
+class UnsentWrite:
+    """One write a count saw still to deliver (`QueueTally.count(writes=...)`): ``state`` is the count it fed --
+    ``pending`` (in line, or waiting for its credential scan), ``held`` (set aside after a stall) or ``failed`` (a
+    dead letter a retry may still deliver) -- under the same rules, so it never disagrees with the counts."""
+
+    state: str
+    facts: _OpFacts
+    queue_dir: str
 
 
 class QueueTally:
@@ -78,13 +100,20 @@ class QueueTally:
         self._stamps: dict[tuple[str, str], int] = {}
         #: A run's pinned context (from its first op seen), for the stall report's credential.
         self.contexts: dict[str, dict] = {}
+        #: The op files the last count could not read (torn, a link, a FIFO, not JSON), skipped as before: only a
+        #: caller that must not guess (`probe run resume`) refuses on them.
+        self.unreadable: list[str] = []
 
-    def count(self, min_epochs: dict | None = None) -> tuple[dict[str | None, RunCount], int]:
+    def count(
+        self, min_epochs: dict | None = None, *, writes: list[UnsentWrite] | None = None,
+    ) -> tuple[dict[str | None, RunCount], int]:
         """(run_ref -> its counts, writes queued in all), refreshed from disk. ``min_epochs``:
         run -> its current write epoch; an older attempt's writes are left out (the server refuses
-        them as superseded, so nothing waits for them: `RunOps` ``min_epoch``)."""
+        them as superseded, so nothing waits for them: `RunOps` ``min_epoch``). ``writes``: also given each
+        write counted pending, held or failed (`UnsentWrite`)."""
         counts: dict[str | None, RunCount] = {}
         queued = 0
+        self.unreadable = []
         for queue in self._journal.own_namespaces():
             base = Path(queue.dir)
             lanes_held = held_lanes(base)
@@ -93,6 +122,8 @@ class QueueTally:
                     if field_name == "failed":
                         counts.setdefault(facts.run_ref, RunCount()).dead_letters += 1
                         if not facts.blocking:
+                            if writes is not None and facts.is_resent_when_run_lands:
+                                writes.append(UnsentWrite("failed", facts, str(base)))
                             continue
                     if _is_superseded(facts, min_epochs):
                         continue
@@ -111,16 +142,22 @@ class QueueTally:
                         # Its run's lane is held after a stall: waiting an hour, not in line.
                         run = counts.setdefault(facts.run_ref, RunCount())
                         run.held += 1
+                        if writes is not None:
+                            writes.append(UnsentWrite("held", facts, str(base)))
                         continue
                     run = counts.setdefault(facts.run_ref, RunCount())
                     setattr(run, field_name, getattr(run, field_name) + 1)
+                    if writes is not None and field_name in ("pending", "held", "failed"):
+                        writes.append(UnsentWrite(field_name, facts, str(base)))
                     if field_name == "failed" and facts.is_unsent:
                         run.unsent += 1
                     if field_name == "pending":
                         run.pending_bytes += facts.size
                         queued += 1
             if not getattr(queue, "receipt_enabled", False):
-                queued += self._count_waiting(queue, counts)
+                queued += self._count_waiting(queue, counts, writes)
+            if writes is not None:
+                self._list_unlanded(queue, writes)
         for ref in [ref for ref in self.contexts if ref not in counts]:
             del self.contexts[ref]
         return counts, queued
@@ -130,8 +167,11 @@ class QueueTally:
         read is read again."""
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
+        except FileNotFoundError:
+            names = []
         except OSError:
             names = []
+            self.unreadable.append(str(folder))  # no permission, an I/O error: unknown, never empty
         where = str(folder)
         present = set(names)
         for key in [k for k in self._facts if k[0] == where and k[1] not in present]:
@@ -161,35 +201,77 @@ class QueueTally:
 
     def _parse(self, path: Path) -> _OpFacts | None:
         try:
-            op = json.loads(path.read_text())
+            op = json.loads(read_plain_file(path))
+        except FileNotFoundError:
+            return None  # gone meanwhile
         except (OSError, ValueError):
-            return None
+            op = None
         if not isinstance(op, dict):
+            self.unreadable.append(str(path))  # torn, a link, a FIFO: read again next time
             return None
+        return self._get_facts(op)
+
+    def _get_facts(self, op: dict) -> _OpFacts:
         ref = op.get("run_ref")
         if ref is not None and not isinstance(ref, str):
             ref = None
         if ref is not None and ref not in self.contexts and isinstance(op.get("context"), dict):
             self.contexts[ref] = op["context"]
         error = str(op.get("last_error") or "")
+        upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
+        name = upload.get("name") if isinstance(upload.get("name"), str) else None
+        anchor = upload.get("anchor_id") if isinstance(upload.get("anchor_id"), str) else None
         return _OpFacts(
             ref, _size_of(op), op.get("blocking", True) is not False, _lane_of(op), is_best_effort(op),
             _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error), bool(op.get(KEY_EXPIRED_KEY)),
+            name, anchor, bool(upload) and _is_checkpoint_upload(upload), _get_petname_service(op, ref, anchor),
+            _is_resent_when_run_lands(op),
         )
 
-    @staticmethod
-    def _count_waiting(queue: Any, counts: dict) -> int:
-        """Uploads still waiting for their credential scan: queued too, sizes unknown."""
+    def _count_waiting(self, queue: Any, counts: dict, writes: list[UnsentWrite] | None = None) -> int:
+        """Uploads still waiting for their credential scan: queued too, sizes unknown. ``writes``: each also given
+        as a pending `UnsentWrite`, from its waiting record (only read for that)."""
         waiting = 0
         try:
-            items = list(queue._waiting_items())
+            items = list(queue._waiting_items(unreadable=self.unreadable))
         except Exception:  # noqa: BLE001 -- the waiting room is the drain's to repair
             return 0
         for item in items:
             ref = item[2] if len(item) > 2 and isinstance(item[2], str) else None
             counts.setdefault(ref, RunCount()).pending += 1
             waiting += 1
+            if writes is not None:
+                writes.append(UnsentWrite("pending", self._read_waiting(queue, item, ref), str(queue.dir)))
         return waiting
+
+    def _list_unlanded(self, queue: Any, writes: list[UnsentWrite]) -> None:
+        """Writes not in the queue's folders yet, which its writer or the next drain puts in line: spilled past a busy
+        append lock (`spill/`, landed by `move_orphans`) and receipt appends a crash cut short (`intents/`, restored by
+        `recover_intents`). Given to ``writes`` as pending only, never counted: the worker's counts stay as they were
+        (an uploader slot reads `spill/` itself, `uploader_slot.record`)."""
+        ops, unreadable = read_spilled(queue.dir)
+        if getattr(queue, "receipt_enabled", False):
+            interrupted, bad = queue.list_interrupted_intents()
+            ops, unreadable = ops + interrupted, unreadable + bad
+        self.unreadable.extend(unreadable)
+        writes.extend(UnsentWrite("pending", self._get_facts(op), str(queue.dir)) for op in ops)
+
+    def _read_waiting(self, queue: Any, item: tuple, ref: str | None) -> _OpFacts:
+        """A waiting upload's facts from its record (or the op it was promoted to halfway); an unreadable one is named
+        in `unreadable` and stands as a write of ``ref`` (None when its run could not be read either)."""
+        for path in queue._waiting_paths(item[1])[:2]:
+            try:
+                body = json.loads(read_plain_file(path))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                body = None
+            op = (body.get("op") or body) if isinstance(body, dict) else None
+            if isinstance(op, dict):
+                return self._get_facts(op)
+            self.unreadable.append(str(path))
+            break
+        return _OpFacts(ref, 0, True)
 
 
 def _has_floor(facts: _OpFacts, min_epochs: dict | None) -> bool:
@@ -199,6 +281,37 @@ def _has_floor(facts: _OpFacts, min_epochs: dict | None) -> bool:
 def _is_superseded(facts: _OpFacts, min_epochs: dict | None) -> bool:
     floor = (min_epochs or {}).get(facts.run_ref)
     return floor is not None and facts.epoch is not None and facts.epoch < floor
+
+
+def _is_checkpoint_upload(upload: dict) -> bool:
+    from probe.sdk.artifact.kinds import ArtifactKind, normalize_artifact_kind
+    from probe.sdk.run.readback.readback import MEMBER_OF_KEY
+
+    meta = upload.get("meta") if isinstance(upload.get("meta"), dict) else {}
+    kind = upload.get("kind")
+    return MEMBER_OF_KEY in meta or (
+        isinstance(kind, str) and normalize_artifact_kind(kind)[0] == ArtifactKind.CHECKPOINT
+    )
+
+
+def _is_resent_when_run_lands(op: dict) -> bool:
+    from probe.sdk.artifact.storage_handlers.multipart.queue import KIND, is_resent_when_its_run_lands
+
+    return op.get("kind") == KIND and is_resent_when_its_run_lands(op)
+
+
+def _get_petname_service(op: dict, *refs: Any) -> tuple | None:
+    """(base URL, team, credential fingerprint) of a write whose ref or upload anchor is a petname; None when
+    neither is."""
+    from probe.sdk.delivery.offline.offline import LOCAL_PREFIX
+    from probe.sdk.routes import is_run_id
+
+    if not any(isinstance(ref, str) and ref and not ref.startswith(LOCAL_PREFIX)
+               and not is_run_id(ref.removeprefix("id:")) for ref in refs):
+        return None
+    context = op.get("context") if isinstance(op.get("context"), dict) else {}
+    principal = context.get("principal") if isinstance(context.get("principal"), dict) else {}
+    return (context.get("base_url"), principal.get("customer_id"), principal.get("fingerprint"))
 
 
 def _size_of(op: dict) -> int:
@@ -211,4 +324,6 @@ def _size_of(op: dict) -> int:
 from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.foundation.durable.durable import read_plain_file  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.spill.spill import read_spilled  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.held import held_lanes, is_best_effort  # noqa: E402 -- pieces need each other; the front door loads this one first

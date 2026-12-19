@@ -262,14 +262,15 @@ class ServiceContainer:
                 self.openclaw_client = OpenclawClient(shared_client=self._http_client)
                 if self.temporal_client is None:
                     from temporalio.client import Client
-                    from temporalio.contrib.opentelemetry import TracingInterceptor
                     from temporalio.converter import DataConverter
+                    from guardianhub.agents.workflows.mission_trace_interceptor import client_interceptors
 
                     self.temporal_client = await Client.connect(
                         settings.endpoints.get("TEMPORAL_HOST_URL"),
                         namespace=self.tenant_id,
                         data_converter=DataConverter(),
-                        interceptors=[TracingInterceptor()],
+                        # a mission's workflow starts inside the mission trace, then Temporal's own tracing
+                        interceptors=client_interceptors(),
                     )
 
             if ServiceFlavor.CHECKPOINTER in self._active_flavors:

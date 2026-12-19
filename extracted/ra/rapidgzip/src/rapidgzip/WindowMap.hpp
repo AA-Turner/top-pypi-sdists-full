@@ -22,7 +22,7 @@ public:
     using Window = CompressedVector<FasterVector<uint8_t> >;
     using WindowView = VectorView<std::uint8_t>;
     using SharedWindow = std::shared_ptr<const Window>;
-    using Windows = std::map</* encoded block offset */ size_t, SharedWindow>;
+    using Windows = std::map</* encoded block offset */ uint64_t, SharedWindow>;
 
 public:
     WindowMap() = default;
@@ -37,7 +37,7 @@ public:
     {}
 
     void
-    emplace( const size_t    encodedBlockOffset,
+    emplace( const uint64_t  encodedBlockOffset,
              WindowView      window,
              CompressionType compressionType )
     {
@@ -45,8 +45,8 @@ public:
     }
 
     void
-    emplaceShared( const size_t encodedBlockOffset,
-                   SharedWindow sharedWindow )
+    emplaceShared( const uint64_t encodedBlockOffset,
+                   SharedWindow   sharedWindow )
     {
         if ( !sharedWindow ) {
             return;
@@ -76,8 +76,38 @@ public:
         }
     }
 
+    /**
+     * Insert @p sharedWindow only if no window exists for @p encodedBlockOffset.
+     *
+     * This is intended for early/raw window publishers, which must not overwrite an existing window. In
+     * particular, it must not replace an empty window (which signals that no window is required) or a final
+     * sparse/compressed window published after post-processing. See GzipChunkFetcher::publishLastWindow().
+     *
+     * @return true if the window was inserted, false if a window already existed.
+     */
+    bool
+    tryEmplace( const uint64_t encodedBlockOffset,
+                SharedWindow   sharedWindow )
+    {
+        if ( !sharedWindow ) {
+            return false;
+        }
+
+        const std::scoped_lock lock( m_mutex );
+
+        auto position = m_windows.end();
+        if ( !m_windows.empty() && ( m_windows.rbegin()->first >= encodedBlockOffset ) ) {
+            position = m_windows.lower_bound( encodedBlockOffset );
+            if ( ( position != m_windows.end() ) && ( position->first == encodedBlockOffset ) ) {
+                return false;
+            }
+        }
+        m_windows.emplace_hint( position, encodedBlockOffset, std::move( sharedWindow ) );
+        return true;
+    }
+
     [[nodiscard]] SharedWindow
-    get( size_t encodedOffsetInBits ) const
+    get( uint64_t encodedOffsetInBits ) const
     {
         /* Note that insertions might invalidate iterators but not references to values and especially not the
          * internal pointers of the vectors we are storing in the values. Meaning, it is safe to simply return
@@ -104,7 +134,7 @@ public:
     }
 
     void
-    releaseUpTo( size_t encodedOffset )
+    releaseUpTo( uint64_t encodedOffset )
     {
         const std::scoped_lock lock( m_mutex );
         auto start = m_windows.begin();
@@ -127,7 +157,7 @@ public:
         return { std::unique_lock( m_mutex ), &m_windows };
     }
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uint64_t
     size() const
     {
         const std::scoped_lock lock( m_mutex );
@@ -191,4 +221,4 @@ private:
      */
     Windows m_windows;
 };
-}  // namespace rapdigzip
+}  // namespace rapidgzip

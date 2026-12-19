@@ -44,6 +44,17 @@ _logger = get_logger(__name__)
 _WorkerId = typing.NewType("_WorkerId", int)
 
 
+def _format_timestamp_parameter(formatter: Any, escaper: Callable[[str], str], val: datetime) -> str:
+    """Render a datetime parameter as an Athena TIMESTAMP literal that keeps its microseconds.
+
+    PyAthena 3 cuts datetimes to milliseconds, which turns the engine's ``feature_time < now + 1µs`` bound
+    into ``feature_time < now``. This matches PyAthena 4: six fractional digits when the value has a
+    sub-millisecond part, otherwise the usual three. Athena widens millisecond columns to compare them.
+    """
+    timespec = "milliseconds" if val.microsecond % 1000 == 0 else "microseconds"
+    return f"TIMESTAMP '{val.replace(tzinfo=None).isoformat(sep=' ', timespec=timespec)}'"
+
+
 @dataclasses.dataclass(frozen=True)
 class AthenaResultHandle:
     uri: str
@@ -184,8 +195,11 @@ class AthenaSourceImpl(BaseSQLSource):
         try:
             from pyathena.arrow.async_cursor import AsyncArrowCursor
             from pyathena.connection import Connection as AthenaConnection
+            from pyathena.formatter import DefaultParameterFormatter
         except ModuleNotFoundError:
             raise missing_dependency_exception("chalkpy[athena]")
+        formatter = DefaultParameterFormatter()
+        formatter.set(datetime, _format_timestamp_parameter)
         return AthenaConnection(
             s3_staging_dir=self.s3_staging_dir,
             role_arn=self.role_arn,
@@ -196,6 +210,7 @@ class AthenaSourceImpl(BaseSQLSource):
             access_key=self.aws_access_key_id,
             secret_key=self.aws_access_key_secret,
             cursor_class=AsyncArrowCursor,
+            formatter=formatter,
         )
 
     def supports_inefficient_fallback(self) -> bool:

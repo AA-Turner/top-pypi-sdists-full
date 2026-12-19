@@ -1,6 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
+#include <memory>
 #include <thread>
 #include <filesystem>
 #include <mutex>
@@ -11,6 +15,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <filereader/BufferView.hpp>
+#include <filereader/FileReader.hpp>
 
 #include "common.hpp"  // duration
 #include "FileUtils.hpp"
@@ -99,6 +106,183 @@ private:
     int m_oldFileDescriptor{ -1 };
 };
 #endif
+
+
+/**
+ * An in-memory, non-seekable file reader.
+ *
+ * The single-argument constructor creates a failure-injection reader that returns zero bytes and throws after the
+ * given number of bytes. This is useful for testing exception propagation out of asynchronous readers.
+ */
+class NonSeekableFileReader final :
+    public FileReader
+{
+public:
+    explicit
+    NonSeekableFileReader( std::vector<char>           data,
+                           const std::optional<size_t> throwAfterBytes = std::nullopt ) :
+        m_data( std::move( data ) ),
+        m_throwAfterBytes( throwAfterBytes )
+    {
+        if ( m_throwAfterBytes && ( *m_throwAfterBytes > m_data.size() ) ) {
+            throw std::invalid_argument( "The throw position must be within the reader data!" );
+        }
+    }
+
+    explicit
+    NonSeekableFileReader( const size_t throwAfterBytes ) :
+        NonSeekableFileReader( std::vector<char>( throwAfterBytes, '\0' ), throwAfterBytes )
+    {}
+
+    void
+    close() override
+    {
+        m_closed = true;
+    }
+
+    [[nodiscard]] bool
+    closed() const override
+    {
+        return m_closed;
+    }
+
+    /** EOF is only reported after a read past the end, like a socket or pipe that has not been probed yet. */
+    [[nodiscard]] bool
+    eof() const override
+    {
+        return m_eof;
+    }
+
+    [[nodiscard]] bool
+    fail() const override
+    {
+        return false;
+    }
+
+    [[nodiscard]] int
+    fileno() const override
+    {
+        return -1;
+    }
+
+    [[nodiscard]] bool
+    seekable() const override
+    {
+        return false;
+    }
+
+    [[nodiscard]] size_t
+    read( char* buffer, size_t nMaxBytesToRead ) override
+    {
+        if ( m_throwAfterBytes && ( m_position >= *m_throwAfterBytes ) ) {
+            throw std::runtime_error( "Simulated read failure" );
+        }
+        if ( m_position >= m_data.size() ) {
+            m_eof = true;
+            return 0;
+        }
+        const auto nBytesRead = std::min( nMaxBytesToRead, m_data.size() - m_position );
+        std::memcpy( buffer, m_data.data() + m_position, nBytesRead );
+        m_position += nBytesRead;
+        return nBytesRead;
+    }
+
+    uintmax_t
+    seek( long long int, int ) override
+    {
+        throw std::logic_error( "NonSeekableFileReader cannot seek!" );
+    }
+
+    [[nodiscard]] std::optional<uintmax_t>
+    size() const override
+    {
+        return std::nullopt;
+    }
+
+    [[nodiscard]] uintmax_t
+    tell() const override
+    {
+        return m_position;
+    }
+
+    void
+    clearerr() override
+    {
+        m_eof = false;
+    }
+
+private:
+    std::vector<char> m_data;
+    const std::optional<size_t> m_throwAfterBytes;
+    size_t m_position{ 0 };
+    bool m_eof{ false };
+    bool m_closed{ false };
+};
+
+
+/**
+ * A seekable reader over in-memory data that deliberately reports no size, e.g., like a Python file object
+ * that supports seeking but has no reliable length.
+ */
+class UnknownSizeFileReader final :
+    public BufferViewFileReader
+{
+public:
+    explicit
+    UnknownSizeFileReader( std::vector<uint8_t> data ) :
+        BufferViewFileReader( data.data(), data.size() ),
+        m_data( std::move( data ) )
+    {}
+
+    [[nodiscard]] UniqueFileReader
+    cloneRaw() const override
+    {
+        return std::make_unique<UnknownSizeFileReader>( m_data );
+    }
+
+    [[nodiscard]] std::optional<uintmax_t>
+    size() const override
+    {
+        return std::nullopt;
+    }
+
+private:
+    std::vector<uint8_t> m_data;
+};
+
+
+/**
+ * A seekable in-memory reader that returns at most a configured number of bytes per read, for testing
+ * algorithms that must handle short reads.
+ */
+class ShortReadFileReader final :
+    public BufferViewFileReader
+{
+public:
+    ShortReadFileReader( std::vector<unsigned char> data,
+                         const size_t               maxBytesPerRead ) :
+        BufferViewFileReader( data.data(), data.size() ),
+        m_data( std::move( data ) ),
+        m_maxBytesPerRead( maxBytesPerRead )
+    {}
+
+    [[nodiscard]] UniqueFileReader
+    cloneRaw() const override
+    {
+        return std::make_unique<ShortReadFileReader>( m_data, m_maxBytesPerRead );
+    }
+
+    [[nodiscard]] size_t
+    read( char* const  buffer,
+          const size_t nMaxBytesToRead ) override
+    {
+        return BufferViewFileReader::read( buffer, std::min( nMaxBytesToRead, m_maxBytesPerRead ) );
+    }
+
+private:
+    std::vector<unsigned char> m_data;
+    const size_t m_maxBytesPerRead;
+};
 
 
 template<typename A,

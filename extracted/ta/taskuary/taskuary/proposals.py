@@ -402,6 +402,7 @@ BY_LINE = 'answered by his line'
 def by_line(store, tid, text: str, actor: str = 'owner') -> list:
     """Settle each questions card task `tid` waits on with his line `text`: the review ids. A question he picked a choice for on the card (his
     held edit) is answered by that pick - the box answers a card with a question that has no choices, and his picks go with it."""
+    from . import presswait
     from .general import TOLD
     from .store import his_edit
     from .workerstate import split_answers
@@ -412,7 +413,10 @@ def by_line(store, tid, text: str, actor: str = 'owner') -> list:
         pick = lambda i, q: str(held[i]).strip() if i < len(held) and str(held[i] or '').strip() in q['choices'] else ''
         # ...its split by number only marks each question's row on the card: the agent hears his line whole, as he typed it
         res = {'answers': [{'question': q['question'], **({'answer': p, 'picked': True} if (p := pick(i, q)) else {'answer': got[i]})}
-                           for i, q in enumerate(qs)], 'by_line': True}
+                           for i, q in enumerate(qs)], 'by_line': True,
+               # ...A CALL WAITS AT THIS CARD (agenttools.held): his line is that call's answer, so it is kept whole here (`line`, an object: the
+               # card's own receipt never says it twice) - the split by number cut it at a comma (the HIPAA walk, 2026-12-06)
+               **({'line': {'text': str(text or '').strip()}} if presswait.holding(r['ReviewId'], (store, tid)) else {})}
         store.audit('review', r['ReviewId'], TOLD, 'taskuary', 'system', {'by': BY_LINE})
         if store.decide_review(r['ReviewId'], 'approved', receipt(r, None, res), actor, note=BY_LINE): out.append(r['ReviewId'])
     return out
@@ -1397,10 +1401,14 @@ def close_pr(store, rv: dict, actor='owner') -> dict:
     from . import ci, github
     repo, num = p['repo'], int(p['number'])
     c = ci._conn(store, repo)
-    cur = github.pr(c['Secret'], repo, num)
-    if cur.get('merged'): raise RuntimeError(f'#{num} is already merged on GitHub - nothing to close')
-    if cur.get('state') != 'closed': github.close_pr(c['Secret'], repo, num)
-    if ci.pr_of(store, rv['TaskId']): ci._save_pr(store, rv['TaskId'], {**ci.pr_of(store, rv['TaskId']), 'state': 'closed', 'merged': False}, actor)
+    with store.outside():
+        cur = github.pr(c['Secret'], repo, num)
+        if cur.get('merged'): raise RuntimeError(f'#{num} is already merged on GitHub - nothing to close')
+        if cur.get('state') != 'closed': github.close_pr(c['Secret'], repo, num)
+    # The task may have moved to another pull request while GitHub answered.
+    saved = ci.pr_of(store, rv['TaskId']) or {}
+    if str(saved.get('repo')).lower() == repo.lower() and str(saved.get('number')) == str(num):
+        ci._save_pr(store, rv['TaskId'], {**saved, 'state': 'closed', 'merged': False}, actor)
     out = {'closed': f'{repo}#{num}', 'merged': False}
     store.add_comment(rv['TaskId'], actor, 'human', f'Closed pull request {repo}#{num} without merging it.')
     store.audit('review', rv['ReviewId'], 'pr_closed_unmerged', actor, detail=out)

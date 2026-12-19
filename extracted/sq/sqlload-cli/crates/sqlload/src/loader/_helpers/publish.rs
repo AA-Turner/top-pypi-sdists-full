@@ -1,9 +1,11 @@
 use crate::adapters::contract::constants::COMMIT_STATEMENT;
 use crate::adapters::contract::constants::SWAP_SUFFIX;
+use crate::adapters::contract::main::cursor_bound::cursor_bound;
 use crate::adapters::contract::main::cursor_text::cursor_text;
 use crate::adapters::contract::main::staging_id::staging_id;
 use crate::adapters::contract::models::BoundParameter;
 use crate::adapters::contract::models::ChangeApply;
+use crate::adapters::contract::models::CheckQuery;
 use crate::adapters::contract::models::TableName;
 use crate::adapters::contract::models::TableShape;
 use crate::adapters::contract::models::WriteMode;
@@ -17,6 +19,7 @@ use crate::adapters::dispatch::main::route::sends_rows::sends_rows;
 use crate::adapters::dispatch::main::session::ddl_guard::ddl_guard;
 use crate::adapters::dispatch::main::session::execute::execute;
 use crate::adapters::dispatch::main::session::execute_ddl::execute_ddl;
+use crate::adapters::dispatch::main::session::single_text::single_text;
 use crate::adapters::dispatch::main::session::table_destination::table_destination;
 use crate::adapters::dispatch::main::session::table_shape::table_shape;
 use crate::adapters::dispatch::main::write::file_keys::file_keys;
@@ -59,6 +62,7 @@ use crate::bigquery_source::models::BigQueryReadRequest;
 use crate::files_source::models::BatchFooters;
 use crate::files_source::models::DataFile;
 use crate::files_source::models::{FilesRead, FilesTable, SourceFormat, TextChecks};
+use crate::kept_tables::main::adopts::adopts;
 use crate::load_naming::main::metadata_name::metadata_name;
 use crate::load_naming::main::name_lines::name_lines;
 use crate::load_naming::models::{Compat, MetadataRole};
@@ -76,7 +80,7 @@ use crate::loader::_helpers::run_log::ensure_runs_table;
 use crate::loader::_helpers::run_log::fold_maximum;
 use crate::loader::_helpers::run_log::logs_files;
 use crate::loader::_helpers::run_log::{checked_file_keys, merge_rebuild, swap_rebuild};
-use crate::loader::_helpers::run_log::{record_numbered, recorded_names, transformed};
+use crate::loader::_helpers::run_log::{record_numbered, transformed};
 use crate::loader::_helpers::sources::ReadPart;
 use crate::loader::_helpers::sources::files_source_parts;
 use crate::loader::_helpers::sources::read_source;
@@ -136,8 +140,6 @@ use crate::row_ids::main::key_row_ids::key_row_ids;
 use crate::row_ids::main::random_row_ids::random_row_ids;
 use crate::run_log::main::insert_run::insert_run;
 use crate::run_log::main::runs_table::runs_table;
-use crate::run_log::models::RunOutcome;
-use crate::run_log::models::RunRecord;
 use crate::schema_plan::constants::{
     CDC_DELETED_AT_COLUMN, CDC_LSN_COLUMN, CDC_SEQ_COLUMN, MERGE_ROW_COLUMN, ROOT_ROW_COLUMN,
 };
@@ -487,7 +489,7 @@ fn with_planned_columns(
     .map_err(|error| error.to_string())
 }
 
-/// `batch` with only the columns the table writes, as a build table holds no others (an enforced contract leaves undeclared columns out of a table that unnests, whose rows are read rather than copied).
+/// `batch` with only the `written` columns, as a build table holds no others (an enforced contract leaves undeclared columns out of a table that unnests, whose rows are read rather than copied), and as a table the load adopts, and its staging table, hold none of the `_sqlload_*` columns the table lacks.
 fn written_only(batch: RecordBatch, written: &[DesiredColumn]) -> Result<RecordBatch, LoaderError> {
     let names: BTreeSet<&str> = written.iter().map(|column| column.name.as_str()).collect();
     let kept: Vec<usize> = batch
@@ -510,6 +512,16 @@ impl Publisher {
         (destination, options): (&Destination, &PlanOptions),
         run: Option<RunEntry>,
     ) -> Result<Self, LoaderError> {
+        let rewrites = matches!(
+            table.mode,
+            WriteMode::Replace | WriteMode::Recreate | WriteMode::DeleteInsert { .. }
+        ) || table.schema.action != TableAction::Unchanged;
+        if rewrites && adopts(&table.spec, table.live.as_deref()) {
+            return Err(LoaderError::Invalid(format!(
+                "{}: SQLLoad didn't create the table and keep_existing_tables = true keeps it as it is, but this load would replace its rows or change the table; nothing was written",
+                table.spec.destination.table
+            )));
+        }
         let destination = table_destination(destination)?;
         let writer = open_table_writer(&destination, table.stage.clone())?;
         let runs_sql = sql_adapter(table.spec.warehouse).runs_sql();
@@ -779,9 +791,13 @@ impl Publisher {
             Some(roots) => with_root_rows(batch, roots)?,
             None => batch,
         };
-        let batch = match self.builds {
-            true => written_only(batch, &self.table.schema.write_columns)?,
-            false => batch,
+        let adopted = adopts(&self.table.spec, self.table.live.as_deref());
+        let batch = match (self.builds, adopted, self.direct) {
+            (true, _, _) | (false, true, true) => {
+                written_only(batch, &self.table.schema.write_columns)?
+            }
+            (false, true, false) => written_only(batch, &staged_columns(&self.table))?,
+            (false, false, _) => batch,
         };
         self.batch_rows += batch.num_rows() as u64;
         self.arrow_bytes += batch.get_array_memory_size();
@@ -1182,6 +1198,7 @@ impl Publisher {
             true => piece_mode(&self.table.mode),
             false => commit_mode(&self.table.mode, self.waiting_range.take()),
         };
+        let mode = self.started_range(mode, &staging).await?;
         self.choose_merge_route(&staging, &mode).await?;
         let spec = &self.table.spec;
         let warehouse = spec.warehouse;
@@ -1308,25 +1325,71 @@ impl Publisher {
         Ok(())
     }
 
-    /// The logged table's record for a commit of `rows`: this load's id, the commit's number, the position so far and `ctx.state` when its last row crossed.
-    pub(crate) fn record(&mut self, rows: u64) -> Result<RunRecord, LoaderError> {
-        let Some(run) = &mut self.run else {
-            return Err(LoaderError::Invalid(
-                "only a logged table has run records".to_owned(),
-            ));
+    /// `mode`, a commit's, when its cursor range has neither end because the existing table gave the plan no cursor maximum, which leaves it open only when the table was empty (one holding rows but no cursor value, or no cursor column, stops at plan unless a start is set), or got the cursor column at this load: the range starts at the smallest cursor `staging` holds, and takes the rows whose cursor is NULL too only when staged rows have a NULL cursor; with only NULL cursors staged, it is those rows alone, and without staged rows nothing is deleted. So such a commit never deletes every row, whatever was written meanwhile.
+    async fn started_range(
+        &self,
+        mut mode: WriteMode,
+        staging: &TableName,
+    ) -> Result<WriteMode, LoaderError> {
+        let WriteMode::DeleteInsert {
+            cursor_column: Some(cursor_column),
+            from: None,
+            to: None,
+            values,
+            replace_key,
+            ..
+        } = &mode
+        else {
+            return Ok(mode);
         };
-        run.record.state = self.state.clone();
-        run.record.numbered = recorded_names(&self.table.spec);
-        let mut record = run.finished(RunOutcome {
-            run_id: self.load_id.clone(),
-            recorded_at: now_utc_text(),
-            rows,
-            loaded_maximum: self.maximum.clone(),
-            files: Vec::new(),
-        });
-        record.batch = Some(self.commits + 1);
-        run.newest = Some(record.recorded_at.clone());
-        Ok(record)
+        let unread = (self.table.window.as_ref()).is_some_and(|window| window.maximum.is_none());
+        if !self.table.exists || !unread || !values.is_empty() || !replace_key.is_empty() {
+            return Ok(mode);
+        }
+        let invalid = |what: String| LoaderError::Invalid(format!("{cursor_column}: {what}"));
+        let column = (self.table.schema.write_columns.iter())
+            .find(|column| column.name.eq_ignore_ascii_case(cursor_column))
+            .ok_or_else(|| invalid("the staged rows have no such column".to_owned()))?;
+        let adapter = sql_adapter(self.table.spec.warehouse);
+        let counted = CheckQuery::Counts(std::slice::from_ref(&column.name));
+        let counts = single_text(
+            &self.destination,
+            adapter.render_check_query(staging, counted),
+        )
+        .await?
+        .unwrap_or_default();
+        let parsed: Result<Vec<u64>, _> = counts
+            .split(',')
+            .map(|count| count.trim().parse())
+            .collect();
+        let (rows, nulls) = match parsed.as_deref() {
+            Ok([rows, nulls]) => (*rows, *nulls),
+            _ => {
+                return Err(invalid(format!(
+                    "the staged rows' counts {counts:?} do not read"
+                )));
+            }
+        };
+        if rows == 0 {
+            return Ok(WriteMode::Append);
+        }
+        let start = match rows > nulls {
+            true => {
+                let query = adapter.render_staged_minimum(staging, column);
+                let raw = single_text(&self.destination, query.sql).await?;
+                let raw =
+                    raw.ok_or_else(|| invalid("the staged rows gave no minimum".to_owned()))?;
+                Some(cursor_bound(&raw, query.value, None).map_err(LoaderError::Invalid)?)
+            }
+            false => None,
+        };
+        if let WriteMode::DeleteInsert {
+            from, null_cursors, ..
+        } = &mut mode
+        {
+            (*from, *null_cursors) = (start, nulls > 0);
+        }
+        Ok(mode)
     }
 }
 

@@ -2,7 +2,6 @@ from typing import (
     TYPE_CHECKING,
     Tuple,
 )
-from typing import Self
 if TYPE_CHECKING:
     from xoa_driver.internals.core import interfaces as itf
 from xoa_driver.internals.commands import (
@@ -19,7 +18,7 @@ from xoa_driver.internals.commands import (
 )
 from xoa_driver import enums
 
-class BasicMedium:
+class BaseMedium:
     """L23 high-speed port SerDes PHY configuration and status."""
 
     def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
@@ -73,6 +72,17 @@ class EdunTxTap(FreyaTxTap):
     """Edun Tx Tap
     """
     pass
+
+class Thor2TxTap(FreyaTxTap):
+    """Thor-2 Tx Tap
+    """
+    pass
+
+class Loki2TxTap(FreyaTxTap):
+    """Loki-2 Tx Tap
+    """
+    pass
+
 
 class FreyaRxTapConfig:
     """Freya Rx Tap Configuration"""
@@ -394,8 +404,13 @@ class EdunRxTap:
     """
     def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
         self.status = P_EDUN_RX_STATUS(conn, module_id, port_id, serdes_xindex)
-        """Freya Rx tap status
+        """Edun Rx tap status
         """
+
+class Thor2RxTap(FreyaRxTap):
+    """Thor-2 Rx Tap
+    """
+    pass
 
 class FreyaMedium:
     def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
@@ -405,6 +420,11 @@ class FreyaMedium:
         self.rx = FreyaRxTap(conn, module_id, port_id, serdes_xindex)
         """Freya Rx tap
         """
+        self.autotune = PP_PHYAUTOTUNE(conn, module_id, port_id, serdes_xindex)
+        """Autotune of the PHY.
+
+        :type: PP_PHYAUTOTUNE
+        """
         
 class EdunMedium:
     def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
@@ -413,4 +433,29 @@ class EdunMedium:
         """
         self.rx = EdunRxTap(conn, module_id, port_id, serdes_xindex)
         """Edun Rx tap
+        """
+        
+class Thor2Medium:
+    def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
+        self.tx = Thor2TxTap(conn, module_id, port_id, serdes_xindex)
+        """Thor-2 Tx tap
+        """
+        self.rx = Thor2RxTap(conn, module_id, port_id, serdes_xindex)
+        """Thor-2 Rx tap
+        """
+        self.autotune = PP_PHYAUTOTUNE(conn, module_id, port_id, serdes_xindex)
+        """Autotune of the PHY.
+
+        :type: PP_PHYAUTOTUNE
+        """
+
+class Loki2Medium:
+    def __init__(self, conn: "itf.IConnection", module_id: int, port_id: int, serdes_xindex: int) -> None:
+        self.tx = Loki2TxTap(conn, module_id, port_id, serdes_xindex)
+        """Loki-2 Tx tap
+        """
+        self.autotune = PP_PHYAUTOTUNE(conn, module_id, port_id, serdes_xindex)
+        """Autotune of the PHY.
+
+        :type: PP_PHYAUTOTUNE
         """

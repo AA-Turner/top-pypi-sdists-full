@@ -97,8 +97,10 @@ class CompactionRequest:
     a run; leave quick work unannounced."""
 
     cancel_token: CancelToken = field(default_factory=CancelToken)
-    """The run's cancel token. Check it between slow steps and return early:
-    the runner raises :class:`~lovia.RunCancelled` once ``compact`` returns."""
+    """The run's cancel token. A stop also cancels the task ``compact`` runs
+    in, so whatever it awaits ends in ``CancelledError``: save what is decided
+    on the way out and let it through. The runner then raises
+    :class:`~lovia.RunCancelled`."""
 
 
 @dataclass
@@ -137,7 +139,7 @@ class ContextResult:
     """The context window this call was budgeted against, when the policy
     knows one — configured, reported by the endpoint, or learned from an
     overflow. The runner forwards it as
-    :attr:`~lovia.events.MessageCompleted.context_window`."""
+    :attr:`~lovia.events.ModelCallCompleted.context_window`."""
 
     detail: list[str] = field(default_factory=list)
     """Human-readable bullets describing what the policy did this call

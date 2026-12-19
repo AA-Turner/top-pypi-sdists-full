@@ -118,12 +118,53 @@ async function getExactChromeTab(extension, page) {
   return { targetId, tab };
 }
 
+// SingleFile inlines adopted sheets in each shadow root. A single shared
+// sheet can then exceed V8's maximum string length during serialization.
+// Grouping needs JavaScript on replay, so keep ordinary captures independent
+// of it. Count CSS code units once per reused sheet, without copying its text.
+function needsStylesheetGrouping(page) {
+  return page.evaluate(maxLength => {
+    const roots = [document];
+    const lengths = new Map();
+    let expandedLength = 0;
+    while (roots.length) {
+      const root = roots.pop();
+      for (const sheet of root.adoptedStyleSheets) {
+        if (sheet.disabled) continue;
+        if (!lengths.has(sheet)) {
+          lengths.set(sheet, null);
+          continue;
+        }
+        let length = lengths.get(sheet);
+        if (length === null) {
+          length = 0;
+          for (const rule of sheet.cssRules) length += rule.cssText.length;
+          lengths.set(sheet, length);
+          expandedLength += length; // Include the first use now that we know it repeats.
+        }
+        expandedLength += length;
+        if (expandedLength > maxLength) return true;
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+      }
+    }
+    return false;
+  }, require("node:buffer").constants.MAX_STRING_LENGTH);
+}
+
 async function saveSinglefileWithExtension(page, extension, options = {}) {
   if (!extension?.version) {
     throw new Error("SingleFile extension not found or not loaded");
   }
 
-  const { targetId, tab } = await getExactChromeTab(extension, page);
+  // Tab lookup and profile messages are local worker calls. A suspended
+  // worker must not tie up the shared profile for the download timeout.
+  const handshakeMs = Math.min(options.timeoutMs || 10000, 10000);
+  const { targetId, tab } = await chromeUtils.withTimeout(
+    () => getExactChromeTab(extension, page), handshakeMs, "SingleFile tab lookup timed out"
+  );
   const currentUrl = await page.url();
   if (tab.url !== currentUrl) {
     throw new Error(
@@ -157,12 +198,17 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
   let downloadedPath;
   let originalProfileOptions;
   let profileRelease;
+  const updateProfile = options => chromeUtils.withTimeout(
+    () => helperPage.evaluate(options => chrome.runtime.sendMessage({
+      method: "config.updateProfile", ...options,
+    }), options),
+    handshakeMs,
+    "SingleFile profile update timed out"
+  );
   const releaseProfile = () => {
     if (!profileRelease) profileRelease = (async () => {
       if (originalProfileOptions) {
-        await helperPage.evaluate(options => chrome.runtime.sendMessage({
-          method: "config.updateProfile", ...options,
-        }), originalProfileOptions);
+        await updateProfile(originalProfileOptions);
       }
       releaseSinglefileLock?.();
       releaseSinglefileLock = null;
@@ -170,12 +216,31 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
     })();
     return profileRelease;
   };
+  // The download observer is a separate extension page. Losing the source
+  // renderer leaves its evaluation alive, but no HTML can arrive from that tab.
+  let rejectCapture;
+  let sourceSession;
+  // A reload destroys SingleFile's content script even when the URL, tab
+  // and renderer all survive. CDP separates document commits from history
+  // changes. Neither a hash change nor a subframe replaces our source.
+  const onNavigation = ({ frame }) => {
+    if (captureStarted && !frame.parentId)
+      rejectCapture(new Error("SingleFile source document replaced"));
+  };
+  const onCrash = error => rejectCapture(error);
+  const onClose = () => rejectCapture(new Error("SingleFile source tab closed"));
+  const stopWatching = () => {
+    sourceSession?.off("Page.frameNavigated", onNavigation);
+    page.off("error", onCrash);
+    page.off("close", onClose);
+  };
   let captureStarted = false;
   let captureError = null;
   try {
     // Only SingleFile's temporary shared profile and toolbar action need
     // serialization. Chrome's persistent owner keeps GUID download routing;
     // holding a browser-wide lock here stalled unrelated WACZ exports.
+    const groupStylesheets = await needsStylesheetGrouping(page);
     const lockStartedAt = Date.now();
     console.error("[singlefile] phase=singlefile-lock waiting");
     releaseSinglefileLock = await chromeUtils.acquireSessionLock(
@@ -195,21 +260,32 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
     // Use its normal configuration API, restoring the persona's preferences
     // after this capture while still holding the SingleFile profile lock.
     console.error(`[singlefile] phase=helper-profile started elapsed_ms=${Date.now() - saveStartedAt}`);
-    originalProfileOptions = await helperPage.evaluate(async (tabId) => {
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: async () => chrome.runtime.sendMessage({ method: "bootstrap.init" }),
-      });
-      const { options } = result.result;
-      const profile = {};
-      const captureProfile = {};
-      for (const key of ["removeHiddenElements", "removeUnusedStyles", "removeAlternativeMedias", "removeAlternativeImages", "removeUnusedFonts"]) {
-        profile[key] = options[key];
-        captureProfile[key] = false;
-      }
-      await chrome.runtime.sendMessage({ method: "config.updateProfile", profileName: options.profileName, profile: captureProfile });
-      return { profileName: options.profileName, profile };
-    }, tab.id);
+    const { profileName, profile, captureProfile } = await chromeUtils.withTimeout(
+      () => helperPage.evaluate(async (tabId, groupStylesheets) => {
+        const [result] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: async () => chrome.runtime.sendMessage({ method: "bootstrap.init" }),
+        });
+        const { options } = result.result;
+        const profile = {};
+        const captureProfile = {};
+        if (groupStylesheets) {
+          profile.groupDuplicateStylesheets = options.groupDuplicateStylesheets;
+          captureProfile.groupDuplicateStylesheets = true;
+        }
+        for (const key of ["removeHiddenElements", "removeUnusedStyles", "removeAlternativeMedias", "removeAlternativeImages", "removeUnusedFonts"]) {
+          profile[key] = options[key];
+          captureProfile[key] = false;
+        }
+        return { profileName: options.profileName, profile, captureProfile };
+      }, tab.id, groupStylesheets),
+      handshakeMs,
+      "SingleFile profile lookup timed out"
+    );
+    // Save the original values before sending the mutation. A lost reply
+    // does not mean the worker failed to apply the temporary preferences.
+    originalProfileOptions = { profileName, profile };
+    await updateProfile({ profileName, profile: captureProfile });
     // Use Chrome's actual toolbar action. Importing SingleFile's source modules
     // bypasses its bundled entrypoint and breaks bare imports in current releases.
     // Register download listeners first; a small page can finish immediately.
@@ -217,6 +293,8 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
     const installed = (await page.browser().extensions()).get(extension.id);
     if (!installed) throw new Error("SingleFile is no longer installed in this browser");
     await helperPage.exposeFunction("archiveboxReleaseProfile", releaseProfile);
+    // Once Chrome owns the download a source tab can close normally.
+    await helperPage.exposeFunction("archiveboxContentReady", stopWatching);
     await helperPage.exposeFunction("archiveboxDownloadMatchesContent", async (filename, digest) => {
       const hash = createHash("sha256");
       for await (const chunk of fs.createReadStream(filename)) hash.update(chunk);
@@ -232,12 +310,20 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
       captureStarted = true;
       await page.triggerExtensionAction(installed);
     });
+    sourceSession = await page.createCDPSession();
+    await sourceSession.send("Page.enable");
     const downloadTimeoutMs = deadline - Date.now();
     if (downloadTimeoutMs <= 0) throw new Error("SingleFile download deadline exceeded");
     // The capture budget belongs to this process: renderer timers can stop
     // advancing while Chrome is busy, but cancellation must precede our caller.
-    downloadedPath = await chromeUtils.withTimeout(
-      () => helperPage.evaluate(async ({ exactTab, extensionId }) => {
+    const sourceLost = new Promise((_, reject) => {
+      rejectCapture = reject;
+      sourceSession.on("Page.frameNavigated", onNavigation);
+      page.once("error", onCrash);
+      page.once("close", onClose);
+      if (page.isClosed()) onClose();
+    });
+    const waitForDownload = () => helperPage.evaluate(async ({ exactTab, extensionId }) => {
         return await new Promise((resolve, reject) => {
           let downloadUrl = null;
           let contentDigest = null;
@@ -297,20 +383,25 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
             }
           };
           const onMessage = (message, sender) => {
-            if (
-              sender.tab?.id !== exactTab.id ||
-              !message.method?.endsWith(".download")
-            ) {
+            if (sender.tab?.id !== exactTab.id) return;
+            // SingleFile can leave a failed task marked "processing" after
+            // serialization throws. Its error message is terminal: no download
+            // will follow. Do not include details, which contain the page URL.
+            if (message.method === "ui.processError") {
+              fail(new Error(`SingleFile capture failed: ${message.error || "unknown error"}`));
               return;
             }
+            if (!message.method?.endsWith(".download")) return;
             // Do not return a Promise from this listener: SingleFile's own
             // background listener must provide the download response.
             (async () => {
               if (message.blobURL) {
                 downloadUrl = message.blobURL;
+                await window.archiveboxContentReady();
               } else if (typeof message.content === "string" && !message.compressContent) {
                 contentParts.push(message.content);
                 if (message.truncated && !message.finished) return;
+                await window.archiveboxContentReady();
                 const content = new TextEncoder().encode(contentParts.join(""));
                 contentParts = [];
                 contentSize = content.byteLength;
@@ -342,12 +433,23 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
           }).catch(fail);
         });
       },
-      { exactTab: tab, extensionId: extension.id }),
+      { exactTab: tab, extensionId: extension.id });
+    downloadedPath = await chromeUtils.withTimeout(
+      () => Promise.race([sourceLost, waitForDownload()]),
       downloadTimeoutMs,
       `SingleFile download for tab ${tab.id} did not complete within ${downloadTimeoutMs}ms`
     );
     console.error(`[singlefile] phase=download completed elapsed_ms=${Date.now() - saveStartedAt}`);
+    // The source renderer still holds SingleFile's detached DOM and serialized
+    // styles. Reclaim them before screenshot and PDF allocate their own buffers
+    // in the same renderer. The completed download survives a closed tab.
+    if (!page.isClosed()) {
+      await sourceSession.send("HeapProfiler.collectGarbage").catch(error => {
+        if (!sourceSession.detached) console.error(`[singlefile] cleanup: ${error.message}`);
+      });
+    }
   } catch (error) {
+    stopWatching();
     captureError = error;
     if (captureStarted) {
       // Either the capture deadline or a CDP failure can end our wait.
@@ -369,6 +471,7 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
     throw error;
   } finally {
     try {
+      stopWatching();
       await releaseProfile();
     } catch (error) {
       // Browser interruption can detach the helper during capture and cleanup.
@@ -378,7 +481,8 @@ async function saveSinglefileWithExtension(page, extension, options = {}) {
       console.error(`SingleFile profile restoration failed: ${error.stack || error.message}`);
     } finally {
       releaseSinglefileLock?.();
-      await helperPage?.close({ runBeforeUnload: false }).catch(() => {});
+      await sourceSession?.detach().catch(() => {});
+      if (helperPage) await chromeUtils.closeExtensionPage(helperPage).catch(() => {});
     }
   }
   // The exact GUID download is complete and exclusively ours. Restore browser
@@ -415,6 +519,7 @@ async function main() {
   let browser = null;
   try {
     const connection = await chromeUtils.connectToPage({
+      networkEnabled: false,
       chromeSessionDir: CHROME_SESSION_DIR,
       timeoutMs: getSinglefileDownloadWaitTimeoutMs(hookConfig, 0),
       requireTargetId: true,
@@ -441,7 +546,7 @@ async function main() {
     const extensionTarget = await chromeUtils.waitForExtensionTargetHandle(
       browser,
       extension.id,
-      getSinglefileDownloadWaitTimeoutMs(),
+      Math.min(10000, getSinglefileDownloadWaitTimeoutMs()),
       preferredTargetUrl,
       { wakePath: SERVICE_WORKER_WAKE_PATH }
     );
@@ -473,5 +578,6 @@ if (require.main === module) main();
 module.exports = {
   EXTENSION,
   getSinglefileDownloadWaitTimeoutMs,
+  needsStylesheetGrouping,
   saveSinglefileWithExtension,
 };

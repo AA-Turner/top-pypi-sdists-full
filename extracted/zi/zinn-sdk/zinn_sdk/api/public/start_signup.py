@@ -89,6 +89,9 @@ def sync_detailed(
     {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
     chosen. The bulk/abuse detection below is the guard.
 
+    SIGNUPGATE r2: every request must carry a passing `turnstile_token` (any origin) or it is refused
+    `422` before the address is looked up, so a bot rotating addresses spends no billed address check.
+
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
@@ -136,6 +139,9 @@ def sync(
     {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
     chosen. The bulk/abuse detection below is the guard.
 
+    SIGNUPGATE r2: every request must carry a passing `turnstile_token` (any origin) or it is refused
+    `422` before the address is looked up, so a bot rotating addresses spends no billed address check.
+
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
@@ -177,6 +183,9 @@ async def asyncio_detailed(
     that token); the account is created UNVERIFIED. An address that already has an account gets `202
     {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
     chosen. The bulk/abuse detection below is the guard.
+
+    SIGNUPGATE r2: every request must carry a passing `turnstile_token` (any origin) or it is refused
+    `422` before the address is looked up, so a bot rotating addresses spends no billed address check.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
@@ -222,6 +231,9 @@ async def asyncio(
     that token); the account is created UNVERIFIED. An address that already has an account gets `202
     {status: exists}` and the page offers sign-in. No Keycloak user is created until the password is
     chosen. The bulk/abuse detection below is the guard.
+
+    SIGNUPGATE r2: every request must carry a passing `turnstile_token` (any origin) or it is refused
+    `422` before the address is looked up, so a bot rotating addresses spends no billed address check.
 
     A disposable or invalid address is refused with `403 SIGNUP_EMAIL_REFUSED`, the same refusal the
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain

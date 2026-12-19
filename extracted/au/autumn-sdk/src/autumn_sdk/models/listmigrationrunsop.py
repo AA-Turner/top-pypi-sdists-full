@@ -193,15 +193,15 @@ class ListMigrationRunsListTypedDict(TypedDict):
     dry_run: bool
     only_ids: Nullable[List[str]]
     r"""The `only` customer IDs the run was limited to, if any."""
-    target_limit: Nullable[float]
-    r"""The `limit` the run was started with, if any."""
-    error_message: Nullable[str]
-    error_code: Nullable[ErrorCode]
     created_at: float
-    updated_at: Nullable[float]
-    started_at: Nullable[float]
-    finished_at: Nullable[float]
     item_run_counts: ItemRunCountsTypedDict
+    target_limit: NotRequired[Nullable[float]]
+    r"""The `limit` the run was started with, if any."""
+    error_message: NotRequired[Nullable[str]]
+    error_code: NotRequired[Nullable[ErrorCode]]
+    updated_at: NotRequired[Nullable[float]]
+    started_at: NotRequired[Nullable[float]]
+    finished_at: NotRequired[Nullable[float]]
     paths: NotRequired[Nullable[PathsTypedDict]]
     r"""Which steps ran fast and which ran customer by customer, with the reason; `null` for runs that never recorded it."""
 
@@ -218,29 +218,39 @@ class ListMigrationRunsList(BaseModel):
     only_ids: Nullable[List[str]]
     r"""The `only` customer IDs the run was limited to, if any."""
 
-    target_limit: Nullable[float]
-    r"""The `limit` the run was started with, if any."""
-
-    error_message: Nullable[str]
-
-    error_code: Nullable[ErrorCode]
-
     created_at: float
 
-    updated_at: Nullable[float]
-
-    started_at: Nullable[float]
-
-    finished_at: Nullable[float]
-
     item_run_counts: ItemRunCounts
+
+    target_limit: OptionalNullable[float] = None
+    r"""The `limit` the run was started with, if any."""
+
+    error_message: OptionalNullable[str] = None
+
+    error_code: OptionalNullable[ErrorCode] = None
+
+    updated_at: OptionalNullable[float] = None
+
+    started_at: OptionalNullable[float] = None
+
+    finished_at: OptionalNullable[float] = None
 
     paths: OptionalNullable[Paths] = UNSET
     r"""Which steps ran fast and which ran customer by customer, with the reason; `null` for runs that never recorded it."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["paths"])
+        optional_fields = set(
+            [
+                "target_limit",
+                "error_message",
+                "error_code",
+                "updated_at",
+                "started_at",
+                "finished_at",
+                "paths",
+            ]
+        )
         nullable_fields = set(
             [
                 "only_ids",
@@ -253,6 +263,16 @@ class ListMigrationRunsList(BaseModel):
                 "paths",
             ]
         )
+        null_default_fields = set(
+            [
+                "target_limit",
+                "error_message",
+                "error_code",
+                "updated_at",
+                "started_at",
+                "finished_at",
+            ]
+        )
         serialized = handler(self)
         m = {}
 
@@ -261,7 +281,10 @@ class ListMigrationRunsList(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -297,7 +320,7 @@ class ListMigrationRunsResponseTypedDict(TypedDict):
     r"""The migration's runs, newest first."""
     status: ListMigrationRunsStatus
     r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
-    blocked_by: Nullable[str]
+    blocked_by: NotRequired[Nullable[str]]
 
 
 class ListMigrationRunsResponse(BaseModel):
@@ -309,18 +332,33 @@ class ListMigrationRunsResponse(BaseModel):
     status: ListMigrationRunsStatus
     r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
 
-    blocked_by: Nullable[str]
+    blocked_by: OptionalNullable[str] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["blocked_by"])
+        nullable_fields = set(["blocked_by"])
+        null_default_fields = set(["blocked_by"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m

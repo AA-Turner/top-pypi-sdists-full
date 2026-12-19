@@ -1,0 +1,32 @@
+Metadata-Version: 2.4
+Name: mailchimp_marketing
+Version: 3.0.81
+Summary: This package has been deprecated. Please migrate to mailchimp-marketing-sdk.
+Home-page: 
+Author-email: apihelp@mailchimp.com
+Keywords: Swagger,Mailchimp Marketing API
+Classifier: Development Status :: 7 - Inactive
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: certifi>=2017.4.17
+Requires-Dist: python-dateutil>=2.1
+Requires-Dist: requests>=2.23
+Requires-Dist: six>=1.10
+Requires-Dist: urllib3>=1.23
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: keywords
+Dynamic: license-file
+Dynamic: requires-dist
+Dynamic: summary
+
+This package has been deprecated and won't receive updates. Please migrate to
+[mailchimp-marketing-sdk](https://pypi.org/project/mailchimp-marketing-sdk/):
+
+    pip install mailchimp-marketing-sdk
+
+The new SDK has a different API from this package, so moving to it means
+updating your code. See https://github.com/mailchimp/mailchimp-marketing-python-sdk
+for usage.

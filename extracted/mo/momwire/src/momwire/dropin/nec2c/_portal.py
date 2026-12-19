@@ -195,7 +195,13 @@ from ...deck import parse_with_structure
 # semantics live ONCE and the dialect is where a card's meaning is decided
 # (design doc ``networks-move-into-the-engine.md``); the portal supplies the
 # only thing that module cannot know, which is the antenna's admittance.
-from ...deck._networks import build_reducer, card_branches, live_cards, reduced_ports
+from ...deck._networks import (
+    build_reducer,
+    card_branches,
+    live_cards,
+    nec_line_wavelength,
+    reduced_ports,
+)
 
 # Which solver families take a deck's ``LD`` lumped load as their OWN
 # construction kwarg instead of as the port-algebra stamp every other family
@@ -226,7 +232,11 @@ from ...deck._solver import (
 # asks whether ``Nec2Structure`` should be promoted to ``momwire.deck``'s
 # public surface anyway, which only becomes load-bearing if the portal is
 # ever a third-party consumer again.
-from ...deck._nec2 import _LD_RUN_TRANSPARENT, REFUSE_NEAR_FIELD_REFL_COEF
+from ...deck._nec2 import (
+    _LD_RUN_TRANSPARENT,
+    REFUSE_NEAR_FIELD_REFL_COEF,
+    ex0_volts,
+)
 
 # `LD 0`'s series R + jwL + 1/(jwC): the network core's own evaluator, the
 # one the design library and `momwire.networks` already read. The portal kept
@@ -591,6 +601,9 @@ _LOADING_TYPE_TAIL = MappingProxyType(
     {
         "SERIES": "    SERIES ",
         "PARALLEL": "   PARALLEL",
+        # nec2c's per-metre rows (LD 2 / LD 3, momwire#1814)
+        "SERIES (PER METER)": "   SERIES (PER METER)",
+        "PARALLEL (PER METER)": "   PARALLEL (PER METER)",
         "FIXED IMPEDANCE": "   FIXED IMPEDANCE ",
         "WIRE": "     WIRE  ",
     }
@@ -665,6 +678,17 @@ _NETWORK_LOSS_FLOOR = 1e-9
 # and 1e-15 here; a genuine charge is O(1) of it. Seven orders of clearance
 # on each side of the bar.
 _CHARGE_RESIDUAL_FLOOR = 1e-8
+
+# The currents table's twin of the floor above (momwire#2240). Read at the
+# segment centre, a current that is zero there (the open port of an all-zero
+# NT, a symmetry zero) returns the solve's round-off: 4e-16 of the table
+# maximum on `dipole_nt_all_zero` (nec2c prints 1.5E-17 there), with a sign
+# and phase that differ between the Python launcher and the standalone
+# executable. A genuine current is not near it: the smallest real ones are
+# pinned phantom segments, I = V / 1e10, which under a 1 V drive is 1e-8 of a
+# 10 mA table maximum and 1e-10 of a 1 A one. Under the floor a current prints
+# exactly 0+0j.
+_CURRENT_RESIDUAL_FLOOR = 1e-13
 
 # The two network blocks (momwire#456 phase C), byte for byte out of
 # dipole_tl_shunt_crossed.out — the one committed fixture that prints both row
@@ -1401,7 +1425,11 @@ def parse_deck(body: str, dialect: str = "nec2") -> PortalDeck:
             if sources_stale:
                 sources.clear()
                 sources_stale = False
-            sources.append((card.i(1), card.i(2), complex(card.f(4), card.f(5))))
+            # EX 0 at zero volts drives at 1 V, as the dialect's own read
+            # does (momwire#2412); any other EX type is the dialect's to
+            # refuse, and arrives here as the card wrote it.
+            volts = ex0_volts(card) if card.i(0) == 0 else complex(card.f(4), card.f(5))
+            sources.append((card.i(1), card.i(2), volts))
         elif card.mnemonic in _EXECUTE_CARDS:
             # The dialect decided which execute cards run; this walk only has
             # to stay in step with it, one entry per execute card in order.
@@ -2040,7 +2068,12 @@ class DeckSolver:
         # below replays this handle instead of re-chaining the model's wires
         # into polylines, and every solver built from it is handed the same
         # coordinate arrays rather than a fresh rounding of one walk.
-        self._mesh = prepare_mesh(self.model)
+        # momwire#2088 / #2111: messages name the deck's own GW tags. The
+        # model's wires are the structure's pieces, in order.
+        self._wire_names = [
+            self.structure.wires[p.wire].tag for p in self.structure.pieces
+        ]
+        self._mesh = prepare_mesh(self.model, self._wire_names)
 
         built = self._build(seed, seed_ek, seed_env)
         # The SOLVER's plan, not the deck's: this class does port algebra on
@@ -2129,11 +2162,8 @@ class DeckSolver:
             extended_kernel=bool(extended_kernel),
             environment=environment,
             mesh=self._mesh,
-            # momwire#2088: advisories name the deck's own GW tags. The
-            # model's wires are the structure's pieces, in order.
-            wire_names=[
-                self.structure.wires[p.wire].tag for p in self.structure.pieces
-            ],
+            # momwire#2088: advisories name the deck's own GW tags.
+            wire_names=self._wire_names,
         )
 
     def _entry(self, built) -> dict:
@@ -2235,19 +2265,24 @@ class DeckSolver:
         self._cache[key] = entry
         return entry
 
-    def loaded_twice(self, group_index: int) -> bool:
-        """Do two lumped loads in force at execute group ``group_index``
-        share a segment (momwire#1807)?
+    def loaded_twice(self, group_index: int, cards: tuple[Card, ...] = ()) -> bool:
+        """Do two loads in force at execute group ``group_index`` share a
+        segment (momwire#1807, momwire#1814)?
 
         Both oracles then add the two impedances and close the loading table
         with a "LOADED TWICE - IMPEDANCES ADDED" note (nec2c and the licensed
-        NEC-4.2, each in its own layout).  Read off the model, where a stacked
-        pair is two entries at one position and a card written twice is one
-        entry in force twice.
+        NEC-4.2, each in its own layout).  Two lumped loads are read off the
+        model, where a stacked pair is two entries at one position and a card
+        written twice is one entry in force twice.  A wire MATERIAL (``LD 5``
+        conductivity, ``LD 2``/``LD 3`` per-metre RLC) is no port load, so it
+        is read off ``cards``, the group's LD cards: a material and any other
+        load on one segment draw the note on both oracles too (momwire#1814:
+        an LD 5 or LD 2 on the wire beside an LD 0 on segment 8, or an LD 5
+        and an LD 2 on one wire).
         """
         live = self._group_loads.get(group_index, ())
         at = [self.model.loads[k][:2] for k in live]
-        return len(set(at)) != len(at)
+        return len(set(at)) != len(at) or material_loaded_twice(cards, self.segments)
 
     def _load_impedances(
         self, omega: float, group_index: int | None = None
@@ -2331,8 +2366,14 @@ class DeckSolver:
         # The read-back - pinned ports restored from their boundary
         # condition, the source current off the termination branch - is the
         # NEC-5 seam's too (`deck._networks.reduced_ports`, momwire#1336).
+        # NEC phases its lines at 299.8/f, not at the SI wavelength the
+        # antenna was solved at (momwire#2239).
         return reduced_ports(
-            reducer, y_eff, wavelength, n, [port for port, _seg, _v in driven]
+            reducer,
+            y_eff,
+            nec_line_wavelength(wavelength),
+            n,
+            [port for port, _seg, _v in driven],
         )
 
     def _phased_drive(self, group_index, y, z_load, wavelength, driven):
@@ -2804,33 +2845,56 @@ class DeckSolver:
             nearest[start:stop] = np.argmin(cost, axis=1)
         return nearest, dirs
 
-    def _element_values(self, solver, per_wire):
-        """Flatten a per-wire, per-KNOT array into one value per element, as
-        the mean of the element's two end knots — momwire's own element
-        convention, and the one `_segment_currents` has always used."""
-        per_wire = [np.asarray(per_wire[w]) for w in range(len(solver.wires_polylines))]
-        offs = np.zeros(len(per_wire) + 1, dtype=np.int64)
-        np.cumsum([v.shape[0] for v in per_wire], out=offs[1:])
-        v = np.concatenate(per_wire, axis=0)
+    @staticmethod
+    def _element_centres(solver) -> list[np.ndarray]:
+        """Per SOLVED wire, the arc of each element's centre: every wire's
+        `_wire_arc_at_knot` at once (`_mesh_walk`, bit for bit), each
+        element's centre the mean of its two knots' arcs. The currents table
+        and the charge table both read the basis there."""
+        knots, offs = _mesh_walk.wire_knots(
+            solver.wires_polylines, solver.n_per_edge_per_wire
+        )
+        arc = _mesh_walk.wire_arcs(knots, offs)
         lo, hi = _mesh_walk.interior_pairs(offs)
-        return 0.5 * (v[hi] + v[lo])
+        mid_arc = 0.5 * (arc[lo] + arc[hi])
+        e_off = offs - np.arange(offs.size, dtype=np.int64)
+        e_off[0] = 0
+        return [mid_arc[a:b] for a, b in zip(e_off[:-1], e_off[1:])]
 
     def _segment_currents(self, solver, coeffs) -> np.ndarray:
-        """Per NEC segment (global order), the midpoint current signed along
-        the deck's own p1→p2 direction.
+        """Per NEC segment (global order), the current at the segment's
+        CENTRE, signed along the deck's own p1→p2 direction.
+
+        The centre is where NEC reads a segment's current, and where a gap
+        feed sits, so a driven segment's row is its own input current.  Until
+        momwire#2240 this was the mean of the element's two end-knot currents,
+        which is not the centre value: on a 21-segment dipole the feed row
+        read 0.5 % from the ANTENNA INPUT PARAMETERS current, an end segment
+        4 % from nec2c's, and an undriven port's row (what a multi-port Y is
+        read from, momwire#2241) missed superposition by 2.3e-3.  On the
+        pulse basis the two readings are one number (its arc samples are
+        the knot means, interpolated).
 
         momwire walks the translated polylines in its own direction, so a
         segment the walker traversed backwards carries the opposite current
         sign; the dot product against the deck wire's direction puts every
         segment back on NEC's convention.
         """
-        nearest, dirs = self._element_match(solver)
+        nearest, _dirs = self._element_match(solver)
         # Walked over `solver.wires_polylines`, so read in the SOLVED wire
         # numbering (a wire listed twice is solved once, momwire#1042).
-        vals = self._element_values(
-            solver, solver.currents_at_knots(coeffs, _solved=True)
+        per_wire = solver.currents_at_knots(
+            coeffs, self._element_centres(solver), _solved=True
         )
-        return self._segment_signs(solver) * vals[nearest]
+        vals = np.concatenate([np.asarray(v) for v in per_wire], axis=0)
+        table = self._segment_signs(solver) * vals[nearest]
+        # Snap a zero's round-off (see `_CURRENT_RESIDUAL_FLOOR`).
+        scale = float(np.max(np.abs(table))) if table.size else 0.0
+        if scale > 0.0:
+            table = np.where(
+                np.abs(table) < _CURRENT_RESIDUAL_FLOOR * scale, 0.0 + 0.0j, table
+            )
+        return table
 
     def _segment_signs(self, solver) -> np.ndarray:
         """Per NEC segment, +1.0 where its matched element runs along the
@@ -2871,19 +2935,8 @@ class DeckSolver:
         pins the pair rather than asserting an invariance that is not there.
         """
         nearest, _dirs = self._element_match(solver)
-        # Every wire's `_wire_arc_at_knot` at once (`_mesh_walk`, bit for
-        # bit), each element's centre the mean of its two knots' arcs.
-        knots, offs = _mesh_walk.wire_knots(
-            solver.wires_polylines, solver.n_per_edge_per_wire
-        )
-        arc = _mesh_walk.wire_arcs(knots, offs)
-        lo, hi = _mesh_walk.interior_pairs(offs)
-        mid_arc = 0.5 * (arc[lo] + arc[hi])
-        e_off = offs - np.arange(offs.size, dtype=np.int64)
-        e_off[0] = 0
-        centres = [mid_arc[a:b] for a, b in zip(e_off[:-1], e_off[1:])]
         slopes = solver.current_slopes(
-            coeffs, centres, _solved=True
+            coeffs, self._element_centres(solver), _solved=True
         )  # solved wires, as walked (momwire#1042)
         flat = np.concatenate([np.asarray(s) for s in slopes], axis=0)
         charges = -flat / (1j * omega)
@@ -3468,17 +3521,74 @@ def _segmentation_rows(deck: PortalDeck, solver: DeckSolver) -> list[str]:
     return rows
 
 
+# The types whose LD card is a wire MATERIAL rather than a port load.
+_MATERIAL_LD_TYPES = frozenset({2, 3, 5})
+
+
+def ld_card_segments(card: Card, segments) -> frozenset[int]:
+    """The global segment numbers an ``LD`` card names: a nonzero tag counts
+    that tag's segments (FROM 0 is all of them), tag 0 counts globally (FROM
+    and THRU 0 is every segment), and a THRU of 0 is FROM alone
+    (momwire#1814: ``LD 0 1 8 0`` loads segment 8, on nec2c and NEC-4.2)."""
+    tag, first = card.i(1), card.i(2)
+    last = card.i(3) or first
+    hits = []
+    count = 0
+    for seg in segments:
+        if tag:
+            if seg.tag != tag:
+                continue
+            count += 1
+            if first and not first <= count <= last:
+                continue
+        elif first and not first <= seg.number <= last:
+            continue
+        hits.append(seg.number)
+    return frozenset(hits)
+
+
+def material_loaded_twice(cards: tuple[Card, ...], segments) -> bool:
+    """Does a wire material share a segment with another load in force
+    (:meth:`DeckSolver.loaded_twice`)?  A zero-valued card loads nothing."""
+    named = [
+        (card.i(0) in _MATERIAL_LD_TYPES, ld_card_segments(card, segments))
+        for card in cards
+        if card.i(0) != -1 and any(card.f(k) for k in range(4, 7))
+    ]
+    return any(
+        (mine or theirs) and hits & others
+        for i, (mine, hits) in enumerate(named)
+        for theirs, others in named[i + 1 :]
+    )
+
+
+def loading_address(card: Card, *, all_cell: str, tag_width: int) -> str:
+    """A loading row's ``ITAG FROM THRU`` columns as both oracles print them
+    (momwire#1661, momwire#1814): tag 0 blank, FROM and THRU blank when both
+    are 0 (the whole wire), ``all_cell`` for tag, FROM and THRU all 0 (every
+    segment), and a THRU of 0 printed as FROM.  ``tag_width`` is the dialect's
+    ITAG column; FROM and THRU are four wide after one space each."""
+    tag, first, last = card.i(1), card.i(2), card.i(3)
+    if tag == 0 and first == 0 and last == 0:
+        return all_cell
+    head = " " * tag_width if tag == 0 else f"{tag:{tag_width}d}"
+    if first == 0 and last == 0:
+        return head + " " * 10
+    return f"{head} {first:4d} {last or first:4d}"
+
+
 def _loading_rows(cards: tuple[Card, ...]) -> list[str]:
     """The LOADING table's rows for the ``LD`` cards in force at one execute
     card (:attr:`ExecuteGroup.loads`, momwire#1069)."""
     rows = []
     for card in cards:
         kind = card.i(0)
-        tag, first, last = card.i(1), card.i(2), card.i(3)
         cells = [None] * 6
         if kind in (0, 1, 2, 3):
             cells[0], cells[1], cells[2] = card.f(4), card.f(5), card.f(6)
             name = "PARALLEL" if kind in (1, 3) else "SERIES"
+            if kind in (2, 3):
+                name += " (PER METER)"
         elif kind == 4:
             cells[3], cells[4] = card.f(4), card.f(5)
             name = "FIXED IMPEDANCE"
@@ -3488,7 +3598,8 @@ def _loading_rows(cards: tuple[Card, ...]) -> list[str]:
         else:
             raise PortalError(f"LD type {kind} is not supported by this engine")
         rows.append(
-            f" {tag:5d} {first:4d} {last:4d}"
+            " "
+            + loading_address(card, all_cell=" ALL" + " " * 10, tag_width=5)
             + "".join(_loading_cell(v) for v in cells)
             + _LOADING_TYPE_TAIL[name]
         )
@@ -4144,7 +4255,7 @@ def _render_run_block(
         rows = _loading_rows(group.loads)
         if rows:
             out += [*_LOADING_TABLE_HEADER, *rows]
-            if solver.loaded_twice(group_index):
+            if solver.loaded_twice(group_index, group.loads):
                 out.append(_LOADED_TWICE)
         else:
             out.append(_LOADING_NONE)

@@ -172,18 +172,33 @@ namespace numerical::detail {
   //!        as long (one M1 Pro core, 15 × 653 by 653 × 132 floats: 46.8 µs on the vector tile, 9.4 on the AMX).
   inline constexpr std::size_t amx_least_work {std::size_t {1} << 11U};
 
+  //! \brief The vector tile's slivers (4 rows by 12 columns of C) from which the AMX runs a `double` product within one
+  //!        of its own tiles, \ref amx_one_tile_depth deep or more (\ref amx_suits): the AMX computes its whole tile at
+  //!        each step of the depth, the vector tile one sliver after another (one M1 Pro core, 20 × 526 by 526 × 13: 18.7
+  //!        µs on the vector tile, two slivers per four rows; 8.7 on the AMX).
+  inline constexpr std::size_t amx_one_tile_slivers {5};
+
+  //! \brief The depth from which a product within one AMX tile of \ref amx_one_tile_slivers runs there: shallower,
+  //!        packing A for the AMX took longer than the vector tile's product (one M1 Pro core, 12 × 67 by 67 × 13: 1.6
+  //!        times as long).
+  inline constexpr std::size_t amx_one_tile_depth {128};
+
   /*!
    * \brief Whether the AMX runs a `double` product of \p m × \p k by \p k × \p n: \ref amx_least_work multiply-adds,
-   *        a C within one tile's rows and columns (\ref amx_mr × \ref amx_nr) excepted however deep: the AMX computes
-   *        the whole tile at every step of the depth; the vector tile computes the same chains of fused multiply-adds,
-   *        the same bits. One M1 Pro core, on 281 random shapes of 2^10 to 2^23 multiply-adds: 1.046 times the faster
-   *        of the two in all, the slowest 2.5; by the rule tuned before, 1.15 and 3.4.
+   *        a C within one tile's rows and columns (\ref amx_mr × \ref amx_nr) excepted unless it takes the vector tile
+   *        \ref amx_one_tile_slivers slivers of 4 × 12 or more, \ref amx_one_tile_depth deep or more. The vector tile
+   *        computes the same chains of fused multiply-adds, the same bits. One M1 Pro core, on 281 random shapes of 2^10
+   *        to 2^23 multiply-adds: 1.046 times the faster of the two in all, the slowest 2.5; by the rule tuned before,
+   *        1.15 and 3.4. Within one tile, on three draws of 300 random products (seeds 13, 17 and 19), one core and
+   *        eight threads: those the slivers move 0.73 to 0.79 times as long (geometric means), none longer than the
+   *        timer's noise; the whole tile only, the shallow and the narrow up to 2.5 times as long.
    */
   [[nodiscard]] constexpr bool amx_suits(std::size_t m,
                                          std::size_t n,
                                          std::size_t k) noexcept
   {
-    const bool within_one_tile {m < amx_mr && n < amx_nr};
+    const std::size_t slivers         {((m + 3) / 4) * ((n + 11) / 12)};
+    const bool        within_one_tile {m < amx_mr && n < amx_nr && (slivers < amx_one_tile_slivers || k < amx_one_tile_depth)};
     return m * n * k >= amx_least_work && !within_one_tile;
   }
 
@@ -577,6 +592,18 @@ namespace numerical::detail {
     }
     through_edge<amx_mr, amx_nr>(c, ldc, rows, cols, [&](double* tile, std::size_t ld) noexcept { amx_full_tile_f64(kc, ap, bp, ldb, tile, ld); });
   }
+
+  /*!
+   * \brief The depth below which \ref gemm_double_elsewhere leaves a `double` product's last `n % 8` columns to the rows'
+   *        product (`gemm_rows`, the same bits) and gives the AMX the others: each tile the last column of C cuts
+   *        through a half row went through a copy written by the core and read by the AMX (\ref amx_tile_f64), whose
+   *        wait a shallow tile does not hide (one M1 Pro core, 261 × 26 by 26 × 48: 4.9 µs; × 49: 23.3, split 10.0).
+   *        Deeper, the rows' product of the last columns cost more than the copies it spared (92 × 109 by 109 × 14:
+   *        1.3 times as long). On two draws of 300 random products whose columns are no multiple of eight (seeds 19
+   *        and 23), one core and eight threads: those it moves 0.85 to 0.88 times as long (geometric means), none
+   *        longer than the timer's noise on a second timing.
+   */
+  inline constexpr std::size_t amx_edge_depth {64};
 
   //! \brief The fewest elements of A one packing writes past the L1 (\ref amx_pack_a): below, a block of a few
   //!        kilobytes, the round trip to beyond the L2 costs more than the dirty lines it spares (M1 Pro, a product of

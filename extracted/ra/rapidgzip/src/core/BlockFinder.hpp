@@ -30,7 +30,7 @@ namespace rapidgzip
  * This class also acts as a database (StreamedResults is the actual database) after all results have been computed
  * and can be initialized with the results to avoid recomputing them.
  *
- * @tparam RawBlockFinder Must implement a `size_t find()` method which returns block offsets.
+ * @tparam RawBlockFinder Must implement a `std::optional<uint64_t> find()` method which returns block offsets.
  */
 template<typename T_RawBlockFinder>
 class BlockFinder final :
@@ -38,7 +38,7 @@ class BlockFinder final :
 {
 public:
     using RawBlockFinder = T_RawBlockFinder;
-    using BlockOffsets = StreamedResults<size_t>::Values;
+    using BlockOffsets = StreamedResults<uint64_t>::Values;
 
 public:
     explicit
@@ -48,9 +48,9 @@ public:
 
     ~BlockFinder() override
     {
-        const std::scoped_lock lock( m_mutex );
-        m_cancelThread = true;
-        m_changed.notify_all();
+        /* Runs on the close()/__dealloc__ path, which holds the GIL in the Python bindings. stopThreads()
+         * joins without the GIL and also stops the raw finder's workers. */
+        stopThreads();
     }
 
 public:
@@ -76,6 +76,11 @@ public:
         }
 
         if ( m_blockFinder && m_blockFinder->joinable() ) {
+        #ifdef WITH_PYTHON_SUPPORT
+            /* The finder thread reacquires the GIL when its find() call returns. A caller such as close()
+             * or joinThreads() may hold it, which would deadlock this join. */
+            const ScopedGILUnlock unlockedGIL;
+        #endif
             m_blockFinder->join();
         }
         m_blockFinder.reset();
@@ -114,7 +119,7 @@ public:
      * Per default, with the infinite timeout, either a result can be returned or if not it means
      * we are finalized and the requested block is out of range!
      */
-    [[nodiscard]] std::pair<std::optional<size_t>, GetReturnCode>
+    [[nodiscard]] std::pair<std::optional<uint64_t>, GetReturnCode>
     get( size_t blockNumber,
          double timeoutInSeconds ) override
     {
@@ -132,12 +137,19 @@ public:
             m_changed.notify_all();
         }
 
-        return m_blockOffsets.get( blockNumber, timeoutInSeconds );
+        const auto result = m_blockOffsets.get( blockNumber, timeoutInSeconds );
+        {
+            const std::scoped_lock lock( m_mutex );
+            if ( m_exception ) {
+                std::rethrow_exception( m_exception );
+            }
+        }
+        return result;
     }
 
     /** @return Index for the block at the requested offset. */
     [[nodiscard]] size_t
-    find( size_t encodedBlockOffsetInBits ) const override
+    find( uint64_t encodedBlockOffsetInBits ) const override
     {
         const std::scoped_lock lock( m_mutex );
 
@@ -159,6 +171,10 @@ public:
     {
         /* First we need to cancel the asynchronous block finder thread. */
         stopThreads();
+        {
+            const std::scoped_lock lock( m_mutex );
+            m_exception = nullptr;
+        }
         m_rawBlockFinder = {};
 
         /* Setting the results also finalizes them. No locking necessary because all threads have shut down. */
@@ -168,6 +184,7 @@ public:
 private:
     void
     blockFinderMain()
+    try
     {
         while ( !m_cancelThread ) {
             std::unique_lock lock( m_mutex );
@@ -190,23 +207,32 @@ private:
              */
             lock.unlock();  // Unlock for a little while so that others can acquire the lock!
             const auto blockOffset = m_rawBlockFinder->find();
-            if ( blockOffset == std::numeric_limits<size_t>::max() ) {
+            if ( !blockOffset ) {
                 m_blockOffsets.finalize();
                 break;
             }
 
             lock.lock();
-            m_blockOffsets.push( blockOffset );
+            m_blockOffsets.push( *blockOffset );
         }
 
         /* Do not finalize on cancellation. A later startThreads() must be able to resume the finder. */
+    } catch ( ... ) {
+        /* An exception escaping a std::thread entry function terminates the process. Store it and wake all
+         * getters so that they can rethrow it on the caller thread. */
+        {
+            const std::scoped_lock lock{ m_mutex };
+            m_exception = std::current_exception();
+        }
+        m_blockOffsets.finalize();
     }
 
 private:
     mutable std::mutex m_mutex;  /**< Only variables accessed by the asynchronous main loop need to be locked. */
     std::condition_variable m_changed;
+    std::exception_ptr m_exception;
 
-    StreamedResults<size_t> m_blockOffsets;
+    StreamedResults<uint64_t> m_blockOffsets;
 
     size_t m_highestRequestedBlockNumber{ 0 };
 

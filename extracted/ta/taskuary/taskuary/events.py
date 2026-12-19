@@ -5,7 +5,9 @@ same way: the turn takes what is past its cursor (`take`), `render` says each in
 them (`commit`). Nothing is rebuilt from the stores each turn, so nothing is said twice, and nothing stale is said at all: a fact that
 changed is a new event, never an old block read again.
 
-One agent per task, so one cursor per task. A conversation said afresh is told the task in full by its brief - the messages and lines are
+One agent has the floor of a task, so one cursor per task: where two agents share it (debate.py) the cursor is the one's whose turn it is, the
+other's kept with its conversation until its turn (`swap`) - so each hears his lines, the mail and the other's answers once, as events.
+A conversation said afresh is told the task in full by its brief - the messages and lines are
 in it - and the rest of what is past the cursor (cards, presses, notes) with it.
 
 A card is the answer to the call that raised it: the call's own result says it is up, so a conversation that made the call hears only what
@@ -14,8 +16,8 @@ import json, logging, threading, time
 
 logger = logging.getLogger(__name__)
 
-KINDS = ('message', 'said', 'card', 'press', 'note', 'stopped')
-IN_BRIEF = ('message', 'said')        # ...what a fresh conversation's brief already carries in full (general.prompt_parts)
+KINDS = ('message', 'said', 'agent', 'rest', 'card', 'press', 'note', 'stopped')
+IN_BRIEF = ('message', 'said', 'agent')        # ...what a fresh conversation's brief already carries in full (general.prompt_parts)
 HEAD = 'NEW ON THIS TASK, OLDEST FIRST:'
 
 
@@ -89,6 +91,15 @@ def commit(store, tid: int, upto: int = None, ids=()) -> None:
         store.cx.execute('INSERT INTO event_cursor (TaskId, Upto, Told) VALUES (?,?,?) ON CONFLICT(TaskId) DO UPDATE SET Upto=MAX(Upto, excluded.Upto), Told=excluded.Told',
                          (int(tid), at, json.dumps(sorted(told))))
         store.cx.commit()
+
+
+def swap(store, tid: int, to=(0, ())) -> tuple:
+    "The floor of a shared task passes: its cursor becomes the next agent's own (`to`, as this gave it back) -> the one that had it, to keep."
+    with store.lock:
+        at, told = _cursor(store, tid)
+        store.cx.execute('INSERT OR REPLACE INTO event_cursor (TaskId, Upto, Told) VALUES (?,?,?)', (int(tid), to[0], json.dumps(sorted(to[1]))))
+        store.cx.commit()
+    return at, sorted(told)
 
 
 def card_heard(store, tid: int, rid: int) -> bool:
@@ -194,10 +205,12 @@ def _card(e) -> str:
 
 
 def _ask(a: dict) -> str:
-    """HIS ANSWER TO THE AGENT'S QUESTION IS HIS NEXT LINE, IN HIS WORDS (the owner, 2026-12-11: a question ends the turn like the plain CLI; his
-    answer starts the next one): what he picked or wrote on the card, each question by its words - never the card's id or its state."""
+    """HIS ANSWER TO THE AGENT'S QUESTION, IN HIS WORDS (the owner, 2026-12-11) - the answer of the call that waits at its card (agenttools.came;
+    the owner, 2026-12-18: questions hold like a card), or his next line where no call waits any more: what he picked or wrote on the card,
+    each question by its words - never the card's id or its state."""
     rows = [f'"{_flat(q)}": {x or "(left empty)"}' for q, x in a['asked']]
-    said = f"{a['who']} answered your question {rows[0]}" if len(rows) == 1 else f"{a['who']} answered your questions:\n" + '\n'.join(rows)
+    if a.get('line'): said = f"{a['who']} answered in his line:\n{a['line']}" + ('\nOn the card he picked:\n' + '\n'.join(rows) if rows else '')
+    else: said = f"{a['who']} answered your question {rows[0]}" if len(rows) == 1 else f"{a['who']} answered your questions:\n" + '\n'.join(rows)
     return said + (f"\nWith his answer he attached: {', '.join(map(str, a['files']))}" if a.get('files') else '')
 
 
@@ -206,6 +219,8 @@ def _one(e) -> str:
     if k == 'card' and e.get('ask'): return _ask(e['ask'])
     if k == 'message': return _message(e)
     if k == 'said': return f"The owner wrote in this chat:\n{e.get('text') or ''}" + _files(e.get('files'))
+    if k == 'agent': return f"{e.get('who')} wrote in this chat:\n{__import__('taskuary.terminal', fromlist=['fence']).fence(e.get('text') or '')}"
+    if k == 'rest': return f"{e.get('who')} agrees."
     if k == 'card': return _card(e)
     if k == 'press': return f"The owner {e.get('what') or 'pressed a button'}."
     if k == 'stopped':
@@ -272,6 +287,20 @@ def said(store, tid: int, lines) -> None:
 
 
 @_safe
+def answered(store, tid: int, who: str, text: str) -> None:
+    "An agent of a shared task answered in its chat (general._file): one event, the other agent's to hear - the one that said it has it."
+    if text.strip() and (i := add(store, tid, 'agent', who=who, text=text.strip())): commit(store, tid, ids=[i])
+
+
+def rested(store, tid: int, who: str) -> None:
+    "An agent of a shared task recorded that it agrees with the other's work (its `agree` tool): the fact that ends their exchange."
+    if (i := add(store, tid, 'rest', who=who)): commit(store, tid, ids=[i])
+def resting(store, tid: int, since: int) -> bool:
+    "Did an agent record that (rested) after event `since` - in the turn that began there?"
+    return bool(store._one("SELECT 1 AS x FROM event WHERE TaskId=? AND Kind='rest' AND Id>?", (int(tid), int(since or 0))))
+
+
+@_safe
 def came_under(store, tid: int) -> bool:
     "Is a message of another's, handed to no turn yet, one that came in between a card's raising and its settling - by the ledger's own order?"
     ms = [e['id'] for e in pending(store, tid) if e['kind'] == 'message' and not e.get('own')]
@@ -293,6 +322,9 @@ def card(store, r: dict) -> None:
     came_back = bool(olds) and (olds[-1].get('state') != 'pending' or bool(olds[-1].get('error')))
     body['back'] = came_back and body['state'] == 'pending' and not body['error']
     if olds and _card(olds[-1]) == _card(body): return
+    # Older settled failures omitted the pressed edit. Enrich rereads without replaying an unchanged failure.
+    if olds and body['state'] == 'failed' and body['final'] and not olds[-1].get('final'):
+        if _card(olds[-1]) == _card({**body, 'final': '', 'picked': ''}): return
     # ...ITS OWN CALL'S, where a turn at work wrote it - NEVER WHAT AN INPUT GREYED (walk 25, 2026-11-26: his press marks the task at work before
     # his line is heard, so the greying that line did was filed as the turn's own and never said - it answered "waiting for your Send" over a
     # greyed card): that is the input's doing, told to the turn the input begins
@@ -321,7 +353,7 @@ def _state(store, r: dict) -> dict | None:
     # ...EXACTLY WHAT WENT, ALWAYS (the walk, 2026-12-07: he picked one of two versions of a reply, the held call heard only "Sent the reply to
     # Marcus", and its agent told him "whichever you chose on the card"): the words his press sent - or that he pressed Send on and that did
     # not go - on every card with words, changed by him or not; a version he picked, by its label
-    pressed = v['mark'] == 'approved' or v['state'] == 'pending' and v['error']
+    pressed = v['mark'] == 'approved' or v['state'] in ('pending', 'failed') and v['error']
     final = went(r) if pressed else ''
     answers = proposals.answered(_pressed(r).get('result')) if r.get('Kind') == 'action' else ''     # ...a questions card's: each answer whole
     # ...one his own line set aside says no why: his line is told as its own, once (locked rule 4), never again inside the card's
@@ -342,20 +374,20 @@ def _state(store, r: dict) -> dict | None:
 
 def _asked(store, r: dict) -> dict:
     """{ask: what he answered on the agent's questions card `r` (_ask) - where his typed line answered it, only what he picked on the card (his line
-    is told as itself)} - False where nothing of it is told: it waits (its own call raised it and was answered so), or his line answered it all;
+    is told as itself)} - False where nothing of it is told: his line answered it all, no call waiting;
     {} for any other card, or a question he turned down or that was set aside."""
     from . import card
     from .cardqueue import _pressed
     if not card.asked(r): return {}
-    if r.get('Status') == 'pending': return {'ask': False}
     if r.get('Status') not in ('approved', 'edited'): return {}
     got = _pressed(r).get('result') or {}
     rows = [a for a in got.get('answers') or [] if isinstance(a, dict) and (a.get('picked') or not got.get('by_line'))]
-    if not rows: return {'ask': False}                       # ...his line answered it all: told as that line
+    line = str((got.get('line') or {}).get('text') or '') if isinstance(got.get('line'), dict) else ''       # ...a call waited at it: its answer
+    if not rows and not line: return {'ask': False}          # ...his line answered it all: told as that line
     name = ' '.join(str(store.owner().get('owner') or '').split())
     who = name.split()[0] if name and name.casefold() != 'the owner' else 'The owner'
     return {'ask': {'who': who, 'asked': [(a.get('question'), str(a.get('answer') or '').strip()) for a in rows],
-                    'files': got.get('files') or []}}
+                    'files': got.get('files') or [], **({'line': line} if line else {})}}
 
 
 def _picked(r: dict, final: str) -> str:

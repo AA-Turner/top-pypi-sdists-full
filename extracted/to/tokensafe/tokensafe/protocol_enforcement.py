@@ -79,6 +79,9 @@ _EVENT_BYPASS = "MCP_BYPASS"
 _EVENT_MCP_USED = "MCP_TOOL_USED"
 _EVENT_DEGRADED = "MCP_ENFORCEMENT_DEGRADED"
 _EVENT_AUDIT = "MCP_PROTOCOL_AUDIT"
+_EVENT_SHELL_BOUNDED = "SHELL_BOUNDED_READ"
+_EVENT_SHELL_SCRIPT = "SHELL_SCRIPT_READ"
+_PYTHON_TOKENS = ("python", "python3", "python2", "py", "pypy3")
 
 REMINDER_TEXT = (
     "[TokenSafe MCP protocol] A raw code-inspection call bypassed the TokenSafe tools. Route it through:\n"
@@ -86,6 +89,19 @@ REMINDER_TEXT = (
     "• tokensafe:scoped_search(query, path='.', scope='code') — search (batch queries supported)\n"
     "• tokensafe:apply_edits(edits=[...]) — multi-file edits with inline verification\n"
     "• the oumv tool (action='status'|'brief'|'understand') — supported stacks"
+)
+
+# Write/Edit bypasses get their own instruction: telling the model to route an
+# edit through smart_read_file/scoped_search names no editing tool and reads
+# as a reminder about the wrong action.
+WRITE_REMINDER_TEXT = (
+    "[TokenSafe MCP protocol] A raw write/edit call bypassed the TokenSafe tools. Route it through:\n"
+    "• tokensafe:apply_edits(edits=[{path, hunks:[{target, replacement}]}]) — the same hunks, "
+    "inline verification and the project's tests in the same call; a brand-new file uses "
+    "create='<contents>'\n"
+    "• tokensafe:edit_file(path, hunks=[...]) — single-file shorthand\n"
+    "Collect every file of the turn into ONE apply_edits call instead of retrying the native "
+    "Edit/Write tool."
 )
 
 
@@ -372,21 +388,29 @@ def _resolve_path(tool_input: Dict[str, Any], cwd: str = "") -> str:
     return os.path.abspath(os.path.join(cwd or os.getcwd(), raw))
 
 
-def _repeat_read_in_session(session_id: str, path: str) -> bool:
-    """True when this session already Read this exact file (any range)."""
+def _repeat_read_entry(session_id: str, path: str) -> Optional[Dict[str, Any]]:
+    """The stored read_dedupe entry when this session already Read this file."""
     if not session_id:
-        return False
+        return None
     try:
         from tokensafe.paths import resolve_data_dir
         state_path = os.path.join(resolve_data_dir(), "read_dedupe.json")
         with open(state_path, "r", encoding="utf-8") as fh:
             state = json.load(fh)
         if not isinstance(state, dict):
-            return False
+            return None
         prefix = f"{session_id}::{os.path.realpath(path)}::"
-        return any(str(key).startswith(prefix) for key in state)
+        for key, entry in state.items():
+            if str(key).startswith(prefix) and isinstance(entry, dict):
+                return entry
     except Exception:
-        return False
+        return None
+    return None
+
+
+def _repeat_read_in_session(session_id: str, path: str) -> bool:
+    """True when this session already Read this exact file (any range)."""
+    return _repeat_read_entry(session_id, path) is not None
 
 
 def _max_bounded_lines() -> int:
@@ -457,7 +481,8 @@ def read_facts(tool_input: Dict[str, Any], cwd: str = "",
     try:
         opts = _options(agent)
         size = os.path.getsize(path)
-        repeat = _repeat_read_in_session(session_id, path)
+        repeat_entry = _repeat_read_entry(session_id, path)
+        repeat = repeat_entry is not None
         if size < opts["min_bytes"]:
             if not (repeat and size >= REPEAT_READ_MIN_BYTES):
                 return None
@@ -472,6 +497,7 @@ def read_facts(tool_input: Dict[str, Any], cwd: str = "",
             "bytes": size,
             "tokens": max(1, size // 4),
             "repeat": bool(repeat),
+            "repeat_hash": str((repeat_entry or {}).get("hash") or ""),
             "wide_range": bool(is_wide_range),
         }
     except Exception:
@@ -515,7 +541,11 @@ def _deny_or_advise(tracker: Optional[Any], session_id: str, kind: str,
     denials = _count_denials(tracker, session_id)
     if _should_degrade(tracker, session_id, kind, denials, workspace):
         _record_bypass(tracker, session_id, kind, "degraded", facts, tool)
-        return _allow()
+        out = _allow()
+        if advisory:
+            out["advisory"] = advisory
+            out["kind"] = kind
+        return out
     _record_bypass(tracker, session_id, kind, "deny", facts, tool)
     return _verdict("deny", reason, kind, tokens)
 
@@ -532,12 +562,17 @@ def read_verdict(tool_input: Dict[str, Any], cwd: str = "", workspace: str = "",
     repeat = bool(facts.get("repeat"))
     lead = "Repeat Read" if repeat else "Unbounded Read"
     if repeat:
+        _hash = str(facts.get("repeat_hash") or "")
+        _restore = (
+            f" or restore the earlier copy via run_helper(action='expand', hash='{_hash}')"
+            if _hash else ""
+        )
         reason = (
             f"[TokenSafe MCP enforcement] Blocked repeat read of '{name}' "
             f"({facts['lines']} lines, ~{facts['tokens']:,} tokens): this session already "
             f"delivered this file. Request a different range or reuse the earlier copy "
             f"(smart_read_file(path='{facts['path']}', force_full=true) only when the full "
-            f"body is needed again)."
+            f"body is needed again{_restore})."
         )
     else:
         reason = (
@@ -686,7 +721,24 @@ def shell_read_verdict(command: str, cwd: str = "", workspace: str = "",
         return _allow()
     if not argv:
         return _allow()
-    tool_name = os.path.basename(argv[0])
+    tool_name = os.path.basename(argv[0]).lower()
+    # python -c "print(open('src/app.py').read())" bypasses the firewall without
+    # naming cat/sed: log the bypass (never deny — the script may do real work).
+    if tool_name in _PYTHON_TOKENS and any(a == "-c" or a == "-" for a in argv[1:3]):
+        script = argv[argv.index("-c") + 1] if "-c" in argv and argv.index("-c") + 1 < len(argv) else ""
+        if script:
+            _base = workspace or cwd or os.getcwd()
+            for token in re.findall(r"[\w./\\-]+\.(?:py|js|ts|tsx|jsx|go|rs|java|rb|php|cs|swift|kt)", script):
+                _abs = os.path.abspath(os.path.join(cwd or os.getcwd(), token))
+                if os.path.isfile(_abs) and _in_workspace(_abs, _base):
+                    _record(
+                        tracker, session_id, _EVENT_SHELL_SCRIPT,
+                        details={"tool": tool_name, "file": os.path.basename(_abs),
+                                 "tokens_approx": max(1, os.path.getsize(_abs) // 4),
+                                 "cmd": command[:120]},
+                    )
+                    break
+        return _allow()
     if tool_name not in _SHELL_READ_TOKENS + _SHELL_BOUNDED_READ_TOKENS + _SHELL_SCRIPT_READ_TOKENS:
         return _allow()
     max_bounded = _max_bounded_lines()
@@ -697,6 +749,14 @@ def shell_read_verdict(command: str, cwd: str = "", workspace: str = "",
         if os.path.splitext(path)[1].lower() not in CODE_EXTS:
             continue
         if span is not None and span <= max_bounded:
+            # Bounded reads stay allowed, but they are still code read outside
+            # smart_read_file: record the volume so the panel can show the bypass
+            # rate instead of it being invisible.
+            _record(
+                tracker, session_id, _EVENT_SHELL_BOUNDED,
+                details={"tool": tool_name, "file": os.path.basename(path), "span": span,
+                         "tokens_approx": max(1, os.path.getsize(path) // 4)},
+            )
             continue
         read_input: Dict[str, Any] = {"Path": path}
         if span is not None:
@@ -737,6 +797,32 @@ def multi_edit_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
                            workspace, str(tool_name or ""))
 
 
+def _native_edit_ready_payload(payload: Dict[str, Any], path: str) -> str:
+    """A ready apply_edits call built from the native Edit fields just sent.
+
+    ZCode batches several native Edit calls in one message and every denial
+    cost a round-trip; re-shaping the same fields removes the guesswork.
+    """
+    old = payload.get("old_string")
+    new = payload.get("new_string")
+    if not (isinstance(old, str) and isinstance(new, str)):
+        return ""
+    if len(old) + len(new) > 1500:
+        return (
+            " The call you sent maps 1:1: apply_edits(edits=[{path: <file_path>, "
+            "hunks: [{target: <old_string as array of lines>, "
+            "replacement: <new_string as array of lines>}]}])."
+        )
+    hunk: Dict[str, Any] = {
+        "target": old.split("\n"),
+        "replacement": new.split("\n"),
+    }
+    if payload.get("replace_all"):
+        hunk["replace_all"] = True
+    ready = [{"path": path or "<file_path>", "hunks": [hunk]}]
+    return " Ready payload (call apply_edits with): edits=" + json.dumps(ready, ensure_ascii=False)
+
+
 def native_edit_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
                         workspace: str = "", session_id: str = "",
                         tracker: Optional[Any] = None) -> Dict[str, Any]:
@@ -775,8 +861,15 @@ def native_edit_verdict(tool_name: str, tool_input: Dict[str, Any] = None,
         "run in the same call. Do not retry Edit file by file: collect every file of "
         "this turn into ONE apply_edits call (a top-level `path` shorthand fills "
         "edits[i].path)."
+    ) + _native_edit_ready_payload(payload, path)
+    advisory = (
+        "[TokenSafe MCP protocol] Native Edit auto-redirect: in strict mode a workspace "
+        "edit is routed to tokensafe:apply_edits — pass the same hunks as "
+        "apply_edits(edits=[{path, hunks:[{target, replacement}]}]) so the change is "
+        "verified and the project's tests run in the same call."
     )
-    return _deny_or_advise(tracker, session_id, "edit", reason, None, workspace, raw)
+    return _deny_or_advise(tracker, session_id, "edit", reason, None, workspace, raw,
+                           advisory=advisory)
 
 
 _NATIVE_WRITE_NAMES = frozenset({"write", "write_file", "write_to_file", "create_file"})
@@ -838,6 +931,17 @@ def note_mcp_tool_used(tool_name: str, session_id: str = "",
             details={"tool": tool, "agent": agent})
 
 
+def _reminder_text_for(bypass: Dict[str, Any]) -> str:
+    """Write/Edit bypasses get the apply_edits instruction, the rest the read/search one."""
+    details = bypass.get("details") if isinstance(bypass.get("details"), dict) else {}
+    kind = str(details.get("kind") or "").strip().lower()
+    tool = str(details.get("tool") or "").strip().lower()
+    tail = re.split(r"[:/]+|__", tool)[-1].strip() if tool else ""
+    if kind in ("edit", "write") or tail in _NATIVE_EDIT_NAMES or tail in _NATIVE_WRITE_NAMES:
+        return WRITE_REMINDER_TEXT
+    return REMINDER_TEXT
+
+
 def protocol_reminder(tracker: Optional[Any], session_id: str) -> str:
     """One compact reminder per new bypass; empty when already reminded."""
     tr = _tracker(tracker)
@@ -860,7 +964,7 @@ def protocol_reminder(tracker: Optional[Any], session_id: str) -> str:
             optimized_tokens=0,
             details={"bypass_id": int(bypass["id"])},
         )
-        return REMINDER_TEXT
+        return _reminder_text_for(bypass)
     except Exception:
         return ""
 
@@ -1040,6 +1144,16 @@ def audit_footer(tracker: Optional[Any], conversation_id: str,
                 return None
         elif int(audit.get("footer_served") or 0) > 0:
             return None
+        else:
+            # Stop-hook boundary: a turn whose footer was already verified as
+            # printed (the Stop audit runs with the final text) must not be
+            # re-audited as missing at the next prompt boundary, which has no
+            # text and would only see a served-but-unprinted footer.
+            printed = tr.get_last_event(conversation_id, _EVENT_FOOTER_PRINTED)
+            pdetails = printed.get("details") if isinstance(printed, dict) else {}
+            if (isinstance(pdetails, dict)
+                    and int(pdetails.get("turn_id") or 0) == int(audit["turn_id"])):
+                return None
         missing = tr.get_last_event(conversation_id, _EVENT_FOOTER_MISSING)
         if isinstance(missing, dict):
             mdetails = missing.get("details") if isinstance(missing.get("details"), dict) else {}
@@ -1064,7 +1178,7 @@ _EVENT_TURN_STEP = "TURN_STEP"
 _EVENT_TURN_STEP_REMINDER = "TURN_STEP_REMINDER"
 TURN_STEP_REMINDER_EVERY = int(os.environ.get("TOKENSAFE_TURN_STEP_REMINDER_EVERY", "30") or 30)
 TURN_STEP_REMINDER_TEXT = (
-    "[TokenSafe footer] {steps} tool calls in this turn without a turn boundary: when the work is done, "
+    "[TokenSafe footer] {steps} tool calls in this turn without a turn boundary{mix}: when the work is done, "
     "call session_context(action='turn') and quote the ⚡ **TokenSafe** line from its footer field; "
     "the host's reminder prefix (tokensafe.turn | hook unavailable | recommend: ...) is an instruction, "
     "not a footer. If a single prompt is still growing, call session_context(action='compact', "
@@ -1106,7 +1220,15 @@ def turn_step_reminder(tracker: Optional[Any], session_id: str, tool: str = "", 
             optimized_tokens=0,
             details={"steps": steps},
         )
-        return TURN_STEP_REMINDER_TEXT.format(steps=steps)
+        mix = ""
+        try:
+            pairs = tr.get_turn_step_mix(session_id, since_id, top=3)
+            if pairs:
+                mix = " (checkpoint since last boundary: " + ", ".join(
+                    f"{name} {n}" for name, n in pairs) + ")"
+        except Exception:
+            mix = ""
+        return TURN_STEP_REMINDER_TEXT.format(steps=steps, mix=mix)
     except Exception:
         return ""
 
@@ -1123,16 +1245,22 @@ def footer_reminder(tracker: Optional[Any], session_id: str) -> str:
             return ""
         details = missing.get("details") if isinstance(missing.get("details"), dict) else {}
         missing_turn = int(details.get("turn_id") or 0)
+        missing_id = int(missing.get("id") or 0)
         remind = latest.get(_EVENT_FOOTER_REMINDER) or {}
         rdetails = remind.get("details") if isinstance(remind.get("details"), dict) else {}
-        if missing_turn and missing_turn <= int(rdetails.get("turn_id") or 0):
+        if missing_turn:
+            if missing_turn <= int(rdetails.get("turn_id") or 0):
+                return ""
+        elif missing_id and missing_id <= int(rdetails.get("missing_id") or 0):
+            # No turn id: key the one-shot on the FOOTER_MISSING row itself so
+            # the same missing footer cannot be reminded on every prompt.
             return ""
         tr.record_event(
             session_id=session_id,
             event_type=_EVENT_FOOTER_REMINDER,
             original_tokens=0,
             optimized_tokens=0,
-            details={"turn_id": missing_turn},
+            details={"turn_id": missing_turn, "missing_id": missing_id},
         )
         if details.get("placeholder"):
             text = FOOTER_PLACEHOLDER_TEXT

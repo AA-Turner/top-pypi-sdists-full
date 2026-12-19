@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from functools import cached_property
+from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -12,6 +13,7 @@ from aiperf.common.enums import (
     ConversationContextMode,
     MediaType,
     MemoryMapFormat,
+    ReplayDependencyEvent,
     TurnInputKind,
 )
 from aiperf.common.enums.enums import SubagentType
@@ -156,6 +158,16 @@ class ReplayTurnReference(AIPerfBaseModel):
 
     conversation_id: str = Field(description="Referenced conversation ID.")
     turn_index: int = Field(ge=0, description="Referenced turn index.")
+    event: ReplayDependencyEvent = Field(
+        default=ReplayDependencyEvent.COMPLETION,
+        description="Required predecessor transport boundary.",
+    )
+    delay_ns: int = Field(
+        default=0,
+        ge=0,
+        le=2**63 - 1,
+        description="Delay after the predecessor event in nanoseconds.",
+    )
 
 
 class TurnMetadata(AIPerfBaseModel):
@@ -181,6 +193,16 @@ class TurnMetadata(AIPerfBaseModel):
             "predecessors and the end-to-start residual. A duration, not warped "
             "(only inter-request idle gaps are compressed). None for loaders "
             "without per-request timing."
+        ),
+    )
+    max_tokens: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "The turn's max_tokens: the output length the replay requests for this "
+            "turn. Trace loaders set it from the recorded output length. "
+            "AGENTIC_REPLAY's output-tokens start weighting uses it as an estimate of "
+            "how long the turn holds a lane. None for loaders without one."
         ),
     )
     source_trace_id: str | None = Field(
@@ -235,6 +257,13 @@ class TurnMetadata(AIPerfBaseModel):
         "load time by the dag_jsonl loader's topology walk so the sticky router "
         "can defer parent-session eviction until all forks have spawned. Stays "
         "False on non-DAG datasets.",
+    )
+    no_request: bool = Field(
+        default=False,
+        description="True if this turn is a virtual orchestrator firing that issues "
+        "no HTTP request. Propagated into the issued Credit so the worker returns it "
+        "immediately without contacting the inference server. Stays False for normal "
+        "turns.",
     )
     prerequisites: list["TurnPrerequisite"] = Field(
         default_factory=list,
@@ -464,6 +493,13 @@ class Turn(AIPerfBaseModel):
             "None otherwise."
         ),
     )
+    no_request: bool = Field(
+        default=False,
+        description="True if this is a synthesized virtual orchestrator turn that "
+        "issues no HTTP request. Propagated into ``TurnMetadata.no_request`` and the "
+        "issued Credit so the worker returns it immediately. Stays False for normal "
+        "turns.",
+    )
 
     def metadata(self) -> TurnMetadata:
         """Get the metadata of the turn."""
@@ -471,6 +507,7 @@ class Turn(AIPerfBaseModel):
             timestamp_ms=self.timestamp,
             delay_ms=self.delay,
             api_time_ms=self.api_time_ms,
+            max_tokens=self.max_tokens,
             source_trace_id=self.source_trace_id,
             source_outer_idx=self.source_outer_idx,
             source_inner_idx=self.source_inner_idx,
@@ -486,7 +523,47 @@ class Turn(AIPerfBaseModel):
                 self.theoretical_prefix_cache_total_blocks
             ),
             input_kind=self.input_kind,
+            no_request=self.no_request,
         )
+
+
+class ThinkTimeSpec(AIPerfBaseModel):
+    """Lognormal distribution for an orchestrator spine's per-round think-time.
+
+    The distribution MEDIAN is the per-round ``delay_ms`` stamped on each spine
+    turn; this carries the lognormal shape (``sigma``) and an optional clamp.
+    The value is sampled independently per (conversation instance, round) at
+    join release, so runs are reproducible under ``--random-seed`` and no value
+    is shared across instances or rounds. A mean-pinned lognormal/weibull
+    sampler (e.g. PR #1188's ``common/distributions.py``) can replace the draw
+    in place without changing this carrier.
+    """
+
+    sigma: float = Field(
+        gt=0.0,
+        le=10.0,
+        description="Lognormal shape parameter (standard deviation in log space); "
+        "larger = more right-skew. The median is the turn's stamped think-time. "
+        "Bounded finite (<=10) so an absurd shape cannot overflow math.exp.",
+    )
+    min_ms: float | None = Field(
+        default=None, ge=0.0, description="Optional lower clamp on the draw (ms)."
+    )
+    max_ms: float | None = Field(
+        default=None, ge=0.0, description="Optional upper clamp on the draw (ms)."
+    )
+
+    @model_validator(mode="after")
+    def _validate_clamp_order(self) -> "ThinkTimeSpec":
+        if (
+            self.min_ms is not None
+            and self.max_ms is not None
+            and self.min_ms > self.max_ms
+        ):
+            raise ValueError(
+                f"think-time min_ms ({self.min_ms}) must be <= max_ms ({self.max_ms})"
+            )
+        return self
 
 
 class ConversationMetadata(AIPerfBaseModel):
@@ -524,6 +601,18 @@ class ConversationMetadata(AIPerfBaseModel):
         default=True,
         description="True for sampleable roots; False for fork/spawn children.",
     )
+    is_orchestrator: bool = Field(
+        default=False,
+        description="True for a request-less orchestrator conversation that fires "
+        "its conversation-level SPAWN children on every sampled iteration via a "
+        "synthesized no-op (no_request) turn.",
+    )
+    think_time: ThinkTimeSpec | None = Field(
+        default=None,
+        description="Optional lognormal distribution for an orchestrator spine's "
+        "per-round think-time (median = each spine turn's delay_ms). Sampled per "
+        "(instance, round) at join release. None => the fixed delay_ms is used.",
+    )
     agent_depth: int = Field(
         default=0,
         description="DAG nesting level (0 = root). Mirrors Conversation.agent_depth.",
@@ -542,6 +631,11 @@ class ConversationMetadata(AIPerfBaseModel):
             "Logical agent/subagent scope whose request intervals participate in "
             "one replay dependency graph. Independent scopes are never joined."
         ),
+    )
+    context_mode: ConversationContextMode | None = Field(
+        default=None,
+        description="Optional per-conversation context-mode override. Falls back "
+        "to DatasetMetadata.default_context_mode when unset.",
     )
     accuracy_ground_truth: str | None = Field(
         default=None,
@@ -601,11 +695,55 @@ class DatasetMetadata(AIPerfBaseModel):
         return sum(len(conversation.turns) for conversation in self.conversations)
 
     @cached_property
+    def total_request_count(self) -> int:
+        """Count wire requests for one pass, expanding shared child instances."""
+        conversations = {c.conversation_id: c for c in self.conversations}
+        children: dict[str, list[str]] = {}
+        for cid, conversation in conversations.items():
+            branches = {branch.branch_id: branch for branch in conversation.branches}
+            children[cid] = []
+            dispatched_pre: set[str] = set()
+            # Runtime dispatch follows declarations, not descriptor inventory.
+            # POST descriptors can fire on multiple turns; PRE fires only once.
+            for turn in conversation.turns:
+                for bid in turn.branch_ids:
+                    branch = branches.get(bid)
+                    if branch is None:
+                        continue
+                    if branch.dispatch_timing == "pre":
+                        if bid in dispatched_pre:
+                            continue
+                        dispatched_pre.add(bid)
+                    children[cid].extend(branch.child_conversation_ids)
+        requests: dict[str, int] = {}
+        # Dependencies precede their parents; memoize template totals while
+        # retaining every edge, including repeated/shared SPAWN invocations.
+        for cid in TopologicalSorter(children).static_order():
+            requests[cid] = sum(
+                not turn.no_request for turn in conversations[cid].turns
+            ) + sum(requests[child] for child in children[cid])
+        return sum(requests[cid] for cid in self.sampleable_conversation_ids)
+
+    @cached_property
     def average_turn_count(self) -> float:
         """Get the average number of turns across all conversations in the dataset."""
         if len(self.conversations) == 0:
             return 0
         return self.total_turn_count / len(self.conversations)
+
+    @cached_property
+    def sampleable_conversation_ids(self) -> list[str]:
+        """Conversations the dataset sampler draws sessions from.
+
+        Only roots are sampled: DAG fork/spawn children belong to their root's
+        session and are dispatched by the BranchOrchestrator. Filters on
+        ``is_root`` rather than ``agent_depth == 0`` so SPAWN-mode children
+        (which keep ``agent_depth == 0`` for fresh-context semantics but carry
+        ``is_root=False``) are also excluded. Falls back to every conversation
+        when none is marked root.
+        """
+        roots = [c.conversation_id for c in self.conversations if c.is_root]
+        return roots or [c.conversation_id for c in self.conversations]
 
 
 class Conversation(AIPerfBaseModel):
@@ -680,6 +818,18 @@ class Conversation(AIPerfBaseModel):
         default=None,
         description="Optional sub-agent classification (EXPLORE/GENERAL/PLAN) for metrics/routing.",
     )
+    is_orchestrator: bool = Field(
+        default=False,
+        description="True for a request-less orchestrator conversation that fires "
+        "its conversation-level SPAWN children on every sampled iteration via a "
+        "synthesized no-op (no_request) turn.",
+    )
+    think_time: ThinkTimeSpec | None = Field(
+        default=None,
+        description="Optional lognormal distribution for an orchestrator spine's "
+        "per-round think-time (median = each spine turn's delay_ms). Sampled per "
+        "(instance, round) at join release. None => the fixed delay_ms is used.",
+    )
     parent_conversation_id: str | None = Field(
         default=None,
         description="DAG child's parent conversation_id; None for roots.",
@@ -715,10 +865,13 @@ class Conversation(AIPerfBaseModel):
             user_context_message=self.user_context_message,
             branches=list(self.branches),
             is_root=self.is_root,
+            is_orchestrator=self.is_orchestrator,
+            think_time=self.think_time,
             agent_depth=self.agent_depth,
             subagent_type=self.subagent_type,
             parent_conversation_id=self.parent_conversation_id,
             replay_scope_id=self.replay_scope_id,
+            context_mode=self.context_mode,
             accuracy_ground_truth=self.accuracy_ground_truth,
             accuracy_task=self.accuracy_task,
         )

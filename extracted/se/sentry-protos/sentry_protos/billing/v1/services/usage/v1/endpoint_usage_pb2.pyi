@@ -13,6 +13,7 @@ import sentry_protos.billing.v1.data_category_pb2
 import sentry_protos.billing.v1.date_pb2
 import sentry_protos.billing.v1.seat_category_pb2
 import sentry_protos.billing.v1.usage_data_pb2
+import sentry_protos.billing.v1.usage_tag_pb2
 import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
@@ -142,6 +143,61 @@ class GetUsageResponse(google.protobuf.message.Message):
 global___GetUsageResponse = GetUsageResponse
 
 @typing.final
+class UsageFilter(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ALL_OF_FIELD_NUMBER: builtins.int
+    @property
+    def all_of(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[sentry_protos.billing.v1.usage_tag_pb2.UsageTag]:
+        """A usage record must match every tag in this list (AND).
+        Within a category, matching any one of its tag filters is sufficient (OR).
+
+        For example, given two filters for Seer credits:
+          - all_of: [feature=automations, attribution_id=A]
+          - all_of: [run_group_id=B]
+
+        The resulting condition is:
+          (feature=automations AND attribution_id=A) OR run_group_id=B
+
+        Services must reject empty lists and keys unsupported by the category.
+        """
+
+    def __init__(
+        self,
+        *,
+        all_of: collections.abc.Iterable[sentry_protos.billing.v1.usage_tag_pb2.UsageTag] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["all_of", b"all_of"]) -> None: ...
+
+global___UsageFilter = UsageFilter
+
+@typing.final
+class CategoryTagFilter(google.protobuf.message.Message):
+    """Only send filters to services that support them. Older services ignore them."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    CATEGORY_FIELD_NUMBER: builtins.int
+    TAG_FILTERS_FIELD_NUMBER: builtins.int
+    category: sentry_protos.billing.v1.data_category_pb2.DataCategory.ValueType
+    """Required. Must be one of the categories selected by the request."""
+    @property
+    def tag_filters(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___UsageFilter]:
+        """Include usage matching any of these filters, counting each record once.
+        Services must reject an empty list.
+        """
+
+    def __init__(
+        self,
+        *,
+        category: sentry_protos.billing.v1.data_category_pb2.DataCategory.ValueType = ...,
+        tag_filters: collections.abc.Iterable[global___UsageFilter] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["category", b"category", "tag_filters", b"tag_filters"]) -> None: ...
+
+global___CategoryTagFilter = CategoryTagFilter
+
+@typing.final
 class GetUsageRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
@@ -149,6 +205,7 @@ class GetUsageRequest(google.protobuf.message.Message):
     START_FIELD_NUMBER: builtins.int
     END_FIELD_NUMBER: builtins.int
     CATEGORIES_FIELD_NUMBER: builtins.int
+    FILTERS_FIELD_NUMBER: builtins.int
     organization_id: builtins.int
     @property
     def start(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
@@ -160,6 +217,12 @@ class GetUsageRequest(google.protobuf.message.Message):
         When empty, usage for all categories is returned.
         """
 
+    @property
+    def filters(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___CategoryTagFilter]:
+        """Each entry narrows usage for one category. Other selected categories
+        remain unfiltered. Services must reject duplicate entries for a category.
+        """
+
     def __init__(
         self,
         *,
@@ -167,8 +230,9 @@ class GetUsageRequest(google.protobuf.message.Message):
         start: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         end: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         categories: collections.abc.Iterable[sentry_protos.billing.v1.data_category_pb2.DataCategory.ValueType] | None = ...,
+        filters: collections.abc.Iterable[global___CategoryTagFilter] | None = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["end", b"end", "start", b"start"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["categories", b"categories", "end", b"end", "organization_id", b"organization_id", "start", b"start"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["categories", b"categories", "end", b"end", "filters", b"filters", "organization_id", b"organization_id", "start", b"start"]) -> None: ...
 
 global___GetUsageRequest = GetUsageRequest

@@ -1,4 +1,5 @@
 from trilogy.constants import DEFAULT_NAMESPACE, MagicConstants
+from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
     BooleanOperator,
     ComparisonOperator,
@@ -10,7 +11,7 @@ from trilogy.core.enums import (
     WindowOrder,
     WindowType,
 )
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, ConceptRef, Metadata
 from trilogy.core.models.author.conditions import (
     Comparison,
@@ -51,9 +52,12 @@ from trilogy.core.models.core import (
     TraitDataType,
     ValidatedType,
     ValueRange,
+    arg_to_datatype,
 )
-from trilogy.core.models.datasource import Address, Datasource, DatasourceMetadata
-from trilogy.core.models.environment import DictImportResolver, Environment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource, DatasourceMetadata
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import DictImportResolver
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,
@@ -76,14 +80,13 @@ from trilogy.core.statements.author import (
     ValidateNaturalStatement,
     ValidateStatement,
 )
-from trilogy.parsing.common import arbitrary_to_concept, arg_to_datatype
 from trilogy.parsing.render import Renderer
 
 __all__ = [
     # trilogy.constants
     "DEFAULT_NAMESPACE",
     "STATEMENT_TYPES",
-    # trilogy.core.models.datasource
+    # trilogy.core.models.datasource.datasource
     "Address",
     # trilogy.core.models.author
     "AggregateWrapper",
@@ -109,13 +112,13 @@ __all__ = [
     "DatasourceMetadata",
     "DictImportResolver",
     "EnumType",
-    # trilogy.core.models.environment
+    # trilogy.core.models.environment.environment
     "Environment",
     "FilterItem",
     "Function",
     "FunctionCallWrapper",
     "FunctionClass",
-    # trilogy.core.functions
+    # trilogy.core.functions.factory
     "FunctionFactory",
     "FunctionType",
     "Grain",
@@ -161,7 +164,7 @@ __all__ = [
     "WindowItemOver",
     "WindowOrder",
     "WindowType",
-    # trilogy.parsing.common
+    # trilogy.core.construction.concepts
     "arbitrary_to_concept",
     "arg_to_datatype",
 ]

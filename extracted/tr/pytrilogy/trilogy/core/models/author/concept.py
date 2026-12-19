@@ -31,7 +31,7 @@ from trilogy.core.models.core import (
 )
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 if TYPE_CHECKING:
     from trilogy.core.models.author.conditions import (
         Between,
@@ -273,7 +273,9 @@ class Grain(Namespaced):
         where_clause: WhereClause | None = None,
         local_concepts: Mapping[str, Concept] | None = None,
     ) -> Grain:
-        from trilogy.parsing.common import concepts_to_grain_concepts_ordered
+        from trilogy.core.models.author.grain_reduction import (
+            concepts_to_grain_concepts_ordered,
+        )
 
         ordered = concepts_to_grain_concepts_ordered(
             concepts, environment=environment, local_concepts=local_concepts

@@ -2164,12 +2164,49 @@ fn plan_partition_sources(
     Ok(out)
 }
 
-/// Min/max of the partition's selected rows of one column, as JSON values comparable
-/// against Add-action stats. Only the selected rows of the (narrow) PK column are ever
-/// materialised, and only transiently.
-fn source_pk_range(source: &PartitionSource, col_idx: usize) -> Result<Option<(Value, Value)>> {
+#[derive(Clone, Debug, PartialEq)]
+enum PkRange {
+    Json(Value, Value),
+    Date(i32, i32),
+    TimestampMillis(i64, i64),
+}
+
+fn bounds<T: Ord + Copy>(mut values: impl Iterator<Item = T>) -> Option<(T, T)> {
+    let first = values.next()?;
+    Some(values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v))))
+}
+
+fn source_pk_range(source: &PartitionSource, col_idx: usize) -> Result<Option<PkRange>> {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Date32Type, TimestampMicrosecondType};
+
+    let chunks = source.select_column(col_idx)?;
+    let Some(first) = chunks.first() else {
+        return Ok(None);
+    };
+    match first.data_type() {
+        DataType::Date32 => {
+            let days = chunks
+                .iter()
+                .flat_map(|c| c.as_primitive::<Date32Type>().iter().flatten());
+            return Ok(bounds(days).map(|(lo, hi)| PkRange::Date(lo, hi)));
+        }
+        DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, _) => {
+            let micros = chunks.iter().flat_map(|c| {
+                c.as_primitive::<TimestampMicrosecondType>()
+                    .iter()
+                    .flatten()
+            });
+            // Delta writers can truncate file maxima to milliseconds. Compare whole
+            // millisecond buckets on both sides, including for pre-epoch instants.
+            return Ok(bounds(micros).map(|(lo, hi)| {
+                PkRange::TimestampMillis(lo.div_euclid(1000), hi.div_euclid(1000))
+            }));
+        }
+        _ => {}
+    }
     let mut acc: Option<(Value, Value)> = None;
-    for chunk in source.select_column(col_idx)? {
+    for chunk in chunks {
         if let Some((mn, mx)) = min_max_json(chunk.as_ref()) {
             acc = Some(match acc {
                 None => (mn, mx),
@@ -2188,7 +2225,7 @@ fn source_pk_range(source: &PartitionSource, col_idx: usize) -> Result<Option<(V
             });
         }
     }
-    Ok(acc)
+    Ok(acc.map(|(lo, hi)| PkRange::Json(lo, hi)))
 }
 
 /// Live files of each partition in `values` (aligned with it), from ONE pass over the
@@ -2417,7 +2454,7 @@ pub(crate) async fn open_builder(
 /// count carried over untouched).
 fn prune_by_pk_stats(
     files: Vec<TargetFile>,
-    src_range: Option<&(Value, Value)>,
+    src_range: Option<&PkRange>,
     primary_keys: &[String],
 ) -> (Vec<TargetFile>, usize) {
     let mut rewrite = Vec::with_capacity(files.len());
@@ -2432,11 +2469,7 @@ fn prune_by_pk_stats(
     (rewrite, carried)
 }
 
-fn file_cannot_match(
-    f: &TargetFile,
-    primary_keys: &[String],
-    src_range: Option<&(Value, Value)>,
-) -> bool {
+fn file_cannot_match(f: &TargetFile, primary_keys: &[String], src_range: Option<&PkRange>) -> bool {
     let Some(stats) = &f.stats else { return false };
     let Ok(parsed): std::result::Result<Value, _> = serde_json::from_str(stats) else {
         return false;
@@ -2458,7 +2491,7 @@ fn file_cannot_match(
     }
 
     let pk0 = &primary_keys[0];
-    let Some((src_min, src_max)) = src_range else {
+    let Some(range) = src_range else {
         return false;
     };
     let fmin = parsed.get("minValues").and_then(|m| m.get(pk0));
@@ -2466,9 +2499,38 @@ fn file_cannot_match(
     let (Some(fmin), Some(fmax)) = (fmin, fmax) else {
         return false;
     };
-    // file_max < src_min  ||  file_min > src_max
-    matches!(json_cmp(fmax, src_min), Some(std::cmp::Ordering::Less))
-        || matches!(json_cmp(fmin, src_max), Some(std::cmp::Ordering::Greater))
+    match range {
+        PkRange::Json(lo, hi) => {
+            matches!(json_cmp(fmax, lo), Some(std::cmp::Ordering::Less))
+                || matches!(json_cmp(fmin, hi), Some(std::cmp::Ordering::Greater))
+        }
+        PkRange::Date(lo, hi) => temporal_disjoint(fmin, fmax, *lo, *hi, |s| {
+            Some(s.parse::<chrono::NaiveDate>().ok()?.to_epoch_days())
+        }),
+        PkRange::TimestampMillis(lo, hi) => temporal_disjoint(fmin, fmax, *lo, *hi, |s| {
+            Some(
+                chrono::DateTime::parse_from_rfc3339(s)
+                    .ok()?
+                    .timestamp_millis(),
+            )
+        }),
+    }
+}
+
+fn temporal_disjoint<T: Ord>(
+    fmin: &Value,
+    fmax: &Value,
+    lo: T,
+    hi: T,
+    parse: impl Fn(&str) -> Option<T>,
+) -> bool {
+    let (Some(min), Some(max)) = (
+        fmin.as_str().and_then(&parse),
+        fmax.as_str().and_then(parse),
+    ) else {
+        return false;
+    };
+    min <= max && (max < lo || min > hi)
 }
 
 pub(crate) fn json_cmp(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
@@ -3878,7 +3940,7 @@ mod tests {
 
     #[test]
     fn file_without_stats_is_never_pruned() {
-        let range = (Value::String("a".into()), Value::String("z".into()));
+        let range = PkRange::Json("a".into(), "z".into());
         assert!(!file_cannot_match(&target_file(None), &pk(), Some(&range)));
     }
 
@@ -3886,9 +3948,9 @@ mod tests {
     fn disjoint_minmax_range_is_pruned_overlap_is_not() {
         let stats = r#"{"numRecords": 5, "minValues": {"id": "a"}, "maxValues": {"id": "c"}}"#;
         let f = target_file(Some(stats));
-        let disjoint = (Value::String("d".into()), Value::String("f".into()));
+        let disjoint = PkRange::Json("d".into(), "f".into());
         assert!(file_cannot_match(&f, &pk(), Some(&disjoint)));
-        let overlap = (Value::String("b".into()), Value::String("f".into()));
+        let overlap = PkRange::Json("b".into(), "f".into());
         assert!(!file_cannot_match(&f, &pk(), Some(&overlap)));
         // No source range at all: cannot prove anything.
         assert!(!file_cannot_match(&f, &pk(), None));
@@ -3900,7 +3962,7 @@ mod tests {
         // reads NULL, and SQL NULL never matches.
         let stats = r#"{"numRecords": 7, "nullCount": {"id": 7}}"#;
         let f = target_file(Some(stats));
-        let range = (Value::String("a".into()), Value::String("z".into()));
+        let range = PkRange::Json("a".into(), "z".into());
         assert!(file_cannot_match(&f, &pk(), Some(&range)));
         // Partially-null PK column proves nothing.
         let stats = r#"{"numRecords": 7, "nullCount": {"id": 6}}"#;
@@ -3913,7 +3975,7 @@ mod tests {
 
     #[test]
     fn empty_file_is_pruned_and_malformed_stats_are_kept() {
-        let range = (Value::String("a".into()), Value::String("z".into()));
+        let range = PkRange::Json("a".into(), "z".into());
         let empty = target_file(Some(r#"{"numRecords": 0}"#));
         assert!(file_cannot_match(&empty, &pk(), Some(&range)));
         let broken = target_file(Some("not json"));
@@ -3921,19 +3983,47 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_pruning_keeps_truncated_boundaries_and_uncertain_stats() {
+        let batches = [Some(1999), None, Some(-1)].map(|value| {
+            let times: ArrayRef = Arc::new(
+                arrow_array::TimestampMicrosecondArray::from(vec![value]).with_timezone("UTC"),
+            );
+            RecordBatch::try_from_iter([("id", times)]).unwrap()
+        });
+        let source = PartitionSource {
+            batches: Arc::new(batches.to_vec()),
+            sel: vec![(0, RowSel::All), (1, RowSel::All), (2, RowSel::All)],
+            rows: 3,
+        };
+        let range = source_pk_range(&source, 0).unwrap().unwrap();
+        let pruned = |min: &str, max: &str| {
+            let stats = serde_json::json!({"minValues":{"id":min},"maxValues":{"id":max}});
+            file_cannot_match(&target_file(Some(&stats.to_string())), &pk(), Some(&range))
+        };
+        let before = "1969-12-31T23:59:59.998999Z";
+        let after = "1970-01-01T00:00:00.002Z";
+        assert!(pruned(before, before));
+        assert!(pruned(after, after));
+        assert!(!pruned(before, "1969-12-31T23:59:59.999Z"));
+        assert!(!pruned("1970-01-01T01:00:00.001999+01:00", after));
+        assert!(!pruned(after, before));
+        assert!(!pruned("bad", before));
+    }
+
+    #[test]
     fn numeric_stats_compare_numerically_not_lexically() {
         let stats = r#"{"numRecords": 2, "minValues": {"id": 9}, "maxValues": {"id": 11}}"#;
         let f = target_file(Some(stats));
         // Lexically "11" < "9"; numerically the file range [9, 11] overlaps [10, 10].
-        let range = (Value::Number(10.into()), Value::Number(10.into()));
+        let range = PkRange::Json(10.into(), 10.into());
         assert!(!file_cannot_match(&f, &pk(), Some(&range)));
-        let range = (Value::Number(12.into()), Value::Number(20.into()));
+        let range = PkRange::Json(12.into(), 20.into());
         assert!(file_cannot_match(&f, &pk(), Some(&range)));
     }
 
     #[test]
     fn prune_by_pk_stats_partitions_files() {
-        let range = (Value::String("a".into()), Value::String("b".into()));
+        let range = PkRange::Json("a".into(), "b".into());
         let keep = target_file(Some(
             r#"{"numRecords": 5, "minValues": {"id": "a"}, "maxValues": {"id": "z"}}"#,
         ));
@@ -3956,9 +4046,10 @@ mod tests {
             rows: 3,
         };
         // Column 1 is v: [0, 1] and [0].
-        let (mn, mx) = source_pk_range(&source, 1).unwrap().unwrap();
-        assert_eq!(mn, Value::Number(0.into()));
-        assert_eq!(mx, Value::Number(1.into()));
+        assert_eq!(
+            source_pk_range(&source, 1).unwrap(),
+            Some(PkRange::Json(0.into(), 1.into()))
+        );
     }
 
     // ---- partition column re-adding --------------------------------------------------

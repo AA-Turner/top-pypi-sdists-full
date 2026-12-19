@@ -144,7 +144,7 @@ class GraphDBClient(SovereignBaseClient):
             "mission_rationale": dna.mission_rationale,
             "target_persona": dna.target_persona,
             "auth_level_required": dna.auth_level_required,
-            "success_criteria": dna.success_criteria,
+            "success_criteria": _criteria_texts(dna.success_criteria),   # a property holds strings only
             "safety_constraints": dna.safety_constraints,
             "escalation_policy": dna.escalation_policy,
             "estimated_blast_radius": dna.estimated_blast_radius,
@@ -199,3 +199,10 @@ class GraphDBClient(SovereignBaseClient):
         except Exception as e:
             logger.error(f"❌ [DNA_FETCH] Critical failure retrieving DNA {template_id}: {e}")
             return None
+
+
+def _criteria_texts(items):
+    """The DNA's success criteria as sentences: a graph property holds strings only (step and evaluator checks are
+    objects; guardianhub.agents.success_criteria)."""
+    from guardianhub.agents.success_criteria import texts
+    return texts(items)

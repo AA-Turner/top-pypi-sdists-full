@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -164,6 +165,67 @@ public:
     bool hasLineOffsets{ false };
     NewlineFormat newlineFormat{ NewlineFormat::LINE_FEED };
 
+    /**
+     * Check invariants shared by all index consumers so that callers may assume them afterwards.
+     * An empty index is a no-op, matching the readers treating it as "no index".
+     *
+     * @param archiveSize Optional known compressed archive size to compare compressedSizeInBytes against.
+     */
+    void
+    validate( const std::optional<uintmax_t> archiveSize = std::nullopt ) const
+    {
+        if ( checkpoints.empty() ) {
+            return;
+        }
+        if ( !windows ) {
+            throw std::invalid_argument( "Index window map must be set for non-empty checkpoints!" );
+        }
+        if ( compressedSizeInBytes == std::numeric_limits<uint64_t>::max() ) {
+            throw std::invalid_argument( "Index compressed size is not set!" );
+        }
+        if ( uncompressedSizeInBytes == std::numeric_limits<uint64_t>::max() ) {
+            throw std::invalid_argument( "Index uncompressed size is not set!" );
+        }
+        if ( archiveSize && ( compressedSizeInBytes > *archiveSize ) ) {
+            throw std::invalid_argument( "Index compressed size is larger than the input file!" );
+        }
+        if ( compressedSizeInBytes > std::numeric_limits<uint64_t>::max() / CHAR_BIT ) {
+            throw std::invalid_argument( "Index compressed size does not fit into a 64-bit bit offset!" );
+        }
+        if ( checkpoints.front().uncompressedOffsetInBytes != 0 ) {
+            throw std::invalid_argument( "The first index checkpoint must start at uncompressed offset 0!" );
+        }
+
+        const auto compressedEndInBits = compressedSizeInBytes * CHAR_BIT;
+        for ( size_t i = 0; i < checkpoints.size(); ++i ) {
+            const auto& checkpoint = checkpoints[i];
+            if ( checkpoint.compressedOffsetInBits > compressedEndInBits ) {
+                throw std::invalid_argument( "Index checkpoint is after the compressed file end!" );
+            }
+            if ( checkpoint.uncompressedOffsetInBytes > uncompressedSizeInBytes ) {
+                throw std::invalid_argument( "Index checkpoint is after the uncompressed file end!" );
+            }
+            if ( i > 0 ) {
+                const auto& previous = checkpoints[i - 1];
+                if ( checkpoint.compressedOffsetInBits <= previous.compressedOffsetInBits ) {
+                    throw std::invalid_argument( "Index checkpoints must be sorted by compressed offsets!" );
+                }
+                if ( checkpoint.uncompressedOffsetInBytes < previous.uncompressedOffsetInBytes ) {
+                    throw std::invalid_argument( "Index checkpoints must be sorted by uncompressed offsets!" );
+                }
+                if ( hasLineOffsets && ( checkpoint.lineOffset < previous.lineOffset ) ) {
+                    throw std::invalid_argument( "Index checkpoints must be sorted by line offsets!" );
+                }
+            }
+        }
+
+        if ( ( checkpoints.back().compressedOffsetInBits == compressedEndInBits )
+             && ( checkpoints.back().uncompressedOffsetInBytes != uncompressedSizeInBytes ) )
+        {
+            throw std::invalid_argument( "Index has contradicting information for the file end information!" );
+        }
+    }
+
     [[nodiscard]] constexpr bool
     operator==( const GzipIndex& other ) const
     {
@@ -219,12 +281,10 @@ template<typename T>
 [[nodiscard]] T
 readValue( FileReader* const file )
 {
-    /* Note that indexed_gzip itself does no endianness check or conversion during writing,
-     * so this system-specific reading is as portable as it gets assuming that the indexes are
-     * read on the same system they are written. */
-    T value;
-    checkedRead( file, &value, sizeof( value ) );
-    return value;
+    /* The indexed_gzip and BGZF index formats store their fields in little-endian byte order. */
+    std::array<char, sizeof( T )> bytes{};
+    checkedRead( file, bytes.data(), bytes.size() );
+    return loadUnaligned<T>( bytes.data() );
 }
 
 
@@ -246,7 +306,7 @@ readBigEndianValue( FileReader* const file )
 
 namespace bgzip
 {
-[[nodiscard]] inline size_t
+[[nodiscard]] inline uintmax_t
 countDecompressedBytes( gzip::BitReader&&              bitReader,
                         VectorView<std::uint8_t> const initialWindow )
 {
@@ -256,10 +316,12 @@ countDecompressedBytes( gzip::BitReader&&              bitReader,
     using InflateWrapper = rapidgzip::ZlibInflateWrapper;
 #endif
 
-    InflateWrapper inflateWrapper( std::move( bitReader ), std::numeric_limits<size_t>::max() );
+    const auto inflateWrapperHolder = std::make_unique<InflateWrapper>(
+        std::move( bitReader ), std::numeric_limits<uintmax_t>::max() );
+    auto& inflateWrapper = *inflateWrapperHolder;
     inflateWrapper.setWindow( initialWindow );
 
-    size_t alreadyDecoded{ 0 };
+    uintmax_t alreadyDecoded{ 0 };
     std::vector<uint8_t> subchunk( 128_Ki );
     while ( true ) {
         std::optional<rapidgzip::Footer> footer;
@@ -300,10 +362,12 @@ readGzipIndex( UniqueFileReader         indexFile,
     /* We need a seekable archive to add the very first and very last offset pairs.
      * If the archive is not seekable, loading the index makes not much sense anyways.
      * If it is still needed, then use a better index file format instead of BGZI. */
-    if ( !archiveFile || !archiveFile->size().has_value() ) {
-        throw std::invalid_argument( "Cannot import bgzip index without knowing the archive size!" );
-    }
-    const auto archiveSize = archiveFile->size();
+    const auto archiveSize = optional::or_else(
+        archiveFile ? archiveFile->size() : std::nullopt,
+        [] () -> std::optional<uintmax_t> {
+            throw std::invalid_argument( "Cannot import bgzip index without knowing the archive size!" );
+            return std::nullopt;
+        } );
 
     /**
      * Try to interpret it as BGZF index, which is simply a list of 64-bit values stored in little endian:
@@ -316,11 +380,12 @@ readGzipIndex( UniqueFileReader         indexFile,
      * @note by reusing the already read 5 bytes we can avoid any seek, making it possible to work
      *       with a non-seekable input although I doubt it will be used.
      */
-    uint64_t numberOfEntries{ 0 };
-    std::memcpy( &numberOfEntries, alreadyReadBytes.data(), alreadyReadBytes.size() );
+    std::array<char, sizeof( uint64_t )> numberOfEntriesBytes{};
+    std::copy( alreadyReadBytes.begin(), alreadyReadBytes.end(), numberOfEntriesBytes.begin() );
     checkedRead( indexFile.get(),
-                 reinterpret_cast<char*>( &numberOfEntries ) + alreadyReadBytes.size(),
+                 numberOfEntriesBytes.data() + alreadyReadBytes.size(),
                  sizeof( uint64_t ) - alreadyReadBytes.size() );
+    auto numberOfEntries = loadUnaligned<uint64_t>( numberOfEntriesBytes.data() );
 
     GzipIndex index;
 
@@ -351,13 +416,18 @@ readGzipIndex( UniqueFileReader         indexFile,
     try {
         rapidgzip::blockfinder::Bgzf blockfinder( sharedArchiveFile->clone() );
         const auto firstBlockOffset = blockfinder.find();
-        if ( firstBlockOffset == std::numeric_limits<size_t>::max() ) {
+        if ( !firstBlockOffset ) {
             throw std::invalid_argument( "" );
         }
 
         auto& firstCheckPoint = index.checkpoints.emplace_back();
-        firstCheckPoint.compressedOffsetInBits = firstBlockOffset;
+        firstCheckPoint.compressedOffsetInBits = *firstBlockOffset;
         firstCheckPoint.uncompressedOffsetInBytes = 0;
+
+        /* The first checkpoint is a member start and needs no window. Store an explicit empty window, like the
+         * other formats do, so that seeking to it does not fall back to the marker decoder. */
+        index.windows = std::make_shared<WindowMap>();
+        index.windows->emplace( firstCheckPoint.compressedOffsetInBits, {}, CompressionType::NONE );
     } catch ( const std::invalid_argument& exception ) {
         std::stringstream message;
         message << "Trying to load a BGZF index for a non-BGZF file!";
@@ -368,12 +438,18 @@ readGzipIndex( UniqueFileReader         indexFile,
         throw std::invalid_argument( std::move( message ).str() );
     }
 
-    index.windows = std::make_shared<WindowMap>();
-
-    for ( uint64_t i = 1; i < numberOfEntries; ++i ) {
-        auto& checkpoint = index.checkpoints.emplace_back();
+    /* bgzip stores one record for the start of every block after the first one, which is synthesized above.
+     * Some writers also store the stream start (0, 0); that record duplicates the synthesized checkpoint. */
+    for ( uint64_t i = 0; i < numberOfEntries; ++i ) {
         const auto compressedOffsetInBytes = readValue<uint64_t>( indexFile.get() );
-        checkpoint.uncompressedOffsetInBytes = readValue<uint64_t>( indexFile.get() );
+        const auto uncompressedOffsetInBytes = readValue<uint64_t>( indexFile.get() );
+
+        if ( ( i == 0 ) && ( compressedOffsetInBytes == 0 ) && ( uncompressedOffsetInBytes == 0 ) ) {
+            continue;
+        }
+
+        auto& checkpoint = index.checkpoints.emplace_back();
+        checkpoint.uncompressedOffsetInBytes = uncompressedOffsetInBytes;
         /* Jump over the gzip header and convert to bits, checking both operations for overflow. */
         if ( ( compressedOffsetInBytes > index.compressedSizeInBytes )
              || ( compressedOffsetInBytes > ( std::numeric_limits<uint64_t>::max() - 18U ) / 8U ) ) {
@@ -411,15 +487,23 @@ readGzipIndex( UniqueFileReader         indexFile,
         index.windows->emplace( checkpoint.compressedOffsetInBits, {}, CompressionType::NONE );
     }
 
-    try {
-        gzip::BitReader bitReader( sharedArchiveFile->clone() );
-        bitReader.seekTo( index.checkpoints.back().compressedOffsetInBits );
-        index.uncompressedSizeInBytes = index.checkpoints.back().uncompressedOffsetInBytes
-                                        // NOLINTNEXTLINE(performance-move-const-arg)
-                                        + countDecompressedBytes( std::move( bitReader ), {} );
-    } catch ( const std::invalid_argument& ) {
-        throw std::invalid_argument( "Unable to read from the last given offset in the index!" );
+    const auto lastCheckpointUncompressedOffset = index.checkpoints.back().uncompressedOffsetInBytes;
+    const auto countRemainingDecodedBytes =
+        [&] ()
+        {
+            try {
+                gzip::BitReader bitReader( sharedArchiveFile->clone() );
+                bitReader.seekTo( index.checkpoints.back().compressedOffsetInBits );
+                // NOLINTNEXTLINE(performance-move-const-arg)
+                return countDecompressedBytes( std::move( bitReader ), {} );
+            } catch ( const std::invalid_argument& ) {
+                throw std::invalid_argument( "Unable to read from the last given offset in the index!" );
+            }
+        }();
+    if ( countRemainingDecodedBytes > std::numeric_limits<uint64_t>::max() - lastCheckpointUncompressedOffset ) {
+        throw std::invalid_argument( "BGZF index uncompressed size overflows!" );
     }
+    index.uncompressedSizeInBytes = lastCheckpointUncompressedOffset + countRemainingDecodedBytes;
 
     return index;
 }
@@ -432,10 +516,10 @@ static constexpr std::string_view MAGIC_BYTES{ "GZIDX" };
 
 
 [[nodiscard]] inline GzipIndex
-readGzipIndex( UniqueFileReader            indexFile,
-               const std::optional<size_t> archiveSize = std::nullopt,
-               const std::vector<char>&    alreadyReadBytes = {},
-               size_t                      parallelization = 1 )
+readGzipIndex( UniqueFileReader               indexFile,
+               const std::optional<uintmax_t> archiveSize = std::nullopt,
+               const std::vector<char>&       alreadyReadBytes = {},
+               size_t                         parallelization = 1 )
 {
     if ( !indexFile ) {
         throw std::invalid_argument( "Index file reader must be valid!" );
@@ -495,7 +579,7 @@ readGzipIndex( UniqueFileReader            indexFile,
     }
     const auto checkpointCount = readValue<uint32_t>( indexFile.get() );
 
-    std::vector<std::tuple</* encoded offset */ size_t, /* window size */ size_t,
+    std::vector<std::tuple</* encoded offset */ WindowMap::Windows::key_type, /* window size */ size_t,
                            /* compression ratio */ double> > windowInfos;
 
     /* Do not resize based on the untrusted count. Reading stops with an exception at EOF, so the number of
@@ -563,7 +647,8 @@ readGzipIndex( UniqueFileReader            indexFile,
 
     const auto backgroundThreadCount = parallelization == 1 ? 0 : parallelization;
     ThreadPool threadPool{ backgroundThreadCount };
-    std::deque<std::future<std::pair<size_t, std::shared_ptr<WindowMap::Window> > > > futures;
+    std::deque<std::future<std::pair<WindowMap::Windows::key_type,
+                                     std::shared_ptr<WindowMap::Window> > > > futures;
 
     /* Waits for at least one future and inserts it into the window map. */
     const auto processFuture =
@@ -643,15 +728,28 @@ inline void
 writeGzipIndex( const GzipIndex&                                              index,
                 const std::function<void( const void* buffer, size_t size )>& checkedWrite )
 {
-    const auto writeValue = [&checkedWrite] ( auto value ) { checkedWrite( &value, sizeof( value ) ); };
+    const auto writeValue =
+        [&checkedWrite] ( auto value )
+        {
+            std::array<char, sizeof( value )> bytes{};
+            std::memcpy( bytes.data(), &value, sizeof( value ) );
+            if ( ENDIAN == Endian::BIG ) {
+                std::reverse( bytes.begin(), bytes.end() );
+            }
+            checkedWrite( bytes.data(), bytes.size() );
+        };
 
     const auto& checkpoints = index.checkpoints;
+    if ( !index.windows && !checkpoints.empty() ) {
+        throw std::invalid_argument( "Index windows must be set for non-empty checkpoints!" );
+    }
     const auto windowSizeInBytes = static_cast<uint32_t>( 32_Ki );
     const auto hasValidWindow =
         [&index, windowSizeInBytes] ( const auto& checkpoint )
         {
-            if ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U ) {
-                /* We do not need a window for the very last offset. */
+            if ( ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U )
+                 || ( checkpoint.uncompressedOffsetInBytes == index.uncompressedSizeInBytes ) ) {
+                /* The writer skips checkpoints at the decoded end, so they need no window. */
                 return true;
             }
             const auto window = index.windows->get( checkpoint.compressedOffsetInBits );
@@ -676,7 +774,14 @@ writeGzipIndex( const GzipIndex&                                              in
         std::adjacent_difference( uncompressedOffsets.begin(), uncompressedOffsets.end(), uncompressedOffsets.begin() );
         const auto minSpacing = std::accumulate( uncompressedOffsets.begin() + 1, uncompressedOffsets.end(),
                                                  uint64_t( 0 ), [] ( auto a, auto b ) { return std::min( a, b ); } );
+        if ( minSpacing > std::numeric_limits<uint32_t>::max() ) {
+            throw std::invalid_argument( "Checkpoint spacing does not fit into the index format!" );
+        }
         checkpointSpacing = std::max( windowSizeInBytes, static_cast<uint32_t>( minSpacing ) );
+    }
+
+    if ( checkpoints.size() > std::numeric_limits<uint32_t>::max() ) {
+        throw std::invalid_argument( "Too many checkpoints for the index format!" );
     }
 
     writeValue( static_cast<uint64_t>( index.compressedSizeInBytes ) );
@@ -691,7 +796,9 @@ writeGzipIndex( const GzipIndex&                                              in
         writeValue( static_cast<uint64_t>( checkpoint.uncompressedOffsetInBytes ) );
         writeValue( static_cast<uint8_t>( bits == 0 ? 0 : 8 - bits ) );
 
-        const auto isLastWindow = checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U;
+        const auto isLastWindow =
+            ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U )
+            || ( checkpoint.uncompressedOffsetInBytes == index.uncompressedSizeInBytes );
         const auto result = index.windows->get( checkpoint.compressedOffsetInBits );
         if ( !result && !isLastWindow ) {
             throw std::logic_error( "Did not find window to offset " +
@@ -802,9 +909,9 @@ static constexpr std::string_view MAGIC_BYTES{ "\0\0\0\0\0\0\0\0gzipind", 8U + 7
 
 
 [[nodiscard]] inline GzipIndex
-readGzipIndex( UniqueFileReader            indexFile,
-               const std::optional<size_t> archiveSize = {},
-               const std::vector<char>&    alreadyReadBytes = {} )
+readGzipIndex( UniqueFileReader               indexFile,
+               const std::optional<uintmax_t> archiveSize = {},
+               const std::vector<char>&       alreadyReadBytes = {} )
 {
     if ( !indexFile ) {
         throw std::invalid_argument( "Index file reader must be valid!" );
@@ -872,10 +979,10 @@ readGzipIndex( UniqueFileReader            indexFile,
         auto& checkpoint = index.checkpoints.emplace_back();
 
         checkpoint.uncompressedOffsetInBytes = readBigEndianValue<uint64_t>( indexFile.get() );
-
         /* First load only compressed offset rounded down in bytes, the bits are loaded down below! */
         checkpoint.compressedOffsetInBits = readBigEndianValue<uint64_t>( indexFile.get() );
-        if ( checkpoint.compressedOffsetInBits > index.compressedSizeInBytes ) {
+        if ( ( checkpoint.compressedOffsetInBits > index.compressedSizeInBytes )
+             || ( checkpoint.compressedOffsetInBits > std::numeric_limits<uint64_t>::max() / 8U ) ) {
             throw std::invalid_argument( "Checkpoint compressed offset is after the file end!" );
         }
         checkpoint.compressedOffsetInBits *= 8;
@@ -933,7 +1040,8 @@ readGzipIndex( UniqueFileReader            indexFile,
             using InflateWrapper = rapidgzip::ZlibInflateWrapper;
         #endif
 
-            InflateWrapper inflateWrapper( std::move( bitReader ) );
+            const auto inflateWrapperHolder = std::make_unique<InflateWrapper>( std::move( bitReader ) );
+            auto& inflateWrapper = *inflateWrapperHolder;
             inflateWrapper.setFileType( rapidgzip::FileType::ZLIB );
             inflateWrapper.setStartWithHeader( true );
 
@@ -959,31 +1067,34 @@ readGzipIndex( UniqueFileReader            indexFile,
     }
     shrinkIfWorthwhile( index.checkpoints );
 
-    if ( indexIsComplete ) {
-        index.uncompressedSizeInBytes = readBigEndianValue<uint64_t>( indexFile.get() );
-        if ( index.hasLineOffsets ) {
-            if ( index.checkpoints.empty()
-                 || ( index.checkpoints.back().compressedOffsetInBits != index.compressedSizeInBytes * 8U ) )
-            {
-                auto& checkpoint = index.checkpoints.emplace_back();
-                checkpoint.compressedOffsetInBits = index.compressedSizeInBytes * 8U;
-                checkpoint.uncompressedOffsetInBytes = index.uncompressedSizeInBytes;
-
-                /* Emplace an empty window to show that the chunk at the file end does not need data. */
-                index.windows->emplace( checkpoint.compressedOffsetInBits, {}, CompressionType::NONE );
-            } else if ( index.checkpoints.back().uncompressedOffsetInBytes != index.uncompressedSizeInBytes ) {
-                throw std::domain_error( "The last checkpoint at the end of the compressed stream does not match "
-                                         "the uncompressed size!" );
-            }
-            index.checkpoints.back().lineOffset = readBigEndianValue<uint64_t>( indexFile.get() );
-        }
+    if ( !indexIsComplete ) {
+        return index;
     }
+
+    index.uncompressedSizeInBytes = readBigEndianValue<uint64_t>( indexFile.get() );
 
     /* Ordering is checked while reading. Because the offsets are monotonic, checking the last checkpoint
      * against the now-known uncompressed size covers all checkpoints. */
     if ( !index.checkpoints.empty()
          && ( index.checkpoints.back().uncompressedOffsetInBytes > index.uncompressedSizeInBytes ) ) {
         throw std::invalid_argument( "Checkpoint uncompressed offset is after the file end!" );
+    }
+
+    if ( index.hasLineOffsets ) {
+        if ( index.checkpoints.empty()
+             || ( index.checkpoints.back().compressedOffsetInBits != index.compressedSizeInBytes * 8U ) )
+        {
+            auto& checkpoint = index.checkpoints.emplace_back();
+            checkpoint.compressedOffsetInBits = index.compressedSizeInBytes * 8U;
+            checkpoint.uncompressedOffsetInBytes = index.uncompressedSizeInBytes;
+
+            /* Emplace an empty window to show that the chunk at the file end does not need data. */
+            index.windows->emplace( checkpoint.compressedOffsetInBits, {}, CompressionType::NONE );
+        } else if ( index.checkpoints.back().uncompressedOffsetInBytes != index.uncompressedSizeInBytes ) {
+            throw std::domain_error( "The last checkpoint at the end of the compressed stream does not match "
+                                     "the uncompressed size!" );
+        }
+        index.checkpoints.back().lineOffset = readBigEndianValue<uint64_t>( indexFile.get() );
     }
 
     return index;
@@ -1009,12 +1120,16 @@ writeGzipIndex( const GzipIndex&                                              in
         };
 
     const auto& checkpoints = index.checkpoints;
+    if ( !index.windows && !checkpoints.empty() ) {
+        throw std::invalid_argument( "Index windows must be set for non-empty checkpoints!" );
+    }
     const auto windowSizeInBytes = static_cast<uint32_t>( 32_Ki );
     const auto hasValidWindow =
         [&index, windowSizeInBytes] ( const auto& checkpoint )
         {
-            if ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U ) {
-                /* We do not need a window for the very last offset. */
+            if ( ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U )
+                 || ( checkpoint.uncompressedOffsetInBytes == index.uncompressedSizeInBytes ) ) {
+                /* The writer skips checkpoints at the decoded end, so they need no window. */
                 return true;
             }
             const auto window = index.windows->get( checkpoint.compressedOffsetInBits );
@@ -1043,7 +1158,10 @@ writeGzipIndex( const GzipIndex&                                              in
     writeValue( /* Number of Expected Seek Points */ static_cast<uint64_t>( checkpointCount ) );
 
     for ( const auto& checkpoint : checkpoints ) {
-        if ( checkpoint.compressedOffsetInBits == index.compressedSizeInBytes * 8U ) {
+        /* Use the same predicate as the checkpoint count above. An empty trailing gzip member starts at an
+         * uncompressed offset equal to the total size but before the physical end of the file. It must not be
+         * written, otherwise readers consume one record too few and misparse the following field. */
+        if ( checkpoint.uncompressedOffsetInBytes == index.uncompressedSizeInBytes ) {
             continue;
         }
 
@@ -1103,6 +1221,30 @@ writeGzipIndex( const GzipIndex&                                              in
 }  // namespace gztool
 
 
+/**
+ * Writes the index in the requested format. Callers must pass an index with line offsets when selecting
+ * GZTOOL_WITH_LINES.
+ */
+inline void
+writeGzipIndex( const GzipIndex&                                              index,
+                const std::function<void( const void* buffer, size_t size )>& checkedWrite,
+                const IndexFormat                                             indexFormat )
+{
+    switch ( indexFormat )
+    {
+    case IndexFormat::INDEXED_GZIP:
+        indexed_gzip::writeGzipIndex( index, checkedWrite );
+        break;
+    case IndexFormat::GZTOOL:
+        gztool::writeGzipIndex( index, checkedWrite );
+        break;
+    case IndexFormat::GZTOOL_WITH_LINES:
+        gztool::writeGzipIndex( index, checkedWrite );
+        break;
+    }
+}
+
+
 [[nodiscard]] inline GzipIndex
 readGzipIndex( UniqueFileReader indexFile,
                UniqueFileReader archiveFile = {},
@@ -1111,7 +1253,7 @@ readGzipIndex( UniqueFileReader indexFile,
     std::vector<char> formatId( 8, 0 );
     checkedRead( indexFile.get(), formatId.data(), formatId.size() );
 
-    std::optional<size_t> archiveSize;
+    std::optional<uintmax_t> archiveSize;
     if ( archiveFile ) {
         archiveSize = archiveFile->size();
     }
@@ -1123,12 +1265,26 @@ readGzipIndex( UniqueFileReader indexFile,
         return indexed_gzip::readGzipIndex( std::move( indexFile ), archiveSize, formatId, parallelization );
     }
 
-    /* The gztool index has chosen its first 8 bytes to look just like an empty bgzip index. */
-    if ( const auto commonSize = std::min( formatId.size(), gztool::MAGIC_BYTES.size() );
-         std::string_view( formatId.data(), commonSize )
-         == std::string_view( gztool::MAGIC_BYTES.data(), commonSize ) )
-    {
-        return gztool::readGzipIndex( std::move( indexFile ), archiveSize, formatId );
+    /* A gztool index starts with 8 NUL bytes, which is also exactly what an empty bgzip index (zero entries)
+     * looks like. Only treat the prefix as gztool when the following 7 bytes spell "gzipind". An index file
+     * that ends after the 8-byte entry count is a valid empty bgzip index. */
+    if ( std::all_of( formatId.begin(), formatId.end(), [] ( const char byte ) { return byte == 0; } ) ) {
+        std::array<char, gztool::MAGIC_BYTES.size() - sizeof( uint64_t )> magicSuffix{};
+        const auto nBytesRead = indexFile->read( magicSuffix.data(), magicSuffix.size() );
+        if ( nBytesRead == 0 ) {
+            /* No extra bytes were consumed, so this also works for a non-seekable index stream. */
+            return bgzip::readGzipIndex( std::move( indexFile ), std::move( archiveFile ), formatId );
+        }
+        if ( ( nBytesRead == magicSuffix.size() )
+             && ( std::string_view( magicSuffix.data(), magicSuffix.size() )
+                  == std::string_view( gztool::MAGIC_BYTES.data() + sizeof( uint64_t ),
+                                       gztool::MAGIC_BYTES.size() - sizeof( uint64_t ) ) ) )
+        {
+            auto alreadyReadBytes = formatId;
+            alreadyReadBytes.insert( alreadyReadBytes.end(), magicSuffix.begin(), magicSuffix.end() );
+            return gztool::readGzipIndex( std::move( indexFile ), archiveSize, alreadyReadBytes );
+        }
+        throw std::invalid_argument( "Invalid magic bytes!" );
     }
 
     /* Bgzip indexes have no magic bytes and simply start with the number of chunks. */

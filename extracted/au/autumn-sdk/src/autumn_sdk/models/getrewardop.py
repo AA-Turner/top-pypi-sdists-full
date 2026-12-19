@@ -81,7 +81,7 @@ class GetRewardDurationTypedDict(TypedDict):
 
     type: GetRewardDurationType
     r"""The unit of time the duration is measured in."""
-    length: Nullable[float]
+    length: NotRequired[Nullable[float]]
     r"""The number of `type` periods the duration lasts, or null when the type has no length (e.g. one_off, forever)."""
 
 
@@ -91,20 +91,35 @@ class GetRewardDuration(BaseModel):
     type: GetRewardDurationType
     r"""The unit of time the duration is measured in."""
 
-    length: Nullable[float]
+    length: OptionalNullable[float] = None
     r"""The number of `type` periods the duration lasts, or null when the type has no length (e.g. one_off, forever)."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["length"])
+        nullable_fields = set(["length"])
+        null_default_fields = set(["length"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -254,33 +269,48 @@ class GetRewardExpiry(BaseModel):
 class GetRewardGrantTypedDict(TypedDict):
     feature_id: str
     r"""The feature ID this grant applies to."""
-    included: Nullable[float]
-    r"""The amount of the feature granted, or null for boolean features."""
     expiry: Nullable[GetRewardExpiryTypedDict]
     r"""How long the granted amount lasts before expiring, or null for a permanent grant."""
+    included: NotRequired[Nullable[float]]
+    r"""The amount of the feature granted, or null for boolean features."""
 
 
 class GetRewardGrant(BaseModel):
     feature_id: str
     r"""The feature ID this grant applies to."""
 
-    included: Nullable[float]
-    r"""The amount of the feature granted, or null for boolean features."""
-
     expiry: Nullable[GetRewardExpiry]
     r"""How long the granted amount lasts before expiring, or null for a permanent grant."""
 
+    included: OptionalNullable[float] = None
+    r"""The amount of the feature granted, or null for boolean features."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["included"])
+        nullable_fields = set(["included", "expiry"])
+        null_default_fields = set(["included"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -288,7 +318,7 @@ class GetRewardGrant(BaseModel):
 class GetRewardFeatureGrantPromoCodeTypedDict(TypedDict):
     code: str
     r"""The promo code customers enter to redeem the feature grant."""
-    max_uses: Nullable[float]
+    max_uses: NotRequired[Nullable[float]]
     r"""Maximum number of times this promo code can be redeemed, or null for unlimited."""
 
 
@@ -296,20 +326,35 @@ class GetRewardFeatureGrantPromoCode(BaseModel):
     code: str
     r"""The promo code customers enter to redeem the feature grant."""
 
-    max_uses: Nullable[float]
+    max_uses: OptionalNullable[float] = None
     r"""Maximum number of times this promo code can be redeemed, or null for unlimited."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["max_uses"])
+        nullable_fields = set(["max_uses"])
+        null_default_fields = set(["max_uses"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 import functools
 import weakref
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
-from pydantic_ai import RunContext
+from pydantic_ai import BinaryContent, RunContext
 from pydantic_ai.exceptions import (
     ApprovalRequired,
     CallDeferred,
@@ -20,6 +21,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.workspaces import Workspace
 
+from pydantic_ai_backends.protocol import DeclaresCommands
 from pydantic_ai_backends.toolsets import _failures, _guard, _ruleset, _tracking
 from pydantic_ai_backends.toolsets._content import (
     DEFAULT_MAX_DOCUMENT_BYTES as DEFAULT_MAX_DOCUMENT_BYTES,
@@ -42,7 +44,8 @@ from pydantic_ai_backends.toolsets._content import (
 from pydantic_ai_backends.toolsets._content import (
     IMAGE_MEDIA_TYPES as IMAGE_MEDIA_TYPES,
 )
-from pydantic_ai_backends.toolsets._content import document_content, image_content
+from pydantic_ai_backends.toolsets._content import document_content, downscale_image, image_content
+from pydantic_ai_backends.toolsets._events import emit_read, emit_written
 from pydantic_ai_backends.toolsets._workspace import FileOps, WorkspaceOps
 from pydantic_ai_backends.toolsets.descriptions import (
     CONSOLE_SYSTEM_PROMPT as CONSOLE_SYSTEM_PROMPT,
@@ -89,6 +92,7 @@ from pydantic_ai_backends.types import GrepMatch
 if TYPE_CHECKING:
     from pydantic_ai_backends.permissions.checker import AskCallback, AskFallback
     from pydantic_ai_backends.permissions.types import PermissionRuleset
+    from pydantic_ai_backends.types import CommandDeclaration, ShellType
 
 EditFormat = Literal["str_replace", "hashline"]
 """Supported file-editing formats for the console toolset."""
@@ -347,16 +351,20 @@ def create_console_toolset(  # noqa: C901
         return register
 
     async def binary_content(
-        target: FileOps, path: str
-    ) -> Any | None:  # pragma: no cover - exercised through read_file
+        ctx: RunContext[Any], target: FileOps, path: str
+    ) -> BinaryContent | str | None:
         """Image or document content for `path`, when either is enabled."""
+        content = None
         if image_support:
-            image = await image_content(target, path, max_image_bytes)
-            if image is not None:
-                return image
-        if document_support:
-            return await document_content(target, path, max_document_bytes)
-        return None
+            content = await image_content(target, path, max_image_bytes)
+        if content is None and document_support:
+            content = await document_content(target, path, max_document_bytes)
+        if isinstance(content, BinaryContent):
+            # Hash the bytes already read. The file may change before a second read.
+            await emit_read(ctx, path, content.data)
+            if content.is_image:
+                return replace(content, data=downscale_image(content.data))
+        return content
 
     @described("ls")
     @_degrade_on_error
@@ -389,7 +397,7 @@ def create_console_toolset(  # noqa: C901
             limit: int = 2000,
         ) -> Any:
             """Read file content with hashline tags."""
-            binary = await binary_content(backend_for(ctx), path)
+            binary = await binary_content(ctx, backend_for(ctx), path)
             if binary is not None:
                 return binary
 
@@ -405,6 +413,7 @@ def create_console_toolset(  # noqa: C901
 
             raw = await backend.read_bytes(path)
             _tracking.record_read(view_for(ctx), path, raw)
+            await emit_read(ctx, path, raw)
             return format_hashline_output(raw.decode("utf-8", errors="replace"), offset, limit)
 
     else:
@@ -418,7 +427,7 @@ def create_console_toolset(  # noqa: C901
             limit: int = 2000,
         ) -> Any:
             """Read file content with line numbers."""
-            binary = await binary_content(backend_for(ctx), path)
+            binary = await binary_content(ctx, backend_for(ctx), path)
             if binary is not None:
                 return binary
 
@@ -426,7 +435,9 @@ def create_console_toolset(  # noqa: C901
             result = await backend.read(path, offset, limit)
             if result.startswith("Error"):
                 return _failures.steer(ctx, result)
-            await _tracking.record_path_read(backend, view_for(ctx), path)
+            raw = await _tracking.record_path_read(backend, view_for(ctx), path)
+            if raw is not None:
+                await emit_read(ctx, path, raw)
             return result
 
     @described("write_file", requires_approval=write_approval)
@@ -443,7 +454,9 @@ def create_console_toolset(  # noqa: C901
 
         # The agent knows this file's content now, so an immediate edit must not
         # be refused as stale.
-        _tracking.record_read(view_for(ctx), path, content.encode("utf-8"))
+        data = content.encode("utf-8")
+        _tracking.record_read(view_for(ctx), path, data)
+        await emit_written(ctx, path, data)
         return f"Wrote {len(content.splitlines())} lines to {result.path}"
 
     if edit_format == "hashline":
@@ -485,6 +498,7 @@ def create_console_toolset(  # noqa: C901
                 written = await backend.write(path, new_text)
                 if written.error:
                     return _failures.steer(ctx, f"Error: {written.error}")
+                await emit_written(ctx, path, new_text.encode("utf-8"))
                 return f"Edited {written.path}: {summary}"
 
     else:
@@ -518,7 +532,9 @@ def create_console_toolset(  # noqa: C901
 
                 # The agent's view is the post-edit content now, so a follow-up
                 # edit must not be flagged as stale.
-                await _tracking.record_path_read(backend, view, path)
+                edited = await _tracking.record_path_read(backend, view, path)
+                if edited is not None:
+                    await emit_written(ctx, path, edited)
                 return f"Edited {result.path}: replaced {result.occurrences} occurrence(s)"
 
     @described("glob")
@@ -630,6 +646,62 @@ def get_console_system_prompt(edit_format: EditFormat = "str_replace") -> str:
     if edit_format == "hashline":
         return HASHLINE_CONSOLE_PROMPT
     return CONSOLE_SYSTEM_PROMPT
+
+
+STANDARD_UTILITIES = ("grep", "sed", "awk", "find", "xargs", "sort", "diff", "tar")
+"""Examples of standard utilities available in every built-in runtime."""
+
+_SHELL_NAMES: dict[ShellType, str] = {"dash": "dash", "busybox": "BusyBox ash", "bash": "bash"}
+
+
+def render_command_declaration(declaration: CommandDeclaration) -> str | None:
+    """The instruction text for `declaration`, one line per part; `None` when empty."""
+    lines: list[str | None] = [
+        _available_line(declaration),
+        _missing_line(declaration),
+        _shell_line(declaration),
+    ]
+    return "\n".join(line for line in lines if line) or None
+
+
+def _available_line(declaration: CommandDeclaration) -> str | None:
+    if not declaration.commands:
+        return None
+    line = f"Available commands: {', '.join(declaration.commands)}"
+    utilities: list[str] = [u for u in STANDARD_UTILITIES if u not in declaration.missing]
+    if declaration.standard_utilities and utilities:
+        line += f", plus the standard shell utilities ({', '.join(utilities)})"
+    return line + "."
+
+
+def _missing_line(declaration: CommandDeclaration) -> str | None:
+    if not declaration.missing:
+        return None
+    return f"Not installed: {', '.join(declaration.missing)}."
+
+
+def _shell_line(declaration: CommandDeclaration) -> str | None:
+    """Which shell runs commands, and how to get bash when it is not that one."""
+    if declaration.shell is None:
+        return None
+    line = f"Commands run under /bin/sh ({_SHELL_NAMES[declaration.shell]})"
+    if declaration.shell == "bash":
+        return line + "."
+    if "bash" in declaration.missing:
+        return line + ", not bash."
+    # Bash is usually installed even where it is not /bin/sh.
+    return line + ", not bash; use `bash -c '...'` for bash syntax."
+
+
+async def get_available_commands_prompt(workspace: Workspace) -> str | None:
+    """The commands a writable workspace declares; checking `execute` is the caller's job."""
+    if workspace.read_only:
+        return None
+    backend = workspace.backend
+    if not isinstance(backend, DeclaresCommands):
+        return None
+    declaration = await backend.command_declaration()
+    return None if declaration is None else render_command_declaration(declaration)
 
 
 ConsoleToolset = create_console_toolset

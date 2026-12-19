@@ -7,19 +7,22 @@ from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
+from trilogy.core.optimizations.render_probe import (
+    consumed_parent_column,
+    may_read,
+    render_cte_used_map,
+)
 from trilogy.core.optimizations.utils import (
     append_condition,
-    consumed_parent_column,
     is_sole_consumer,
     rebind_rename_to_consumed,
     rename_reference,
-    render_cte_used_map,
 )
 
 _FoldPlan = tuple[list[tuple[int, BuildConcept]], set[str]]
@@ -122,6 +125,9 @@ def _raw_columns_inline_safely(
         if isinstance(column.alias, RawColumnExpr):
             for address in {column.concept.address} | column.concept.pseudonyms:
                 raw_text[address] = column.alias.text
+    possible = may_read(cte, parent)
+    if possible is not None and possible.isdisjoint(raw_text):
+        return True
     consumed = render_cte_used_map(cte).get(parent.name, set()) | _join_key_demand(
         cte, parent.name
     )

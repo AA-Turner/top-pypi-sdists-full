@@ -8,7 +8,7 @@ use sqlbuild_core::event_export::constants::{
 };
 use uuid::Uuid;
 
-use crate::declarations::main::frozen_definitions::frozen_definitions;
+use crate::declarations::main::definitions::frozen_definitions::frozen_definitions;
 use crate::declarations::models::{Definitions, JobGroupDefinition};
 use crate::platform::models::PlatformEvent;
 use crate::runs::_helpers::lifecycle::events::append_run_event;
@@ -209,15 +209,15 @@ async fn version_fit(
             ),
         ));
     }
-    let selection: BTreeSet<String> = if request.command == RunCommand::Build {
+    let (transaction, selection) = if request.command == RunCommand::Build {
         needed_functions(
-            &transaction.store,
+            transaction,
             snapshot_id,
             (&request.selection, &job.selection),
         )
         .await?
     } else {
-        request.selection.clone()
+        (transaction, request.selection.clone())
     };
     let mut settings: BTreeMap<String, serde_json::Value> = job.settings.clone();
     if let Some(full_refresh) = request.settings.get(FULL_REFRESH_SETTING) {

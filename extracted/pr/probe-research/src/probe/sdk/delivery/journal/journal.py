@@ -173,6 +173,9 @@ class Journal(_JournalParts):
         #: Called under the append lock before each write is queued, never raising: a credential queue's writer keeps
         #: the key the write goes out with on disk while the queue holds it (`outbox/kept_key`, plan D6.2).
         self.key_keeper: Callable[[], None] | None = None
+        #: Called with (this journal, each op as it is built, the run it writes), never raising: a run-token writer's
+        #: op carries its uploader slot (D19b).
+        self.uploader_slot: Callable[[Any, dict, str | None], None] | None = None
         self._producer_role: str | None = None
         #: Backpressure state for `_append_headroom`: the pending count last seen in status.json, re-read
         #: before any refusal (a count read once refused every write: plan 0.1, DESIGN.md).
@@ -218,6 +221,7 @@ class Journal(_JournalParts):
         (`key_keeper`, plan D6.2): every receipt write of a credential queue goes through here."""
         queue = self.for_receipts(self.dir, context=self.context, attribution=self.attribution)
         queue.key_keeper = self.key_keeper
+        queue.uploader_slot = self.uploader_slot  # its writes hold the same uploader slot (D19b)
         return queue
 
     @classmethod

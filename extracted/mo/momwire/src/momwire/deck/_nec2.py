@@ -20,6 +20,7 @@ import math
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
+from .._wire_loading import nec2c_skin
 from ._cards import Card, DeckError, gw_field_refusal, ld_rlc_refusal, parse_card
 from ._nec2_geometry import _SMIN, Nec2Structure, build_geometry
 from .model import (
@@ -166,6 +167,41 @@ _NETWORK_TRANSPARENT = frozenset({"PT", "PQ", "MP"})
 # on nec2c it breaks it).
 _LD_RUN_TRANSPARENT = frozenset({"PT", "PQ", "MP", "CM", "CE"})
 
+# Two readings inside one run of LD cards that this engine refuses by name
+# (momwire#1814).  Measured 2026-12-17 on licensed NEC-4.2 (release build)
+# and nec2c 1.3.1, black box, on the 11-segment dipole of momwire#1807:
+#
+# * ``LD -1`` that OPENS a run clears every earlier load, as it always did
+#   here.  Inside a run it clears nothing and is read as a load the loading
+#   table never shows: 10 ohm on segment 8 then ``LD -1`` answers 148.53 +
+#   j37.58 on both engines, with the "LOADED TWICE" note, where 10 ohm alone
+#   is 89.45 + j45.04.  That is a number with no defined meaning, so it is
+#   refused rather than copied.
+# * A second conductivity (``LD 5``) or a second per-metre RLC (``LD 2`` /
+#   ``LD 3``) on one wire, a structure-wide card included: both engines ADD
+#   the two (LD 5 at 1e6 and 2e6 S/m answers 87.415 + j50.604 on NEC-4.2, the
+#   last card alone 84.080 + j47.912; LD 2 at 50 and 30 ohm/m answers as one
+#   at 80 to every digit).  This engine carries one material per wire, and
+#   kept only the last card's.
+REFUSE_LD_CLEAR_IN_RUN = (
+    "LD -1 directly after another LD card is not served by this engine "
+    "(momwire#1814): NEC does not clear the loads there, and answers with an "
+    "extra load its loading table does not show; put LD -1 before the run of "
+    "LD cards it is meant to clear, or drop it"
+)
+
+
+def refuse_second_material(ldtyp: int, where: str) -> str:
+    """The momwire#1814 sentence for a second ``LD 5`` (or ``LD 2``/``LD 3``)
+    on a wire that already carries one in this run; ``where`` names it."""
+    what = "conductivity" if ldtyp == 5 else "per-unit-length RLC"
+    return (
+        f"LD {ldtyp} gives {where} a second {what} in one run of LD cards, "
+        f"which this engine does not serve (momwire#1814): NEC adds the two, "
+        f"and this engine carries one {what} per wire; write one card per wire"
+    )
+
+
 # Far-field modes this engine computes.  1 is the surface wave (nothing here
 # computes one); 4-6 fold a radial-wire screen into the reflection
 # coefficient, and momwire has no screen model at all — running the deck as
@@ -179,6 +215,25 @@ REFUSE_NEAR_FIELD_REFL_COEF = (
     "this engine (a reflection coefficient is a far-field construction); "
     "GN 2, the Sommerfeld ground, serves the near field"
 )
+
+
+def ex0_volts(card: Card) -> complex:
+    """The volts an ``EX 0`` card drives: its fifth and sixth fields, with
+    zero read as 1 V.
+
+    NEC drives a voltage source written with zero volts at 1 V
+    (momwire#1041). Measured on a dipole: `EX 0 1 6 0 0. 0.` and
+    `EX 0 1 6 1 0` print V = 1.0 and the 1 V impedance on nec2c 1.3.1 and on
+    the ae6ty oracle alike; licensed NEC-4.2 and NEC-5 do the same, with
+    another source driving or not (momwire#2412). Taken literally, the port
+    is not driven and its impedance reads 0/0 (momwire#962).
+
+    The one rule for every reader of an ``EX 0``: this module's own dialect
+    parse, the NEC-2 portal's walk of the deck's cards, and (through the
+    C++ twin ``ex0_volts`` in ``_nec4_deck_core.h``) the NEC-4.2 slot's.
+    """
+    voltage = complex(card.f(4), card.f(5))
+    return 1 + 0j if voltage == 0 else voltage
 
 
 def _directive(text: str, keyword: str) -> int | None:
@@ -272,6 +327,11 @@ class _Nec2Parser:
     # (NEC-2's interaction approximation, `momwire._nec2_far_approx`). The
     # nec4 dialect's subclass does not: its engine's KH is not NEC-2's.
     _reads_kh = True
+    # Whether an ``LD 5`` reads as nec2c's surface impedance (momwire#2400,
+    # :func:`~momwire._wire_loading.nec2c_skin`) rather than the exact
+    # internal impedance.  The nec4 dialect's subclass keeps the exact one,
+    # which is what licensed NEC-4.2 answers.
+    _nec2c_skin = True
 
     def __init__(self, nec2_far_approx: bool | None = None) -> None:
         # `nec2_far_approx` as a caller passed it (None defers to
@@ -367,6 +427,9 @@ class _Nec2Parser:
         # every printed digit) and print the "LOADED TWICE - IMPEDANCES
         # ADDED" note (momwire#1807).
         self._ld_run_open = False
+        # Whether the LD card being read OPENED its run (momwire#1814): an
+        # `LD -1` is served only there.
+        self._ld_opens_run = False
         self._global_conductivity: float | None = None
         self._wire_conductivity: dict[int, float] = {}
         self._wire_insulation: dict[int, tuple[float, float]] = {}
@@ -475,15 +538,7 @@ class _Nec2Parser:
             self._sources = []
             self._sources_stale = False
         tag, seg = card.i(1), card.i(2)
-        voltage = complex(card.f(4), card.f(5))
-        if voltage == 0:
-            # NEC drives a voltage source written with zero volts at 1 V
-            # (momwire#1041). Measured on a dipole: `EX 0 1 6 0 0. 0.` and
-            # `EX 0 1 6 1 0` print V = 1.0 and the 1 V impedance on nec2c 1.3.1
-            # and on the ae6ty oracle alike. Taken literally, the port is not
-            # driven and its impedance reads 0/0 (momwire#962).
-            voltage = 1 + 0j
-        self._sources.append((tag, seg, voltage))
+        self._sources.append((tag, seg, ex0_volts(card)))
 
     # -- EK (spec ``#ek--extended-thin-wire-kernel``) -----------------------
 
@@ -641,6 +696,8 @@ class _Nec2Parser:
     def _ld(self, card: Card) -> None:
         ldtyp = card.i(0)
         if ldtyp == -1:
+            if not self._ld_opens_run:
+                raise DeckError(REFUSE_LD_CLEAR_IN_RUN)
             self._discard_loads()
             return
         if ldtyp not in (0, 1, 2, 3, 4, 5):
@@ -789,6 +846,8 @@ class _Nec2Parser:
         # `c` is the card's RAW field here, folded per wire at model time.
         spec = DistributedRLC("series" if ldtyp == 2 else "parallel", r=r, l=l, c=c)
         if tag == 0 and first == 0:
+            if self._global_distributed is not None or self._wire_distributed:
+                raise DeckError(refuse_second_material(ldtyp, "every wire"))
             self._global_distributed = spec
             return
         pairs = self._cell_rule(self.structure.ld_segment_range(tag, first, last))
@@ -804,6 +863,12 @@ class _Nec2Parser:
                     f"wires only"
                 )
         for wire in by_wire:
+            if self._global_distributed is not None or wire in self._wire_distributed:
+                raise DeckError(
+                    refuse_second_material(
+                        ldtyp, f"wire {self.structure.wires[wire].tag}"
+                    )
+                )
             self._wire_distributed[wire] = spec
 
     def _ld5(self, tag: int, first: int, last: int, sigma: float, mu: float) -> None:
@@ -840,6 +905,8 @@ class _Nec2Parser:
                 f"copper"
             )
         if tag == 0 and first == 0:
+            if self._global_conductivity is not None or self._wire_conductivity:
+                raise DeckError(refuse_second_material(5, "every wire"))
             self._global_conductivity = sigma
             return
         pairs = self._cell_rule(self.structure.ld_segment_range(tag, first, last))
@@ -854,6 +921,10 @@ class _Nec2Parser:
                     "covers whole wires only"
                 )
         for wire in by_wire:
+            if self._global_conductivity is not None or wire in self._wire_conductivity:
+                raise DeckError(
+                    refuse_second_material(5, f"wire {self.structure.wires[wire].tag}")
+                )
             self._wire_conductivity[wire] = sigma
 
     # -- IS (spec ``#is--insulated-sheath``) ---------------------------------
@@ -1227,7 +1298,8 @@ class _Nec2Parser:
 
     def card(self, card: Card) -> None:
         if card.mnemonic == "LD":
-            if not self._ld_run_open:
+            self._ld_opens_run = not self._ld_run_open
+            if self._ld_opens_run:
                 # The first LD of a new run: NEC discards every load the
                 # earlier runs put in force (momwire#1812).
                 self._discard_loads()
@@ -1335,6 +1407,17 @@ class _Nec2Parser:
             piece = self.structure.wires[wire]
             d = piece.length / piece.n_seg
             distributed = replace(distributed, c=distributed.c * d * d)
+        if conductivity is not None and self._nec2c_skin:
+            # nec2c reads LD 5 as the strong-skin-effect surface impedance at
+            # every skin depth (momwire#2400), a per-metre series term the
+            # wire's distributed RLC carries beside any LD 2 / LD 3 of its
+            # own, so the two still ADD as in NEC.
+            skin = nec2c_skin(self.structure.wires[wire].radius, conductivity)
+            if distributed is None:
+                distributed = DistributedRLC("series", skin=skin)
+            else:
+                distributed = replace(distributed, skin=skin)
+            conductivity = None
         if conductivity is None and insulation is None and distributed is None:
             return None
         if insulation is not None:
@@ -1476,15 +1559,26 @@ class _Nec2Parser:
         # on the plane, and the crossing serve is the model regardless of the
         # sign. Only a FREE end in the plane refuses: an in-plane node with no
         # wire continuing both above and below.
-        if structure.ground_plane_flag and not structure.ground_plane_interpolates:
+        #
+        # momwire#1457: GE 0 over a ground reads the same way.  It declares no
+        # plane, so NEC leaves an end standing in it unconnected, exactly as
+        # GE -1 does: a 10 m vertical at 7 MHz with its foot at z = 0 over
+        # GN 1 prints 47.902 - j6779.0 under GE 0 and under GE -1 on nec2c
+        # and on licensed NEC-4.2 alike, and 32.364 - j32.501 under GE 1
+        # (Sommerfeld and GN 0 grounds split the same way).  This engine
+        # connected it, the GE 1 answer, so GE 0 refuses with GE -1 here.  A
+        # GE 0 deck with buried wires is left to the momwire#2210 refusal
+        # below, which names its real mistake.
+        ge_zero = not structure.ground_plane_flag
+        if not structure.ground_plane_interpolates:
             grounded = any(
                 g is not None and g.environment.ground is not None for g in groups
             ) or (not groups and self._ground is not None)
-            if grounded:
-                buried = any(
-                    min(float(w.p1[2]), float(w.p2[2])) < -_SMIN * (w.length / w.n_seg)
-                    for w in structure.wires
-                )
+            buried = any(
+                min(float(w.p1[2]), float(w.p2[2])) < -_SMIN * (w.length / w.n_seg)
+                for w in structure.wires
+            )
+            if grounded and not (ge_zero and buried):
                 for w in structure.wires:
                     tol = _SMIN * (w.length / w.n_seg)
                     for p, other in ((w.p1, w.p2), (w.p2, w.p1)):
@@ -1499,6 +1593,17 @@ class _Nec2Parser:
                             # joined to other buried wires, the solver's own
                             # refusal names it.
                             continue
+                        if ge_zero:
+                            raise DeckError(
+                                f"GE 0 declares no ground plane, and wire "
+                                f"{w.tag}'s end stands in the plane "
+                                f"(z = {float(p[2]):g}) over a ground: NEC "
+                                f"leaves that end unconnected there, as it "
+                                f"does under GE -1 (momwire#1457), and this "
+                                f"engine serves the interpolated (GE 1) "
+                                f"contact only — write GE 1, or lift the wire "
+                                f"clear of the plane"
+                            )
                         if buried:
                             # Never "write GE 1" here: GE 1 is refused for a
                             # deck with buried wires (momwire#2210).

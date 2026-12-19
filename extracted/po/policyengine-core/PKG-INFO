@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: policyengine-core
-Version: 3.49.23
+Version: 3.49.25
 Summary: Core microsimulation engine enabling country-specific policy models.
 Project-URL: Homepage, https://github.com/policyengine/policyengine-core
 Author-email: PolicyEngine <hello@policyengine.org>
@@ -15,7 +15,6 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Information Analysis
 Requires-Python: >=3.11
-Requires-Dist: dpath<3
 Requires-Dist: h5py<4,>=3
 Requires-Dist: huggingface-hub>=0.25.1
 Requires-Dist: ipython<9,>=8
@@ -26,14 +25,15 @@ Requires-Dist: pandas>=1
 Requires-Dist: plotly<6,>=5
 Requires-Dist: psutil<7,>=6
 Requires-Dist: pytest<10,>=8
+Requires-Dist: python-dateutil>=2.8.2
 Requires-Dist: pyvis>=0.3.2
+Requires-Dist: pyyaml>=5.1
 Requires-Dist: requests<3,>=2
 Requires-Dist: sortedcontainers<3
-Requires-Dist: standard-imghdr
-Requires-Dist: wheel<1
 Provides-Extra: dev
 Requires-Dist: build; extra == 'dev'
 Requires-Dist: coverage; extra == 'dev'
+Requires-Dist: deptry<0.26,>=0.25.1; extra == 'dev'
 Requires-Dist: furo; extra == 'dev'
 Requires-Dist: hypothesis<7,>=6.62; extra == 'dev'
 Requires-Dist: jupyter-book<1; extra == 'dev'
@@ -45,7 +45,11 @@ Requires-Dist: shellcheck-py==0.11.0.1; extra == 'dev'
 Requires-Dist: sphinx-argparse==0.4.0; extra == 'dev'
 Requires-Dist: sphinx-math-dollar==1.2.1; extra == 'dev'
 Requires-Dist: sphinx==5.0.0; extra == 'dev'
+Requires-Dist: standard-imghdr; extra == 'dev'
 Requires-Dist: towncrier>=24.8.0; extra == 'dev'
+Provides-Extra: gcs
+Requires-Dist: google-auth; extra == 'gcs'
+Requires-Dist: google-cloud-storage; extra == 'gcs'
 Description-Content-Type: text/markdown
 
 # PolicyEngine Core

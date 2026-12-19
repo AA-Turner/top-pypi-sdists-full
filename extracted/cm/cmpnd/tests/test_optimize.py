@@ -1419,6 +1419,40 @@ def test_decision_optimizer_wire(wire, name):
         assert ("proposer.py" in bundle.namelist()) == side
 
 
+def test_side_questions_carries_a_reflection_lms_model_type(wire):
+    """side_questions reflects through the same `reflection-lm` binding as GEPA, so a
+    reflection_lm that states a model_type other than DSPy's default reaches the run."""
+    import inspect
+
+    import dspy
+
+    default = inspect.signature(dspy.LM.__init__).parameters["model_type"].default
+    stated = "chat" if default != "chat" else "responses"
+    wire.answer(
+        "POST",
+        201,
+        {
+            "optimization_id": "op_1",
+            "status": "awaiting_data",
+            "upload_url": "http://localhost:3000/api/v1/optimizations/op_1/bundle",
+            "upload_method": "PUT",
+        },
+    )
+    wire.answer("PUT", 204, {})
+    wire.answer("GET", 200, {"status": "completed", "result_deployment_id": "dep-B", "best_score": 0.5})
+    _sdk().optimize_deployment(
+        "d_0123456789ab",
+        optimizer="side_questions",
+        trainset=_examples()[0],
+        metric=scalar_metric,
+        reflection_lm=dspy.LM("openai/deepseek-4.1-flash", model_type=stated),
+        poll_interval=0,
+    )
+    config = json.loads(wire.requests[0].content)["config"]
+    assert config["reflection_model"] == "openai/deepseek-4.1-flash"
+    assert config["reflection_model_type"] == stated
+
+
 @pytest.mark.parametrize(
     "name,kwargs,key",
     [

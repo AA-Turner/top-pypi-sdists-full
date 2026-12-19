@@ -23,8 +23,9 @@ class PresalesAnswer:
             grounded (bool): True when the answer came from the supplied articles and catalogue. False when the assistant
                 said it could not answer from them — which is the honest outcome and the one this surface exists to make
                 possible.
-            citations (list[str]): Slugs of published articles the answer used, for `/kb/{slug}`. ⛔ Filtered to the ones
-                actually supplied to the model, so a fabricated citation can never render as a link to a 404.
+            citations (list[str]): Slugs of published articles the answer used, for `/kb/{slug}`, each as its current
+                translated slug in the request `locale` (English when it has none). ⛔ Filtered to the ones actually supplied to
+                the model, so a fabricated citation can never render as a link to a 404.
             plan_codes (list[str]): Catalogue plan codes the answer recommends or prices, filtered the same way. The site
                 turns these into links to the page that sells them.
             plans (list[PresalesAnswerPlansItem]): The plans in `plan_codes`, in the same order, with the name a visitor

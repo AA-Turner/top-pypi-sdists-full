@@ -2704,24 +2704,21 @@ class SetPlansPhaseResponse(BaseModel):
 class SetPlansInvoiceTypedDict(TypedDict):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
     stripe_id: str
     r"""The Stripe invoice ID."""
     total: float
     r"""The total amount of the invoice in cents."""
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
-    hosted_invoice_url: Nullable[str]
+    status: NotRequired[Nullable[str]]
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+    hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
 
 class SetPlansInvoice(BaseModel):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
-
     stripe_id: str
     r"""The Stripe invoice ID."""
 
@@ -2731,20 +2728,38 @@ class SetPlansInvoice(BaseModel):
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
 
-    hosted_invoice_url: Nullable[str]
+    status: OptionalNullable[str] = None
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+
+    hosted_invoice_url: OptionalNullable[str] = None
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["status", "hosted_invoice_url"])
+        nullable_fields = set(["status", "hosted_invoice_url"])
+        null_default_fields = set(["status", "hosted_invoice_url"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2788,24 +2803,21 @@ SetPlansMemberStatus = Union[
 class SetPlansMemberInvoiceTypedDict(TypedDict):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
     stripe_id: str
     r"""The Stripe invoice ID."""
     total: float
     r"""The total amount of the invoice in cents."""
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
-    hosted_invoice_url: Nullable[str]
+    status: NotRequired[Nullable[str]]
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+    hosted_invoice_url: NotRequired[Nullable[str]]
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
 
 class SetPlansMemberInvoice(BaseModel):
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
 
-    status: Nullable[str]
-    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
-
     stripe_id: str
     r"""The Stripe invoice ID."""
 
@@ -2815,20 +2827,38 @@ class SetPlansMemberInvoice(BaseModel):
     currency: str
     r"""The three-letter ISO currency code (e.g., 'usd')."""
 
-    hosted_invoice_url: Nullable[str]
+    status: OptionalNullable[str] = None
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+
+    hosted_invoice_url: OptionalNullable[str] = None
     r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["status", "hosted_invoice_url"])
+        nullable_fields = set(["status", "hosted_invoice_url"])
+        null_default_fields = set(["status", "hosted_invoice_url"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -2918,18 +2948,18 @@ class SetPlansResponseTypedDict(TypedDict):
 
     customer_id: str
     r"""The ID of the customer."""
-    entity_id: Nullable[str]
-    r"""The entity ID for the schedule, or null when customer-level."""
     status: SetPlansStatus
     r"""Whether the schedule is fully created or waiting for payment or confirmation to complete."""
-    schedule_id: Nullable[str]
-    r"""The ID of the created schedule. Null when the schedule is waiting on Autumn checkout confirmation."""
     phases: List[SetPlansPhaseResponseTypedDict]
     r"""Persisted phases in ascending starts_at order. Empty when waiting on Autumn checkout confirmation."""
-    payment_url: Nullable[str]
-    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
+    entity_id: NotRequired[Nullable[str]]
+    r"""The entity ID for the schedule, or null when customer-level."""
+    schedule_id: NotRequired[Nullable[str]]
+    r"""The ID of the created schedule. Null when the schedule is waiting on Autumn checkout confirmation."""
     invoice: NotRequired[SetPlansInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    payment_url: NotRequired[Nullable[str]]
+    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
     required_action: NotRequired[SetPlansRequiredActionTypedDict]
     members: NotRequired[List[SetPlansMemberTypedDict]]
     r"""Billing groups: the result for each member the request changed. The top-level fields describe the payer."""
@@ -2941,23 +2971,23 @@ class SetPlansResponse(BaseModel):
     customer_id: str
     r"""The ID of the customer."""
 
-    entity_id: Nullable[str]
-    r"""The entity ID for the schedule, or null when customer-level."""
-
     status: SetPlansStatus
     r"""Whether the schedule is fully created or waiting for payment or confirmation to complete."""
-
-    schedule_id: Nullable[str]
-    r"""The ID of the created schedule. Null when the schedule is waiting on Autumn checkout confirmation."""
 
     phases: List[SetPlansPhaseResponse]
     r"""Persisted phases in ascending starts_at order. Empty when waiting on Autumn checkout confirmation."""
 
-    payment_url: Nullable[str]
-    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
+    entity_id: OptionalNullable[str] = None
+    r"""The entity ID for the schedule, or null when customer-level."""
+
+    schedule_id: OptionalNullable[str] = None
+    r"""The ID of the created schedule. Null when the schedule is waiting on Autumn checkout confirmation."""
 
     invoice: Optional[SetPlansInvoice] = None
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
+
+    payment_url: OptionalNullable[str] = None
+    r"""URL to redirect the customer to complete payment. Null if no payment action is required."""
 
     required_action: Optional[SetPlansRequiredAction] = None
 
@@ -2966,8 +2996,18 @@ class SetPlansResponse(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["invoice", "required_action", "members"])
+        optional_fields = set(
+            [
+                "entity_id",
+                "schedule_id",
+                "invoice",
+                "payment_url",
+                "required_action",
+                "members",
+            ]
+        )
         nullable_fields = set(["entity_id", "schedule_id", "payment_url"])
+        null_default_fields = set(["entity_id", "schedule_id", "payment_url"])
         serialized = handler(self)
         m = {}
 
@@ -2976,7 +3016,10 @@ class SetPlansResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

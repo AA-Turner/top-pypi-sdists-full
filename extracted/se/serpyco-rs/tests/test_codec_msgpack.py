@@ -58,12 +58,25 @@ def test_msgpack_writer_backpatches_dynamic_lengths():
         a: int
         b: Optional[int] = None
 
-    # omit_none makes the entry count depend on the values, so the writer
-    # reserves the 32-bit header form and backpatches the count on close.
+    # omit_none makes the entry count depend on the values, so the writer reserves
+    # the header form that fits the field count and backpatches the count on close.
     s = Serializer(WithOptional, codec=MSGPACK, omit_none=True)
-    assert s.dump(WithOptional(a=1, b=None)) == b'\xdf\x00\x00\x00\x01\xa1a\x01'
-    assert s.dump(WithOptional(a=1, b=2)) == b'\xdf\x00\x00\x00\x02\xa1a\x01\xa1b\x02'
+    assert s.dump(WithOptional(a=1, b=None)) == b'\x81\xa1a\x01'
+    assert s.dump(WithOptional(a=1, b=2)) == b'\x82\xa1a\x01\xa1b\x02'
     assert s.load(s.dump(WithOptional(a=1, b=None))) == WithOptional(a=1, b=None)
+
+    d = Serializer(dict[str, Optional[int]], codec=MSGPACK, omit_none=True)
+    assert d.dump({'a': 1, 'b': None}) == b'\x81\xa1a\x01'
+
+
+@pytest.mark.parametrize(('size', 'header'), [(15, b'\x81'), (16, b'\xde\x00\x01'), (65536, b'\xdf\x00\x00\x00\x01')])
+def test_msgpack_writer_backpatched_header_fits_the_bound(size, header):
+    # The reserved form is the one for the bound, not for the final count.
+    s = Serializer(dict[str, Optional[int]], codec=MSGPACK, omit_none=True)
+    value = {str(i): (1 if i == 0 else None) for i in range(size)}
+    raw = s.dump(value)
+    assert raw == header + b'\xa10\x01'
+    assert s.load(raw) == {'0': 1}
 
 
 @pytest.mark.parametrize(
@@ -231,8 +244,71 @@ def test_msgpack_schema_error_rendering_is_bounded():
     assert isinstance(result[0], SchemaValidationError)
 
 
-def test_msgpack_requires_string_map_keys():
-    # {1: "value"} is legal MessagePack, but serpyco-rs' shared object model
-    # requires string keys (matching JSON and aliases/entity field names).
-    with pytest.raises(serpyco_rs.DecodeError, match='map keys must be strings'):
-        Serializer(Any, codec=MSGPACK).load(b'\x81\x01\xa5value')
+@dataclass
+class _Skipping:
+    y: int = 0
+
+
+@dataclass
+class _UnionStr:
+    x: str
+
+
+_BAD_UTF8 = b'\xa1\xff'
+_EXT = b'\xd4\x01\x02'
+_INT_KEY_MAP = b'\x81\x01\x02'
+
+
+@pytest.mark.parametrize('skipped', [_BAD_UTF8, b'\x91' + _BAD_UTF8, b'\x81' + _BAD_UTF8 + b'\x01', _EXT, _INT_KEY_MAP])
+def test_msgpack_skipped_value_is_not_validated(skipped):
+    # Like JSON (jiter) and msgspec: an unknown field is skipped structurally, not decoded.
+    raw = b'\x82\xa1x' + skipped + b'\xa1y\x05'
+    assert Serializer(_Skipping, codec=MSGPACK).load(raw) == _Skipping(y=5)
+
+
+def test_msgpack_known_str_field_rejects_invalid_utf8():
+    with pytest.raises(serpyco_rs.DecodeError, match='invalid UTF-8'):
+        Serializer(_UnionStr, codec=MSGPACK).load(b'\x81\xa1x' + _BAD_UTF8)
+
+
+# Past one 128-byte counting block, with the bad byte last: a short check would miss it.
+_LONG_BAD_UTF8 = b'\xd9\xc9' + 'ж'.encode() * 100 + b'\xff'
+
+
+@pytest.mark.parametrize(
+    ('typ', 'raw'), [(list[str], b'\x91' + _LONG_BAD_UTF8), (dict[str, int], b'\x81' + _LONG_BAD_UTF8 + b'\x01')]
+)
+def test_msgpack_long_str_rejects_invalid_utf8(typ, raw):
+    with pytest.raises(serpyco_rs.DecodeError, match='invalid UTF-8'):
+        Serializer(typ, codec=MSGPACK).load(raw)
+
+
+# 2043 used to cross the error-rendering budget: below it, rendering _UnionStr's error
+# reached the tail and raised DecodeError; above it, the union fell through to _Skipping.
+@pytest.mark.parametrize('pad', [1, 2042, 2043, 5000])
+@pytest.mark.parametrize('tail', [_BAD_UTF8, _EXT, _INT_KEY_MAP])
+def test_msgpack_union_result_does_not_depend_on_length(pad, tail):
+    raw = Serializer(Any, codec=MSGPACK).dump({'x': ['x' * pad, None]})[:-1] + tail
+    assert Serializer(_UnionStr | _Skipping, codec=MSGPACK).load(raw) == _Skipping()
+
+
+@pytest.mark.parametrize(
+    ('value', 'rendered'),
+    [
+        (b'\xa3a\xffb', '"a\ufffdb"'),
+        (b'\x92\xa1\xff' + _EXT, "['\ufffd', ExtType(code=1, data=b'\\x02')]"),
+        (_INT_KEY_MAP, '{1: 2}'),
+        (b'\x81\xa1\xff\x01', "{'\ufffd': 1}"),
+        (b'\x91\xc7\x02\xfe\x00\x01', "[ExtType(code=-2, data=b'\\x00\\x01')]"),
+    ],
+)
+def test_msgpack_schema_error_renders_undecodable_value(value, rendered):
+    with pytest.raises(SchemaValidationError) as exc:
+        Serializer(int, codec=MSGPACK).load(value)
+    assert rendered in str(exc.value)
+
+
+def test_msgpack_any_reads_scalar_map_keys():
+    # MessagePack keys are values: int/bool/float/None keys load as themselves (#350).
+    assert Serializer(Any, codec=MSGPACK).load(b'\x81\x01\xa5value') == {1: 'value'}
+    assert Serializer(Any, codec=MSGPACK).dump({1: 'value'}) == b'\x81\x01\xa5value'

@@ -275,7 +275,9 @@ def discover_route_group(
                 if remaining <= 0:
                     break
                 timeout = remaining
-                if last_network_ack_at is not None:
+                # 空结果 ACK 只说明一个分支探测完毕。尚未找到实例时，
+                # 不能用空闲窗口截断仍在探测的其他网络分支。
+                if routes and last_network_ack_at is not None:
                     idle_remaining = (
                         ROUTE_PROBE_GROUP_IDLE_TIMEOUT
                         - (time.monotonic() - last_network_ack_at)

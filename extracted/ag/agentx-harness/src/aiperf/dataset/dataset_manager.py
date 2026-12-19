@@ -18,6 +18,7 @@ import orjson
 from PIL import Image as PILImage
 
 from aiperf.common.base_component_service import BaseComponentService
+from aiperf.common.control_structs import Command
 from aiperf.common.enums import (
     CacheBustTarget,
     CommAddress,
@@ -29,6 +30,7 @@ from aiperf.common.enums import (
 )
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import MemoryMapSerializationError
+from aiperf.common.glibc_malloc import trim_heap
 from aiperf.common.hooks import on_command, on_request, on_stop
 from aiperf.common.messages import (
     ConversationRequestMessage,
@@ -39,7 +41,6 @@ from aiperf.common.messages import (
     DatasetConfigStatusResponse,
     DatasetConfigurationFailedNotification,
     DatasetConfiguredNotification,
-    ProfileConfigureCommand,
 )
 from aiperf.common.mixins import ReplyClientMixin
 from aiperf.common.models import (
@@ -55,6 +56,7 @@ from aiperf.common.tokenizer import Tokenizer
 from aiperf.config.artifacts import OutputDefaults
 from aiperf.config.dataset import FileDataset, PublicDataset
 from aiperf.dataset import mmap_cache
+from aiperf.dataset.json_stream import iter_json_bytes
 from aiperf.dataset.memory_map_utils import turn_from_payload_turn
 from aiperf.dataset.utils import encode_image, normalize_image_format
 from aiperf.plugin import plugins
@@ -76,6 +78,26 @@ if TYPE_CHECKING:
         DatasetClientStoreProtocol,
     )
     from aiperf.plugin.schema.schemas import EndpointMetadata
+
+
+def _dataset_generation_of(client_metadata: DatasetClientMetadata) -> str | None:
+    """Derive a stable identity for the dataset a client metadata describes.
+
+    Worker pods compare this against the generation of the files they already
+    downloaded to decide whether a re-download is needed, so it must change
+    whenever the dataset is rebuilt. The mmap run directory name carries the
+    benchmark id and is created fresh per build, which is exactly that.
+
+    Example:
+        >>> _dataset_generation_of(meta)  # data_file_path=/aiperf/datasets/aiperf_mmap_bench-7f2a/dataset.dat
+        'aiperf_mmap_bench-7f2a'
+
+    Returns None for client stores that expose no file layout.
+    """
+    data_file_path = getattr(client_metadata, "data_file_path", None)
+    if data_file_path is None:
+        return None
+    return Path(data_file_path).parent.name
 
 
 class DatasetManager(ReplyClientMixin, BaseComponentService):
@@ -123,7 +145,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         self._backing_store: DatasetBackingStoreProtocol | None = None
         self._dataset_client: DatasetClientStoreProtocol | None = None
         self._default_context_mode: ConversationContextMode | None = None
-        # The CustomDatasetComposer's resolved dataset type (set after compose),
+        # The CustomDatasetComposer's resolved dataset type (set on adoption),
         # used by the inputs.json skip decision for weka/raw/payload loaders.
         self._detected_dataset_type: CustomDatasetType | None = None
         # Whether every turn carried a source-loaded raw_payload BEFORE
@@ -135,6 +157,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         # writes under the same key the lookup would have used.
         self._cache_key_for_run: str | None = None
         self._cache_hit_used: bool = False
+        self._dataset_rebroadcast_task: asyncio.Task[None] | None = None
         # Last DatasetConfiguredNotification published this run, if any.
         # DatasetConfiguredNotification is a one-shot PUB/SUB broadcast with
         # no replay; a subscriber that finishes subscribing after it was
@@ -155,9 +178,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         )
 
     @on_command(CommandType.PROFILE_CONFIGURE)
-    async def _profile_configure_command(
-        self, message: ProfileConfigureCommand
-    ) -> None:
+    async def _profile_configure_command(self, message: Command) -> None:
         """Configure the dataset.
 
         Wraps the entire configuration sequence so that any failure (synthetic
@@ -166,7 +187,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         exception propagates back to the command-handler. Without this fan-out,
         TimingManager's _profile_configure_command would block on its 300s
         dataset_configured_event timeout while the SystemController has already
-        observed the CommandErrorResponse and is trying to shut down.
+        observed the CommandErr and is trying to shut down.
         """
         try:
             await self._do_profile_configure(message)
@@ -185,7 +206,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
                 )
             raise
 
-    async def _do_profile_configure(self, message: ProfileConfigureCommand) -> None:
+    async def _do_profile_configure(self, message: Command) -> None:
         """Inner implementation of PROFILE_CONFIGURE handling.
 
         Fast path: cache HIT — restore mmap files and return.
@@ -225,6 +246,18 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             await self._configure_dataset_locked()
 
     async def _configure_dataset_locked(self) -> None:
+        """Prepare the dataset without repeated cyclic scans of the live graph."""
+        # GC can run on the event-loop thread even when a composer is offloaded.
+        # Reference counting still releases temporaries during this bounded phase.
+        gc_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            await self._prepare_dataset()
+        finally:
+            if gc_enabled:
+                gc.enable()
+
+    async def _prepare_dataset(self) -> None:
         """Run the cache-miss configure pipeline under the populate lock.
 
         Re-checks the cache (a concurrent process may have populated it while
@@ -335,6 +368,13 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         self._conversation_ids_cache = []
         gc.collect()
         gc.collect()
+        # The freed conversations leave gigabytes of empty arena behind
+        # (11.5 GB anon after a 9,843-conversation cache build); hand it back.
+        # malloc_trim holds the main arena lock throughout, so the thread does
+        # not stop allocations on the loop from waiting (~0.2 s per 2.4 GB).
+        # That is harmless here: this runs inside PROFILE_CONFIGURE, which the
+        # controller waits on before PROFILE_START, so no credit is in flight.
+        await asyncio.to_thread(trim_heap)
 
         if self._compress_only:
             self.info(
@@ -362,7 +402,9 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             resolve_alias=tokenizer_config.should_resolve_alias,
         )
 
-    async def _convert_media_urls_to_inline(self) -> None:
+    async def _convert_media_urls_to_inline(
+        self, conversations: list[Conversation] | None = None
+    ) -> None:
         """Download HTTP(S) image URLs and replace them with base64 data URLs.
 
         Collects unique URLs across all conversations/turns, downloads each once,
@@ -371,7 +413,9 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         """
         url_to_locations: dict[str, list[tuple[list[str], int]]] = {}
 
-        for conversation in self.dataset.values():
+        for conversation in (
+            conversations if conversations is not None else self.dataset.values()
+        ):
             for turn in conversation.turns:
                 for image in turn.images:
                     for i, content in enumerate(image.contents):
@@ -512,15 +556,19 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             await asyncio.to_thread(file_path.parent.mkdir, parents=True, exist_ok=True)
 
             model_endpoint = ModelEndpointInfo.from_run(self.run)
-            inputs = self._generate_input_payloads(model_endpoint)
 
-            async with aiofiles.open(temp_file_path, "wb") as f:
-                await f.write(
-                    orjson.dumps(
-                        inputs.model_dump(exclude_none=True, mode="json"),
-                        option=orjson.OPT_INDENT_2,
-                    )
+            inputs = await asyncio.to_thread(
+                self._generate_input_payloads, model_endpoint
+            )
+            data = {
+                "data": (
+                    session.model_dump(exclude_none=True, mode="json")
+                    for session in inputs.data
                 )
+            }
+            async with aiofiles.open(temp_file_path, "wb") as f:
+                async for chunk in iter_json_bytes(data, pretty=True):
+                    await f.write(chunk)
             temp_file_path.replace(file_path)
 
             duration = time.perf_counter() - start_time
@@ -543,28 +591,72 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             if temp_file_path.exists():
                 temp_file_path.unlink()
 
-    async def _load_public_dataset(self) -> list[Conversation]:
+    async def _load_public_dataset(
+        self,
+    ) -> tuple[
+        list[Conversation], ConversationContextMode | None, CustomDatasetType | None
+    ]:
         ComposerClass = plugins.get_class(
             PluginType.DATASET_COMPOSER, ComposerType.PUBLIC
         )
-        composer = ComposerClass(run=self.run, tokenizer=self.tokenizer)
-        self._default_context_mode = composer.get_default_context_mode()
-        return await composer.create_dataset_async()
+        try:
+            composer = await asyncio.to_thread(
+                ComposerClass, run=self.run, tokenizer=self.tokenizer
+            )
+            if self.stop_requested:
+                raise asyncio.CancelledError
+            conversations = await composer.create_dataset_async()
+        except Exception as error:
+            if self.stop_requested:
+                raise asyncio.CancelledError from error
+            raise
+        if self.stop_requested:
+            raise asyncio.CancelledError
+        return conversations, composer.get_default_context_mode(), None
 
-    def _load_custom_dataset(self) -> list[Conversation]:
-        ComposerClass = plugins.get_class(
-            PluginType.DATASET_COMPOSER, ComposerType.CUSTOM
-        )
-        composer = ComposerClass(run=self.run, tokenizer=self.tokenizer)
-        conversations = composer.create_dataset()
-        self._default_context_mode = composer.get_default_context_mode()
-        self._detected_dataset_type = getattr(composer, "detected_dataset_type", None)
-        return conversations
+    async def _load_composed_dataset(
+        self, composer_type: ComposerType
+    ) -> tuple[
+        list[Conversation], ConversationContextMode | None, CustomDatasetType | None
+    ]:
+        """Compose off-loop without adopting results or format metadata."""
+
+        def compose() -> tuple[
+            list[Conversation], ConversationContextMode | None, CustomDatasetType | None
+        ]:
+            ComposerClass = plugins.get_class(
+                PluginType.DATASET_COMPOSER, composer_type
+            )
+            composer = ComposerClass(run=self.run, tokenizer=self.tokenizer)
+            conversations = composer.create_dataset()
+            return (
+                conversations,
+                composer.get_default_context_mode(),
+                getattr(composer, "detected_dataset_type", None),
+            )
+
+        # Constructors also tokenize/generate prompts. Keep the whole composer
+        # in one thread; cancellation must not let it mutate manager state later.
+        try:
+            conversations, context_mode, detected_type = await asyncio.to_thread(
+                compose
+            )
+        except Exception as error:
+            if self.stop_requested:
+                raise asyncio.CancelledError from error
+            raise
+        if self.stop_requested:
+            raise asyncio.CancelledError
+        return conversations, context_mode, detected_type
 
     def _is_rankings_endpoint(self, endpoint_type: str) -> bool:
         return "rankings" in endpoint_type.lower()
 
-    def _load_synthetic_dataset(self) -> list[Conversation]:
+    async def _load_synthetic_dataset(
+        self,
+    ) -> tuple[
+        list[Conversation], ConversationContextMode | None, CustomDatasetType | None
+    ]:
         endpoint_type = self.run.cfg.endpoint.type
 
         if self._is_rankings_endpoint(endpoint_type):
@@ -572,11 +664,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         else:
             composer_type = ComposerType.SYNTHETIC
 
-        ComposerClass = plugins.get_class(PluginType.DATASET_COMPOSER, composer_type)
-        composer = ComposerClass(run=self.run, tokenizer=self.tokenizer)
-        conversations = composer.create_dataset()
-        self._default_context_mode = composer.get_default_context_mode()
-        return conversations
+        return await self._load_composed_dataset(composer_type)
 
     async def _load_accuracy_dataset(self) -> list[Conversation]:
         from aiperf.dataset.loader.accuracy_dataset_loader import AccuracyDatasetLoader
@@ -603,7 +691,15 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             )
 
         loader = AccuracyDatasetLoader(run=self.run)
-        return await loader.load()
+        try:
+            conversations = await loader.load()
+        except Exception as error:
+            if self.stop_requested:
+                raise asyncio.CancelledError from error
+            raise
+        if self.stop_requested:
+            raise asyncio.CancelledError
+        return conversations
 
     def _preformat_payloads(self, conversations: list[Conversation]) -> None:
         """Pre-format API request payloads and store them on each turn.
@@ -926,6 +1022,8 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             service_id=self.service_id,
             metadata=self.dataset_metadata,
             client_metadata=client_metadata,
+            benchmark_generation=self.run.benchmark_id,
+            dataset_generation=_dataset_generation_of(client_metadata),
         )
         self._last_dataset_configured_notification = notification
         await self.publish(notification)
@@ -957,6 +1055,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
                 else None
             ),
             all_turns_source_loaded_payloads=self._all_turns_source_loaded_payloads,
+            aiperf_version=mmap_cache.aiperf_cache_identity(),
             dataset_metadata_json=self.dataset_metadata.model_dump_json(),
         )
         try:
@@ -969,9 +1068,43 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         except Exception as e:
             self.warning(f"Failed to populate mmap cache: {e!r}")
 
+    async def _prepare_conversation_payloads(
+        self, conversations: list[Conversation]
+    ) -> None:
+        """Prepare unadopted payloads while preserving shutdown cancellation."""
+        endpoint_meta: EndpointMetadata = plugins.get_endpoint_metadata(
+            self.run.cfg.endpoint.type
+        )
+        if endpoint_meta.requires_inline_media:
+            try:
+                await self._convert_media_urls_to_inline(conversations)
+            except Exception as error:
+                if self.stop_requested:
+                    raise asyncio.CancelledError from error
+                raise
+
+        if self.stop_requested:
+            raise asyncio.CancelledError
+
+        # Pre-format payloads after all mutations (media rewriting, etc.) are
+        # complete. Safe only when every turn's payload is fully deterministic
+        # at compose time: single-turn conversations, or multi-turn with
+        # pre-canned assistant responses (WITH_RESPONSES context modes).
+        # Keep these conversations local until the worker finishes: cancellation
+        # must not leave it mutating a dataset already adopted by the service.
+        try:
+            await asyncio.to_thread(self._preformat_payloads, conversations)
+        except Exception as error:
+            if self.stop_requested:
+                raise asyncio.CancelledError from error
+            raise
+        if self.stop_requested:
+            raise asyncio.CancelledError
+
     async def _configure_dataset(self) -> None:
         self.dataset_configured.clear()
-        self._default_context_mode = None
+        context_mode = None
+        detected_type = None
 
         accuracy_cfg = self.run.cfg.accuracy
         accuracy_enabled = accuracy_cfg.enabled if accuracy_cfg else False
@@ -980,26 +1113,33 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         if accuracy_enabled:
             conversations = await self._load_accuracy_dataset()
         elif isinstance(default_dataset, PublicDataset):
-            conversations = await self._load_public_dataset()
+            (
+                conversations,
+                context_mode,
+                detected_type,
+            ) = await self._load_public_dataset()
         elif isinstance(default_dataset, FileDataset) or (
             getattr(default_dataset, "path", None) is not None
         ):
             # Use CUSTOM composer if the dataset is file-backed (FileDataset
             # or any composed/file-source variant exposing a `path`). The
             # composer auto-infers the format.
-            conversations = self._load_custom_dataset()
+            (
+                conversations,
+                context_mode,
+                detected_type,
+            ) = await self._load_composed_dataset(ComposerType.CUSTOM)
         else:
-            conversations = self._load_synthetic_dataset()
-
-        self.dataset = {conv.session_id: conv for conv in conversations}
-        self._conversation_ids_cache = [
-            conversation.session_id for conversation in conversations
-        ]
+            (
+                conversations,
+                context_mode,
+                detected_type,
+            ) = await self._load_synthetic_dataset()
 
         # Capture pre-preformat raw_payload state. Once _preformat_payloads
         # runs, synthesized turns also gain raw_payload, which would falsely
         # trip the "payloads are pre-built" inputs.json skip in the caller.
-        self._all_turns_source_loaded_payloads = bool(conversations) and all(
+        all_turns_source_loaded_payloads = bool(conversations) and all(
             turn.raw_payload is not None
             for conv in conversations
             for turn in conv.turns
@@ -1016,17 +1156,7 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             )
         )
 
-        endpoint_meta: EndpointMetadata = plugins.get_endpoint_metadata(
-            self.run.cfg.endpoint.type
-        )
-        if endpoint_meta.requires_inline_media:
-            await self._convert_media_urls_to_inline()
-
-        # Pre-format payloads after all mutations (media rewriting, etc.) are
-        # complete. Safe only when every turn's payload is fully deterministic
-        # at compose time: single-turn conversations, or multi-turn with
-        # pre-canned assistant responses (WITH_RESPONSES context modes).
-        self._preformat_payloads(conversations)
+        await self._prepare_conversation_payloads(conversations)
 
         mmap_format = self._select_mmap_format(conversations)
 
@@ -1035,62 +1165,81 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
         BackingStoreClass = plugins.get_class(
             PluginType.DATASET_BACKING_STORE, DatasetBackingStoreType.MEMORY_MAP
         )
-        self._backing_store = BackingStoreClass(
+        backing_store = BackingStoreClass(
             benchmark_id=self.run.benchmark_id,
             compress_only=self._compress_only,
             format=mmap_format,
         )
-        # Workers read directly from these files
-        await self._backing_store.initialize()
-        conversations_dict = {conv.session_id: conv for conv in conversations}
-        await self._backing_store.add_conversations(conversations_dict)
-        await self._backing_store.finalize()
-        # In Kubernetes mode (compress_only=True), files are already compressed
-        # during finalize(). In local mode, uncompressed files are used directly.
+        try:
+            await backing_store.initialize()
+            conversations_dict = {conv.session_id: conv for conv in conversations}
+            await backing_store.add_conversations(conversations_dict)
+            await backing_store.finalize()
+            # In Kubernetes mode (compress_only=True), files are already compressed
+            # during finalize(). In local mode, uncompressed files are used directly.
 
-        mmap_metadata = self._backing_store.get_client_metadata()
-        self.info(f"Backing store finalized: {mmap_metadata}")
+            mmap_metadata = backing_store.get_client_metadata()
+            self.info(f"Backing store finalized: {mmap_metadata}")
 
-        # In Kubernetes mode, workers wait for DatasetDownloadedNotification from
-        # WorkerPodManager which provides local file paths. We still send mmap_metadata
-        # which has the control plane paths (ignored by workers in Kubernetes mode).
-        client_metadata: DatasetClientMetadata = mmap_metadata
-        if self._is_kubernetes_run():
-            self.info(
-                "Kubernetes mode: workers will wait for DatasetDownloadedNotification "
-                "from WorkerPodManager before accessing dataset"
+            # In Kubernetes mode, workers wait for DatasetDownloadedNotification from
+            # WorkerPodManager which provides local file paths. We still send mmap_metadata
+            # which has the control plane paths (ignored by workers in Kubernetes mode).
+            client_metadata: DatasetClientMetadata = mmap_metadata
+            if self._is_kubernetes_run():
+                self.info(
+                    "Kubernetes mode: workers will wait for DatasetDownloadedNotification "
+                    "from WorkerPodManager before accessing dataset"
+                )
+
+            sampling_strategy = getattr(default_dataset, "sampling", None)
+            dataset_metadata = DatasetMetadata(
+                conversations=[
+                    conversation.metadata() for conversation in conversations
+                ],
+                sampling_strategy=sampling_strategy,
+                default_context_mode=context_mode,
             )
+            self.info(
+                f"sampling strategy: {dataset_metadata.sampling_strategy}, "
+                f"unique conversations: {len(dataset_metadata.conversations)}, "
+                f"unique turn count: {dataset_metadata.total_turn_count}"
+            )
+            # Note: dataset_configured event is set in _configure_dataset_client_and_free_memory()
+            # after the dataset client is initialized, to avoid a race condition where fallback
+            # requests arrive before the client is ready.
+            notification = DatasetConfiguredNotification(
+                service_id=self.service_id,
+                metadata=dataset_metadata,
+                client_metadata=client_metadata,
+                benchmark_generation=self.run.benchmark_id,
+                dataset_generation=_dataset_generation_of(client_metadata),
+            )
+            if self.stop_requested:
+                raise asyncio.CancelledError
+        except (Exception, asyncio.CancelledError) as error:
+            await backing_store.stop()
+            if self.stop_requested and not isinstance(error, asyncio.CancelledError):
+                raise asyncio.CancelledError from error
+            raise
 
-        sampling_strategy = getattr(default_dataset, "sampling", None)
-        self.dataset_metadata = DatasetMetadata(
-            conversations=[conversation.metadata() for conversation in conversations],
-            sampling_strategy=sampling_strategy,
-            default_context_mode=self._default_context_mode,
-        )
-        self.info(
-            f"sampling strategy: {self.dataset_metadata.sampling_strategy}, "
-            f"unique conversations: {len(self.dataset_metadata.conversations)}, "
-            f"unique turn count: {self.dataset_metadata.total_turn_count}"
-        )
-        # Note: dataset_configured event is set in _configure_dataset_client_and_free_memory()
-        # after the dataset client is initialized, to avoid a race condition where fallback
-        # requests arrive before the client is ready.
-        notification = DatasetConfiguredNotification(
-            service_id=self.service_id,
-            metadata=self.dataset_metadata,
-            client_metadata=client_metadata,
-        )
+        self._backing_store = backing_store
+        self.dataset = conversations_dict
+        self._conversation_ids_cache = [
+            conversation.session_id for conversation in conversations
+        ]
+        self._all_turns_source_loaded_payloads = all_turns_source_loaded_payloads
+        self._default_context_mode = context_mode
+        self._detected_dataset_type = detected_type
+        self.dataset_metadata = dataset_metadata
         self._last_dataset_configured_notification = notification
         await self.publish(notification)
+        self._start_dataset_rebroadcast(notification)
 
     @on_request(MessageType.DATASET_CONFIG_STATUS_REQUEST)
     async def _handle_dataset_config_status_request(
         self, message: DatasetConfigStatusRequest
     ) -> DatasetConfigStatusResponse:
-        """Late-join catch-up: hand back the already-published
-        DatasetConfiguredNotification, if any, to a requester that hasn't
-        received the one-shot PUB/SUB broadcast.
-        """
+        """Return the published configuration to a late subscriber."""
         self.debug(
             lambda: f"Handling dataset config status request from {message.service_id}"
         )
@@ -1099,6 +1248,39 @@ class DatasetManager(ReplyClientMixin, BaseComponentService):
             request_id=message.request_id,
             notification=self._last_dataset_configured_notification,
         )
+
+    def _start_dataset_rebroadcast(
+        self, notification: DatasetConfiguredNotification
+    ) -> None:
+        """Re-announce the dataset for a bounded window so late pods catch up.
+
+        Kubernetes only. This notification is the sole way a WorkerGroupManager
+        learns a dataset exists, and it is a plain pub/sub broadcast: a worker
+        pod whose containers subscribe after it fires receives nothing, never
+        downloads, and its workers can never become dispatchable. Sibling pods
+        in a JobSet routinely start seconds apart, so that window is real.
+
+        Re-announcing is safe because every consumer is idempotent on the
+        repeat: the WorkerGroupManager short-circuits once the dataset is
+        downloaded, and a Kubernetes Worker defers to the pod-local download.
+        """
+        if not self._is_kubernetes_run():
+            return
+        self._dataset_rebroadcast_task = self.execute_async(
+            self._rebroadcast_dataset_configured(notification)
+        )
+
+    async def _rebroadcast_dataset_configured(
+        self, notification: DatasetConfiguredNotification
+    ) -> None:
+        """Re-publish the dataset notification on an interval, then stop."""
+        interval = Environment.DATASET.REBROADCAST_INTERVAL
+        deadline = time.perf_counter() + Environment.DATASET.REBROADCAST_WINDOW
+        while time.perf_counter() < deadline:
+            await asyncio.sleep(interval)
+            if self.stop_requested:
+                return
+            await self.publish(notification)
 
     @on_request(MessageType.CONVERSATION_REQUEST)
     async def _handle_conversation_request(

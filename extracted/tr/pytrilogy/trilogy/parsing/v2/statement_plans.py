@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.author.lineage import Comment
-from trilogy.core.models.datasource import Datasource, DatasourceTemplate
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.template import DatasourceTemplate
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     CallStatement,
     ChartStatement,
@@ -45,7 +46,7 @@ from trilogy.parsing.v2.rules.import_rules import (
     selective_import_statement,
     self_import_statement,
 )
-from trilogy.parsing.v2.select_finalize import (
+from trilogy.parsing.v2.select_finalize.finalize import (
     finalize_select_tree as _v2_finalize_select_tree,
 )
 from trilogy.parsing.v2.symbols import (
@@ -122,7 +123,7 @@ class StatementPlanBase:
 def finalize_select_tree(output: Any, hydrator: NativeHydrator) -> None:
     """v2-native finalize entry point used by statement plans.
 
-    Routes through ``select_finalize.finalize_select_tree`` so concept
+    Routes through ``select_finalize.finalize.finalize_select_tree`` so concept
     lookups resolve against ``RuleContext.concepts`` instead of reading
     directly from ``environment.concepts``.
     """
@@ -404,7 +405,7 @@ class FunctionDefinitionPlan(StatementPlanBase):
         # Register into env.functions during BIND so later concept plans
         # (hydrated inside _sort_and_create_concepts) can resolve @name refs.
         # The pending overlay exposes scoped placeholders staged by
-        # ConceptLookup to v1 helpers (FunctionFactory / parsing.common)
+        # ConceptLookup to v1 helpers (FunctionFactory / core.construction)
         # that read environment.concepts directly during the same hydration.
         with (
             hydrator.symbol_table.function_scope(self.parameter_names),

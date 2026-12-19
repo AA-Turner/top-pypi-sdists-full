@@ -1,11 +1,17 @@
-Metadata-Version: 1.0
+Metadata-Version: 2.4
 Name: amazon_kclpy
-Version: 3.2.0
+Version: 3.2.1
 Summary: A python interface for the Amazon Kinesis Client Library MultiLangDaemon
 Home-page: https://github.com/awslabs/amazon-kinesis-client-python
-Author: UNKNOWN
-Author-email: UNKNOWN
 License: Apache-2.0
-Description: UNKNOWN
 Keywords: amazon kinesis client library python
-Platform: UNKNOWN
+License-File: LICENSE.txt
+License-File: NOTICE.txt
+Requires-Dist: boto3
+Requires-Dist: argparse; python_version <= "3.1"
+Dynamic: home-page
+Dynamic: keywords
+Dynamic: license
+Dynamic: license-file
+Dynamic: requires-dist
+Dynamic: summary

@@ -6,8 +6,7 @@ off django-typer: it never runs the system checks, it swallows ``CommandError`` 
 ``call_command`` caller catch it, it does not route ``call_command`` keyword options to the command
 they belong to, and it leaves out several of Django's standard options. They are restored here
 rather than in ``tailwind.py``, so the command module stays about the commands, and so every
-django-click import sits in one file — the package ships no type information, which is why the calls
-into the base class carry pyright suppressions.
+django-click import sits in one file.
 
 None of the four is specific to this package: they are django-click defects that any project using
 it would hit. This module is meant to be a bridge, not a permanent private fork of django-click's
@@ -24,10 +23,10 @@ from typing import IO, Any
 
 import click
 from django.core.management.base import BaseCommand, CommandError
-from djclick.adapter import (  # pyright: ignore[reportMissingTypeStubs]
+from djclick.adapter import (
     GroupAdapter,
     GroupRegistrator,
-    suppress_colors,  # pyright: ignore[reportUnknownVariableType]
+    suppress_colors,
 )
 
 # Two questions, two variables: whether to run the checks, and whether we are under call_command.
@@ -114,14 +113,21 @@ class TailwindCommand(click.Command):
     callback has returned, so checks hung off the callback also ran for ``tailwind build --help``.
     Django never checks for a help screen, and a project whose checks fail is exactly when someone
     reaches for it.
+
+    ``checks_when`` decides per invocation. A command whose checks another process runs returns
+    False, so each warning is printed once.
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, checks_when: Callable[[click.Context], bool] = lambda _ctx: True, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
+        self.checks_when = checks_when
         self.params.append(click.Option(["--skip-checks"], **_SKIP_CHECKS_OPTION))
 
     def invoke(self, ctx: click.Context) -> Any:
-        run_system_checks()
+        if self.checks_when(ctx):
+            run_system_checks()
         return super().invoke(ctx)
 
 
@@ -192,7 +198,7 @@ class TailwindGroup(GroupAdapter):
                     stack.enter_context(redirect_stdout(stdout))
                 if stderr is not None:
                     stack.enter_context(redirect_stderr(stderr))
-                return super().execute(*argv)  # pyright: ignore[reportUnknownMemberType]
+                return super().execute(*argv)
         except click.UsageError as e:
             # A misspelled subcommand reaches a programmatic caller as click's NoSuchCommand
             # otherwise. Django raises CommandError for an unknown command name, and so did this
@@ -221,7 +227,7 @@ class TailwindGroup(GroupAdapter):
         """
         token = _skip_checks.set(False)
         try:
-            super().run_from_argv(argv)  # pyright: ignore[reportUnknownMemberType]
+            super().run_from_argv(argv)
         finally:
             _skip_checks.reset(token)
 
@@ -229,7 +235,7 @@ class TailwindGroup(GroupAdapter):
         if _in_call_command.get():
             # click.Group.invoke, not super(), to skip the CommandError handling in between.
             return click.Group.invoke(self, ctx)
-        return super().invoke(ctx)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        return super().invoke(ctx)
 
 
 class group(GroupRegistrator):  # noqa: N801  (matches djclick's own lowercase decorator classes)
@@ -259,7 +265,7 @@ class group(GroupRegistrator):  # noqa: N801  (matches djclick's own lowercase d
 
     def __call__(self, func: Callable[..., Any]) -> TailwindGroup:
         """Annotated only to say what django-click already returns."""
-        return super().__call__(func)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportReturnType]
+        return super().__call__(func)
 
 
 def run_system_checks() -> None:

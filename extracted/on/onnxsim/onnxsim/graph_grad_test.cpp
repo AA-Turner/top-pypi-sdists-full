@@ -8,7 +8,7 @@
  * really checked: 104 finite-difference comparisons against a float64
  * re-evaluation of the forward. That is not reproducible here, because
  * nothing in this build evaluates an ONNX graph -- the wheel does not compile
- * ONNX Runtime (see CLAUDE.md) and the WASM build hands evaluation to
+ * ONNX Runtime (see AGENTS.md) and the WASM build hands evaluation to
  * onnxruntime-web at run time. So this test covers the half that *is*
  * checkable without an evaluator, and covers it exactly: the rule table's
  * membership, the refusals, the operator allowlist the emitted graph must
@@ -201,6 +201,31 @@ Shapes AttentionishShapes() {
           {"R", {2, 4}}, {"S", {2, 4}}, {"Y", {2, 4}}};
 }
 
+// The ReduceMax/ReduceMin rule and the LogSoftmax/Cast rules, each on its own
+// slice so the allowlist sweep sees everything they emit. The sweep seeds Y,
+// so each slice must end in Y.
+std::vector<onnx::NodeProto> ExtremumSlice() {
+  return {
+      Node("ReduceMin", {"A"}, {"N"},
+           {IntsAttr("axes", {0}), IntAttr("keepdims", 1)}),
+      Node("ReduceMax", {"N"}, {"Y"},
+           {IntsAttr("axes", {0}), IntAttr("keepdims", 0)}),
+  };
+}
+
+Shapes ExtremumShapes() { return {{"A", {2, 3}}, {"N", {1, 3}}, {"Y", {3}}}; }
+
+std::vector<onnx::NodeProto> LogSoftmaxCastSlice() {
+  return {
+      Node("LogSoftmax", {"A"}, {"L"}, {IntAttr("axis", 1)}),
+      Node("Cast", {"L"}, {"Y"}, {IntAttr("to", onnx::TensorProto::DOUBLE)}),
+  };
+}
+
+Shapes LogSoftmaxCastShapes() {
+  return {{"A", {2, 3}}, {"L", {2, 3}}, {"Y", {2, 3}}};
+}
+
 // The GELU-shaped transcendentals, ending in a rank change.
 std::vector<onnx::NodeProto> TranscendentalSlice() {
   return {
@@ -310,34 +335,48 @@ Shapes PoolShapes() {
 // SupportedOps rather than to catch refusals) would admit a block in the
 // browser that the Python refuses, or the reverse.
 void TheSupportedOpsAreExactlyThePythonRuleTable() {
-  const std::set<std::string> expected = {"Add",
+  const std::set<std::string> expected = {"Abs",
+                                          "Add",
                                           "AveragePool",
                                           "BatchNormalization",
+                                          "Cast",
                                           "Clip",
+                                          "Concat",
                                           "Conv",
                                           "Div",
                                           "Erf",
                                           "Exp",
+                                          "Expand",
                                           "Gather",
                                           "Gemm",
                                           "Identity",
                                           "InstanceNormalization",
                                           "LayerNormalization",
                                           "Log",
+                                          "LogSoftmax",
+                                          "Max",
                                           "MatMul",
                                           "MaxPool",
+                                          "Min",
                                           "Mul",
                                           "Neg",
+                                          "ReduceMax",
+                                          "Pad",
                                           "ReduceMean",
+                                          "ReduceMin",
                                           "ReduceSum",
                                           "Relu",
                                           "Reshape",
                                           "Sigmoid",
+                                          "Slice",
                                           "Softmax",
                                           "Sqrt",
+                                          "Squeeze",
                                           "Sub",
                                           "Tanh",
-                                          "Transpose"};
+                                          "Transpose",
+                                          "Unsqueeze",
+                                          "Where"};
   Check(SupportedOps() == expected,
         "SupportedOps() should equal graph_grad.py's _RULES keys, got {" +
             Join(SupportedOps()) + "}");
@@ -374,6 +413,8 @@ void TheEmittedBackwardStaysInsideTheOperatorAllowlist() {
       {ElementwiseSlice(), ElementwiseShapes(), {"A", "B", "C"}},
       {AttentionishSlice(), AttentionishShapes(), {"X", "W"}},
       {TranscendentalSlice(), TranscendentalShapes(), {"A"}},
+      {ExtremumSlice(), ExtremumShapes(), {"A"}},
+      {LogSoftmaxCastSlice(), LogSoftmaxCastShapes(), {"A"}},
       {GemmSlice(), GemmShapes(), {"A", "W", "Cb"}},
       {LayerNormSlice(), LayerNormShapes(), {"X", "S", "Bn"}},
       {BatchNormSlice(), BatchNormShapes(), {"X", "S", "Bn", "Mn", "Vr"}},
@@ -396,7 +437,7 @@ void TheEmittedBackwardStaysInsideTheOperatorAllowlist() {
     emitted.insert(types.begin(), types.end());
   }
   Check(emitted == BackwardOps(),
-        "the seven slices together should emit every allowlisted op and no "
+        "the slices together should emit every allowlisted op and no "
         "other; got {" +
             Join(emitted) + "}");
 }
@@ -820,6 +861,21 @@ std::vector<int64_t> Int64Data(const onnx::TensorProto& tensor) {
       bits = (bits << 8) | static_cast<unsigned char>(raw[i + k]);
     }
     values.push_back(static_cast<int64_t>(bits));
+  }
+  return values;
+}
+
+std::vector<double> DoubleData(const onnx::TensorProto& tensor) {
+  std::vector<double> values;
+  const std::string& raw = tensor.raw_data();
+  for (size_t i = 0; i + 8 <= raw.size(); i += 8) {
+    uint64_t bits = 0;
+    for (int k = 7; k >= 0; --k) {
+      bits = (bits << 8) | static_cast<unsigned char>(raw[i + k]);
+    }
+    double value = 0.0;
+    std::memcpy(&value, &bits, sizeof(value));
+    values.push_back(value);
   }
   return values;
 }
@@ -1337,7 +1393,515 @@ void AMultiOutputNodeIsRefused() {
       "single-output", "a multi-output node should be refused");
 }
 
+// A float64 forward needs float64 constants and masks next to it: with
+// SetFloatType(DOUBLE) every floating-point initializer a rule builds is
+// DOUBLE, every mask Cast goes to DOUBLE, and a mean's 1/N is the double
+// 1/N, not float(1/N) widened. The default stays FLOAT.
+void TheFloatTypeOfTheBuilderReachesEveryConstantAndMask() {
+  for (int32_t type : {onnx::TensorProto::FLOAT, onnx::TensorProto::DOUBLE}) {
+    GraphBuilder b("t_");
+    b.SetFloatType(type);
+    Check(b.float_type() == type, "SetFloatType is remembered");
+    const std::vector<onnx::NodeProto> slice{
+        Node("Relu", {"A"}, {"R"}),
+        Node("Clip", {"R", "lo", "hi"}, {"C"}),
+        Node("ReduceMean", {"C", "ax0"}, {"Y"}, {IntAttr("keepdims", 0)}),
+    };
+    const Shapes shapes{{"A", {3}}, {"R", {3}}, {"C", {3}},
+                        {"lo", {}}, {"hi", {}}, {"Y", {}}};
+    const std::string seed = b.Const(1.0f, "seed");
+    const auto grads = BuildBackward(b, slice, shapes, {{"Y", seed}}, {"A"});
+    Check(grads.count("A") == 1, "the gradient of A is returned");
+    bool saw_mean = false;
+    for (const onnx::TensorProto& t : b.initializer()) {
+      if (t.data_type() == onnx::TensorProto::INT64) continue;
+      Check(t.data_type() == type,
+            "initializer " + t.name() + " has the builder's float type");
+      if (t.name().find("bcast") == std::string::npos) continue;
+      saw_mean = true;
+      if (type == onnx::TensorProto::DOUBLE) {
+        const std::vector<double> v = DoubleData(t);
+        Check(v.size() == 3, "a double per element");
+        Check(v.size() == 3 && v[0] == 1.0 / 3.0,
+              "the mean's 1/N is the double 1/3");
+      }
+    }
+    Check(saw_mean, "the mean rule built its broadcast constant");
+    bool saw_cast = false;
+    for (const onnx::NodeProto& n : b.nodes()) {
+      if (n.op_type() != "Cast") continue;
+      saw_cast = true;
+      Check(n.attribute(0).i() == type,
+            "the mask Cast goes to the builder's float type");
+    }
+    Check(saw_cast, "Relu and Clip built masks");
+  }
+  GraphBuilder b;
+  CheckThrows<std::invalid_argument>(
+      [&] { b.SetFloatType(onnx::TensorProto::INT32); }, "FLOAT or DOUBLE",
+      "an integer type is not a float type");
+}
+
 }  // namespace
+
+// A max or min spreads its gradient over the tied extremes with a count, so
+// the emitted nodes must be the mask, the tie count and the division, in that
+// order, after the keepdims reshape. Pinned by op type, since the parity
+// fixture pins the names.
+void TheExtremumRuleEmitsTheMaskCountAndDivisionInOrder() {
+  GraphBuilder b("bw_");
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("ReduceMax", {"A"}, {"M"},
+           {IntsAttr("axes", {1}), IntAttr("keepdims", 0)})};
+  BuildBackward(b, nodes, {{"A", {2, 3}}, {"M", {2}}}, {{"M", "dM"}}, {"A"});
+  // M is [2] but the keepdims shape is [2, 1]: the forward output and the
+  // incoming gradient are each reshaped once. Then the mask is 1 - (x < m),
+  // the tie count is its sum, and the gradient is g / count * mask.
+  const std::vector<std::string> expected = {
+      "Reshape", "Reshape", "Less", "Cast", "Sub", "ReduceSum", "Div", "Mul"};
+  Check(OpTypes(b) == expected,
+        "ReduceMax should emit mask, tie count, then the even split");
+}
+
+void TheReduceMinRuleUsesTheOtherComparison() {
+  GraphBuilder b("bw_");
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("ReduceMin", {"A"}, {"M"},
+           {IntsAttr("axes", {0}), IntAttr("keepdims", 1)})};
+  BuildBackward(b, nodes, {{"A", {2, 3}}, {"M", {1, 3}}}, {{"M", "dM"}}, {"A"});
+  // keepdims=1 means no reshape. A min's non-extreme elements lie above m,
+  // so the mask compares with Greater, not Less.
+  const std::vector<std::string> expected = {"Greater",   "Cast", "Sub",
+                                             "ReduceSum", "Div",  "Mul"};
+  Check(OpTypes(b) == expected,
+        "ReduceMin should compare with Greater and skip the reshape");
+}
+
+void TheLogSoftmaxRuleEmitsItsDocumentedNodesInOrder() {
+  GraphBuilder b("bw_");
+  BuildBackward(b, {Node("LogSoftmax", {"A"}, {"L"}, {IntAttr("axis", 1)})},
+                {{"A", {2, 3}}, {"L", {2, 3}}}, {{"L", "dL"}}, {"A"});
+  // dx = g - exp(y) * sum(g): the sum, then exp(y), then the product, then
+  // the subtraction. No Cast is emitted for a LogSoftmax on its own.
+  const std::vector<std::string> expected = {"ReduceSum", "Exp", "Mul", "Sub"};
+  Check(OpTypes(b) == expected,
+        "LogSoftmax should emit sum, exp of the output, product, subtraction");
+}
+
+void ACastBackToFloatTypeIsEmittedAndOtherCastsAreRefused() {
+  // float32 -> float16 is differentiable: its gradient is cast back to the
+  // builder's float type.
+  GraphBuilder b("bw_");
+  BuildBackward(
+      b,
+      {Node("Cast", {"A"}, {"H"}, {IntAttr("to", onnx::TensorProto::FLOAT16)})},
+      {{"A", {2, 3}}, {"H", {2, 3}}}, {{"H", "dH"}}, {"A"});
+  Check(OpTypes(b) == std::vector<std::string>{"Cast"},
+        "a Cast to float16 should emit one Cast back to the builder's type");
+  Check(b.nodes().size() == 1 && b.nodes()[0].attribute_size() == 1 &&
+            b.nodes()[0].attribute(0).i() == onnx::TensorProto::FLOAT,
+        "the emitted Cast should target the builder's float type");
+
+  // A Cast to the builder's own float type cannot be told apart from a
+  // narrowing or an identity, and a Cast to an integer carries no gradient.
+  for (int32_t to : {static_cast<int32_t>(onnx::TensorProto::FLOAT),
+                     static_cast<int32_t>(onnx::TensorProto::INT64)}) {
+    GraphBuilder refused("bw_");
+    CheckThrows<UnsupportedOpError>(
+        [&] {
+          BuildBackward(refused,
+                        {Node("Cast", {"A"}, {"Y"}, {IntAttr("to", to)})},
+                        {{"A", {2, 3}}, {"Y", {2, 3}}}, {{"Y", "dY"}}, {"A"});
+        },
+        "not differentiated",
+        "a Cast to " + std::to_string(to) + " should be refused");
+  }
+}
+
+// The output name of every node `b` emitted, in order. The name counter is
+// part of the parity contract, so the emitted names are checked as well as
+// the op types: a reorder that keeps the op sequence but shifts a counter is
+// still a divergence from the Python.
+std::vector<std::string> OutputNames(const GraphBuilder& b) {
+  std::vector<std::string> names;
+  for (const onnx::NodeProto& node : b.nodes()) names.push_back(node.output(0));
+  return names;
+}
+
+// If this fails, Abs's gradient would not be sign(x) * g with sign(0) = 0, or
+// would emit nodes other than graph_grad.py's, in another order.
+void TheAbsRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  const std::vector<onnx::NodeProto> nodes = {Node("Abs", {"X"}, {"Y"})};
+  const Shapes shapes = {{"X", {2, 3}}, {"Y", {2, 3}}};
+  GraphBuilder b("bw_");
+  const std::map<std::string, std::string> grads =
+      BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+  // (x > 0) and (x < 0) as float masks, subtracted, then multiplied into dY.
+  const std::vector<std::string> expected_ops = {"Greater", "Cast", "Less",
+                                                 "Cast",    "Sub",  "Mul"};
+  const std::vector<std::string> expected_names = {"bw_greater_2", "bw_cast_3",
+                                                   "bw_less_4",    "bw_cast_5",
+                                                   "bw_sub_6",     "bw_mul_7"};
+  Check(OpTypes(b) == expected_ops,
+        "the Abs rule should emit graph_grad.py's nodes in its order");
+  Check(OutputNames(b) == expected_names,
+        "the Abs rule's name counters should match graph_grad.py's");
+  Check(b.initializer().size() == 1 &&
+            FloatData(b.initializer()[0]) == std::vector<float>{0.0f},
+        "the Abs rule should emit one initializer: the zero bound");
+  Check(grads.size() == 1 && grads.at("X") == "bw_mul_7",
+        "dX should be the final Mul");
+}
+
+// The Max and Min rules share one body and differ only in the comparison
+// (Greater for Max, Less for Min). If this fails, a tie would not split 1/2
+// each, or a broadcast would not be undone, or the two rules would drift
+// apart in emission order.
+void CheckMaxMinEmission(const std::string& op, bool is_max) {
+  const std::vector<onnx::NodeProto> nodes = {Node(op, {"A", "B"}, {"Y"})};
+  const Shapes shapes = {{"A", {2, 3}}, {"B", {3}}, {"Y", {2, 3}}};
+  GraphBuilder b("bw_");
+  const std::map<std::string, std::string> grads =
+      BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A", "B"});
+  const std::string cmp = is_max ? "Greater" : "Less";
+  const std::string n1 = is_max ? "bw_greater_1" : "bw_less_1";
+  const std::string n3 = is_max ? "bw_greater_3" : "bw_less_3";
+  const std::vector<std::string> expected_ops = {
+      cmp,   "Cast", cmp,   "Cast", "Sub",       "Add",
+      "Mul", "Sub",  "Mul", "Mul",  "ReduceSum", "Reshape"};
+  const std::vector<std::string> expected_names = {
+      n1,          "bw_cast_2",     n3,
+      "bw_cast_4", "bw_sub_5",      "bw_add_8",
+      "bw_mul_9",  "bw_sub_10",     "bw_mul_11",
+      "bw_mul_12", "bw_unbcast_14", "bw_unbcast_16"};
+  Check(OpTypes(b) == expected_ops,
+        op + " should emit graph_grad.py's nodes in its order");
+  Check(OutputNames(b) == expected_names,
+        op + "'s name counters should match graph_grad.py's");
+  Check(b.initializer().size() == 4,
+        op + " should emit four initializers: the 1.0 and 0.5 constants, and "
+             "the reduction's axes and shape");
+  Check(grads.at("A") == "bw_mul_11" && grads.at("B") == "bw_unbcast_16",
+        op + "'s dA and dB should be the two final nodes");
+}
+
+void TheMaxAndMinRulesEmitTheSameNodesInTheSameOrderAsThePython() {
+  CheckMaxMinEmission("Max", /*is_max=*/true);
+  CheckMaxMinEmission("Min", /*is_max=*/false);
+}
+
+// If this fails, Where's gradient would be emitted in a different order from
+// graph_grad.py's, or cond would take a gradient of its own.
+void TheWhereRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Where", {"cond", "X", "Z"}, {"Y"})};
+  const Shapes shapes = {
+      {"cond", {2, 3}}, {"X", {3}}, {"Z", {2, 3}}, {"Y", {2, 3}}};
+  GraphBuilder b("bw_");
+  const std::map<std::string, std::string> grads =
+      BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X", "Z"});
+  // The mask from cond, then dX (multiply, reduce over X's broadcast), then
+  // dZ (multiply by the complement); the Python emits them in this order.
+  const std::vector<std::string> expected_ops = {"Cast",      "Sub",     "Mul",
+                                                 "ReduceSum", "Reshape", "Mul"};
+  const std::vector<std::string> expected_names = {
+      "bw_cast_1",    "bw_sub_3",     "bw_mul_4",
+      "bw_unbcast_6", "bw_unbcast_8", "bw_mul_9"};
+  Check(OpTypes(b) == expected_ops,
+        "Where should emit graph_grad.py's nodes in its order");
+  Check(OutputNames(b) == expected_names,
+        "Where's name counters should match graph_grad.py's");
+  Check(b.initializer().size() == 3,
+        "Where should emit three initializers: the 1.0 constant, and the "
+        "reduction's axes and shape");
+  Check(grads.count("cond") == 0,
+        "Where's cond input should have no gradient -- neither a node nor an "
+        "entry");
+  Check(grads.at("X") == "bw_unbcast_8" && grads.at("Z") == "bw_mul_9",
+        "dX and dZ should be the final nodes of their branches");
+}
+
+// Max and Min take the two-input form only: a variadic one has no single
+// selected input to route the gradient to, and guessing one would be wrong.
+void AVariadicMaxIsRefused() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Max", {"A", "B", "C"}, {"Y"})};
+  const Shapes shapes = {{"A", {3}}, {"B", {3}}, {"C", {3}}, {"Y", {3}}};
+  GraphBuilder b;
+  CheckThrows<UnsupportedOpError>(
+      [&] { BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A"}); },
+      "two-input", "a Max with three inputs should be refused");
+}
+
+// The constant-parameter initializers the structural rules read (a Slice's
+// starts, a Pad's pads, an Expand's shape), built the way the Python test
+// harness builds them: int64 raw_data, little-endian.
+onnx::TensorProto Int64Init(const std::string& name,
+                            const std::vector<int64_t>& values) {
+  onnx::TensorProto tensor;
+  tensor.set_name(name);
+  tensor.set_data_type(onnx::TensorProto::INT64);
+  tensor.add_dims(static_cast<int64_t>(values.size()));
+  std::string raw;
+  for (int64_t value : values) {
+    const uint64_t bits = static_cast<uint64_t>(value);
+    for (int k = 0; k < 8; ++k) {
+      raw.push_back(static_cast<char>((bits >> (8 * k)) & 0xff));
+    }
+  }
+  tensor.set_raw_data(raw);
+  return tensor;
+}
+
+onnx::TensorProto FloatScalarInit(const std::string& name, float value) {
+  onnx::TensorProto tensor;
+  tensor.set_name(name);
+  tensor.set_data_type(onnx::TensorProto::FLOAT);
+  tensor.add_float_data(value);
+  return tensor;
+}
+
+// If this fails, the C++ Slice rule has drifted from _grad_slice in
+// graph_grad.py. The three cases are the unit-step case, the strided case
+// (which the selection matrix handles exactly, with no Pad), and a multi-axis
+// slice with negative bounds whose sliced axes sit off the last position, so
+// both Transposes are exercised. The strided selector is also checked value
+// for value: rows 0..2 pick columns 1, 3 and 5 of a 7-wide axis.
+void TheSliceRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Slice", {"X", "starts", "ends", "axes"}, {"Y"})};
+    const Shapes shapes = {{"X", {4, 6}}, {"Y", {4, 4}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("starts", {1}), Int64Init("ends", {5}),
+                       Int64Init("axes", {1})};
+    const auto grads = BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+    Check(OpTypes(b) == std::vector<std::string>({"MatMul"}),
+          "a unit-step Slice on the last axis should emit one MatMul");
+    Check(grads.at("X") == b.nodes().back().output(0),
+          "the Slice gradient should be the MatMul's output");
+    Check(Int64Data(b.initializer()[0]) == std::vector<int64_t>({1}),
+          "the forward starts initializer should be left untouched");
+  }
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Slice", {"X", "starts", "ends", "axes", "steps"}, {"Y"})};
+    const Shapes shapes = {{"X", {4, 7}}, {"Y", {4, 3}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("starts", {1}), Int64Init("ends", {7}),
+                       Int64Init("axes", {1}), Int64Init("steps", {2})};
+    BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+    Check(OpTypes(b) == std::vector<std::string>({"MatMul"}),
+          "a strided Slice should emit one MatMul, with no Pad or scatter");
+    const onnx::TensorProto& selector = b.initializer().back();
+    Check(
+        std::vector<int64_t>(selector.dims().begin(), selector.dims().end()) ==
+            std::vector<int64_t>({3, 7}),
+        "the strided selector should be [count, dim] = [3, 7]");
+    Check(FloatData(selector) == std::vector<float>({0, 1, 0, 0, 0, 0, 0,  //
+                                                     0, 0, 0, 1, 0, 0, 0,  //
+                                                     0, 0, 0, 0, 0, 1, 0}),
+          "the strided selector should pick columns 1, 3 and 5");
+  }
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Slice", {"X", "starts", "ends", "axes", "steps"}, {"Y"})};
+    const Shapes shapes = {{"X", {4, 6, 5}}, {"Y", {2, 6, 3}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("starts", {1, -6}), Int64Init("ends", {-1, 5}),
+                       Int64Init("axes", {0, 2}), Int64Init("steps", {1, 2})};
+    BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+    const std::vector<std::string> expected = {"Transpose", "MatMul",
+                                               "Transpose", "MatMul"};
+    Check(OpTypes(b) == expected,
+          "a two-axis Slice should emit graph_grad.py's nodes in its order");
+    Check(std::vector<int64_t>(b.nodes()[0].attribute(0).ints().begin(),
+                               b.nodes()[0].attribute(0).ints().end()) ==
+              std::vector<int64_t>({1, 2, 0}),
+          "the first Transpose should move axis 0 last");
+  }
+}
+
+// If this fails, the C++ Concat rule has drifted from _grad_concat in
+// graph_grad.py: one Gather per input, with the offsets computed from the
+// static shapes. A negative axis is normalized the same way.
+void TheConcatRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Concat", {"A", "B", "C"}, {"Y"}, {IntAttr("axis", 1)})};
+    const Shapes shapes = {
+        {"A", {2, 3}}, {"B", {2, 1}}, {"C", {2, 4}}, {"Y", {2, 8}}};
+    GraphBuilder b;
+    const auto grads =
+        BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A", "B", "C"});
+    Check(
+        OpTypes(b) == std::vector<std::string>({"Gather", "Gather", "Gather"}),
+        "a three-input Concat should emit one Gather per input");
+    Check(
+        Int64Data(b.initializer()[0]) == std::vector<int64_t>({0, 1, 2}) &&
+            Int64Data(b.initializer()[1]) == std::vector<int64_t>({3}) &&
+            Int64Data(b.initializer()[2]) == std::vector<int64_t>({4, 5, 6, 7}),
+        "the offsets should be 0, 3 and 4 along the concat axis");
+    Check(grads.at("B") == b.nodes()[1].output(0),
+          "the second input's gradient should be the second Gather");
+  }
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Concat", {"A", "B"}, {"Y"}, {IntAttr("axis", -2)})};
+    const Shapes shapes = {{"A", {2, 3}}, {"B", {2, 3}}, {"Y", {4, 3}}};
+    GraphBuilder b;
+    BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A", "B"});
+    Check(OpTypes(b) == std::vector<std::string>({"Gather", "Gather"}) &&
+              b.nodes()[0].attribute(0).i() == 0 &&
+              b.nodes()[1].attribute(0).i() == 0,
+          "axis -2 of a rank-2 Concat should gather along axis 0");
+  }
+}
+
+// If this fails, the C++ Pad rule has drifted from _grad_pad in graph_grad.py.
+// The asymmetric pads [1, 0, 0, 2] crop axis 0 from the front and axis 1 from
+// the back, so the first Gather keeps rows 1..2 and the second keeps columns
+// 0..2. A nonzero constant_value has no gradient and emits the same nodes.
+void ThePadRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Pad", {"X", "pads"}, {"Y"}, {StrAttr("mode", "constant")})};
+  const Shapes shapes = {{"X", {2, 3}}, {"Y", {3, 5}}};
+  GraphBuilder b;
+  b.initializer() = {Int64Init("pads", {1, 0, 0, 2})};
+  const auto grads = BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+  Check(OpTypes(b) == std::vector<std::string>({"Gather", "Gather"}),
+        "an asymmetric Pad should emit one Gather per padded axis");
+  Check(Int64Data(b.initializer()[1]) == std::vector<int64_t>({1, 2}) &&
+            Int64Data(b.initializer()[2]) == std::vector<int64_t>({0, 1, 2}),
+        "the crop indices should be rows 1..2 and columns 0..2");
+  Check(grads.at("X") == b.nodes().back().output(0),
+        "the Pad gradient should be the last Gather");
+
+  const std::vector<onnx::NodeProto> valued = {Node(
+      "Pad", {"X", "pads", "value"}, {"Y"}, {StrAttr("mode", "constant")})};
+  const Shapes valued_shapes = {{"X", {2, 3}}, {"Y", {4, 5}}};
+  GraphBuilder c;
+  c.initializer() = {Int64Init("pads", {1, 1, 1, 1}),
+                     FloatScalarInit("value", 1.5f)};
+  const auto valued_grads =
+      BuildBackward(c, valued, valued_shapes, {{"Y", "dY"}}, {"X"});
+  Check(OpTypes(c) == std::vector<std::string>({"Gather", "Gather"}) &&
+            valued_grads.size() == 1,
+        "a nonzero Pad value should not change the emitted gradient");
+}
+
+// If this fails, the C++ Expand rule has drifted from _grad_expand in
+// graph_grad.py. Rank-extension broadcast ([3, 1] to [2, 3, 4]) sums two axes
+// and then reshapes; a leading size-1 axis ([1, 4] to [3, 4]) sums one axis and
+// needs no reshape.
+void TheExpandRuleEmitsTheSameNodesInTheSameOrderAsThePython() {
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Expand", {"X", "shape"}, {"Y"})};
+    const Shapes shapes = {{"X", {3, 1}}, {"Y", {2, 3, 4}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("shape", {2, 3, 4})};
+    BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+    Check(OpTypes(b) == std::vector<std::string>({"ReduceSum", "Reshape"}),
+          "a rank-extending Expand should emit a ReduceSum then a Reshape");
+    Check(Int64Data(b.initializer()[1]) == std::vector<int64_t>({0, 2}),
+          "the summed axes should be 0 and 2");
+  }
+  {
+    const std::vector<onnx::NodeProto> nodes = {
+        Node("Expand", {"X", "shape"}, {"Y"})};
+    const Shapes shapes = {{"X", {1, 4}}, {"Y", {3, 4}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("shape", {3, 4})};
+    const auto grads = BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"});
+    Check(OpTypes(b) == std::vector<std::string>({"ReduceSum"}),
+          "a size-1 leading axis should need only the ReduceSum");
+    Check(grads.at("X") == b.nodes().back().output(0),
+          "the Expand gradient should be the ReduceSum's output");
+  }
+}
+
+// If this fails, the C++ Squeeze/Unsqueeze rule has drifted from
+// _grad_squeeze_or_unsqueeze in graph_grad.py: both are a Reshape of the
+// incoming gradient back to the input's own shape.
+void TheSqueezeAndUnsqueezeRulesReshapeBackToTheInputShape() {
+  for (const char* op : {"Squeeze", "Unsqueeze"}) {
+    const bool squeeze = std::string(op) == "Squeeze";
+    const std::vector<onnx::NodeProto> nodes = {Node(op, {"A", "axes"}, {"Y"})};
+    const Shapes shapes = squeeze ? Shapes{{"A", {2, 1, 4}}, {"Y", {2, 4}}}
+                                  : Shapes{{"A", {2, 4}}, {"Y", {2, 1, 4}}};
+    GraphBuilder b;
+    b.initializer() = {Int64Init("axes", {1})};
+    BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A"});
+    Check(OpTypes(b) == std::vector<std::string>({"Reshape"}),
+          std::string(op) + " should emit one Reshape");
+    Check(Int64Data(b.initializer()[1]) ==
+              (squeeze ? std::vector<int64_t>({2, 1, 4})
+                       : std::vector<int64_t>({2, 4})),
+          std::string(op) + " should reshape back to its data's shape");
+  }
+}
+
+// If this fails, a Squeeze whose axes are computed at run time would be
+// differentiated as though its squeezed rank were a build-time fact.
+void ASqueezeWithNonConstantAxesIsRefused() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Squeeze", {"A", "axes"}, {"Y"})};
+  const Shapes shapes = {{"A", {2, 1, 4}}, {"Y", {2, 4}}};
+  GraphBuilder b;  // no "axes" initializer: it is a graph input
+  CheckThrows<UnsupportedOpError>(
+      [&] { BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A"}); },
+      "must be a constant initializer",
+      "a Squeeze with a runtime axes input should be refused");
+}
+
+// A Constant node is a constant too: its value is read where an initializer
+// would be, so a Squeeze whose axes come from one builds the same Reshape as
+// one whose axes are an initializer.
+void AConstantNodeIsReadLikeAnInitializer() {
+  onnx::AttributeProto value;
+  value.set_name("value");
+  value.set_type(onnx::AttributeProto::TENSOR);
+  *value.mutable_t() = Int64Init("", {1});
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Constant", {}, {"axes"}, {value}),
+      Node("Squeeze", {"A", "axes"}, {"Y"})};
+  const Shapes shapes = {{"A", {2, 1, 4}}, {"Y", {2, 4}}};
+  GraphBuilder b;  // no initializer: "axes" is the Constant node's output
+  BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"A"});
+  Check(OpTypes(b) == std::vector<std::string>({"Reshape"}),
+        "a Squeeze with Constant-node axes should emit one Reshape");
+  Check(Int64Data(b.initializer()[0]) == std::vector<int64_t>({2, 1, 4}),
+        "the Constant-node Squeeze should reshape back to its data's shape");
+}
+
+// A Slice step that is not positive is outside the rule's contract, both for
+// the reason a negative step is ruled out in graph_grad.py and because a zero
+// step has no selection at all.
+void ASliceWithANonPositiveStepIsRefused() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Slice", {"X", "starts", "ends", "axes", "steps"}, {"Y"})};
+  const Shapes shapes = {{"X", {4, 6}}, {"Y", {4, 3}}};
+  GraphBuilder b;
+  b.initializer() = {Int64Init("starts", {5}), Int64Init("ends", {-7}),
+                     Int64Init("axes", {1}), Int64Init("steps", {-2})};
+  CheckThrows<UnsupportedOpError>(
+      [&] { BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"}); },
+      "positive steps", "a negative Slice step should be refused");
+}
+
+// Only constant-mode Pad has a gradient rule here. Reflect and edge modes route
+// gradient to the mirrored source positions, which this rule does not model.
+void APadWithAnUnsupportedModeIsRefused() {
+  const std::vector<onnx::NodeProto> nodes = {
+      Node("Pad", {"X", "pads"}, {"Y"}, {StrAttr("mode", "reflect")})};
+  const Shapes shapes = {{"X", {2, 3}}, {"Y", {2, 5}}};
+  GraphBuilder b;
+  b.initializer() = {Int64Init("pads", {0, 1, 0, 1})};
+  CheckThrows<UnsupportedOpError>(
+      [&] { BuildBackward(b, nodes, shapes, {{"Y", "dY"}}, {"X"}); },
+      "Pad mode", "a reflect-mode Pad should be refused");
+}
 
 int main() {
   TheSupportedOpsAreExactlyThePythonRuleTable();
@@ -1370,6 +1934,24 @@ int main() {
   ATargetNoGradientReachesIsReportedRatherThanSilentlyMissing();
   AMissingShapeIsReportedRatherThanAssumed();
   AMultiOutputNodeIsRefused();
+  TheAbsRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  TheMaxAndMinRulesEmitTheSameNodesInTheSameOrderAsThePython();
+  TheWhereRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  AVariadicMaxIsRefused();
+  TheFloatTypeOfTheBuilderReachesEveryConstantAndMask();
+  TheExtremumRuleEmitsTheMaskCountAndDivisionInOrder();
+  TheReduceMinRuleUsesTheOtherComparison();
+  TheLogSoftmaxRuleEmitsItsDocumentedNodesInOrder();
+  ACastBackToFloatTypeIsEmittedAndOtherCastsAreRefused();
+  TheSliceRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  TheConcatRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  ThePadRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  TheExpandRuleEmitsTheSameNodesInTheSameOrderAsThePython();
+  TheSqueezeAndUnsqueezeRulesReshapeBackToTheInputShape();
+  ASqueezeWithNonConstantAxesIsRefused();
+  AConstantNodeIsReadLikeAnInitializer();
+  ASliceWithANonPositiveStepIsRefused();
+  APadWithAnUnsupportedModeIsRefused();
 
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);

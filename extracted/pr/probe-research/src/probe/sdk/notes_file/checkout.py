@@ -14,7 +14,8 @@ from probe.foundation.durable.durable import write_text_atomic
 from probe.foundation.os_backend import os_backend as oscompat
 from probe.foundation.version_policy.version_policy import state_dir
 
-from .notes_file import Paths, Unreadable, commit, read_meta, read_plain
+from .notes_file import (Paths, Unreadable, commit, get_file_mark, read_meta, read_plain, replace_unchanged_document,
+                         stamp_matches)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +101,47 @@ def record_delivery(where: Paths, *, text: str, sent_version: int, version: int,
             return False
     except (OSError, Unreadable, UnicodeDecodeError):
         return False
+
+
+def refresh_if_clean(where: Paths, *, text: str, version: int) -> bool:
+    """A write of Probe's own (`notes edit|append|write`, sent or queued) landed: the note is `text` at
+    `version`. A checkout with no unsaved edits (its document is its base) is rewritten to it, so the next
+    edit copied from it matches (anthrogen 12-17 K); one with edits is left for `probe notes push` to merge.
+    Whether it was. Never raises."""
+    try:
+        meta = read_meta(where.meta)
+        if (not meta or str(meta.get("owner") or "").rstrip("/") != where.owner.rstrip("/")
+                or not _is_plain_checkout(where)):
+            return False
+        with _lock_plain(where.lock):
+            apply_landed(where)
+            meta = read_meta(where.meta)
+            checked_out = meta.get("version")
+            if not isinstance(checked_out, int) or isinstance(checked_out, bool) or checked_out >= version:
+                return False
+            seen = get_file_mark(where.document)
+            base, document = _read_base(where), read_plain(where.document)
+            if base is None or document is None or document.decode("utf-8") != base:
+                return False
+            if not stamp_matches(where, (read_plain(where.stamp) or b"").decode("utf-8") or None):
+                return False
+            if not replace_unchanged_document(where, text, seen):
+                return False  # an editor saved it since it was read (editors take no lock): its edits stay
+            commit(where, body=text, version=version, write_document=False)
+            return True
+    except Exception:  # noqa: BLE001 -- the write landed already: a refresh that cannot run never fails it
+        return False
+
+
+def find_stale_checkout(where: Paths, version: int) -> int | None:
+    """The version this machine's checkout of the note is at, when it is behind `version` (the note's now);
+    None when there is none, or it is current."""
+    meta = read_meta(where.meta)
+    checked_out = meta.get("version")
+    if (str(meta.get("owner") or "").rstrip("/") != where.owner.rstrip("/") or not isinstance(checked_out, int)
+            or isinstance(checked_out, bool) or checked_out >= version):
+        return None
+    return checked_out
 
 
 def apply_landed(where: Paths) -> None:

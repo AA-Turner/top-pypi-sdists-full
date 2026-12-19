@@ -248,12 +248,12 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     ConnectionKey {
         kind: "snowflake",
         key: "workload_identity_provider",
-        owner: NotYetInSqlLoad,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "snowflake",
         key: "workload_identity_entra_resource",
-        owner: NotYetInSqlLoad,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "snowflake",
@@ -268,7 +268,7 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     ConnectionKey {
         kind: "snowflake",
         key: "workload_identity_host",
-        owner: NotYetInSqlLoad,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "snowflake",
@@ -637,6 +637,11 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     },
     ConnectionKey {
         kind: "databricks",
+        key: "token",
+        owner: Connection,
+    },
+    ConnectionKey {
+        kind: "databricks",
         key: "schema",
         owner: SqlBuild,
     },
@@ -673,17 +678,12 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     ConnectionKey {
         kind: "databricks",
         key: "client_id",
-        owner: NotYetInSqlBuild,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "databricks",
         key: "client_secret",
-        owner: NotYetInSqlBuild,
-    },
-    ConnectionKey {
-        kind: "databricks",
-        key: "token",
-        owner: NotYetInSqlLoad,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "bigquery",
@@ -728,12 +728,12 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     ConnectionKey {
         kind: "bigquery",
         key: "service_account_key",
-        owner: NotYetInSqlBuild,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "bigquery",
         key: "impersonate_service_account",
-        owner: NotYetInSqlBuild,
+        owner: Connection,
     },
     ConnectionKey {
         kind: "bigquery",
@@ -1192,6 +1192,31 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
     },
     ConnectionKey {
         kind: "duckdb",
+        key: "source",
+        owner: SqlBuild,
+    },
+    ConnectionKey {
+        kind: "duckdb",
+        key: "profile",
+        owner: SqlBuild,
+    },
+    ConnectionKey {
+        kind: "duckdb",
+        key: "target",
+        owner: SqlBuild,
+    },
+    ConnectionKey {
+        kind: "duckdb",
+        key: "project_dir",
+        owner: SqlBuild,
+    },
+    ConnectionKey {
+        kind: "duckdb",
+        key: "profiles_dir",
+        owner: SqlBuild,
+    },
+    ConnectionKey {
+        kind: "duckdb",
         key: "extensions",
         owner: NotYetInSqlLoad,
     },
@@ -1219,6 +1244,11 @@ pub(crate) const CONNECTION_KEYS: &[ConnectionKey] = &[
         kind: "motherduck",
         key: "load_method",
         owner: Connection,
+    },
+    ConnectionKey {
+        kind: "motherduck",
+        key: "read_only",
+        owner: SqlBuild,
     },
     ConnectionKey {
         kind: "motherduck",

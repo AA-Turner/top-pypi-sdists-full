@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 from .plan import Plan, PlanTypedDict
-from autumn_sdk.types import BaseModel, Nullable, UNSET_SENTINEL, UnrecognizedStr
+from autumn_sdk.types import (
+    BaseModel,
+    Nullable,
+    OptionalNullable,
+    UNSET_SENTINEL,
+    UnrecognizedStr,
+)
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
@@ -220,12 +226,12 @@ class PreviewMultiUpdateLineItemTypedDict(TypedDict):
     r"""The final amount after discounts and tax for this line item."""
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
-    feature_id: Nullable[str]
-    r"""The ID of the feature that this line item belongs to."""
     quantity: float
     r"""The quantity of the line item."""
     discounts: NotRequired[List[PreviewMultiUpdateDiscountTypedDict]]
     r"""List of discounts applied to this line item."""
+    feature_id: NotRequired[Nullable[str]]
+    r"""The ID of the feature that this line item belongs to."""
     period: NotRequired[PreviewMultiUpdateLineItemPeriodTypedDict]
     r"""The period of time that this line item is being charged for."""
 
@@ -246,22 +252,23 @@ class PreviewMultiUpdateLineItem(BaseModel):
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
 
-    feature_id: Nullable[str]
-    r"""The ID of the feature that this line item belongs to."""
-
     quantity: float
     r"""The quantity of the line item."""
 
     discounts: Optional[List[PreviewMultiUpdateDiscount]] = None
     r"""List of discounts applied to this line item."""
 
+    feature_id: OptionalNullable[str] = None
+    r"""The ID of the feature that this line item belongs to."""
+
     period: Optional[PreviewMultiUpdateLineItemPeriod] = None
     r"""The period of time that this line item is being charged for."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["discounts", "period"])
+        optional_fields = set(["discounts", "feature_id", "period"])
         nullable_fields = set(["feature_id"])
+        null_default_fields = set(["feature_id"])
         serialized = handler(self)
         m = {}
 
@@ -270,7 +277,10 @@ class PreviewMultiUpdateLineItem(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -334,10 +344,10 @@ class PreviewMultiUpdatePreviewImmediateInvoiceTypedDict(TypedDict):
 
     type: PreviewMultiUpdateType
     r"""What the invoice created now bills. 'none' when the change creates no invoice now. 'zero_amount' when an invoice is created but nothing was billed, such as a trial or a usage-only plan. 'charge' when something was billed, even if discounts or credits bring the amount due to zero. 'credit' when the invoice total is negative and becomes customer credit."""
-    issue_method: Nullable[PreviewMultiUpdateIssueMethod]
-    r"""How the invoice is issued, matching invoice_mode.issue_method: 'draft', 'finalize' or 'send'. 'charge_automatically' when the card on file is charged, or the customer pays at checkout. Null when type is 'none'."""
     plan_activates: PreviewMultiUpdateImmediateInvoicePlanActivates
     r"""Deprecated: use the top-level plan_activates. When the change takes effect. 'now' when it applies as soon as the request succeeds, 'on_finalize' when it waits for this draft invoice to be finalized, 'on_payment' when it waits for the invoice to be paid or the checkout to complete."""
+    issue_method: NotRequired[Nullable[PreviewMultiUpdateIssueMethod]]
+    r"""How the invoice is issued, matching invoice_mode.issue_method: 'draft', 'finalize' or 'send'. 'charge_automatically' when the card on file is charged, or the customer pays at checkout. Null when type is 'none'."""
 
 
 class PreviewMultiUpdatePreviewImmediateInvoice(BaseModel):
@@ -345,9 +355,6 @@ class PreviewMultiUpdatePreviewImmediateInvoice(BaseModel):
 
     type: PreviewMultiUpdateType
     r"""What the invoice created now bills. 'none' when the change creates no invoice now. 'zero_amount' when an invoice is created but nothing was billed, such as a trial or a usage-only plan. 'charge' when something was billed, even if discounts or credits bring the amount due to zero. 'credit' when the invoice total is negative and becomes customer credit."""
-
-    issue_method: Nullable[PreviewMultiUpdateIssueMethod]
-    r"""How the invoice is issued, matching invoice_mode.issue_method: 'draft', 'finalize' or 'send'. 'charge_automatically' when the card on file is charged, or the customer pays at checkout. Null when type is 'none'."""
 
     plan_activates: Annotated[
         PreviewMultiUpdateImmediateInvoicePlanActivates,
@@ -357,17 +364,35 @@ class PreviewMultiUpdatePreviewImmediateInvoice(BaseModel):
     ]
     r"""Deprecated: use the top-level plan_activates. When the change takes effect. 'now' when it applies as soon as the request succeeds, 'on_finalize' when it waits for this draft invoice to be finalized, 'on_payment' when it waits for the invoice to be paid or the checkout to complete."""
 
+    issue_method: OptionalNullable[PreviewMultiUpdateIssueMethod] = None
+    r"""How the invoice is issued, matching invoice_mode.issue_method: 'draft', 'finalize' or 'send'. 'charge_automatically' when the card on file is charged, or the customer pays at checkout. Null when type is 'none'."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
+        optional_fields = set(["issue_method"])
+        nullable_fields = set(["issue_method"])
+        null_default_fields = set(["issue_method"])
         serialized = handler(self)
         m = {}
 
         for n, f in type(self).model_fields.items():
             k = f.alias or n
             val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
+            )
 
             if val != UNSET_SENTINEL:
-                m[k] = val
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
 
         return m
 
@@ -435,12 +460,12 @@ class PreviewMultiUpdateNextCycleLineItemTypedDict(TypedDict):
     r"""The final amount after discounts and tax for this line item."""
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
-    feature_id: Nullable[str]
-    r"""The ID of the feature that this line item belongs to."""
     quantity: float
     r"""The quantity of the line item."""
     discounts: NotRequired[List[PreviewMultiUpdateNextCycleDiscountTypedDict]]
     r"""List of discounts applied to this line item."""
+    feature_id: NotRequired[Nullable[str]]
+    r"""The ID of the feature that this line item belongs to."""
     period: NotRequired[PreviewMultiUpdateNextCycleLineItemPeriodTypedDict]
     r"""The period of time that this line item is being charged for."""
 
@@ -461,22 +486,23 @@ class PreviewMultiUpdateNextCycleLineItem(BaseModel):
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
 
-    feature_id: Nullable[str]
-    r"""The ID of the feature that this line item belongs to."""
-
     quantity: float
     r"""The quantity of the line item."""
 
     discounts: Optional[List[PreviewMultiUpdateNextCycleDiscount]] = None
     r"""List of discounts applied to this line item."""
 
+    feature_id: OptionalNullable[str] = None
+    r"""The ID of the feature that this line item belongs to."""
+
     period: Optional[PreviewMultiUpdateNextCycleLineItemPeriod] = None
     r"""The period of time that this line item is being charged for."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["discounts", "period"])
+        optional_fields = set(["discounts", "feature_id", "period"])
         nullable_fields = set(["feature_id"])
+        null_default_fields = set(["feature_id"])
         serialized = handler(self)
         m = {}
 
@@ -485,7 +511,10 @@ class PreviewMultiUpdateNextCycleLineItem(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -523,7 +552,7 @@ class PreviewMultiUpdateUsageLineItemTypedDict(TypedDict):
     r"""The name of the line item to display to the customer if you're building a UI. It will either be the plan name or the feature name."""
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
-    feature_id: Nullable[str]
+    feature_id: NotRequired[Nullable[str]]
     r"""The ID of the feature that this line item belongs to."""
     period: NotRequired[PreviewMultiUpdateUsageLineItemPeriodTypedDict]
     r"""The period of time that this line item is being charged for."""
@@ -536,7 +565,7 @@ class PreviewMultiUpdateUsageLineItem(BaseModel):
     plan_id: str
     r"""The ID of the plan that this line item belongs to."""
 
-    feature_id: Nullable[str]
+    feature_id: OptionalNullable[str] = None
     r"""The ID of the feature that this line item belongs to."""
 
     period: Optional[PreviewMultiUpdateUsageLineItemPeriod] = None
@@ -544,8 +573,9 @@ class PreviewMultiUpdateUsageLineItem(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["period"])
+        optional_fields = set(["feature_id", "period"])
         nullable_fields = set(["feature_id"])
+        null_default_fields = set(["feature_id"])
         serialized = handler(self)
         m = {}
 
@@ -554,7 +584,10 @@ class PreviewMultiUpdateUsageLineItem(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -622,13 +655,13 @@ class PreviewMultiUpdateIncomingTypedDict(TypedDict):
     r"""The ID of the plan affected by this preview change."""
     feature_quantities: List[PreviewMultiUpdateIncomingFeatureQuantityTypedDict]
     r"""The feature quantity selections associated with this plan change."""
-    effective_at: Nullable[float]
-    r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
-    canceled_at: Nullable[float]
-    r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
-    expires_at: Nullable[float]
-    r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
     plan: NotRequired[PlanTypedDict]
+    effective_at: NotRequired[Nullable[float]]
+    r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
+    canceled_at: NotRequired[Nullable[float]]
+    r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
 
 
 class PreviewMultiUpdateIncoming(BaseModel):
@@ -638,21 +671,22 @@ class PreviewMultiUpdateIncoming(BaseModel):
     feature_quantities: List[PreviewMultiUpdateIncomingFeatureQuantity]
     r"""The feature quantity selections associated with this plan change."""
 
-    effective_at: Nullable[float]
+    plan: Optional[Plan] = None
+
+    effective_at: OptionalNullable[float] = None
     r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
 
-    canceled_at: Nullable[float]
+    canceled_at: OptionalNullable[float] = None
     r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
 
-    expires_at: Nullable[float]
+    expires_at: OptionalNullable[float] = None
     r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
-
-    plan: Optional[Plan] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan"])
+        optional_fields = set(["plan", "effective_at", "canceled_at", "expires_at"])
         nullable_fields = set(["effective_at", "canceled_at", "expires_at"])
+        null_default_fields = set(["effective_at", "canceled_at", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -661,7 +695,10 @@ class PreviewMultiUpdateIncoming(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:
@@ -695,13 +732,13 @@ class PreviewMultiUpdateOutgoingTypedDict(TypedDict):
     r"""The ID of the plan affected by this preview change."""
     feature_quantities: List[PreviewMultiUpdateOutgoingFeatureQuantityTypedDict]
     r"""The feature quantity selections associated with this plan change."""
-    effective_at: Nullable[float]
-    r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
-    canceled_at: Nullable[float]
-    r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
-    expires_at: Nullable[float]
-    r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
     plan: NotRequired[PlanTypedDict]
+    effective_at: NotRequired[Nullable[float]]
+    r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
+    canceled_at: NotRequired[Nullable[float]]
+    r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
+    expires_at: NotRequired[Nullable[float]]
+    r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
 
 
 class PreviewMultiUpdateOutgoing(BaseModel):
@@ -711,21 +748,22 @@ class PreviewMultiUpdateOutgoing(BaseModel):
     feature_quantities: List[PreviewMultiUpdateOutgoingFeatureQuantity]
     r"""The feature quantity selections associated with this plan change."""
 
-    effective_at: Nullable[float]
+    plan: Optional[Plan] = None
+
+    effective_at: OptionalNullable[float] = None
     r"""When this change takes effect, in milliseconds since the Unix epoch, or null if it applies immediately."""
 
-    canceled_at: Nullable[float]
+    canceled_at: OptionalNullable[float] = None
     r"""When this plan was canceled, in milliseconds since the Unix epoch, or null if it is not canceled."""
 
-    expires_at: Nullable[float]
+    expires_at: OptionalNullable[float] = None
     r"""When this plan expires, in milliseconds since the Unix epoch, or null if it does not expire."""
-
-    plan: Optional[Plan] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["plan"])
+        optional_fields = set(["plan", "effective_at", "canceled_at", "expires_at"])
         nullable_fields = set(["effective_at", "canceled_at", "expires_at"])
+        null_default_fields = set(["effective_at", "canceled_at", "expires_at"])
         serialized = handler(self)
         m = {}
 
@@ -734,7 +772,10 @@ class PreviewMultiUpdateOutgoing(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

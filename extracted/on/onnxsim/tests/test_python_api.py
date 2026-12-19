@@ -1442,7 +1442,7 @@ def test_export_archive_roundtrips_unnamed_attribute_tensor(export_fn, import_fn
 @pytest.mark.skipif(sys.platform == "win32", reason="resource.getrusage is POSIX-only")
 def test_simplify_path_peak_memory_stays_near_model_size():
     # Regression test for the root cause documented in
-    # bench/RESULTS_synthetic_decoder_oom.md / bench/TODO_large_decoder_submodule_oom.md:
+    # docs/bench/RESULTS_synthetic_decoder_oom.md / docs/bench/TODO_large_decoder_submodule_oom.md:
     # Simplify() used to unconditionally deep-copy its whole input model into a
     # mutable working copy (`sim_model = model` in onnxsim.cpp), so peak RSS for a
     # large external-data model was ~1.9-2x its own size. SimplifyConsumeInput
@@ -1458,7 +1458,7 @@ def test_simplify_path_peak_memory_stays_near_model_size():
     # test: at 196 MiB-1.5 GiB, the pre-fix vs post-fix delta was a near-constant
     # ~28 MiB regardless of model size (not a ratio), whereas at ~2.2+ GiB (crossing
     # the threshold) it was a clean ~2.06x (pre-fix) vs ~1.07x (post-fix) at every
-    # size tried. So this reuses bench/decoder_oom_repro.py's own generator sized to
+    # size tried. So this reuses docs/bench/decoder_oom_repro.py's own generator sized to
     # land just above that threshold (11 layers, ~2.3 GiB) rather than
     # reimplementing the same decoder-block shape here at a size that was never
     # actually measured against pre-fix behavior.
@@ -1514,7 +1514,7 @@ def test_simplify_path_peak_memory_stays_near_model_size():
     assert peak_mib < total_mib * 1.5, (
         f"peak RSS ({peak_mib:.0f} MiB) for a {total_mib:.0f} MiB external-data "
         "model is too high -- this is the double-materialization regression "
-        "SimplifyConsumeInput fixed (see bench/RESULTS_synthetic_decoder_oom.md)"
+        "SimplifyConsumeInput fixed (see docs/bench/RESULTS_synthetic_decoder_oom.md)"
     )
 
 
@@ -1541,7 +1541,7 @@ def _make_add_model():
 
 def test_output_path_fast_path_saves_directly_and_skips_reload():
     # Regression test for a real, if secondary, inefficiency documented in
-    # bench/RESULTS_synthetic_decoder_oom.md: on the check_n=0 fast path,
+    # docs/bench/RESULTS_synthetic_decoder_oom.md: on the check_n=0 fast path,
     # simplify() used to always call onnx.load(fast_out_path) (full data inline)
     # purely to satisfy its return contract, even when the caller's very next
     # step is to save the result again (as onnxsim's own CLI does).
@@ -1738,6 +1738,70 @@ def test_output_path_external_data_threshold_forces_external_data():
         # _pool mmaps output_path + ".data" -- on Windows an open mapping
         # blocks deleting the file, so it must not outlive this block.
         del _pool
+
+
+def _simplify_to_external_data_twice_from_other_cwd(tmp_path, monkeypatch, run):
+    # Re-simplify into the same output path from a *different* working
+    # directory. onnx.save appends to an existing external data file, so the
+    # stale <output>.data next to the output model must be removed first; the
+    # old code looked for it relative to the cwd instead, so every re-run
+    # appended another full copy of the weights to the output's data file (and
+    # could delete an unrelated same-named file in the cwd).
+    model, a, b = _make_add_model()
+    out_dir = tmp_path / "out"
+    cwd = tmp_path / "cwd"
+    out_dir.mkdir()
+    cwd.mkdir()
+    model_path = str(tmp_path / "in.onnx")
+    output_path = str(out_dir / "model.onnx")
+    onnx.save(model, model_path)
+    unrelated = cwd / "model.onnx.data"
+    unrelated.write_bytes(b"not onnxsim's")
+    monkeypatch.chdir(cwd)
+
+    run(model_path, output_path)
+    first_size = os.path.getsize(output_path + ".data")
+    run(model_path, output_path)
+
+    assert os.path.getsize(output_path + ".data") == first_size
+    assert unrelated.read_bytes() == b"not onnxsim's"
+    hydrated, _pool = onnxsim.load_model(output_path)
+    folded = onnx.numpy_helper.to_array(hydrated.graph.initializer[0])
+    np.testing.assert_allclose(folded, a + b, rtol=1e-5, atol=1e-6)
+    # _pool mmaps the data file -- on Windows an open mapping blocks deleting
+    # it, so it must not outlive the test's tmp_path cleanup.
+    del _pool
+
+
+def test_output_path_external_data_rerun_from_other_cwd_replaces_stale_data(
+    tmp_path, monkeypatch
+):
+    def run(model_path, output_path):
+        _, check_ok = onnxsim.simplify(
+            model_path,
+            check_n=1,
+            output_path=output_path,
+            external_data_threshold="1KB",
+        )
+        assert check_ok
+
+    _simplify_to_external_data_twice_from_other_cwd(tmp_path, monkeypatch, run)
+
+
+def test_cli_external_data_rerun_from_other_cwd_replaces_stale_data(
+    tmp_path, monkeypatch
+):
+    from onnxsim import onnx_simplifier
+
+    def run(model_path, output_path):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["onnxsim", model_path, output_path, "--external-data-threshold", "1KB"],
+        )
+        onnx_simplifier.main()
+
+    _simplify_to_external_data_twice_from_other_cwd(tmp_path, monkeypatch, run)
 
 
 def test_model_info_size_counts_external_data_without_loading():
@@ -2286,3 +2350,51 @@ def test_inline_functions_flattens_local_function():
     # initializer/Constant, followed by Relu).
     assert "Relu" in op_types
     assert len(sim_model.functions) == 0
+
+
+def _set_io_metadata(vi, key, value):
+    entry = vi.metadata_props.add()
+    entry.key = key
+    entry.value = value
+
+
+def test_simplify_preserves_graph_io_metadata_props():
+    # Caller-written metadata on graph inputs/outputs (e.g. pytree paths) must
+    # survive simplify(), which otherwise drops it inside the C++ IR round trip.
+    model = parser.parse_model(
+        """
+        <ir_version: 8, opset_import: ["" : 17]>
+        g (float[2, 3] x, float[2, 3] y) => (float[2, 3] out, float[2, 3] unused)
+        {
+            t = Add(x, y)
+            out = Relu(t)
+            unused = Neg(t)
+        }
+        """
+    )
+    _set_io_metadata(model.graph.input[0], "onnxsim.pytree", "cfg/scale/0")
+    _set_io_metadata(model.graph.input[1], "onnxsim.pytree", "cfg/bias")
+    _set_io_metadata(model.graph.output[0], "onnxsim.pytree", "out/0")
+    _set_io_metadata(model.graph.output[1], "onnxsim.pytree", "out/1")
+    _set_io_metadata(model.graph.output[1], "onnxsim.note", "dropped")
+
+    sim_model, check_ok = onnxsim.simplify(model)
+    assert check_ok
+    inputs = {vi.name: vi for vi in sim_model.graph.input}
+    outputs = {vi.name: vi for vi in sim_model.graph.output}
+    assert {p.key: p.value for p in inputs["x"].metadata_props} == {
+        "onnxsim.pytree": "cfg/scale/0"
+    }
+    assert {p.key: p.value for p in inputs["y"].metadata_props} == {
+        "onnxsim.pytree": "cfg/bias"
+    }
+    assert {p.key: p.value for p in outputs["out"].metadata_props} == {
+        "onnxsim.pytree": "out/0"
+    }
+    # The unused output may be removed by simplify; if it survives, its
+    # metadata must too.
+    if "unused" in outputs:
+        assert {p.key: p.value for p in outputs["unused"].metadata_props} == {
+            "onnxsim.pytree": "out/1",
+            "onnxsim.note": "dropped",
+        }

@@ -30,6 +30,9 @@ class ModelConfig:
         lora_training_steps: int | None = None,
         lora_training_guidance: float | None = None,
         supports_kv_cache: bool = False,
+        mflux_repo_stem: str | None = None,
+        mflux_repo_missing: tuple[str, ...] = (),
+        max_auto_q: dict[int, int] | None = None,
     ):
         self.aliases = aliases
         self.model_name = model_name
@@ -51,6 +54,11 @@ class ModelConfig:
         self.lora_training_steps = lora_training_steps
         self.lora_training_guidance = lora_training_guidance
         self.supports_kv_cache = supports_kv_cache
+        # mflux-community/<stem>-mflux-q<N>, loaded with -q N (#938); levels the org has no repo for
+        self.mflux_repo_stem = mflux_repo_stem
+        self.mflux_repo_missing = mflux_repo_missing
+        # The highest level the no -q path picks on a Mac with at most this much memory, {GB: level} (d#794)
+        self.max_auto_q = max_auto_q
 
     @staticmethod
     @lru_cache
@@ -151,6 +159,21 @@ class ModelConfig:
     @lru_cache
     def iris_3b_base() -> "ModelConfig":
         return AVAILABLE_MODELS["iris-3b-base"]
+
+    @staticmethod
+    @lru_cache
+    def sensenova_u15() -> "ModelConfig":
+        return AVAILABLE_MODELS["sensenova-u1.5"]
+
+    @staticmethod
+    @lru_cache
+    def dreamlite() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite"]
+
+    @staticmethod
+    @lru_cache
+    def dreamlite_mobile() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite-mobile"]
 
     @staticmethod
     @lru_cache
@@ -312,6 +335,11 @@ class ModelConfig:
     def ideogram4_fp8() -> "ModelConfig":
         return AVAILABLE_MODELS["ideogram-4-fp8"]
 
+    @staticmethod
+    @lru_cache
+    def ideogram4_6_dev() -> "ModelConfig":
+        return AVAILABLE_MODELS["ideogram-4.6-dev"]
+
     def x_embedder_input_dim(self) -> int:
         if "Fill" in self.model_name:
             return 384
@@ -350,6 +378,7 @@ AVAILABLE_MODELS = {
         # base/max image seq len 256/6400, exponential dynamic shifting.
         sigma_max_shift=1.15,
         sigma_max_seq_len=6400,
+        mflux_repo_stem="krea-2-turbo",
     ),
     "krea-2-raw": ModelConfig(
         # Krea 2 Raw: the base checkpoint. Krea recommends it as the base for finetuning /
@@ -366,6 +395,7 @@ AVAILABLE_MODELS = {
         requires_sigma_shift=True,
         sigma_max_shift=1.15,
         sigma_max_seq_len=6400,
+        mflux_repo_stem="krea-2-raw",
     ),
     "krea-2-controlnet-depth": ModelConfig(
         # Krea 2 Turbo with Tanmay Patil's depth ControlNet merged into it at load.
@@ -393,6 +423,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="flux-1-dev",
     ),
     "schnell": ModelConfig(
         priority=1,
@@ -405,6 +436,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=256,
         supports_guidance=False,
         requires_sigma_shift=False,
+        mflux_repo_stem="flux-1-schnell",
     ),
     "dev-kontext": ModelConfig(
         priority=2,
@@ -417,6 +449,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="flux-1-dev-kontext",
     ),
     "dev-fill": ModelConfig(
         priority=3,
@@ -429,6 +462,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="flux-1-dev-fill",
     ),
     "dev-redux": ModelConfig(
         priority=4,
@@ -453,6 +487,8 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="flux-1-dev-depth",
+        mflux_repo_missing=("q4", "q5"),
     ),
     "dev-controlnet-canny": ModelConfig(
         priority=6,
@@ -513,6 +549,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="flux-1-krea-dev",
     ),
     "flux2-klein-4b": ModelConfig(
         priority=11,
@@ -535,6 +572,7 @@ AVAILABLE_MODELS = {
             "hidden_size": 2560,
             "intermediate_size": 9728,
         },
+        mflux_repo_stem="flux2-klein-4b",
     ),
     "flux3-image-klein": ModelConfig(
         priority=11,
@@ -553,6 +591,7 @@ AVAILABLE_MODELS = {
             "num_hidden_layers": 32,
             "rope_theta": 5000000.0,
         },
+        mflux_repo_stem="flux-3-image-klein",
     ),
     "flux3-image-klein-base": ModelConfig(
         priority=11,
@@ -572,6 +611,7 @@ AVAILABLE_MODELS = {
             "num_hidden_layers": 32,
             "rope_theta": 5000000.0,
         },
+        mflux_repo_stem="flux-3-image-klein-base",
     ),
     "iris-3b": ModelConfig(
         priority=35,
@@ -609,6 +649,42 @@ AVAILABLE_MODELS = {
             "rope_theta": 5000000.0,
         },
     ),
+    "sensenova-u1.5": ModelConfig(
+        priority=42,
+        aliases=["sensenova-u1.5", "sensenova-u1.5-8b-mot", "sensenova"],
+        model_name="sensenova/SenseNova-U1.5-8B-MoT",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
+    "dreamlite": ModelConfig(
+        priority=43,
+        aliases=["dreamlite", "dreamlite-base"],
+        model_name="carlofkl/DreamLite-base",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
+    "dreamlite-mobile": ModelConfig(
+        priority=44,
+        aliases=["dreamlite-mobile"],
+        model_name="carlofkl/DreamLite-mobile",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+    ),
     "flux2-klein-9b": ModelConfig(
         priority=12,
         aliases=["flux2-klein-9b", "flux2-klein-9B", "klein-9b", "klein-9B"],
@@ -630,6 +706,7 @@ AVAILABLE_MODELS = {
             "hidden_size": 4096,
             "intermediate_size": 12288,
         },
+        mflux_repo_stem="flux2-klein-9b",
     ),
     "flux2-klein-9b-kv": ModelConfig(
         priority=12,
@@ -659,6 +736,7 @@ AVAILABLE_MODELS = {
             "intermediate_size": 12288,
         },
         supports_kv_cache=True,
+        mflux_repo_stem="flux2-klein-9b-kv",
     ),
     "flux2-klein-base-4b": ModelConfig(
         priority=13,
@@ -688,6 +766,7 @@ AVAILABLE_MODELS = {
             "hidden_size": 2560,
             "intermediate_size": 9728,
         },
+        mflux_repo_stem="flux-2-klein-base-4b",
     ),
     "flux2-klein-base-9b": ModelConfig(
         priority=14,
@@ -717,6 +796,7 @@ AVAILABLE_MODELS = {
             "hidden_size": 4096,
             "intermediate_size": 12288,
         },
+        mflux_repo_stem="flux-2-klein-base-9b",
     ),
     "qwen-image": ModelConfig(
         priority=15,
@@ -727,11 +807,14 @@ AVAILABLE_MODELS = {
         custom_transformer_model=None,
         num_train_steps=None,
         max_sequence_length=None,
-        supports_guidance=None,
+        supports_guidance=True,
         requires_sigma_shift=True,
         sigma_max_shift=0.9,
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
+        mflux_repo_stem="qwen-image-2512",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit": ModelConfig(
         priority=16,
@@ -747,11 +830,14 @@ AVAILABLE_MODELS = {
         custom_transformer_model=None,
         num_train_steps=None,
         max_sequence_length=None,
-        supports_guidance=None,
+        supports_guidance=True,
         requires_sigma_shift=True,
         sigma_max_shift=0.9,
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
+        mflux_repo_stem="qwen-image-edit-2509",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit-2511": ModelConfig(
         # Same schedule as 2509. Its transformer config sets zero_cond_t: the reference-image tokens are
@@ -764,12 +850,15 @@ AVAILABLE_MODELS = {
         custom_transformer_model=None,
         num_train_steps=None,
         max_sequence_length=None,
-        supports_guidance=None,
+        supports_guidance=True,
         requires_sigma_shift=True,
         transformer_overrides={"zero_cond_t": True},
         sigma_max_shift=0.9,
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
+        mflux_repo_stem="qwen-image-edit-2511",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "fibo": ModelConfig(
         priority=17,
@@ -821,7 +910,7 @@ AVAILABLE_MODELS = {
     ),
     "fibo2": ModelConfig(
         priority=38,
-        aliases=["fibo2", "fibo-2.0-dev"],
+        aliases=["fibo2", "fibo-2.0-dev", "fibo-2-0-dev"],
         model_name="briaai/Fibo-2.0-dev",
         base_model=None,
         controlnet_model=None,
@@ -830,10 +919,11 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=True,
         requires_sigma_shift=False,
+        mflux_repo_stem="fibo-2-0-dev",
     ),
     "fibo2-edit-turbo": ModelConfig(
         priority=39,
-        aliases=["fibo2-edit-turbo", "fibo-2-edit-turbo", "fibo-2.0-edit-turbo"],
+        aliases=["fibo2-edit-turbo", "fibo-2-edit-turbo", "fibo-2.0-edit-turbo", "fibo-2-0-edit-turbo"],
         model_name="briaai/Fibo-2.0-edit-turbo",
         base_model=None,
         controlnet_model=None,
@@ -842,6 +932,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=False,
         requires_sigma_shift=False,
+        mflux_repo_stem="fibo-2-0-edit-turbo",
     ),
     "z-image": ModelConfig(
         priority=20,
@@ -854,6 +945,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=True,
         requires_sigma_shift=True,
+        mflux_repo_stem="z-image-base",
     ),
     "ming-image-design": ModelConfig(
         priority=30,
@@ -907,6 +999,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=512,
         supports_guidance=False,  # Turbo model uses guidance_scale=0
         requires_sigma_shift=True,
+        mflux_repo_stem="z-image-turbo",
     ),
     "seedvr2-3b": ModelConfig(
         priority=22,
@@ -936,6 +1029,7 @@ AVAILABLE_MODELS = {
         lora_training_steps=50,
         lora_training_guidance=4.0,
         transformer_overrides={"rope_axes_dim": [32, 48, 48]},
+        mflux_repo_stem="ernie-image-base",
     ),
     "ernie-image-turbo": ModelConfig(
         priority=26,
@@ -953,6 +1047,7 @@ AVAILABLE_MODELS = {
         lora_training_steps=8,
         lora_training_guidance=1.0,
         transformer_overrides={"rope_axes_dim": [32, 48, 48]},
+        mflux_repo_stem="ernie-image-turbo",
     ),
     "qwen-image-2.1-turbo-controlnet-union": ModelConfig(
         # The Turbo checkpoint with the Fun ControlNet-Union branch beside it. alibaba-pai trained the
@@ -1014,6 +1109,23 @@ AVAILABLE_MODELS = {
         supports_guidance=True,
         requires_sigma_shift=False,
     ),
+    "ideogram-4.6-dev": ModelConfig(
+        priority=25,
+        aliases=[
+            "ideogram-4.6-dev",
+            "ideogram4.6-dev",
+            "ideogram-4.6",
+            "ideogram4.6",
+        ],
+        model_name="ideogram-ai/Ideogram-4.6-dev",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=2048,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+    ),
     "boogu-image-turbo": ModelConfig(
         priority=28,
         aliases=["boogu-image-turbo", "boogu-turbo", "boogu-image", "boogu"],
@@ -1025,6 +1137,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=1024,
         supports_guidance=False,
         requires_sigma_shift=False,
+        mflux_repo_stem="boogu-image-turbo",
     ),
     "moss-image-sft": ModelConfig(
         priority=37,
@@ -1037,6 +1150,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=True,
         requires_sigma_shift=False,
+        mflux_repo_stem="moss-image-sft",
     ),
     "moss-image-base": ModelConfig(
         # The same architecture, text encoder and VAE as SFT. Only the transformer weights differ.
@@ -1053,7 +1167,7 @@ AVAILABLE_MODELS = {
     ),
     "qwen-image-2.1": ModelConfig(
         priority=29,
-        aliases=["qwen-image-2.1", "qwen-2.1", "qwen-image-21"],
+        aliases=["qwen-image-2.1", "qwen-2.1", "qwen-image-21", "qwen-image-2-1"],
         model_name="Qwen/Qwen-Image-2.1",
         base_model=None,
         controlnet_model=None,
@@ -1071,7 +1185,13 @@ AVAILABLE_MODELS = {
         # samples on the fixed sigma nodes in its model_index.json (see Qwen21TurboScheduler),
         # not on a shifted linspace. It runs without CFG.
         priority=32,
-        aliases=["qwen-image-2.1-turbo", "qwen-2.1-turbo", "qwen-image-21-turbo", "qwen-image-turbo-21"],
+        aliases=[
+            "qwen-image-2.1-turbo",
+            "qwen-2.1-turbo",
+            "qwen-image-21-turbo",
+            "qwen-image-turbo-21",
+            "qwen-image-2-1-turbo",
+        ],
         model_name="Qwen/Qwen-Image-2.1-Turbo",
         base_model=None,
         controlnet_model=None,
@@ -1084,7 +1204,12 @@ AVAILABLE_MODELS = {
     "qwen-image-2.1-controlnet-union": ModelConfig(
         # The base model with alibaba-pai's Fun ControlNet-Union branch beside it.
         priority=31,
-        aliases=["qwen-image-2.1-controlnet-union", "qwen-image-2.1-controlnet", "qwen-2.1-controlnet"],
+        aliases=[
+            "qwen-image-2.1-controlnet-union",
+            "qwen-image-2.1-controlnet",
+            "qwen-2.1-controlnet",
+            "qwen-image-2-1-controlnet-union",
+        ],
         model_name="Qwen/Qwen-Image-2.1",
         base_model=None,
         controlnet_model="alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union",
@@ -1110,6 +1235,9 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=True,
         requires_sigma_shift=False,
+        mflux_repo_stem="anima-turbo",
+        # AnimaInitializer rejects -q 3 before the lookup; kept so the org listing test checks the level
+        mflux_repo_missing=("q3",),
     ),
     "anima-aesthetic": ModelConfig(
         priority=40,
@@ -1122,6 +1250,9 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=True,
         requires_sigma_shift=False,
+        mflux_repo_stem="anima-aesthetic",
+        # AnimaInitializer rejects -q 3 before the lookup; kept so the org listing test checks the level
+        mflux_repo_missing=("q3",),
     ),
     "anima-base": ModelConfig(
         priority=41,
@@ -1134,5 +1265,8 @@ AVAILABLE_MODELS = {
         max_sequence_length=4096,
         supports_guidance=True,
         requires_sigma_shift=False,
+        mflux_repo_stem="anima-base",
+        # AnimaInitializer rejects -q 3 before the lookup; kept so the org listing test checks the level
+        mflux_repo_missing=("q3",),
     ),
 }

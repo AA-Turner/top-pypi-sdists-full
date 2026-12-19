@@ -4,8 +4,10 @@ from functools import (
     partial,
 )
 
+import sys
 from io import BytesIO
 from typing import (
+    TYPE_CHECKING,
     Any,
     ClassVar,
     Generator,
@@ -13,10 +15,6 @@ from typing import (
     NamedTuple,
     Type,
     cast,
-)
-from typing import (
-    Self,
-    dataclass_transform,
 )
 
 from . import utils
@@ -32,6 +30,16 @@ from .exceptions import (
     FieldDeclarationError,
     FirmwareVersionError,
 )
+
+
+if sys.version_info >= (3, 11):
+    from typing import dataclass_transform
+elif TYPE_CHECKING:
+    from typing_extensions import dataclass_transform
+else:
+    # typing.dataclass_transform is 3.11+; this no-op keeps the decorator below valid on 3.10.
+    def dataclass_transform(**kwargs: Any) -> Any:
+        return lambda cls_or_fn: cls_or_fn
 
 
 RESPONSE_CLS_NAME = "ResponseBodyStruct"
@@ -139,7 +147,16 @@ class Order:
         cumulative_sum = 0
 
         while current_node is not None:
-            info_tuple = current_node.info(buffer, cumulative_sum)
+            if current_node.is_dynamic and buffer is not None and current_node._next is not None:
+                trailing_bsize = 0
+                tail = current_node._next
+                while tail is not None:
+                    trailing_bsize += tail.spec.calc_bsize(None, 0) or 0
+                    tail = tail._next
+                bsize = max(0, len(buffer) - cumulative_sum - trailing_bsize)
+                info_tuple = CellInfo(current_node.spec.format(bsize), cumulative_sum, bsize)
+            else:
+                info_tuple = current_node.info(buffer, cumulative_sum)
             yield (info_tuple.fmt, cumulative_sum)
             cumulative_sum += info_tuple.bsize or 0
             current_node = current_node._next
@@ -149,9 +166,15 @@ class OrderedMeta(type):
     def __new__(cls: Type[OrderedMeta], clsname: str, bases: tuple[Type], clsdict: dict[str, Any]) -> OrderedMeta:
         if clsname not in SKIP_CLASSES:
             is_response = any(iter(cls_.__name__ == RESPONSE_CLS_NAME for cls_ in bases))
+            class_localns = {
+                key: val for key, val in clsdict.items()
+                if not isinstance(val, FieldSpecs)
+            }
             annotations = utils.resolve_annotations(
-                clsdict.get('__annotations__', {}),
-                clsdict.get('__module__', None)
+                utils.get_class_annotations(clsdict, clsname=clsname, exclude_types=(FieldSpecs,)),
+                clsdict.get('__module__', None),
+                localns=class_localns,
+                clsname=clsname,
             )
             clsdict = cls._prepare_order(
                 annotations=annotations,

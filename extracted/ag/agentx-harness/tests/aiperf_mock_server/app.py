@@ -18,7 +18,12 @@ from aiperf_mock_server.config import (
     public_config_dump,
     server_config,
 )
+from aiperf_mock_server.control_state import control_state
 from aiperf_mock_server.dcgm_faker import DCGMFaker
+from aiperf_mock_server.eventstream import (
+    EVENTSTREAM_CONTENT_TYPE,
+    encode_payload_part,
+)
 from aiperf_mock_server.metrics import (
     AIPERF_MOCK_REGISTRY,
     DYNAMO_DECODE_REGISTRY,
@@ -361,6 +366,7 @@ async def chat_completions(
     request: Request,
 ) -> ORJSONResponse | StreamingResponse:
     """Chat completion endpoint."""
+    control_state.record("inference")
     endpoint = "/v1/chat/completions"
     init_model_config(req.model)
     ctx = make_ctx(req, endpoint, request.state.start_time)
@@ -387,6 +393,95 @@ async def _chat_stream_wrapper(
     async with async_track_llm_request(ctx, req.model, endpoint):
         async for chunk in stream_chat_completion(ctx, endpoint, req.include_usage):
             yield chunk
+
+
+# ============================================================================
+# AWS eventstream
+# ============================================================================
+
+
+@app.post("/mock/eventstream", response_model=None)
+@with_error_injection
+async def mock_eventstream(
+    req: ChatCompletionRequest,
+    request: Request,
+) -> StreamingResponse:
+    """Stream chat chunks over AWS eventstream framing instead of SSE.
+
+    Service-neutral on purpose: the transport selects its reader from the
+    response content type alone, so this route exercises the whole decode path
+    without any SageMaker (or Bedrock) specifics. Each SSE chunk's bytes are
+    wrapped in one ``PayloadPart`` binary frame.
+    """
+    endpoint = "/mock/eventstream"
+    init_model_config(req.model)
+    ctx = make_ctx(req, endpoint, request.state.start_time)
+    STREAMING_REQUESTS_TOTAL.labels(endpoint=endpoint, model=req.model).inc()
+    return StreamingResponse(
+        _eventstream_wrapper(ctx, req, endpoint),
+        media_type=EVENTSTREAM_CONTENT_TYPE,
+    )
+
+
+async def _eventstream_wrapper(
+    ctx: RequestCtx, req: ChatCompletionRequest, endpoint: str
+):
+    """Wrap each streamed SSE chunk in an eventstream ``PayloadPart`` frame."""
+    async with async_track_llm_request(ctx, req.model, endpoint):
+        async for chunk in stream_chat_completion(ctx, endpoint, req.include_usage):
+            yield encode_payload_part(chunk)
+
+
+# ============================================================================
+# SageMaker InvokeEndpoint
+# ============================================================================
+
+
+@app.post("/endpoints/{endpoint_name}/invocations", response_model=None)
+@with_error_injection
+async def sagemaker_invocations(
+    endpoint_name: str,
+    req: ChatCompletionRequest,
+    request: Request,
+) -> ORJSONResponse:
+    """Non-streaming SageMaker ``InvokeEndpoint``.
+
+    Real SageMaker LMI/vLLM containers proxy the container's raw OpenAI-shaped
+    JSON, so this behaves identically to ``/v1/chat/completions`` non-streaming.
+    """
+    endpoint = f"/endpoints/{endpoint_name}/invocations"
+    init_model_config(req.model)
+    ctx = make_ctx(req, endpoint, request.state.start_time)
+
+    with track_llm_request(ctx, req.model, endpoint):
+        await ctx.latency_sim.wait_for_tokens(len(ctx.tokens))
+        response_data = _build_chat_response_data(ctx)
+        response_bytes = len(orjson.dumps(response_data))
+        record_request_bytes(endpoint, len(ctx.tokenized.text), response_bytes)
+        return ORJSONResponse(response_data)
+
+
+@app.post("/endpoints/{endpoint_name}/invocations-response-stream", response_model=None)
+@with_error_injection
+async def sagemaker_invocations_response_stream(
+    endpoint_name: str,
+    req: ChatCompletionRequest,
+    request: Request,
+) -> StreamingResponse:
+    """Streaming SageMaker ``InvokeEndpointWithResponseStream``.
+
+    Emits the same per-token chunks as ``/v1/chat/completions`` streaming, but
+    each SSE chunk's bytes are wrapped in one AWS eventstream ``PayloadPart``
+    binary frame and served as ``application/vnd.amazon.eventstream``.
+    """
+    endpoint = f"/endpoints/{endpoint_name}/invocations-response-stream"
+    init_model_config(req.model)
+    ctx = make_ctx(req, endpoint, request.state.start_time)
+    STREAMING_REQUESTS_TOTAL.labels(endpoint=endpoint, model=req.model).inc()
+    return StreamingResponse(
+        _eventstream_wrapper(ctx, req, endpoint),
+        media_type=EVENTSTREAM_CONTENT_TYPE,
+    )
 
 
 # ============================================================================
@@ -1404,6 +1499,38 @@ async def solido_rag(req: SolidoRAGRequest, request: Request) -> ORJSONResponse:
     with track_llm_request(ctx, req.inference_model, endpoint):
         await ctx.latency_sim.wait_for_tokens(len(ctx.tokens))
         return ORJSONResponse(_build_solido_rag_response_data(ctx, req))
+
+
+# ============================================================================
+# Control-plane admin routes (benchmark hooks; not inference)
+# ============================================================================
+
+
+@app.post("/reset_prefix_cache")
+async def reset_prefix_cache() -> Response:
+    control_state.reset_count += 1
+    control_state.record("reset")
+    return Response(status_code=200)
+
+
+@app.post("/flush_cache")
+async def flush_cache() -> Response:
+    """SGLang-compatible radix/prefix-cache flush (alias of reset_prefix_cache)."""
+    control_state.reset_count += 1
+    control_state.record("reset")
+    return Response(status_code=200)
+
+
+@app.post("/start_profile")
+async def start_profile() -> Response:
+    control_state.profiler_starts += 1
+    return Response(status_code=200)
+
+
+@app.post("/stop_profile")
+async def stop_profile() -> Response:
+    control_state.profiler_stops += 1
+    return Response(status_code=200)
 
 
 # ============================================================================

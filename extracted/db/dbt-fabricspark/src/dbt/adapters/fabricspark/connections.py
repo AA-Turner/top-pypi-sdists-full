@@ -2,7 +2,7 @@ import os
 import threading
 import time
 from abc import ABC, abstractmethod
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import (
     Any,
     Generator,
@@ -28,6 +28,11 @@ from dbt.adapters.contracts.connection import (
 from dbt.adapters.events.logging import AdapterLogger
 from dbt.adapters.events.types import AdapterEventDebug, ConnectionUsed, SQLQuery, SQLQueryStatus
 from dbt.adapters.exceptions import FailedToConnectError
+from dbt.adapters.fabricspark.catalog_pressure import (
+    CatalogBackpressure,
+    NamespaceCache,
+    is_namespace_ensure,
+)
 from dbt.adapters.fabricspark.concurrent_livy import (
     HighConcurrencyConnectionWrapper,
     HighConcurrencyReplPool,
@@ -41,7 +46,7 @@ from dbt.adapters.fabricspark.livysession import (
 )
 from dbt.adapters.fabricspark.message_retry import MessageRetryPolicy
 from dbt.adapters.fabricspark.relation import FabricSparkRelation
-from dbt.adapters.fabricspark.session_retry import initial_catalog_lookup
+from dbt.adapters.fabricspark.session_retry import SessionCancelled, initial_catalog_lookup
 from dbt.adapters.sql import SQLConnectionManager
 
 logger = AdapterLogger("Microsoft Fabric-Spark")
@@ -171,6 +176,16 @@ class FabricSparkConnectionManager(SQLConnectionManager):
 
         creds = profile.credentials
         self._job_retry_policy = MessageRetryPolicy.for_job_retry(creds)
+        self._namespace_cache = NamespaceCache() if creds.namespace_cache else None
+        self._backpressure = (
+            CatalogBackpressure(
+                profile.threads,
+                creds.catalog_backpressure_min_concurrency,
+                creds.catalog_backpressure_restore_seconds,
+            )
+            if creds.catalog_backpressure
+            else None
+        )
         if (
             creds.method == FabricSparkConnectionMethod.LIVY
             and creds.high_concurrency
@@ -209,7 +224,8 @@ class FabricSparkConnectionManager(SQLConnectionManager):
     def exception_handler(self, sql: str) -> Generator[None, None, None]:
         try:
             yield
-
+        except SessionCancelled:
+            raise
         except Exception as exc:
             logger.debug("Error while running:\n{}".format(sql))
             logger.debug(exc)
@@ -407,6 +423,17 @@ class FabricSparkConnectionManager(SQLConnectionManager):
             for connection in self.thread_connections.values():
                 if connection.credentials is creds and connection.state == ConnectionState.OPEN:
                     self.close(connection)
+        elif creds.method == FabricSparkConnectionMethod.SESSION:
+            from dbt.adapters.fabricspark.session import SessionConnectionWrapper
+
+            for connection in self.thread_connections.values():
+                if connection.credentials is creds and connection.state == ConnectionState.OPEN:
+                    wrapper = connection.handle
+                    if (
+                        isinstance(wrapper, SessionConnectionWrapper)
+                        and wrapper.handle.is_cancelled
+                    ):
+                        self.close(connection)
 
         with self._manager_lock:
             managers = [
@@ -561,23 +588,36 @@ class FabricSparkConnectionManager(SQLConnectionManager):
         ):
             attempt = 1
             generic_attempt_limit = (connection.credentials.connect_retries or 2) + 1
+            is_session = connection.credentials.method == FabricSparkConnectionMethod.SESSION
+            backpressure = getattr(self, "_backpressure", None)
+            deadline = None
             receipt = None
-            receipt_requested = (
-                connection.credentials.method == FabricSparkConnectionMethod.SESSION
-                and RECEIPT_OPTION in sql
-            )
+            last_error = None
+            receipt_requested = is_session and RECEIPT_OPTION in sql
             if receipt_requested:
                 if bindings:
                     raise DbtRuntimeError(
                         "Cannot prepare a Delta replacement receipt with bindings"
                     )
                 sql, receipt = DeltaReceipt.prepare(cursor.handle._spark_session, sql)
+
+            def submit(statement: str, statement_bindings: Optional[Any]) -> bool:
+                with backpressure.permit(check_cancelled) if backpressure else nullcontext():
+                    if deadline is not None and time.monotonic() > deadline:
+                        return False
+                    cursor.execute(statement, statement_bindings)
+                    if backpressure:
+                        backpressure.succeeded()
+                return True
+
             while True:
                 try:
-                    cursor.execute(sql, bindings)
+                    if not submit(sql, bindings):
+                        break
                     return
                 except Exception as e:
-                    if self.retries_disabled():
+                    last_error = e
+                    if isinstance(e, SessionCancelled) or self.retries_disabled():
                         raise
 
                     message = str(e).lower()
@@ -617,16 +657,39 @@ class FabricSparkConnectionManager(SQLConnectionManager):
                     else:
                         raise
 
+                    pre_write = is_namespace_ensure(sql) or (
+                        is_session and initial_catalog_lookup(e)
+                    )
+                    pre_write_budget = pre_write and not is_retry_all_fallback
+                    if pre_write_budget and backpressure:
+                        backpressure.signal()
+                    if not getattr(connection.credentials, "session_statement_retries", True):
+                        raise
+                    if pre_write_budget and retry_policy.pre_write_enabled:
+                        attempt_limit = retry_policy.pre_write_max_attempts
+                        backoff = retry_policy.jittered_delay_for_attempt
+                        retry_reason = f"pre-write {retry_reason}"
+                        if deadline is None:
+                            deadline = time.monotonic() + retry_policy.pre_write_window_seconds
+
                     if (
                         receipt_requested
-                        and not initial_catalog_lookup(e)
-                        and cursor.recover_delta_replace(receipt, e, attempt_limit, backoff)
+                        and not pre_write
+                        and cursor.recover_delta_replace(
+                            receipt,
+                            e,
+                            attempt_limit,
+                            backoff,
+                            lambda statement: submit(statement, None),
+                        )
                     ):
                         return
                     if attempt >= attempt_limit:
                         raise
 
                     delay = backoff(attempt)
+                    if deadline is not None and time.monotonic() + delay > deadline:
+                        raise
                     fire_event(
                         AdapterEventDebug(
                             name="FabricSpark",
@@ -638,8 +701,12 @@ class FabricSparkConnectionManager(SQLConnectionManager):
                             args=[],
                         )
                     )
-                    time.sleep(delay)
+                    if is_session:
+                        cursor.handle.wait_for_retry(delay)
+                    else:
+                        time.sleep(delay)
                     attempt += 1
+            raise last_error
 
         connection = self.get_thread_connection()
         if auto_begin and connection.transaction_open is False:
@@ -656,6 +723,7 @@ class FabricSparkConnectionManager(SQLConnectionManager):
             pre = time.time()
             query_exception = None
             cursor = connection.handle.cursor()
+            namespaces = getattr(self, "_namespace_cache", None)
 
             try:
                 retry_policy = getattr(
@@ -663,14 +731,28 @@ class FabricSparkConnectionManager(SQLConnectionManager):
                     "_job_retry_policy",
                     MessageRetryPolicy.disabled(),
                 )
-                _execute_query_with_retry(
-                    cursor=cursor,
-                    sql=sql,
-                    bindings=bindings,
-                    retryable_exceptions=retryable_exceptions,
+                cached = namespaces is not None and not bindings
+                check_cancelled = (
+                    cursor.handle.require_not_cancelled
+                    if connection.credentials.method == FabricSparkConnectionMethod.SESSION
+                    else None
                 )
+                with (
+                    namespaces.ensure(sql, check_cancelled) if cached else nullcontext(False)
+                ) as known:
+                    if known:
+                        cursor = _EmptyResult()
+                    else:
+                        _execute_query_with_retry(
+                            cursor=cursor,
+                            sql=sql,
+                            bindings=bindings,
+                            retryable_exceptions=retryable_exceptions,
+                        )
             except Exception as ex:
                 query_exception = ex
+            if namespaces:
+                namespaces.observe(sql, query_exception)
 
             elapsed_time = time.time() - pre
 
@@ -690,6 +772,21 @@ class FabricSparkConnectionManager(SQLConnectionManager):
 
 def _generic_backoff(attempt: int) -> float:
     return min(5 * (2 ** (attempt - 1)), 60)
+
+
+class _EmptyResult:
+    """Result of a namespace statement that was skipped because it already succeeded."""
+
+    description = None
+
+    def fetchall(self) -> list:
+        return []
+
+    def fetchmany(self, size: Optional[int] = None) -> list:
+        return []
+
+    def fetchone(self) -> None:
+        return None
 
 
 def _is_retryable_error(exc: Exception) -> str:

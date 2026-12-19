@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -119,11 +121,11 @@ public:
     read( char*  buffer,
           size_t nMaxBytesToRead ) = 0;
 
-    virtual size_t
+    virtual std::uintmax_t
     seek( long long int offset,
           int           origin = SEEK_SET ) = 0;
 
-    size_t
+    std::uintmax_t
     seekTo( uint64_t offset )
     {
         if ( offset > static_cast<uint64_t>( std::numeric_limits<long long int>::max() ) ) {
@@ -132,10 +134,10 @@ public:
         return seek( static_cast<long long int>( offset ) );
     }
 
-    [[nodiscard]] virtual std::optional<size_t>
+    [[nodiscard]] virtual std::optional<std::uintmax_t>
     size() const = 0;
 
-    [[nodiscard]] virtual size_t
+    [[nodiscard]] virtual std::uintmax_t
     tell() const = 0;
 
     virtual void
@@ -154,6 +156,41 @@ protected:
     }
 
     /**
+     * Adds a signed offset to an unsigned position. A negative result means the target is before the start.
+     * Results that do not fit into the signed return type throw instead of being silently saturated.
+     */
+    [[nodiscard]] static long long int
+    addOffsetToUnsignedPosition( const std::uintmax_t position,
+                                 const long long int  offset )
+    {
+        constexpr auto MAX_SIGNED = static_cast<std::uintmax_t>( std::numeric_limits<long long int>::max() );
+        if ( offset >= 0 ) {
+            const auto target = checkedAddition( position, static_cast<std::uintmax_t>( offset ) );
+            if ( !target || ( *target > MAX_SIGNED ) ) {
+                throw std::out_of_range( "Resolved seek offset does not fit into long long int!" );
+            }
+            return static_cast<long long int>( *target );
+        }
+
+        /* Compute the magnitude separately because negating LLONG_MIN overflows. */
+        const auto magnitude = static_cast<std::uintmax_t>( -( offset + 1 ) ) + 1;
+        if ( magnitude > position ) {
+            const auto difference = magnitude - position;
+            /* The difference is at most 2^63, which is LLONG_MIN when negated. */
+            if ( difference > MAX_SIGNED ) {
+                return std::numeric_limits<long long int>::lowest();
+            }
+            return -static_cast<long long int>( difference );
+        }
+
+        const auto target = position - magnitude;
+        if ( target > MAX_SIGNED ) {
+            throw std::out_of_range( "Resolved seek offset does not fit into long long int!" );
+        }
+        return static_cast<long long int>( target );
+    }
+
+    /**
      * Resolve an offset and origin to an absolute offset without clamping it to the file size. A negative
      * result means the target is before the start. SEEK_END requires a known size and throws otherwise.
      */
@@ -164,12 +201,12 @@ protected:
         switch ( origin )
         {
         case SEEK_CUR:
-            return saturatingAddition( static_cast<long long int>( tell() ), offset );
+            return addOffsetToUnsignedPosition( tell(), offset );
         case SEEK_SET:
             return offset;
         case SEEK_END:
             if ( const auto fileSize = size(); fileSize.has_value() ) {
-                return saturatingAddition( static_cast<long long int>( *fileSize ), offset );
+                return addOffsetToUnsignedPosition( *fileSize, offset );
             }
             throw std::logic_error( "File size is not available to seek from end!" );
         default:
@@ -182,11 +219,11 @@ protected:
      * Resolve an offset and clamp it to [0, size()]. Streaming readers may not know their size yet and
      * therefore do not clamp. Readers that must reject out-of-range seeks should use resolveOffset().
      */
-    [[nodiscard]] size_t
+    [[nodiscard]] std::uintmax_t
     effectiveOffset( long long int offset,
                      int           origin ) const
     {
-        const auto positiveOffset = static_cast<size_t>( std::max( resolveOffset( offset, origin ), 0LL ) );
+        const auto positiveOffset = static_cast<std::uintmax_t>( std::max( resolveOffset( offset, origin ), 0LL ) );
         /* Streaming file readers may return nullopt until EOF has been reached. */
         const auto fileSize = size();
         return fileSize.has_value() ? std::min( positiveOffset, *fileSize ) : positiveOffset;

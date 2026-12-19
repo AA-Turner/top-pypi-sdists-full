@@ -2,14 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <sstream>
 #include <utility>
@@ -24,6 +27,8 @@
     #include <filereader/Python.hpp>
 #endif
 
+#include "AnalyzeFeatures.hpp"
+#include "adler32.hpp"
 #include "crc32.hpp"
 #include "definitions.hpp"
 #include "deflate.hpp"
@@ -33,6 +38,53 @@
 
 namespace rapidgzip::deflate
 {
+[[nodiscard]] inline std::string
+escapeNonPrintable( std::string_view value )
+{
+    static constexpr char HEX_DIGITS[] = "0123456789abcdef";
+
+    std::string result;
+    result.reserve( value.size() );
+    for ( const auto character : value ) {
+        const auto byte = static_cast<unsigned char>( character );
+        if ( byte == '\\' ) {
+            result += "\\\\";
+        } else if ( ( byte >= 0x20U ) && ( byte <= 0x7EU ) ) {
+            result.push_back( static_cast<char>( byte ) );
+        } else {
+            result += "\\x";
+            result.push_back( HEX_DIGITS[byte >> 4U] );
+            result.push_back( HEX_DIGITS[byte & 0x0FU] );
+        }
+    }
+    return result;
+}
+
+
+template<typename Container>
+[[nodiscard]] inline std::string
+formatHeaderField( const gzip::HeaderField<Container>& field,
+                   const size_t                        maxDisplayBytes = 256 )
+{
+    if ( field.data.empty() ) {
+        return field.size == 0 ? std::string{} : "<not captured, " + std::to_string( field.size ) + " B>";
+    }
+
+    const auto data = std::string_view{
+        reinterpret_cast<const char*>( field.data.data() ), field.data.size() };
+    const auto displayedBytes = std::min( data.size(), maxDisplayBytes );
+    auto result = escapeNonPrintable( data.substr( 0, displayedBytes ) );
+    if ( field.skippedBytes() > 0 ) {
+        result += " ... (" + std::to_string( field.size ) + " B total, "
+                  + std::to_string( field.skippedBytes() ) + " B not captured)";
+    } else if ( data.size() > displayedBytes ) {
+        result += " ... (" + std::to_string( field.size ) + " B total, "
+                  + std::to_string( field.size - displayedBytes ) + " B not shown)";
+    }
+    return result;
+}
+
+
 inline void
 analyzeExtraString( std::string_view extra,
                     std::string_view prefix = "" )
@@ -47,8 +99,8 @@ analyzeExtraString( std::string_view extra,
          && ( extra[2] == 0x02 )  // subfield length is 2 B
          && ( extra[3] == 0x00 ) )
     {
-        const auto blockSize = ( static_cast<uint16_t>( static_cast<uint8_t>( extra[4] ) ) << 8U )
-                                 + static_cast<uint8_t>( extra[5] ) + 1U;
+        const auto blockSize = ( static_cast<uint16_t>( static_cast<uint8_t>( extra[5] ) ) << 8U )
+                                 + static_cast<uint8_t>( extra[4] ) + 1U;
         std::cout << prefix << "BGZF Metadata: Compressed Block Size: " << blockSize << "\n";
     }
 
@@ -209,42 +261,145 @@ analyzeExtraString( std::string_view extra,
 }
 
 
+[[nodiscard]] inline std::string
+formatValueStatistics( const std::vector<std::pair<double, uint64_t> >& valueCounts,
+                       const std::string_view                           unit )
+{
+    const auto total =
+        std::accumulate( valueCounts.begin(), valueCounts.end(), uint64_t( 0 ),
+                         [] ( const uint64_t sum, const auto& valueCount ) { return sum + valueCount.second; } );
+    if ( total == 0 ) {
+        return "Count: 0";
+    }
+
+    const auto valueAt =
+        [&valueCounts] ( const uint64_t index )
+        {
+            uint64_t cumulative{ 0 };
+            for ( const auto& [value, count] : valueCounts ) {
+                cumulative += count;
+                if ( index < cumulative ) {
+                    return value;
+                }
+            }
+            return valueCounts.back().first;
+        };
+
+    const auto percentile =
+        [&valueAt, total] ( const double quantile )
+        {
+            if ( total <= 1 ) {
+                return valueAt( 0 );
+            }
+
+            const auto position = quantile * static_cast<double>( total - 1 );
+            const auto lower = static_cast<uint64_t>( std::floor( position ) );
+            const auto upper = static_cast<uint64_t>( std::ceil( position ) );
+            const auto fraction = position - static_cast<double>( lower );
+            return valueAt( lower ) * ( 1.0 - fraction ) + valueAt( upper ) * fraction;
+        };
+
+    std::stringstream result;
+    result << "Count: " << total
+           << ", min: " << formatStatisticValue( valueCounts.front().first )
+           << ", p25: " << formatStatisticValue( percentile( 0.25 ) )
+           << ", median: " << formatStatisticValue( percentile( 0.5 ) )
+           << ", p75: " << formatStatisticValue( percentile( 0.75 ) )
+           << ", p90: " << formatStatisticValue( percentile( 0.90 ) )
+           << ", p99: " << formatStatisticValue( percentile( 0.99 ) )
+           << ", max: " << formatStatisticValue( valueCounts.back().first );
+    if ( !unit.empty() ) {
+        result << " " << unit;
+    }
+    return std::move( result ).str();
+}
+
+
+template<typename T>
+[[nodiscard]] std::string
+formatValueStatistics( const std::vector<T>&  values,
+                       const std::string_view unit )
+{
+    if ( values.empty() ) {
+        return "Count: 0";
+    }
+
+    auto sorted = values;
+    std::sort( sorted.begin(), sorted.end() );
+
+    std::vector<std::pair<double, uint64_t> > valueCounts;
+    valueCounts.reserve( sorted.size() );
+    for ( const auto value : sorted ) {
+        const auto doubleValue = static_cast<double>( value );
+        if ( valueCounts.empty() || ( valueCounts.back().first != doubleValue ) ) {
+            valueCounts.emplace_back( doubleValue, 1 );
+        } else {
+            valueCounts.back().second += 1;
+        }
+    }
+
+    return formatValueStatistics( valueCounts, unit );
+}
+
+
+template<size_t N>
+[[nodiscard]] std::string
+formatValueStatistics( const std::array<uint64_t, N>& counts,
+                       const size_t                   minValue,
+                       const std::string_view         unit )
+{
+    std::vector<std::pair<double, uint64_t> > valueCounts;
+    for ( size_t i = 0; i < counts.size(); ++i ) {
+        if ( counts[i] > 0 ) {
+            valueCounts.emplace_back( static_cast<double>( minValue ) + static_cast<double>( i ),
+                                      counts[i] );
+        }
+    }
+    return formatValueStatistics( valueCounts, unit );
+}
+
+
 [[nodiscard]] inline rapidgzip::Error
-analyze( UniqueFileReader inputFile,
-         const bool       verbose = false )
+analyze( UniqueFileReader        inputFile,
+         const bool              verbose = false,
+         const AnalyzeFeatureSet features = AnalyzeFeatureSet::all(),
+         const size_t            maxCapturedHeaderFieldSize = gzip::DEFAULT_MAX_CAPTURED_FIELD_SIZE )
 {
     using namespace rapidgzip;
     using Block = rapidgzip::deflate::Block</* Statistics */ true>;
 
-    const auto detectedFormat = determineFileTypeAndOffset( inputFile );
+    Error gzipHeaderError = Error::NONE;
+    std::optional<Error> checksumError;
+    const auto detectedFormat = determineFileTypeAndOffset( inputFile, &gzipHeaderError );
     if ( !detectedFormat ) {
-        throw std::invalid_argument( "Failed to detect a valid file format." );
+        throw std::invalid_argument( formatFileTypeDetectionError( gzipHeaderError ) );
     }
 
     const auto fileType = detectedFormat->first;
     std::optional<gzip::Header> gzipHeader;
     std::optional<zlib::Header> zlibHeader;
-    Block block;
+    const auto blockHolder = std::make_unique<Block>();
+    auto& block = *blockHolder;
     block.setTrackBackreferences( true );
 
-    size_t totalBytesRead = 0;
-    size_t streamBytesRead = 0;
+    uintmax_t totalBytesRead = 0;
+    uintmax_t streamBytesRead = 0;
 
     size_t totalBlockCount = 0;
     size_t streamBlockCount = 0;
     size_t streamCount = 0;
 
-    size_t headerOffset = 0;
+    uintmax_t headerOffset = 0;
 
     std::vector<size_t> precodeCodeLengths;
     std::vector<size_t> distanceCodeLengths;
     std::vector<size_t> literalCodeLengths;
 
-    std::vector<size_t> encodedStreamSizes;
-    std::vector<size_t> decodedStreamSizes;
+    std::vector<uintmax_t> encodedStreamSizes;
+    std::vector<uintmax_t> decodedStreamSizes;
 
-    std::vector<size_t> encodedBlockSizes;
-    std::vector<size_t> decodedBlockSizes;
+    std::vector<uintmax_t> encodedBlockSizes;
+    std::vector<uintmax_t> decodedBlockSizes;
     std::vector<double> compressionRatios;
     std::map<deflate::CompressionType, size_t> compressionTypes;
 
@@ -259,12 +414,57 @@ analyze( UniqueFileReader inputFile,
     std::vector<size_t> farthestBackreferences;
 
     CRC32Calculator crc32Calculator;
+    Adler32Calculator adler32Calculator;
 
     gzip::BitReader bitReader{ std::move( inputFile ) };
 
     while ( true ) {
-        if ( bitReader.eof() ) {
-            std::cout << "Bit reader EOF reached at " << formatBits( bitReader.tell() ) << "\n";
+        /* Only padding after a member is valid. Leading zeros are not a valid stream start, matching GNU gzip
+         * and the decoder. Zeros followed by another member are trailing garbage, also like the decoder. Do not
+         * skip zeros inside a member because the next deflate block may legitimately start with a zero byte. */
+        const auto atMemberBoundary =
+            [&] ()
+            {
+                switch ( fileType )
+                {
+                case FileType::NONE:
+                    throw std::invalid_argument( "Failed to detect a valid file format." );
+                case FileType::BZIP2:
+                    throw std::invalid_argument( "Detected bzip2 format, for which analyzing is not yet supported." );
+                case FileType::GZIP:
+                case FileType::BGZF:
+                    return !gzipHeader;
+                case FileType::ZLIB:
+                    return !zlibHeader;
+                case FileType::DEFLATE:
+                    return false;
+                }
+                return false;
+            } ();
+        if ( atMemberBoundary && ( streamCount > 0 ) && !bitReader.eof() ) {
+            if ( gzip::skipZeroPadding( bitReader ) == gzip::ZeroPaddingResult::NONZERO_AFTER_ZERO_PADDING ) {
+                std::cerr << "Encountered non-zero data after trailing zero padding!\n";
+                return Error::INVALID_GZIP_HEADER;
+            }
+        }
+        /* BitReader::eof() cannot detect the end of an unknown-size stream, so probe for one more bit. */
+        auto atEndOfFile = bitReader.eof();
+        if ( !atEndOfFile ) {
+            try {
+                (void)bitReader.peek<1>();
+            } catch ( const EndOfFileReached& ) {
+                atEndOfFile = true;
+            }
+        }
+        if ( atEndOfFile ) {
+            /* EOF inside a member without its footer, or before the final raw DEFLATE block, is a truncated stream. */
+            if ( gzipHeader || zlibHeader || ( ( fileType == FileType::DEFLATE ) && !block.isLastBlock() ) ) {
+                std::cerr << "Encountered EOF inside gzip/zlib stream!\n";
+                return Error::END_OF_FILE;
+            }
+            if ( features.contains( AnalyzeFeature::STREAM_INFO ) ) {
+                std::cout << "Bit reader EOF reached at " << formatBits( bitReader.tell() ) << "\n";
+            }
             break;
         }
 
@@ -285,7 +485,7 @@ analyze( UniqueFileReader inputFile,
             if ( !gzipHeader ) {
                 headerOffset = bitReader.tell();
 
-                const auto [header, error] = gzip::readHeader( bitReader );
+                const auto [header, error] = gzip::readHeader( bitReader, maxCapturedHeaderFieldSize );
                 if ( error != Error::NONE ) {
                     std::cerr << "Encountered error: " << toString( error ) << " while trying to read gzip header!\n";
                     return error;
@@ -293,6 +493,8 @@ analyze( UniqueFileReader inputFile,
 
                 crc32Calculator.reset();
                 gzipHeader = header;
+                block.reset();
+                block.setTrackBackreferences( true );
                 block.setInitialWindow();
 
                 /* Analysis Information */
@@ -301,44 +503,41 @@ analyze( UniqueFileReader inputFile,
                 streamBlockCount = 0;
                 streamBytesRead = 0;
 
-                std::cout << "Gzip header:\n";
-                std::cout << "    Gzip Stream Count   : " << streamCount << "\n";
-                std::cout << "    Compressed Offset   : " << formatBits( headerOffset ) << "\n";
-                std::cout << "    Uncompressed Offset : " << totalBytesRead << " B\n";
-                if ( header.fileName ) {
-                    std::cout << "    File Name           : " << *header.fileName << "\n";
-                }
-                std::cout << "    Modification Time   : " << header.modificationTime << "\n";
-                std::cout << "    OS                  : " << gzip::getOperatingSystemName( header.operatingSystem )
-                          << "\n";
-                std::cout << "    Flags               : " << gzip::getExtraFlagsDescription( header.extraFlags )
-                          << "\n";
-                if ( header.comment ) {
-                    std::cout << "    Comment             : " << *header.comment << "\n";
-                }
-                if ( header.extra ) {
-                    std::stringstream extraString;
-                    extraString << header.extra->size() << " B: ";
-                    for ( const auto value : *header.extra ) {
-                        if ( static_cast<bool>( std::isprint( value ) ) ) {
-                            extraString << value;
-                        } else {
-                            std::stringstream hexCode;
-                            hexCode << std::hex << std::setw( 2 ) << std::setfill( '0' ) << static_cast<int>( value );
-                            extraString << '\\' << 'x' << hexCode.str();
+                if ( features.contains( AnalyzeFeature::STREAM_INFO ) ) {
+                    std::cout << "Gzip header:\n";
+                    std::cout << "    Gzip Stream Count   : " << streamCount << "\n";
+                    std::cout << "    Compressed Offset   : " << formatBits( headerOffset ) << "\n";
+                    std::cout << "    Uncompressed Offset : " << totalBytesRead << " B\n";
+                    if ( header.fileName ) {
+                        std::cout << "    File Name           : " << formatHeaderField( *header.fileName ) << "\n";
+                    }
+                    std::cout << "    Modification Time   : " << header.modificationTime << "\n";
+                    std::cout << "    OS                  : " << gzip::getOperatingSystemName( header.operatingSystem )
+                              << "\n";
+                    std::cout << "    Flags               : " << gzip::getExtraFlagsDescription( header.extraFlags )
+                              << "\n";
+                    if ( header.comment ) {
+                        std::cout << "    Comment             : " << formatHeaderField( *header.comment ) << "\n";
+                    }
+                    if ( header.extra ) {
+                        std::cout << "    Extra               : " << header.extra->size << " B: "
+                                  << formatHeaderField( *header.extra ) << "\n";
+                        if ( header.extra->data.size() == header.extra->size ) {
+                            const auto extraView =
+                                header.extra->data.empty()
+                                ? std::string_view{}
+                                : std::string_view( reinterpret_cast<const char*>( header.extra->data.data() ),
+                                                    header.extra->data.size() );
+                            analyzeExtraString( extraView, "        " );
                         }
                     }
-                    std::cout << "    Extra               : " << extraString.str() << "\n";
-                    analyzeExtraString( { reinterpret_cast<const char*>( header.extra->data() ),
-                                          header.extra->size() },
-                                        "        " );
+                    if ( header.crc16 ) {
+                        std::stringstream crc16String;
+                        crc16String << std::hex << std::setw( 16 ) << std::setfill( '0' ) << *header.crc16;
+                        std::cout << "    CRC16               : 0x" << crc16String.str() << "\n";
+                    }
+                    std::cout << "\n";
                 }
-                if ( header.crc16 ) {
-                    std::stringstream crc16String;
-                    crc16String << std::hex << std::setw( 16 ) << std::setfill( '0' ) << *header.crc16;
-                    std::cout << "    CRC16               : 0x" << crc16String.str() << "\n";
-                }
-                std::cout << "\n";
             }
             break;
 
@@ -352,7 +551,10 @@ analyze( UniqueFileReader inputFile,
                     return error;
                 }
 
+                adler32Calculator.reset();
                 zlibHeader = header;
+                block.reset();
+                block.setTrackBackreferences( true );
                 block.setInitialWindow();
 
                 /* Analysis Information */
@@ -361,14 +563,16 @@ analyze( UniqueFileReader inputFile,
                 streamBlockCount = 0;
                 streamBytesRead = 0;
 
-                std::cout << "Zlib header:\n";
-                std::cout << "    Gzip Stream Count   : " << streamCount << "\n";
-                std::cout << "    Compressed Offset   : " << formatBits( headerOffset ) << "\n";
-                std::cout << "    Uncompressed Offset : " << totalBytesRead << " B\n";
-                std::cout << "    Window Size         : " << header.windowSize << "\n";
-                std::cout << "    Compression Level   : " << toString( header.compressionLevel ) << "\n";
-                std::cout << "    Dictionary ID       : " << header.dictionaryID << "\n";
-                std::cout << "\n";
+                if ( features.contains( AnalyzeFeature::STREAM_INFO ) ) {
+                    std::cout << "Zlib header:\n";
+                    std::cout << "    Gzip Stream Count   : " << streamCount << "\n";
+                    std::cout << "    Compressed Offset   : " << formatBits( headerOffset ) << "\n";
+                    std::cout << "    Uncompressed Offset : " << totalBytesRead << " B\n";
+                    std::cout << "    Window Size         : " << header.windowSize << "\n";
+                    std::cout << "    Compression Level   : " << toString( header.compressionLevel ) << "\n";
+                    std::cout << "    Dictionary ID       : " << header.dictionaryID << "\n";
+                    std::cout << "\n";
+                }
             }
             break;
 
@@ -387,7 +591,7 @@ analyze( UniqueFileReader inputFile,
         }
         const auto blockDataOffset = bitReader.tell();
 
-        size_t uncompressedBlockSize = 0;
+        uintmax_t uncompressedBlockSize = 0;
         const auto uncompressedBlockOffset = totalBytesRead;
         const auto uncompressedBlockOffsetInStream = streamBytesRead;
 
@@ -411,6 +615,9 @@ analyze( UniqueFileReader inputFile,
 
             for ( const auto& buffer : buffers.data ) {
                 crc32Calculator.update( reinterpret_cast<const char*>( buffer.data() ), buffer.size() );
+                if ( fileType == FileType::ZLIB ) {
+                    adler32Calculator.update( buffer.data(), buffer.size() );
+                }
             }
         }
 
@@ -451,8 +658,8 @@ analyze( UniqueFileReader inputFile,
 
                 for ( const auto codeLength : codeLengths ) {
                     if ( codeLength > 0 ) {
-                        min = std::min( min, static_cast<uint32_t>( codeLength ) );
-                        max = std::max( max, static_cast<uint32_t>( codeLength ) );
+                        min = std::min<uint32_t>( min, static_cast<uint32_t>( codeLength ) );
+                        max = std::max<uint32_t>( max, static_cast<uint32_t>( codeLength ) );
                         nonZeroCount++;
                     }
                     lengthCounts.at( codeLength )++;
@@ -486,23 +693,27 @@ analyze( UniqueFileReader inputFile,
                 return std::move( result ).str();
             };
 
-        std::cout
-            << "Deflate block:\n"
-            << "    Final Block                : " << ( block.isLastBlock() ? "True" : "False" ) << "\n"
-            << "    Compression Type           : " << toString( block.compressionType() ) << "\n"
-            << "    File Statistics:\n"
-            << "        Total Block Count      : " << totalBlockCount << "\n"
-            << "        Compressed Offset      : " << formatBits( blockOffset ) << "\n"
-            << "        Uncompressed Offset    : " << uncompressedBlockOffset << " B\n"
-            << "        Compressed Data Offset : " << formatBits( blockDataOffset ) << "\n"
-            << "    Gzip Stream Statistics:\n"
-            << "        Block Count            : " << streamBlockCount << "\n"
-            << "        Compressed Offset      : " << formatBits( blockOffset - headerOffset ) << "\n"
-            << "        Uncompressed Offset    : " << uncompressedBlockOffsetInStream << " B\n"
-            << "    Farthest Backreference     : " << formatBytes( farthestBackreference ) << "\n"
-            << "    Compressed Size            : " << formatBits( compressedSizeInBits ) << "\n"
-            << "    Uncompressed Size          : " << uncompressedBlockSize << " B\n"
-            << "    Compression Ratio          : " << compressionRatio << "\n";
+        bool printedBlockInformation{ false };
+        if ( features.contains( AnalyzeFeature::BLOCK_INFO ) ) {
+            printedBlockInformation = true;
+            std::cout
+                << "Deflate block:\n"
+                << "    Final Block                : " << ( block.isLastBlock() ? "True" : "False" ) << "\n"
+                << "    Compression Type           : " << toString( block.compressionType() ) << "\n"
+                << "    File Statistics:\n"
+                << "        Total Block Count      : " << totalBlockCount << "\n"
+                << "        Compressed Offset      : " << formatBits( blockOffset ) << "\n"
+                << "        Uncompressed Offset    : " << uncompressedBlockOffset << " B\n"
+                << "        Compressed Data Offset : " << formatBits( blockDataOffset ) << "\n"
+                << "    Gzip Stream Statistics:\n"
+                << "        Block Count            : " << streamBlockCount << "\n"
+                << "        Compressed Offset      : " << formatBits( blockOffset - headerOffset ) << "\n"
+                << "        Uncompressed Offset    : " << uncompressedBlockOffsetInStream << " B\n"
+                << "    Farthest Backreference     : " << formatBytes( farthestBackreference ) << "\n"
+                << "    Compressed Size            : " << formatBits( compressedSizeInBits ) << "\n"
+                << "    Uncompressed Size          : " << uncompressedBlockSize << " B\n"
+                << "    Compression Ratio          : " << compressionRatio << "\n";
+        }
         if ( block.compressionType() == deflate::CompressionType::DYNAMIC_HUFFMAN ) {
             const VectorView<uint8_t> precodeCL{ block.precodeCL().data(), block.precodeCL().size() };
             const VectorView<uint8_t> distanceCL{ block.distanceAndLiteralCL().data() + block.codeCounts.literal,
@@ -517,13 +728,24 @@ analyze( UniqueFileReader inputFile,
             distanceCodeLengths.emplace_back( block.codeCounts.distance );
             literalCodeLengths.emplace_back( block.codeCounts.literal );
 
-            std::cout
-                << "    Huffman Alphabets:\n"
-                << "        Precode  : " << printCodeLengthStatistics( precodeCL, block.codeCounts.precode ) << "\n"
-                << "        Distance : " << printCodeLengthStatistics( distanceCL, block.codeCounts.distance ) << "\n"
-                << "        Literals : " << printCodeLengthStatistics( literalCL, block.codeCounts.literal ) << "\n";
+            if ( features.contains( AnalyzeFeature::HUFFMAN_INFO ) ) {
+                printedBlockInformation = true;
+                if ( !features.contains( AnalyzeFeature::BLOCK_INFO ) ) {
+                    std::cout << "Deflate block at " << formatBits( blockOffset ) << ":\n";
+                }
+                std::cout
+                    << "    Huffman Alphabets:\n"
+                    << "        Precode  : "
+                    << printCodeLengthStatistics( precodeCL, block.codeCounts.precode ) << "\n"
+                    << "        Distance : "
+                    << printCodeLengthStatistics( distanceCL, block.codeCounts.distance ) << "\n"
+                    << "        Literals : "
+                    << printCodeLengthStatistics( literalCL, block.codeCounts.literal ) << "\n";
+            }
         }
-        if ( ( uncompressedBlockSize > 0 ) && block.compressionType() != deflate::CompressionType::UNCOMPRESSED ) {
+        if ( features.contains( AnalyzeFeature::BLOCK_INFO )
+             && ( uncompressedBlockSize > 0 )
+             && ( block.compressionType() != deflate::CompressionType::UNCOMPRESSED ) ) {
             std::cout
                 << "    Symbol Types:\n"
                 << "        Literal         : " << formatSymbolType( block.symbolTypes.literal ) << "\n"
@@ -554,21 +776,23 @@ analyze( UniqueFileReader inputFile,
         }
         mergedBackreferences.resize( std::min( backreferences.size(), currentRef + 1 ) );
 
-        if ( verbose && ( uncompressedBlockSize > 0 ) ) {
-            std::cout << "    Back-references to the preceding window:";
-            for ( const auto& [distance, length] : backreferences ) {
-                std::cout << " " << length << "@" << distance;
-            }
-            std::cout << "\n";
+        if ( features.contains( AnalyzeFeature::BLOCK_INFO ) ) {
+            if ( verbose && ( uncompressedBlockSize > 0 ) ) {
+                std::cout << "    Back-references to the preceding window:";
+                for ( const auto& [distance, length] : backreferences ) {
+                    std::cout << " " << length << "@" << distance;
+                }
+                std::cout << "\n";
 
-            std::cout << "    Merged back-references to preceding window:";
-            for ( const auto& [distance, length] : mergedBackreferences ) {
-                std::cout << " " << length << "@" << distance;
+                std::cout << "    Merged back-references to preceding window:";
+                for ( const auto& [distance, length] : mergedBackreferences ) {
+                    std::cout << " " << length << "@" << distance;
+                }
+                std::cout << "\n";
             }
-            std::cout << "\n";
+            std::cout << "    Number of back-references        : " << backreferences.size() << "\n";
+            std::cout << "    Number of merged back-references : " << mergedBackreferences.size() << "\n";
         }
-        std::cout << "    Number of back-references        : " << backreferences.size() << "\n";
-        std::cout << "    Number of merged back-references : " << mergedBackreferences.size() << "\n";
 
         for ( const auto& [distance, length] : backreferences ) {
             globalBackReferenceLengthHistogram.merge( length );
@@ -578,24 +802,29 @@ analyze( UniqueFileReader inputFile,
         if ( uncompressedBlockSize >= 32_Ki ) {
             std::vector<bool> usedWindowSymbols( 32_Ki, false );
             for ( const auto& [distance, length] : backreferences ) {
-                const auto begin = static_cast<uint16_t>( distance >= 32_Ki ? 0 : ( 32_Ki - distance ) );
+                const auto begin = static_cast<uint16_t>( saturatingSubtraction( 32_Ki, distance ) );
                 const auto end = static_cast<uint16_t>( std::min( 32_Ki, static_cast<uint64_t>( begin ) + length ) );
                 for ( auto it = usedWindowSymbols.begin() + begin; it != usedWindowSymbols.begin() + end; ++it ) {
                     *it = true;
                 }
             }
             const auto usedWindowSymbolCount = std::count( usedWindowSymbols.begin(), usedWindowSymbols.end(), true );
-            std::cout << "    Used window symbols              : " << usedWindowSymbolCount << " ("
-                      << static_cast<double>( usedWindowSymbolCount ) / static_cast<double>( 32_Ki ) * 100.0 << " %)\n";
+            if ( features.contains( AnalyzeFeature::BLOCK_INFO ) ) {
+                std::cout << "    Used window symbols              : " << usedWindowSymbolCount << " ("
+                          << static_cast<double>( usedWindowSymbolCount ) / static_cast<double>( 32_Ki ) * 100.0
+                          << " %)\n";
+            }
 
             for ( size_t i = 0; i < usedWindowSymbols.size(); ++i ) {
                 if ( usedWindowSymbols[i] ) {
-                    globalUsedWindowSymbolsHistogram.merge( i );
+                    globalUsedWindowSymbolsHistogram.merge( static_cast<uint16_t>( i ) );
                     ++globalUsedWindowSymbols.at( i );
                 }
             }
         }
-        std::cout << "\n";
+        if ( printedBlockInformation ) {
+            std::cout << "\n";
+        }
 
         farthestBackreferences.emplace_back( farthestBackreference );
 
@@ -618,9 +847,11 @@ analyze( UniqueFileReader inputFile,
 
             std::stringstream crcAsString;
             crcAsString << "0x" << std::hex << std::setw( 8 ) << std::setfill( '0' ) << footer.crc32;
-            std::cout << "Gzip footer:\n";
-            std::cout << "    Decompressed Size % 2^32  : " << footer.uncompressedSize << "\n";
-            std::cout << "    CRC32                     : " << std::move( crcAsString ).str() << "\n";
+            if ( features.contains( AnalyzeFeature::STREAM_INFO ) ) {
+                std::cout << "Gzip footer:\n";
+                std::cout << "    Decompressed Size % 2^32  : " << footer.uncompressedSize << "\n";
+                std::cout << "    CRC32                     : " << std::move( crcAsString ).str() << "\n";
+            }
 
             if ( static_cast<uint32_t>( streamBytesRead ) != footer.uncompressedSize ) {
                 std::stringstream message;
@@ -636,6 +867,7 @@ analyze( UniqueFileReader inputFile,
                 }
             } catch ( const std::domain_error& exception ) {
                 std::cerr << "CRC32 validation for gzip stream failed with: " << exception.what() << "\n";
+                checksumError = Error::LENGTH_CHECKSUM_MISMATCH;
             }
 
             gzipHeader = {};
@@ -652,8 +884,20 @@ analyze( UniqueFileReader inputFile,
 
             std::stringstream checksumAsString;
             checksumAsString << "0x" << std::hex << std::setw( 8 ) << std::setfill( '0' ) << footer.adler32;
-            std::cout << "Zlib footer:\n";
-            std::cout << "    Adler32 : " << std::move( checksumAsString ).str() << "\n";
+            if ( features.contains( AnalyzeFeature::STREAM_INFO ) ) {
+                std::cout << "Zlib footer:\n";
+                std::cout << "    Adler32 : " << std::move( checksumAsString ).str() << "\n";
+            }
+
+            try {
+                if ( adler32Calculator.verify( footer.adler32 ) ) {
+                    std::cerr << "Validated Adler32 0x" << std::hex << adler32Calculator.adler32() << std::dec
+                              << " for zlib stream.\n";
+                }
+            } catch ( const std::domain_error& exception ) {
+                std::cerr << "Adler32 validation for zlib stream failed with: " << exception.what() << "\n";
+                checksumError = Error::LENGTH_CHECKSUM_MISMATCH;
+            }
 
             zlibHeader = {};
 
@@ -705,128 +949,147 @@ analyze( UniqueFileReader inputFile,
             return std::move( result ).str();
         };
 
-    std::cout
-        << "\n\n== Benchmark Profile (Cumulative Times) ==\n"
-        << "\n"
-        << "readDynamicHuffmanCoding : " << printCategorizedDuration( block.durations.readDynamicHeader ) << "\n"
-        << "readData                 : " << printCategorizedDuration( block.durations.readData ) << "\n"
-        << "Dynamic Huffman Initialization in Detail:\n"
-        << "    Read precode       : " << printHeaderDuration( block.durations.readPrecode ) << "\n"
-        << "    Create precode HC  : " << printHeaderDuration( block.durations.createPrecodeHC ) << "\n"
-        << "    Apply precode HC   : " << printHeaderDuration( block.durations.applyPrecodeHC ) << "\n"
-        << "    Create distance HC : " << printHeaderDuration( block.durations.createDistanceHC ) << "\n"
-        << "    Create literal HC  : " << printHeaderDuration( block.durations.createLiteralHC ) << "\n"
-        << "\n"
-        << "\n";
-
-    if ( ( precodeCodings.size() > 1 ) || ( distanceCodings.size() > 1 ) || ( literalCodings.size() > 1 ) ) {
+    if ( features.contains( AnalyzeFeature::PROFILE ) ) {
         std::cout
-            << "== Alphabet Statistics ==\n"
+            << "\n\n== Benchmark Profile (Cumulative Times) ==\n"
             << "\n"
-            << "Precode  : " << printAlphabetStatistics( precodeCodings ) << "\n"
-            << "Distance : " << printAlphabetStatistics( distanceCodings ) << "\n"
-            << "Literals : " << printAlphabetStatistics( literalCodings ) << "\n"
-            << "\n";
-    }
-
-    if ( precodeCodeLengths.size() > 1 ) {
-        std::cout
-            << "== Precode Code Length Count Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ precodeCodeLengths, /* bin count */ 8 }.plot()
-            << "\n";
-    }
-
-    if ( distanceCodeLengths.size() > 1 ) {
-        std::cout
-            << "== Distance Code Length Count Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ distanceCodeLengths, /* bin count */ 8 }.plot()
-            << "\n";
-    }
-
-    if ( literalCodeLengths.size() > 1 ) {
-        std::cout
-            << "== Literal Code Length Count Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ literalCodeLengths, /* bin count */ 8 }.plot()
+            << "readDynamicHuffmanCoding : " << printCategorizedDuration( block.durations.readDynamicHeader ) << "\n"
+            << "readData                 : " << printCategorizedDuration( block.durations.readData ) << "\n"
+            << "Dynamic Huffman Initialization in Detail:\n"
+            << "    Read precode       : " << printHeaderDuration( block.durations.readPrecode ) << "\n"
+            << "    Create precode HC  : " << printHeaderDuration( block.durations.createPrecodeHC ) << "\n"
+            << "    Apply precode HC   : " << printHeaderDuration( block.durations.applyPrecodeHC ) << "\n"
+            << "    Create distance HC : " << printHeaderDuration( block.durations.createDistanceHC ) << "\n"
+            << "    Create literal HC  : " << printHeaderDuration( block.durations.createLiteralHC ) << "\n"
             << "\n"
             << "\n";
     }
 
-    if ( farthestBackreferences.size() > 1 ) {
-        std::cout
-            << "\n== Farthest Backreferences Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ farthestBackreferences, 8, "Bytes" }.plot()
-            << "\n";
+    if ( features.contains( AnalyzeFeature::HUFFMAN_STATS ) ) {
+        if ( ( precodeCodings.size() > 1 ) || ( distanceCodings.size() > 1 ) || ( literalCodings.size() > 1 ) ) {
+            std::cout
+                << "== Alphabet Statistics ==\n"
+                << "\n"
+                << "Precode  : " << printAlphabetStatistics( precodeCodings ) << "\n"
+                << "Distance : " << printAlphabetStatistics( distanceCodings ) << "\n"
+                << "Literals : " << printAlphabetStatistics( literalCodings ) << "\n"
+                << "\n";
+        }
+
+        if ( precodeCodeLengths.size() > 1 ) {
+            std::cout
+                << "== Precode Code Length Count Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( precodeCodeLengths, "code lengths" ) << "\n"
+                << Histogram<size_t>{ precodeCodeLengths, /* bin count */ 8 }.plot()
+                << "\n";
+        }
+
+        if ( distanceCodeLengths.size() > 1 ) {
+            std::cout
+                << "== Distance Code Length Count Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( distanceCodeLengths, "code lengths" ) << "\n"
+                << Histogram<size_t>{ distanceCodeLengths, /* bin count */ 8 }.plot()
+                << "\n";
+        }
+
+        if ( literalCodeLengths.size() > 1 ) {
+            std::cout
+                << "== Literal Code Length Count Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( literalCodeLengths, "code lengths" ) << "\n"
+                << Histogram<size_t>{ literalCodeLengths, /* bin count */ 8 }.plot()
+                << "\n"
+                << "\n";
+        }
     }
 
-    if ( globalBackReferenceLengthHistogram.statistics().count > 3 /* 2 are always inserted for min, max! */ ) {
-        std::cout
-            << "\n== Histogram of Backreference Lengths ==\n"
-            << "\n"
-            << globalBackReferenceLengthHistogram.plot()
-            << "\n";
+    if ( features.contains( AnalyzeFeature::BLOCK_STATS ) ) {
+        if ( farthestBackreferences.size() > 1 ) {
+            std::cout
+                << "\n== Farthest Backreferences Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( farthestBackreferences, "Bytes" ) << "\n"
+                << Histogram<size_t>{ farthestBackreferences, 8, "Bytes" }.plot()
+                << "\n";
+        }
+
+        if ( globalBackReferenceLengthHistogram.statistics().count > 3 /* 2 are always inserted for min, max! */ ) {
+            std::cout
+                << "\n== Histogram of Backreference Lengths ==\n"
+                << "\n"
+                << formatValueStatistics( globalbackReferenceLengths, 0, "Bytes" ) << "\n"
+                << globalBackReferenceLengthHistogram.plot()
+                << "\n";
+        }
+
+        std::cout << "Counts for each length in the range [3,258]:\n";
+        for ( const auto count : globalbackReferenceLengths ) {
+            std::cout << " " << count;
+        }
+        std::cout << "\n";
+
+        if ( globalUsedWindowSymbolsHistogram.statistics().count > 3 /* 2 are always inserted for min, max! */ ) {
+            std::cout
+                << "\n== Histogram for Window Symbol Usage ==\n"
+                << "\n"
+                << formatValueStatistics( globalUsedWindowSymbols, 0, "Bytes" ) << "\n"
+                << globalUsedWindowSymbolsHistogram.plot()
+                << "\n";
+        }
+
+        /*    << "Counts for used symbols for each window offset in the range [0,32*1024]:\n";
+        for ( const auto count : globalUsedWindowSymbols ) {
+            std::cout << " " << count;
+        }*/
+
+        if ( totalBlockCount > 1 ) {
+            std::cout
+                << "\n"
+                << "\n"
+                << "== Encoded Block Size Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( encodedBlockSizes, "bits" ) << "\n"
+                << Histogram<uintmax_t>{ encodedBlockSizes, 8, "bits" }.plot()
+                << "\n"
+                << "\n"
+                << "== Decoded Block Size Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( decodedBlockSizes, "Bytes" ) << "\n"
+                << Histogram<uintmax_t>{ decodedBlockSizes, 8, "Bytes" }.plot()
+                << "\n"
+                << "\n== Compression Ratio Distribution ==\n"
+                << "\n"
+                << formatValueStatistics( compressionRatios, "" ) << "\n"
+                << Histogram<double>{ compressionRatios, 8, "Bytes" }.plot()
+                << "\n";
+        }
     }
 
-    std::cout << "Counts for each length in the range [3,258]:\n";
-    for ( const auto count : globalbackReferenceLengths ) {
-        std::cout << " " << count;
-    }
-    std::cout << "\n";
-
-    if ( globalUsedWindowSymbolsHistogram.statistics().count > 3 /* 2 are always inserted for min, max! */ ) {
-        std::cout
-            << "\n== Histogram for Window Symbol Usage ==\n"
-            << "\n"
-            << globalUsedWindowSymbolsHistogram.plot()
-            << "\n";
-    }
-
-    /*    << "Counts for used symbols for each window offset in the range [0,32*1024]:\n";
-    for ( const auto count : globalUsedWindowSymbols ) {
-        std::cout << " " << count;
-    }*/
-
-    if ( totalBlockCount > 1 ) {
-        std::cout
-            << "\n"
-            << "\n"
-            << "== Encoded Block Size Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ encodedBlockSizes, 8, "bits" }.plot()
-            << "\n"
-            << "\n"
-            << "== Decoded Block Size Distribution ==\n"
-            << "\n"
-            << Histogram<size_t>{ decodedBlockSizes, 8, "Bytes" }.plot()
-            << "\n"
-            << "\n== Compression Ratio Distribution ==\n"
-            << "\n"
-            << Histogram<double>{ compressionRatios, 8, "Bytes" }.plot()
-            << "\n";
-    }
-
-    if ( streamCount > 1 ) {
+    if ( features.contains( AnalyzeFeature::STREAM_INFO ) && ( streamCount > 1 ) ) {
         std::cout
         << "\n== Compressed Stream Sizes for " << encodedStreamSizes.size() << " streams ==\n"
         << "\n"
-        << Histogram<size_t>{ encodedStreamSizes, 8, "Bytes" }.plot()
+        << formatValueStatistics( encodedStreamSizes, "Bytes" ) << "\n"
+        << Histogram<uintmax_t>{ encodedStreamSizes, 8, "Bytes" }.plot()
         << "\n"
         << "\n== Decompressed Stream Sizes for " << decodedStreamSizes.size() << " streams ==\n"
         << "\n"
-        << Histogram<size_t>{ decodedStreamSizes, 8, "Bytes" }.plot()
+        << formatValueStatistics( decodedStreamSizes, "Bytes" ) << "\n"
+        << Histogram<uintmax_t>{ decodedStreamSizes, 8, "Bytes" }.plot()
         << "\n";
     }
 
-    std::cout << "== Deflate Block Compression Types ==\n\n";
-    for ( const auto& [compressionType, count] : compressionTypes ) {
-        std::cout << std::setw( 10 ) << toString( compressionType ) << " : " << count << "\n";
+    if ( features.contains( AnalyzeFeature::BLOCK_STATS ) ) {
+        std::cout << "== Deflate Block Compression Types ==\n\n";
+        for ( const auto& [compressionType, count] : compressionTypes ) {
+            std::cout << std::setw( 10 ) << toString( compressionType ) << " : " << count << "\n";
+        }
     }
 
     std::cout << std::endl;
 
-    return Error::NONE;
+    return checksumError.value_or( Error::NONE );
 }
 }  // namespace rapidgzip::deflate

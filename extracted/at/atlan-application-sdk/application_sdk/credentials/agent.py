@@ -45,9 +45,10 @@ import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk.common.transforms import transform_agent_credentials
+from application_sdk.credentials.envelope import open_agent_spec
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
@@ -186,7 +187,11 @@ async def resolve_agent_credential(
           returns False without a fetch anchor (``secret-path`` or
           ``key-type: single-key``) and routing falls through to
           ``credential_guid`` instead.
+
+        A sealed spec (``agent-json-envelope``) is opened first, here in the
+        activity, so the configuration exists in the clear only in memory.
     """
+    spec = open_agent_spec(spec)
     raw = spec.to_raw_dict()
 
     if spec.value_sources is not None:
@@ -317,9 +322,9 @@ def _pick_key(secret: Any, name: str, key: str, field: str) -> Any:
     bundle: Any = secret
     if isinstance(secret, str):
         try:
-            bundle = orjson.loads(secret)
+            bundle = msgspec.json.decode(secret)
         except (
-            orjson.JSONDecodeError
+            msgspec.DecodeError
         ):  # conformance: ignore[E002] not JSON: a single-value secret, handled below
             bundle = None
     if isinstance(bundle, dict) and key in bundle:
@@ -437,8 +442,8 @@ async def _fetch_bundle(secret_store: SecretStore, secret_path: str) -> dict[str
         # Some SecretStore backends may return a dict directly; accept it.
         return raw
     try:
-        bundle = orjson.loads(raw)
-    except orjson.JSONDecodeError as exc:
+        bundle = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         raise CredentialParseError(
             f"Agent secret bundle at '{secret_path}' is not valid JSON: {exc}",
             credential_name=secret_path,
@@ -772,7 +777,17 @@ async def check_secret_store_access(
 
     On any non-fatal outcome ``resolved`` carries the substituted credential dict
     so the caller can build credentials without a second store fetch.
+
+    A sealed spec is opened here, whether or not the caller already did (an
+    opened spec is not opened twice). That is the one way this raises: an
+    envelope that does not open is not a verdict on the store.
+
+    Raises:
+        AgentJsonKeyMismatchError: *spec* is sealed for a key this worker does
+            not hold (retryable).
+        CredentialParseError: *spec* is sealed and the envelope does not open.
     """
+    spec = open_agent_spec(spec)
     if spec.value_sources is not None and (
         secret_store is not None or not spec.value_sources
     ):

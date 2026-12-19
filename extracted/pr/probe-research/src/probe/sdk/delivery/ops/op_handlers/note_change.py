@@ -176,7 +176,9 @@ def _deliver(client: Any, op: dict, op_path: Path) -> dict:
         # Pinned to the version it was read at, so it applies only if that send did not.
         answer = _send(client, change.target, entity_id, sub_id, sent, route=route)
         if answer is not None:
-            return _record_landed(where, change, sent["base_version"], answer)
+            stored = get_stored_form(_get_field(sub_id), sent["text"])
+            return _refresh_checkout(client, change, entity_id, sub_id, stored,
+                                     _record_landed(where, change, sent["base_version"], answer))
     for _ in range(_ATTEMPTS):
         document, version = _read_note(client, change.target, entity_id, sub_id)
         if change.change is ChangeKind.REPLACE and document == change.text:
@@ -184,8 +186,8 @@ def _deliver(client: Any, op: dict, op_path: Path) -> dict:
                                   {"notes_version": version, "already_landed": True})
         if sent is not None and document == sent["text"]:
             # Exactly the text last sent, after its key's replay window: that send landed.
-            return _record_landed(where, change, sent["base_version"],
-                                  {"notes_version": version, "already_landed": True})
+            return _refresh_checkout(client, change, entity_id, sub_id, document, _record_landed(
+                where, change, sent["base_version"], {"notes_version": version, "already_landed": True}))
         if is_unsure and change.change is not ChangeKind.REPLACE:
             # Past the key's life the note moved on, and that send may be in it: applied again, an
             # append could be written twice. Kept for a person (a push stays pinned to its version).
@@ -197,14 +199,15 @@ def _deliver(client: Any, op: dict, op_path: Path) -> dict:
                 f"{change.change.value} of the {change.target} note {change.ref}", status=422)
         is_unsure = False
         parts = split_change(_pin_on_own_pushes(where, change, document, version), document, version)
+        stored = "".join(parts)
         if change.change is not ChangeKind.REPLACE:
             # As the command itself refuses it (`rewrite._rewrite_note`); a push replaces all of it.
-            refuse_scrubbed("body" if sub_id is not None else "notes", document, parts,
-                            f"{change.target} note {change.ref}")
+            stored = refuse_scrubbed(_get_field(sub_id), document, parts, f"{change.target} note {change.ref}")
         sent = _record_send(op_path, op, "".join(parts), version)
         answer = _send(client, change.target, entity_id, sub_id, sent, route=route)
         if answer is not None:
-            return _record_landed(where, change, version, answer)
+            return _refresh_checkout(client, change, entity_id, sub_id, stored,
+                                     _record_landed(where, change, version, answer))
     raise errors.RosError(f"the {change.target} note kept changing while this queued change was sent; "
                           "it is tried again later")
 
@@ -376,6 +379,24 @@ def _record_landed(where: Any, change: NoteChange, sent_version: int | None, ans
         record_delivery(where, text=change.text, sent_version=sent_version, version=version,
                         queued_version=change.base_version)
     return answer
+
+
+def _refresh_checkout(client: Any, change: NoteChange, entity_id: str, sub_id: str | None, text: str,
+                      answer: dict) -> dict:
+    """`answer`, after a landed append or edit moves this machine's clean checkout of the note to `text` (D16,
+    `refresh_if_clean`). A push's own checkout is `record_delivery`'s."""
+    from ....notes_file import get_checkout_paths, refresh_if_clean
+
+    version = answer.get("notes_version")
+    if change.change is not ChangeKind.REPLACE and _is_version(version):
+        refresh_if_clean(get_checkout_paths(client.settings, change.target, entity_id, sub_id), text=text,
+                         version=version)
+    return answer
+
+
+def _get_field(sub_id: str | None) -> str:
+    """The field a note's text is stored under: a sub-note's `body`, an entity's `notes`."""
+    return "body" if sub_id is not None else "notes"
 
 
 def _resolve_entity(client: Any, change: NoteChange) -> str:

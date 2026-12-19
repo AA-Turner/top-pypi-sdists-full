@@ -23,7 +23,7 @@ import pycodestyle  # type: ignore
 from attrs import define, field
 from flake8.exceptions import PluginExecutionFailed
 
-__version__ = "26.12.17"
+__version__ = "26.12.18"
 
 LOG = logging.getLogger("flake8.bugbear")
 CONTEXTFUL_NODES = (
@@ -376,7 +376,7 @@ def _is_identifier(arg: ast.expr) -> bool:
     if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
         return False
 
-    return re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", arg.value) is not None
+    return re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", arg.value) is not None
 
 
 def _flatten_excepthandler(node: ast.expr | None) -> Iterator[ast.expr | None]:
@@ -1079,15 +1079,18 @@ def _body_shadow_state(
     local: str,
     source_modules: set[str],
     initial: bool,
+    module_shadowed: bool = False,
 ) -> bool:
     scoped_nodes = [list(_scope_binding_nodes(stmt)) for stmt in body]
-    if any(
-        isinstance(node, ast.Global) and local in node.names
-        for nodes in scoped_nodes
-        for node in nodes
-    ):
-        return False
-    shadowed = initial
+    shadowed = (
+        module_shadowed
+        if any(
+            isinstance(node, ast.Global) and local in node.names
+            for nodes in scoped_nodes
+            for node in nodes
+        )
+        else initial
+    )
     for nodes in scoped_nodes:
         if any(
             _binds_from_source(node, source, name, source_modules, local)
@@ -1173,7 +1176,7 @@ class BugBearVisitor(ast.NodeVisitor):
     )
     # A whole-body scan depends on the scope and the incoming binding state,
     # not on the particular call that prompted the lookup.
-    _body_shadows: dict[tuple[ast.AST, str, str, str, bool], bool] = field(
+    _body_shadows: dict[tuple[ast.AST, str, str, str, bool, bool], bool] = field(
         factory=dict, init=False
     )
     # Names a module (itertools) is imported as in this module.
@@ -1458,6 +1461,7 @@ class BugBearVisitor(ast.NodeVisitor):
         self.check_for_b910(node)
         self.check_for_b911(node)
         self.check_for_b912(node)
+        self.check_for_b917(node)
         self.check_for_b048(node)
 
         # no need for copying, if used in nested calls it will be set to None
@@ -1504,13 +1508,14 @@ class BugBearVisitor(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> None:
         self.check_for_b040_usage(node.value)
         self.check_for_b916(node.targets, node.value)
-        if len(node.targets) == 1:
-            t = node.targets[0]
-
-            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name):
-                if (t.value.id, t.attr) == ("os", "environ"):
-                    self.add_error("B003", node)
+        for target in node.targets:
+            self.check_for_b003(target)
         self.generic_visit(node)
+
+    def check_for_b003(self, target: ast.expr) -> None:
+        for name, attribute in _dotted_targets(target):
+            if name == "os.environ":
+                self.add_error("B003", attribute)
 
     def check_for_b916(
         self, targets: Iterable[ast.expr], value: ast.expr | None
@@ -1694,6 +1699,8 @@ class BugBearVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.value is not None:
+            self.check_for_b003(node.target)
         self.check_for_b032(node)
         self.check_for_b040_usage(node.value)
         self.check_for_b916([node.target], node.value)
@@ -1883,7 +1890,7 @@ class BugBearVisitor(ast.NodeVisitor):
         targets.visit(node.target)
         ctrl_names = set(filter(lambda s: not s.startswith("_"), targets.names))
         body = NameFinder()
-        for expr in node.body:
+        for expr in node.body + node.orelse:
             body.visit(expr)
         unused_names = ctrl_names - set(body.names)
         scope = self.contexts[-1].node
@@ -2076,8 +2083,11 @@ class BugBearVisitor(ast.NodeVisitor):
             if not (
                 isinstance(item_context, ast.Call)
                 and len(item_context.args) == 1
-                and isinstance(item_context.args[0], ast.Name)
-                and item_context.args[0].id in {"Exception", "BaseException"}
+                and any(
+                    isinstance(exc, ast.Name)
+                    and exc.id in {"Exception", "BaseException"}
+                    for exc in _flatten_excepthandler(item_context.args[0])
+                )
                 and not item.optional_vars
             ):
                 continue
@@ -2623,7 +2633,7 @@ class BugBearVisitor(ast.NodeVisitor):
                     self.add_error("B031", node, node.id)
             return num_usages
 
-        if isinstance(node, ast.If):
+        if isinstance(node, (ast.If, ast.IfExp)):
             num_usages = self._check_b031_group_usage(
                 node.test, group_name, num_usages, repeated
             )
@@ -2631,11 +2641,12 @@ class BugBearVisitor(ast.NodeVisitor):
             # instead of adding usages from mutually exclusive branches.
             return max(
                 self._check_b031_group_usages(
-                    node.body, group_name, num_usages, repeated
-                ),
-                self._check_b031_group_usages(
-                    node.orelse, group_name, num_usages, repeated
-                ),
+                    branch if isinstance(branch, list) else [branch],
+                    group_name,
+                    num_usages,
+                    repeated,
+                )
+                for branch in (node.body, node.orelse)
             )
 
         if isinstance(node, (ast.For, ast.AsyncFor)):
@@ -2770,6 +2781,7 @@ class BugBearVisitor(ast.NodeVisitor):
             source_modules = self._module_names[source]
         else:
             source_modules = set()
+        module_shadowed = shadowed
         last_idx = len(self.contexts) - 1
         for idx, context in enumerate(self.contexts[1:], start=1):
             scope = context.node
@@ -2787,10 +2799,16 @@ class BugBearVisitor(ast.NodeVisitor):
             if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) or (
                 idx == last_idx and isinstance(scope, ast.ClassDef)
             ):
-                key = (scope, source, name, local, shadowed)
+                key = (scope, source, name, local, shadowed, module_shadowed)
                 if key not in self._body_shadows:
                     self._body_shadows[key] = _body_shadow_state(
-                        scope.body, source, name, local, source_modules, shadowed
+                        scope.body,
+                        source,
+                        name,
+                        local,
+                        source_modules,
+                        shadowed,
+                        module_shadowed=module_shadowed,
                     )
                 shadowed = self._body_shadows[key]
         return shadowed
@@ -2929,6 +2947,19 @@ class BugBearVisitor(ast.NodeVisitor):
             return
         if isinstance(node.key, ast.Constant):
             self.add_error("B035", node.key, node.key.value)
+        elif (
+            isinstance(node.key, ast.UnaryOp)
+            and isinstance(node.key.op, (ast.UAdd, ast.USub))
+            and isinstance(node.key.operand, ast.Constant)
+            and isinstance(node.key.operand.value, (int, float, complex))
+        ):
+            # A leading sign is a separate AST node, even for a literal.
+            value = node.key.operand.value
+            self.add_error(
+                "B035",
+                node.key,
+                -value if isinstance(node.key.op, ast.USub) else +value,
+            )
         elif isinstance(node.key, ast.Name):
             if node.key.id not in self._get_dict_comp_loop_and_named_expr_var_names(
                 node
@@ -3439,6 +3470,13 @@ class BugBearVisitor(ast.NodeVisitor):
         if not _has_explicit_strict(node):
             self.add_error("B912", node)
 
+    def check_for_b917(self, node: ast.Call) -> None:
+        # `re.match` implicitly anchors the pattern at the start of the string,
+        # which often surprises people who meant `re.search`'s behaviour.
+        # Opinionated and off by default: select B917 to enable it.
+        if self._call_from_module(node.func, "re", {"match"}):
+            self.add_error("B917", node)
+
     def check_for_b913(self, node: ast.For) -> None:
         if not (
             isinstance(node.target, (ast.Tuple, ast.List))
@@ -3947,6 +3985,8 @@ class BugBearVisitor(ast.NodeVisitor):
 
     def check_for_b044(self, node: ast.Assert) -> None:
         test = node.test
+        while isinstance(test, ast.NamedExpr):
+            test = test.value
         if isinstance(test, ast.GeneratorExp):
             self.add_error("B044", node, "generator_expression", "`all()`")
         elif isinstance(test, ast.Lambda):
@@ -4051,22 +4091,25 @@ class BugBearVisitor(ast.NodeVisitor):
 
         key = _to_name_str(target)
         check_subscript_assignments = target is None or key is not None
-        if not check_subscript_assignments:
-            if not isinstance(node.target, (ast.Tuple, ast.List)):
-                return
-            # An unpacked target can rebind the iterable's name or its receiver.
-            bound_names = (
-                _to_name_str(binding)
-                for binding in ast.walk(node.target)
-                if isinstance(binding, (ast.Name, ast.Attribute))
-                and isinstance(binding.ctx, ast.Store)
-            )
-            if any(
-                bound_name is not None
-                and (name == bound_name or name.startswith(f"{bound_name}."))
-                for bound_name in bound_names
-            ):
-                return
+        if not check_subscript_assignments and not isinstance(
+            node.target, (ast.Tuple, ast.List)
+        ):
+            return
+
+        # Any part of the original loop target can replace the iterable or its
+        # receiver, including the value in "for key, mapping in mapping.items()".
+        bound_names = (
+            _to_name_str(binding)
+            for binding in ast.walk(node.target)
+            if isinstance(binding, (ast.Name, ast.Attribute))
+            and isinstance(binding.ctx, ast.Store)
+        )
+        if any(
+            bound_name is not None
+            and (name == bound_name or name.startswith(f"{bound_name}."))
+            for bound_name in bound_names
+        ):
+            return
 
         # An unpacked key can be rebuilt in an index, but not in a slice.
         checker = B909Checker(
@@ -4659,7 +4702,7 @@ def _definition_expressions(
 
 
 def _dotted_targets(target: ast.AST) -> Iterator[tuple[str, ast.Attribute]]:
-    """Yield the attribute paths a `for` statement rebinds on each iteration."""
+    """Yield the attribute paths bound by an assignment or loop target."""
     if isinstance(target, (ast.Tuple, ast.List)):
         for element in target.elts:
             yield from _dotted_targets(element)
@@ -5412,6 +5455,13 @@ error_codes = {
             "Consider `{}`, or use a non-constant name."
         )
     ),
+    "B917": Error(
+        message=(
+            "B917 `re.match` implicitly anchors the pattern at the start of the "
+            "string. Did you mean `re.search` (search anywhere) or `re.fullmatch` "
+            "(match the whole string)?"
+        )
+    ),
     "B950": Error(message="B950 line too long ({} > {} characters)"),
 }
 
@@ -5432,5 +5482,6 @@ disabled_by_default = [
     "B914",
     "B915",
     "B916",
+    "B917",
     "B950",
 ]

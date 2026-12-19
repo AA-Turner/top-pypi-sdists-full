@@ -115,6 +115,7 @@ pub(crate) struct CookContext {
 pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
     let mut out = CookArgs::default();
     let mut iter = args.iter();
+    let non_empty = |v: &str| (!v.is_empty()).then(|| v.to_string());
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--release" => out.release = true,
@@ -128,19 +129,19 @@ pub(crate) fn parse_cook_args(args: &[String]) -> Result<CookArgs, SoldrError> {
                 let value = iter
                     .next()
                     .ok_or_else(|| SoldrError::Other("--target requires a value".into()))?;
-                out.target = Some(value.clone());
+                out.target = non_empty(value);
             }
             v if v.starts_with("--target=") => {
-                out.target = Some(v.trim_start_matches("--target=").to_string());
+                out.target = v.strip_prefix("--target=").and_then(non_empty);
             }
             "--profile" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| SoldrError::Other("--profile requires a value".into()))?;
-                out.profile = Some(value.clone());
+                out.profile = non_empty(value);
             }
             v if v.starts_with("--profile=") => {
-                out.profile = Some(v.trim_start_matches("--profile=").to_string());
+                out.profile = v.strip_prefix("--profile=").and_then(non_empty);
             }
             "--recipe-path" => {
                 let value = iter
@@ -702,10 +703,8 @@ fn write_cook_marker(path: &Path, marker: &CookMarker) -> std::io::Result<()> {
     std::fs::write(path, body.to_string())
 }
 
-/// Compute the expected warm-cook marker for the current invocation.
-/// Returns `None` when any required input can't be resolved (recipe
-/// file missing — shouldn't happen post-Phase-1, but if it does we
-/// simply skip the optimization).
+/// Expected warm-cook marker for the current invocation, or `None` when any
+/// required input (recipe or `rustc -V`) cannot be resolved.
 fn compute_cook_marker(ctx: &CookContext, parsed: &CookArgs) -> Option<CookMarker> {
     use kernal_api::hash::Sha256Hasher;
     let recipe_bytes = std::fs::read(&ctx.recipe_path).ok()?;
@@ -713,13 +712,7 @@ fn compute_cook_marker(ctx: &CookContext, parsed: &CookArgs) -> Option<CookMarke
     h.update(&recipe_bytes);
     let recipe_sha256 = h.finalize().to_hex();
     let selection_sha256 = cook_selection_sha256(parsed);
-    let rustc_version = match rustc_version_string(&ctx.manifest_dir) {
-        Ok(version) => version,
-        Err(error) => {
-            eprintln!("soldr cook: warning: warm-cook marker has no rustc version: {error}");
-            String::new()
-        }
-    };
+    let rustc_version = checked_cook_rustc_version(rustc_version_string(&ctx.manifest_dir))?;
     Some(CookMarker {
         version: COOK_MARKER_VERSION,
         recipe_sha256,
@@ -727,6 +720,17 @@ fn compute_cook_marker(ctx: &CookContext, parsed: &CookArgs) -> Option<CookMarke
         rustc_version,
         soldr_version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+fn checked_cook_rustc_version(version: Result<String, SoldrError>) -> Option<String> {
+    match version {
+        Ok(v) if !v.trim().is_empty() => Some(v),
+        Ok(_) => None,
+        Err(error) => {
+            eprintln!("soldr cook: warning: rustc version probe failed ({error}); disabling warm-cook skip");
+            None
+        }
+    }
 }
 
 fn cook_selection_sha256(args: &CookArgs) -> String {

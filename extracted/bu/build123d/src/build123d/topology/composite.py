@@ -58,16 +58,16 @@ import copy
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import combinations
 from os import PathLike, fspath
-from typing import ClassVar
+from typing import ClassVar, overload
 from typing_extensions import Self, deprecated
 
 from bd_materials import FinishedMaterial
 
-import OCP.TopAbs as ta
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
-from OCP.Font import Font_SystemFont
-from OCP.gp import gp_Ax3
-from OCP.Graphic3d import (
+import nanocct.TopAbs as ta
+from nanocct.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from nanocct.Font import Font_SystemFont
+from nanocct.gp import gp_Ax3
+from nanocct.Graphic3d import (
     Graphic3d_HTA_LEFT,
     Graphic3d_HTA_CENTER,
     Graphic3d_HTA_RIGHT,
@@ -76,16 +76,19 @@ from OCP.Graphic3d import (
     Graphic3d_VTA_TOP,
     Graphic3d_VTA_TOPFIRSTLINE,
 )
-from OCP.GProp import GProp_GProps
-from OCP.NCollection import NCollection_String
-from OCP.StdPrs import StdPrs_BRepTextBuilder as Font_BRepTextBuilder, StdPrs_BRepFont
-from OCP.TopAbs import TopAbs_ShapeEnum
-from OCP.TopoDS import (
-    TopoDS,
+from nanocct.GProp import GProp_GProps
+from nanocct.NCollection import NCollection_String
+from nanocct.StdPrs import (
+    StdPrs_BRepTextBuilder as Font_BRepTextBuilder,
+    StdPrs_BRepFont,
+)
+from nanocct.TopAbs import TopAbs_ShapeEnum
+from nanocct.TopoDS import (
     TopoDS_Builder,
     TopoDS_Compound,
     TopoDS_Iterator,
 )
+from nanocct import TopoDS
 from anytree import PreOrderIter
 from build123d.build_enums import Align, CenterOf, FontStyle, Select, TextAlign, Unit
 from build123d.geometry import (
@@ -600,7 +603,7 @@ class Compound(Mixin3D[TopoDS_Compound]):
         """Cut other to self `-` operator"""
         difference = Shape.__sub__(self, other)
         if not isinstance(difference, Compound):
-            difference = Shape.make_composite([difference])
+            difference = Shape.make_composite([difference], self._dim)
         self.copy_attributes_to(difference, ["wrapped", "_NodeMixin__children"])
 
         return difference
@@ -609,6 +612,11 @@ class Compound(Mixin3D[TopoDS_Compound]):
         """Return center of object
 
         Find center of object
+
+        The center of mass of an assembly is weighted by density when every
+        part with volume has a material, its own or one from the assembly it
+        is in. Otherwise, and for a Compound without children, mass is taken
+        as volume.
 
         Args:
             center_of (CenterOf, optional): center option. Defaults to CenterOf.MASS.
@@ -624,13 +632,15 @@ class Compound(Mixin3D[TopoDS_Compound]):
         if center_of == CenterOf.GEOMETRY:
             raise ValueError("Center of GEOMETRY is not supported for this object")
         if center_of == CenterOf.MASS:
-            properties = GProp_GProps()
             calc_function = Shape.shape_properties_LUT[unwrapped_shapetype(self)]
-            if calc_function:
-                calc_function(self.wrapped, properties)
-                middle = Vector(properties.CentreOfMass())
-            else:
+            if not calc_function:
                 raise NotImplementedError
+            if calc_function is Shape.shape_properties_LUT[ta.TopAbs_COMPOUND]:
+                properties = self._mass_properties(or_by_volume=True)
+            else:
+                properties = GProp_GProps()
+                calc_function(self.wrapped, properties)
+            middle = Vector(properties.CentreOfMass())
         else:  # center_of == CenterOf.BOUNDING_BOX:
             middle = self.bounding_box().center()
         return middle
@@ -757,7 +767,7 @@ class Compound(Mixin3D[TopoDS_Compound]):
             while iterator.More():
                 child = iterator.Value()
                 if child.ShapeType() == type_map[obj_type]:
-                    results.append(obj_type(downcast(child)))  # type: ignore
+                    results.append(obj_type(downcast(child)))  # type: ignore[arg-type, call-overload]
                 iterator.Next()
 
         return results
@@ -1051,7 +1061,7 @@ class Curve(Compound):
 
     build123d_type: ClassVar[str] = "Curve"
 
-    __add__ = Mixin1D.__add__  # type: ignore
+    __add__ = Mixin1D.__add__  # type: ignore[assignment]
     # ---- Properties ----
 
     @property
@@ -1080,7 +1090,7 @@ class Curve(Compound):
             raise ValueError(f"Expected exactly one wire, found {wire_count}")
         return wires[0]
 
-    def wires(self, select: Select = Select.ALL) -> ShapeList[Wire]:  # type: ignore
+    def wires(self, select: Select = Select.ALL) -> ShapeList[Wire]:
         """A list of wires created from the edges"""
         return Wire.combine(self.edges(select))
 
@@ -1099,6 +1109,12 @@ class Sketch(Compound):
     def __iadd__(self, other: None | Shape | Joint | Iterable[Shape | Joint]) -> Sketch:
         return self + other
 
+    def __sub__(self, other: None | Shape | Iterable[Shape]) -> Sketch:
+        """Cut other to self `-` operator"""
+        difference = super().__sub__(other)
+        assert isinstance(difference, Sketch)
+        return difference
+
 
 class Part(Compound):
     """A Compound containing 3D objects - aka Solids"""
@@ -1114,12 +1130,25 @@ class Part(Compound):
     def __iadd__(self, other: None | Shape | Joint | Iterable[Shape | Joint]) -> Part:
         return self + other
 
+    @overload
+    def __and__(self, other: Part | Solid | Iterable[Part | Solid]) -> Part: ...
+    @overload
+    def __and__(self, other: Shape | Iterable[Shape]) -> Compound: ...
+    def __and__(self, other):  # pylint: disable=useless-parent-delegation
+        """Intersect other to self `&` operator"""
+        return super().__and__(other)
+
+    def __sub__(self, other: None | Shape | Iterable[Shape]) -> Part:
+        """Cut other to self `-` operator"""
+        difference = super().__sub__(other)
+        assert isinstance(difference, Part)
+        return difference
+
 
 Shape.register_composite_factory(None, Compound)
 Shape.register_composite_factory(1, Curve)
 Shape.register_composite_factory(2, Sketch)
 Shape.register_composite_factory(3, Part)
-
 
 Shape.register_shape_constructor(ta.TopAbs_COMPOUND, Compound)
 Shape.register_shape_constructor(ta.TopAbs_COMPSOLID, Compound)

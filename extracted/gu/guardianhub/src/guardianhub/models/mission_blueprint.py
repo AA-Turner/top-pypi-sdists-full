@@ -5,10 +5,10 @@ from enum import Enum
 from typing import Dict, List, Optional, Any, Literal
 from uuid import uuid4
 from pydantic import BaseModel, Field, ConfigDict
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Union
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_serializer,ConfigDict
+from pydantic import BaseModel, Field, field_serializer, field_validator, ConfigDict
 from .registry.registry import register_model
 
 
@@ -51,10 +51,21 @@ class MissionBlueprintDNA(BaseModel):
     archetype: str = Field(default="RECON", description="The behavioral pattern (EXTRACT, AUDIT, etc.)")
     # --- MISSION BRIEF (The Blueprint) ---
     brief_summary: str = Field(..., description="The 'Intent' for the Specialist Colonel")
-    success_criteria: List[str] = Field(
+    success_criteria: List[Union[str, Dict[str, Any]]] = Field(
         default_factory=list,
-        description="Verifiable outcomes (e.g., 'CI state == reconciled')"
+        description="Verifiable outcomes: a sentence (guidance), or {criterion, step, done_when} (a step check that "
+                    "decides the verdict) or {criterion, eval, sample, target} (a Langfuse evaluator). "
+                    "guardianhub.agents.success_criteria"
     )
+
+    @field_validator("success_criteria")
+    @classmethod
+    def _criteria_are_well_formed(cls, value: List[Any]) -> List[Any]:
+        from guardianhub.agents import success_criteria
+        problems = success_criteria.validate(value)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return value
     required_gates: List[GateType] = Field(default_factory=list)
 
     # NEW: The 'Why'. Critical for Intelligence Briefings

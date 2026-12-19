@@ -1,10 +1,14 @@
 import abc
+import operator
 import os
+import pickle
 import sys
 import textwrap
 import threading
+import time
 import typing
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -50,6 +54,25 @@ def test_function():
 
     # Check global tracking of functions.
     assert Function._instances[-1] == g
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+def test_pickle(resolved):
+    """`Function` must be picklable (#322), both before and after resolution."""
+    # Wrap `operator.neg` rather than a `@dispatch`-decorated function: `pickle` stores
+    # the wrapped function by name, so it must still be reachable under its own name.
+    f = Function(operator.neg)
+    f.dispatch(operator.neg)
+    f.dispatch_multi(Signature(float))(operator.abs)
+    if resolved:
+        assert f(-1) == 1
+
+    g = pickle.loads(pickle.dumps(f))
+
+    assert g.__wrapped__ is operator.neg
+    assert g.methods == f.methods
+    assert g(-1.5) == 1.5
+    assert g in Function._instances
 
 
 def test_repr(dispatch: plum.Dispatcher):
@@ -105,14 +128,6 @@ def test_owner():
 
     assert Function(f).owner is None
     assert Function(f, owner="A").owner is A
-
-
-def test_resolve_method_with_cache_no_arguments():
-    def f(x):
-        pass
-
-    with pytest.raises(ValueError, match="`args` and `types` cannot both be `None`"):
-        Function(f)._resolve_method_with_cache()
 
 
 @pytest.fixture()
@@ -702,11 +717,103 @@ def test_resolve_pending_registrations_is_thread_safe():
         sys.setswitchinterval(old_interval)
 
 
+@pytest.mark.incompatible_with_mypyc
+def test_method_replaced_during_resolution_is_not_cached(monkeypatch, dispatch):
+    """Test that a method replaced while a call is resolving it is not cached.
+
+    `_resolve_and_cache` resolves and then writes to the cache without holding the lock.
+    If a method is registered in between, the cache is cleared before the write, so the
+    old method would be written into the cleared cache and, since nothing is pending any
+    more, be returned by every later call. See PR #316.
+    """
+
+    @dispatch
+    def f(x: int):
+        return "v1"
+
+    f._resolve_pending_registrations()
+
+    resolved, cleared = threading.Event(), threading.Event()
+    original, target = Function.resolve_method, f
+
+    def paused(self, *args, **kw_args):
+        out = original(self, *args, **kw_args)
+        # The patch applies to every `Function`, so pause only `f`.
+        if self is target:
+            resolved.set()
+            # Pause between resolving and writing to the cache, which is where the clear
+            # must happen. Assert rather than only wait: if the wait timed out, the
+            # write would happen before the clear, and the test would pass without
+            # testing the race.
+            assert cleared.wait(5), "The clear never happened."
+        return out
+
+    monkeypatch.setattr(Function, "resolve_method", paused)
+    # Use a `ThreadPoolExecutor` so that `call.result` propagates any error raised in
+    # the call and times out if the call hangs.
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(f, 1)
+        assert resolved.wait(5), "The call never reached the pause."
+
+        @dispatch
+        def f(x: int):  # noqa: F811
+            return "v2"
+
+        f._resolve_pending_registrations()
+        cleared.set()
+        assert call.result(5) == "v1"
+
+    assert f(1) == "v2"
+
+
+@pytest.mark.incompatible_with_mypyc
+def test_registration_during_resolution_is_not_lost(dispatch):
+    """Test that a method registered while another thread is resolving is not lost.
+
+    `_resolve_pending_registrations` iterates over `_pending` and then replaces it. A
+    registration appended in between goes into the discarded list, so `register` must
+    wait for the resolution to finish. See PR #343.
+    """
+
+    @dispatch
+    def f(x: int):
+        return "int"
+
+    def g(x: str):
+        return "str"
+
+    exhausted = threading.Event()
+
+    class PausedList(list):
+        def __iter__(self):
+            yield from super().__iter__()
+            # Hold the window between the iteration and the replacement of `_pending`
+            # open for the registration below. Native list iteration bypasses this
+            # hook, hence the `mypyc` marker.
+            exhausted.set()
+            time.sleep(0.1)
+
+    f._pending = PausedList(f._pending)
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(f, 1)
+        assert exhausted.wait(5), "The call never reached the pause."
+        f.register(g)
+        assert call.result(5) == "int"
+
+    assert f("x") == "str"
+
+
 @pytest.mark.parametrize(
-    "wrap", [Function, lambda f: _BoundFunction(Function(f), None)]
+    "wrap",
+    [
+        Function,
+        lambda f: _BoundFunction(Function(f), None),
+        lambda f: Function(f).dispatch(f).invoke(object),
+        lambda f: _BoundFunction(Function(f), None).invoke(),
+    ],
 )
 def test_weakref_and_doc_assignment(wrap):
-    """Both must be weak-referenceable (#318) and accept `__doc__` assignment (#317)."""
+    """All must be weak-referenceable (#318) and accept `__doc__` assignment (#317)."""
 
     def f(x):
         """Original."""

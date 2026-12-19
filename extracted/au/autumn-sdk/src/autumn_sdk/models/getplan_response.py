@@ -2818,10 +2818,6 @@ class GetPlanResponseTypedDict(TypedDict):
     r"""Unique identifier for the plan."""
     name: str
     r"""Display name of the plan."""
-    description: Nullable[str]
-    r"""Optional description of the plan."""
-    group: Nullable[str]
-    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
     version: float
     r"""Version number of the plan. Incremented when plan configuration changes."""
     add_on: bool
@@ -2842,8 +2838,10 @@ class GetPlanResponseTypedDict(TypedDict):
     r"""Miscellaneous plan-level configuration flags."""
     metadata: Dict[str, Any]
     r"""Arbitrary key-value metadata defined by you for your own use. Shared across all versions of the plan."""
-    base_variant_id: Nullable[str]
-    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+    description: NotRequired[Nullable[str]]
+    r"""Optional description of the plan."""
+    group: NotRequired[Nullable[str]]
+    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
     version_slug: NotRequired[Nullable[str]]
     r"""User-facing version identity. Defaults to v{n} when the version is minted."""
     active: NotRequired[bool]
@@ -2855,6 +2853,8 @@ class GetPlanResponseTypedDict(TypedDict):
     billing_controls: NotRequired[GetPlanBillingControlsTypedDict]
     r"""Plan-level billing controls used as customer defaults."""
     customer_eligibility: NotRequired[GetPlanCustomerEligibilityTypedDict]
+    base_variant_id: NotRequired[Nullable[str]]
+    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
     variant_details: NotRequired[GetPlanVariantDetailsTypedDict]
     r"""Details about how this variant relates to its latest base plan."""
     licenses: NotRequired[List[GetPlanLicenseTypedDict]]
@@ -2869,12 +2869,6 @@ class GetPlanResponse(BaseModel):
 
     name: str
     r"""Display name of the plan."""
-
-    description: Nullable[str]
-    r"""Optional description of the plan."""
-
-    group: Nullable[str]
-    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
 
     version: float
     r"""Version number of the plan. Incremented when plan configuration changes."""
@@ -2906,13 +2900,11 @@ class GetPlanResponse(BaseModel):
     metadata: Dict[str, Any]
     r"""Arbitrary key-value metadata defined by you for your own use. Shared across all versions of the plan."""
 
-    base_variant_id: Annotated[
-        Nullable[str],
-        pydantic.Field(
-            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
-        ),
-    ]
-    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+    description: OptionalNullable[str] = None
+    r"""Optional description of the plan."""
+
+    group: OptionalNullable[str] = None
+    r"""Group identifier for organizing related plans. Plans in the same group are mutually exclusive."""
 
     version_slug: OptionalNullable[str] = UNSET
     r"""User-facing version identity. Defaults to v{n} when the version is minted."""
@@ -2931,6 +2923,14 @@ class GetPlanResponse(BaseModel):
 
     customer_eligibility: Optional[GetPlanCustomerEligibility] = None
 
+    base_variant_id: Annotated[
+        OptionalNullable[str],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = None
+    r"""Deprecated. Use variant_details.base_plan_id instead. If this is a variant, the ID of the base plan it was created from."""
+
     variant_details: Optional[GetPlanVariantDetails] = None
     r"""Details about how this variant relates to its latest base plan."""
 
@@ -2941,12 +2941,15 @@ class GetPlanResponse(BaseModel):
     def serialize_model(self, handler):
         optional_fields = set(
             [
+                "description",
+                "group",
                 "version_slug",
                 "active",
                 "processors",
                 "free_trial",
                 "billing_controls",
                 "customer_eligibility",
+                "base_variant_id",
                 "variant_details",
                 "licenses",
             ]
@@ -2954,6 +2957,7 @@ class GetPlanResponse(BaseModel):
         nullable_fields = set(
             ["description", "group", "version_slug", "price", "base_variant_id"]
         )
+        null_default_fields = set(["description", "group", "base_variant_id"])
         serialized = handler(self)
         m = {}
 
@@ -2962,7 +2966,10 @@ class GetPlanResponse(BaseModel):
             val = serialized.get(k, serialized.get(n))
             is_nullable_and_explicitly_set = (
                 k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+                and (
+                    self.__pydantic_fields_set__.intersection({n})
+                    or k in null_default_fields
+                )  # pylint: disable=no-member
             )
 
             if val != UNSET_SENTINEL:

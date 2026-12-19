@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
 use std::cmp::Ordering;
@@ -14,8 +12,8 @@ use nohash_hasher::IntMap;
 use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
-    PyBool, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PySequence, PySet,
-    PyString, PyTime, PyType,
+    PyBool, PyByteArray, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PyMapping,
+    PyMappingProxy, PyMemoryView, PySequence, PySet, PyString, PyTime, PyTuple, PyType,
 };
 use pyo3::{intern, Bound, Py, PyAny, PyResult};
 use pyo3::{prelude::*, IntoPyObjectExt};
@@ -24,10 +22,11 @@ use uuid::Uuid;
 use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
-    invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
-    wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
+    invalid_number_err, parse_any, parse_map_key_any, write_any, write_non_str_map_key,
+    write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
+    wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -79,6 +78,14 @@ pub(crate) trait Encoder: DynClone + Debug {
     /// Must stay conservative: returning `false` for a kind the encoder would
     /// accept turns a valid document into an error. Default accepts everything.
     fn accepts_kind(&self, _kind: Kind) -> bool {
+        true
+    }
+
+    /// Union dump guard: `false` skips this member without running it. Override where
+    /// `dump` would take a value of another type (scalar pass-through, duck-typed
+    /// entity); keep it allocation-free. Default: try the member.
+    #[inline(always)]
+    fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
         true
     }
 
@@ -165,6 +172,11 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
         self.inner.accepts_kind(kind)
     }
 
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
     // `load_query_params` reads only the field layout from this view; it loads through `self`.
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         self.inner.as_container_encoder()
@@ -239,6 +251,11 @@ impl Encoder for NoneEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Null)
     }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_none()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -279,6 +296,14 @@ impl Encoder for NeverEncoder {
     fn accepts_kind(&self, _kind: Kind) -> bool {
         false
     }
+}
+
+/// `type(value)` is `cls` or a subclass, read from the object's type: unlike `isinstance`, no
+/// `__class__` attribute of `value` runs.
+#[inline]
+fn is_subtype_of(value: &Bound<'_, PyAny>, cls: &Bound<'_, PyAny>) -> bool {
+    cls.cast::<PyType>()
+        .is_ok_and(|cls| value.get_type().is_subclass(cls).unwrap_or(false))
 }
 
 /// Narrow to an `int` subclass that is not `bool`: `IntEnum`/`IntFlag` dump as
@@ -360,6 +385,12 @@ impl Encoder for IntEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+
+    // Same acceptance as `dump_format`.
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        cast_int_subclass(value).is_some()
     }
 }
 
@@ -465,7 +496,7 @@ impl Encoder for FloatEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
-            match parser.take_float_known()? {
+            match parser.take_number_known()? {
                 ParsedNumber::Int(ParsedInt::I64(v)) => {
                     let materialized = v.into_bound_py_any(py)?;
                     return self.load(&materialized, ctx);
@@ -485,6 +516,12 @@ impl Encoder for FloatEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+
+    // Same acceptance as `dump_format`.
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyFloat>() || cast_int_subclass(value).is_some()
     }
 }
 
@@ -509,6 +546,24 @@ impl FloatEncoder {
     }
 }
 
+/// A decimal string as the f64 its bounds are checked on. `Decimal` writes NaNs that `f64`
+/// does not parse, signalling (`sNaN`) or with a payload (`NaN5`): they check as NaN (#351).
+fn decimal_str_as_f64(s: &str) -> Option<f64> {
+    s.parse::<f64>()
+        .ok()
+        .or_else(|| is_decimal_nan(s).then_some(f64::NAN))
+}
+
+/// `[+-]?s?nan[0-9]*`, case-insensitive: the NaN forms `decimal.Decimal` reads.
+fn is_decimal_nan(s: &str) -> bool {
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s).as_bytes();
+    let s = match s.first() {
+        Some(b's' | b'S') => &s[1..],
+        _ => s,
+    };
+    s.len() >= 3 && s[..3].eq_ignore_ascii_case(b"nan") && s[3..].iter().all(u8::is_ascii_digit)
+}
+
 #[derive(Debug, Clone)]
 pub struct DecimalEncoder {
     pub(crate) type_info: DecimalTypeInfo,
@@ -521,21 +576,31 @@ impl Encoder for DecimalEncoder {
         Ok(value.str()?.into_any())
     }
 
+    // `dump` stringifies anything: in a union, take only what `load` reads as a decimal (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyFloat>()
+            || cast_int_subclass(value).is_some()
+            || is_subtype_of(value, self.decimal_cls.bind(value.py()))
+    }
+
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let valid = if let Ok(val) = value.cast::<PyFloat>() {
             check_bounds!(val.value(), self.type_info)?;
             true
-        } else if let Ok(val) = value.cast::<PyInt>() {
+        } else if let Some(val) = cast_int_subclass(value) {
+            // Not `bool`: `Decimal('True')` is no number (#333).
             check_int_bounds(val, &self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyString>() {
-            match val.to_str()?.parse::<f64>() {
-                Ok(val_f64) => {
+            match decimal_str_as_f64(val.to_str()?) {
+                Some(val_f64) => {
                     check_bounds!(val_f64, self.type_info)?;
                     true
                 }
-                Err(_) => false,
+                None => false,
             }
         } else {
             false
@@ -555,6 +620,9 @@ impl Encoder for DecimalEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("decimal", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }
@@ -581,12 +649,12 @@ impl Encoder for DecimalEncoder {
             }
             Kind::Str => {
                 let s = parser.take_str_known()?;
-                match s.parse::<f64>() {
-                    Ok(v) => {
+                match decimal_str_as_f64(s) {
+                    Some(v) => {
                         check_bounds!(v, self.type_info)?;
                         Ok(self.decimal_cls.bind(py).call1((PyString::new(py, s),))?)
                     }
-                    Err(_) => {
+                    None => {
                         // Not a decimal-shaped string -> same error as `load`.
                         let materialized = PyString::new(py, s).into_any();
                         self.load(&materialized, ctx)
@@ -652,6 +720,11 @@ impl Encoder for StringEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Str)
     }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -711,6 +784,11 @@ impl Encoder for BooleanEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bool)
     }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyBool>()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -762,16 +840,11 @@ impl Encoder for BytesEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bytes)
     }
-}
 
-/// Write a dict key as a map key, mirroring `bridge::write_any`'s key handling.
-#[inline]
-fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
-    match key.cast::<PyString>() {
-        Ok(s) => writer.map_key(s.to_str()?),
-        Err(_) => writer.map_key(key.str()?.to_str()?),
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyBytes>()
     }
-    Ok(())
 }
 
 /// omit_none for a fixed-key field: write key+value, then roll back if the value
@@ -869,10 +942,39 @@ pub struct DictionaryEncoder {
     pub(crate) key_encoder: Child,
     pub(crate) value_encoder: Child,
     pub(crate) omit_none: bool,
-    /// Plain `str` key (no constraints/custom encoder): the streaming load path
-    /// uses the parsed key directly instead of re-validating via `key_encoder`.
-    /// Measured: removing this costs ~3% Ir loading a 3-key `dict[str, int]` (500k iterations); see PR #272.
-    pub(crate) key_is_plain_str: bool,
+    pub(crate) key_form: MapKeyForm,
+}
+
+/// How the codec load path reads a dict key back. MessagePack carries a non-`str` key as its
+/// own value and loads it like any other; JSON, whose keys are strings, maps the string back to
+/// the raw scalar first, then runs `key_encoder.load` once on it (#350).
+#[derive(Debug, Clone)]
+pub(crate) enum MapKeyForm {
+    /// Plain `str` key (no constraints/custom encoder): the parsed key is used directly instead
+    /// of re-validating via `key_encoder`. Measured: removing this costs ~3% Ir loading a 3-key
+    /// `dict[str, int]` (500k iterations); see PR #272.
+    PlainStr,
+    /// The JSON key string is the raw key.
+    Str,
+    /// `str(int)`, `str(float)`, `true`/`false`: parsed to that scalar; one that does not parse
+    /// goes on as the string, to fail with the usual type error.
+    Int,
+    Float,
+    Bool,
+    /// Enum/Literal: each member value's JSON spelling to the value itself.
+    Members(Arc<FxHashMap<Box<str>, Py<PyAny>>>),
+    /// An Enum/Literal whose string value is another value's JSON spelling (`'1'` and `1`):
+    /// JSON cannot tell them apart, so it refuses such keys.
+    JsonAmbiguous,
+}
+
+/// A schema mismatch, so an untagged union still tries its other members.
+#[cold]
+fn ambiguous_json_key_err() -> SerdeError {
+    SchemaError::deferred(Message::Text(
+        "dict keys of this type cannot round-trip through JSON: a string value is another value's JSON spelling (e.g. '1' and 1)".to_owned(),
+    ))
+    .into()
 }
 
 impl Encoder for DictionaryEncoder {
@@ -926,15 +1028,28 @@ impl Encoder for DictionaryEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(dict) = value.cast::<PyDict>() {
+            // The iterator's length, not a separate `dict.len()`: on free-threaded builds another
+            // thread may resize the dict in between, and the header must match what is iterated.
+            let entries = dict.iter();
+            if matches!(self.key_form, MapKeyForm::JsonAmbiguous)
+                && entries.len() > 0
+                && !writer.has_value_map_keys()
+            {
+                return Err(ambiguous_json_key_err());
+            }
             // omit_none may drop entries, so the length is only known without it.
-            writer.begin_map((!self.omit_none).then_some(dict.len()));
-            for (k, v) in dict.iter() {
+            writer.begin_map(if self.omit_none {
+                Len::AtMost(entries.len())
+            } else {
+                Len::Exact(entries.len())
+            });
+            for (k, v) in entries {
                 if self.omit_none {
                     // Key is always dumped (validated) even when the None value is
                     // omitted; write key+value, then roll back if it encoded null.
                     let key = self.key_encoder.dump(&k, ctx)?;
                     let cp = writer.checkpoint();
-                    write_map_key(&key, writer)?;
+                    write_typed_map_key(&key, writer)?;
                     let value_start = writer.position();
                     self.value_encoder.dump_format(&v, writer, ctx)?;
                     if writer.tail_is_null(value_start) {
@@ -944,7 +1059,7 @@ impl Encoder for DictionaryEncoder {
                     }
                 } else {
                     let key = self.key_encoder.dump(&k, ctx)?;
-                    write_map_key(&key, writer)?;
+                    write_typed_map_key(&key, writer)?;
                     self.value_encoder.dump_format(&v, writer, ctx)?;
                     writer.item_end();
                 }
@@ -969,7 +1084,7 @@ impl Encoder for DictionaryEncoder {
         with_child!(&self.value_encoder, e => dict_load_format_entries(
             e,
             &self.key_encoder,
-            self.key_is_plain_str,
+            &self.key_form,
             py,
             parser,
             ctx,
@@ -998,11 +1113,15 @@ impl ContainerEncoder for DictionaryEncoder {
 fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
     key_encoder: &Child,
-    key_is_plain_str: bool,
+    key_form: &MapKeyForm,
     py: Python<'py>,
     parser: &mut Parser<'_>,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
+    let plain = matches!(key_form, MapKeyForm::PlainStr);
+    if !plain && parser.has_value_map_keys() {
+        return dict_load_format_value_keys(value_encoder, key_encoder, py, parser, ctx);
+    }
     // Materializing the key ends its borrow of the parser buffer and then
     // serves both the error path and the insert.
     let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
@@ -1016,13 +1135,14 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         // `validated_key` keeps a non-plain key alive past the insert.
         let validated_key;
         // Attach closures only borrow `py_key`: it backs `key_ptr` until the insert.
-        let key_ptr = if key_is_plain_str {
+        let key_ptr = if plain {
             key_any.as_ptr()
         } else {
-            validated_key = key_encoder.load(key_any, ctx).map_err(|mut e| {
-                e.push_key(key_any);
-                e
-            })?;
+            validated_key =
+                load_map_key(key_encoder, key_form, k, key_any, ctx).map_err(|mut e| {
+                    e.push_key(key_any);
+                    e
+                })?;
             validated_key.as_ptr()
         };
         let py_value = value_encoder
@@ -1035,6 +1155,110 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         key_opt = parser.next_key()?;
     }
     Ok(result_dict.into_any())
+}
+
+/// MessagePack map with keys loaded as values: each key is read as the scalar it is, then
+/// loaded like a dict-path key, so any key type round-trips and errors name the key as sent.
+fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
+    value_encoder: &E,
+    key_encoder: &Child,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let (mut has_entry, len) = parser.enter_map_value_keys()?;
+    let result_dict = create_py_dict_known_size(py, len)?;
+    while has_entry {
+        let raw_key = parse_map_key_any(py, parser, ctx)?;
+        let key = key_encoder.load(&raw_key, ctx).map_err(|mut e| {
+            e.push_key(&raw_key);
+            e
+        })?;
+        let value = value_encoder
+            .load_format(py, parser, ctx)
+            .map_err(|mut e| {
+                e.push_key(&raw_key);
+                e
+            })?;
+        py_dict_set_item(&result_dict, key.as_ptr(), value)?;
+        has_entry = parser.next_map_value_key()?;
+    }
+    Ok(result_dict.into_any())
+}
+
+/// A typed dict key as a map key. JSON has no form for a `None` key that reads back: `"None"`
+/// would load as that string.
+#[inline(always)]
+fn write_typed_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
+    if let Ok(s) = key.cast::<PyString>() {
+        writer.map_key(s.to_str()?);
+        return Ok(());
+    }
+    if key.is_none() && !writer.has_value_map_keys() {
+        return Err(none_json_key_err());
+    }
+    write_non_str_map_key(key, writer)
+}
+
+#[cold]
+fn none_json_key_err() -> SerdeError {
+    SchemaError::deferred(Message::Text(
+        "a None dict key cannot be written as a JSON key".to_owned(),
+    ))
+    .into()
+}
+
+/// A JSON key read back as the key type, see [`MapKeyForm`]: `key_encoder.load` runs once.
+fn load_map_key<'py>(
+    key_encoder: &Child,
+    form: &MapKeyForm,
+    key: &str,
+    py_key: &Bound<'py, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let py = py_key.py();
+    let raw = match form {
+        MapKeyForm::PlainStr | MapKeyForm::Str => None,
+        MapKeyForm::Int => parse_int_key(py, key)?,
+        MapKeyForm::Float => key
+            .parse::<f64>()
+            .ok()
+            .map(|v| PyFloat::new(py, v).into_any()),
+        MapKeyForm::Bool => match key {
+            "true" => Some(PyBool::new(py, true).to_owned().into_any()),
+            "false" => Some(PyBool::new(py, false).to_owned().into_any()),
+            _ => None,
+        },
+        MapKeyForm::Members(spellings) => spellings.get(key).map(|v| v.bind(py).clone()),
+        MapKeyForm::JsonAmbiguous => return Err(ambiguous_json_key_err()),
+    };
+    key_encoder.load(raw.as_ref().unwrap_or(py_key), ctx)
+}
+
+/// Whether `key` is an int as `str(int)` writes it: `-?(0|[1-9][0-9]*)`, nothing else Python's
+/// `int()` would take (`+1`, `01`, `1_000`, spaces).
+fn is_canonical_int(key: &str) -> bool {
+    match key.strip_prefix('-').unwrap_or(key).as_bytes() {
+        [] => false,
+        [b'0'] => true,
+        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
+    }
+}
+
+fn parse_int_key<'py>(py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if !is_canonical_int(key) {
+        return Ok(None);
+    }
+    if let Ok(v) = key.parse::<i64>() {
+        return Ok(Some(v.into_pyobject(py)?.into_any()));
+    }
+    // Past i64: let Python build the big int. Past its digit limit (`int_max_str_digits`) it
+    // raises ValueError: no int we can read, which the string fallback then reports.
+    match py.get_type::<PyInt>().call1((key,)) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 #[inline(never)]
@@ -1076,10 +1300,11 @@ fn array_load_items<'a, E: Encoder + ?Sized>(
 fn array_dump_format_items<E: Encoder + ?Sized>(
     e: &E,
     list: &Bound<'_, PyList>,
+    size: usize,
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    for index in 0..list.len() {
+    for index in 0..size {
         let item = py_list_get_item(list, index)?;
         e.dump_format(&item, writer, ctx)?;
         writer.item_end();
@@ -1162,8 +1387,10 @@ impl Encoder for ArrayEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
-            writer.begin_array(Some(list.len()));
-            with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
+            // One size for the header and the loop: the list may be resized meanwhile.
+            let size = list.len();
+            writer.begin_array(Len::Exact(size));
+            with_child!(&self.encoder, e => array_dump_format_items(e, list, size, writer, ctx))?;
             writer.end_array();
             Ok(())
         } else {
@@ -1202,6 +1429,225 @@ impl Encoder for ArrayEncoder {
 
     fn is_sequence(&self) -> bool {
         true
+    }
+}
+
+// Tuple twins of `array_dump_items` / `array_dump_format_items`, out of line for the same reason.
+#[inline(never)]
+fn tuple_dump_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    tuple: &Bound<'a, PyTuple>,
+    result: &Bound<'a, PyList>,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for (index, item) in tuple.iter_borrowed().enumerate() {
+        py_list_set_item(result, index, e.dump(&item, ctx)?);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn tuple_dump_format_items<E: Encoder + ?Sized>(
+    e: &E,
+    tuple: &Bound<'_, PyTuple>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for item in tuple.iter_borrowed() {
+        e.dump_format(&item, writer, ctx)?;
+        writer.item_end();
+    }
+    Ok(())
+}
+
+/// `Sequence[T]`: a list goes to the list encoder untouched; a tuple is walked in place
+/// (immutable, so borrowing its items is safe without the GIL too); any other non-string
+/// sequence is copied into a list once, so the length written up front (MessagePack) holds.
+#[derive(Debug, Clone)]
+pub struct AnySequenceEncoder {
+    pub(crate) inner: ArrayEncoder,
+}
+
+impl AnySequenceEncoder {
+    #[inline(never)]
+    fn to_list<'py>(value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyList>> {
+        match copy_sequence_to_list(value) {
+            Some(list) => Ok(list?),
+            None => Err(invalid_type_dump_err("sequence", value)),
+        }
+    }
+}
+
+/// `None` unless `value` is a non-string sequence.
+fn copy_sequence_to_list<'py>(value: &Bound<'py, PyAny>) -> Option<PyResult<Bound<'py, PyList>>> {
+    // `str` and bytes are Sequences too, but spreading one into items is a bug, not intent
+    // (pydantic rejects them as well).
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+        || value.is_instance_of::<PyMemoryView>()
+    {
+        return None;
+    }
+    value.cast::<PySequence>().ok().map(|seq| seq.to_list())
+}
+
+impl Encoder for AnySequenceEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        if value.is_instance_of::<PyList>() {
+            return self.inner.dump(value, ctx);
+        }
+        if let Ok(tuple) = value.cast::<PyTuple>() {
+            let _guard = ctx.enter_depth()?;
+            let result = create_py_list(value.py(), tuple.len())?;
+            with_child!(&self.inner.encoder, e => tuple_dump_items(e, tuple, &result, ctx))?;
+            return Ok(result.into_any());
+        }
+        self.inner.dump(Self::to_list(value)?.as_any(), ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.load(value, ctx)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        if value.is_instance_of::<PyList>() {
+            return self.inner.dump_format(value, writer, ctx);
+        }
+        if let Ok(tuple) = value.cast::<PyTuple>() {
+            let _guard = ctx.enter_depth()?;
+            writer.begin_array(Len::Exact(tuple.len()));
+            with_child!(&self.inner.encoder, e => tuple_dump_format_items(e, tuple, writer, ctx))?;
+            writer.end_array();
+            return Ok(());
+        }
+        self.inner
+            .dump_format(Self::to_list(value)?.as_any(), writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        self.inner.load_format(py, parser, ctx)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
+    }
+}
+
+/// `Mapping[K, V]`: a dict (or subclass) goes to the dict encoder untouched; any other
+/// mapping is copied into a dict once, so the length written up front (MessagePack) holds.
+#[derive(Debug, Clone)]
+pub struct AnyMappingEncoder {
+    pub(crate) inner: DictionaryEncoder,
+}
+
+impl AnyMappingEncoder {
+    #[inline(never)]
+    fn to_dict<'py>(value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyDict>> {
+        // `MappingProxyType.copy()` copies a wrapped dict in C: ~10x cheaper than `update`, which
+        // goes through the proxy's `keys()` / `__getitem__`. A proxy over another mapping falls through.
+        if let Ok(proxy) = value.cast::<PyMappingProxy>() {
+            match proxy.call_method0(intern!(value.py(), "copy")) {
+                Ok(copied) => {
+                    if let Ok(dict) = copied.cast_into::<PyDict>() {
+                        return Ok(dict);
+                    }
+                }
+                Err(err) if err.is_instance_of::<PyAttributeError>(value.py()) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        match value.cast::<PyMapping>() {
+            Ok(mapping) => {
+                let dict = PyDict::new(value.py());
+                dict.update(mapping)?;
+                Ok(dict)
+            }
+            Err(_) => Err(invalid_type_dump_err("mapping", value)),
+        }
+    }
+}
+
+impl Encoder for AnyMappingEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        if value.is_instance_of::<PyDict>() {
+            return self.inner.dump(value, ctx);
+        }
+        self.inner.dump(Self::to_dict(value)?.as_any(), ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.load(value, ctx)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        if value.is_instance_of::<PyDict>() {
+            return self.inner.dump_format(value, writer, ctx);
+        }
+        self.inner
+            .dump_format(Self::to_dict(value)?.as_any(), writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        self.inner.load_format(py, parser, ctx)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
     }
 }
 
@@ -1274,11 +1720,11 @@ trait StreamingObject: Encoder {
     fn format_routing(&self) -> &FxHashMap<String, usize>;
     fn used_keys(&self) -> &Py<PySet>;
     fn has_flatten(&self) -> bool;
+    fn dump_via_dict(&self) -> bool;
     fn omit_none(&self) -> bool;
-    /// `Some(len)` when every field always emits exactly one entry (no omit_none
-    /// rollbacks, no skipped optional keys), letting sized formats write an
-    /// exact map header. Precomputed at construction.
-    fn dump_len_hint(&self) -> Option<usize>;
+    /// `Exact` when every field always emits exactly one entry (no omit_none
+    /// rollbacks, no skipped optional keys), else `AtMost` the field count.
+    fn dump_len_hint(&self) -> Len;
 
     // --- load sink: container typed per encoder, so `set` needs no re-cast;
     // `finish` erases it to `Bound<PyAny>` once. ---
@@ -1395,14 +1841,14 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
 }
 
 /// Stream an object to the writer, avoiding the dict-path's intermediate PyDict.
-/// Flatten objects keep parity via the bridge (materialize + `write_any`).
+/// Flatten objects and duplicate wire keys keep parity via the bridge (materialize + `write_any`).
 fn dump_object_streaming<S: StreamingObject>(
     enc: &S,
     value: &Bound<'_, PyAny>,
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    if enc.has_flatten() {
+    if enc.dump_via_dict() {
         let dumped = enc.dump(value, ctx)?;
         return write_any(&dumped, writer, ctx);
     }
@@ -1456,6 +1902,9 @@ pub struct EntityEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (no omit_none on optional
     /// fields), so sized formats can write an exact map header.
     pub(crate) dump_sized: bool,
@@ -1688,6 +2137,17 @@ impl Encoder for EntityEncoder {
         matches!(kind, Kind::Map)
     }
 
+    // Duck typing is not enough here: an entity with no fields reads no attributes and
+    // would take any value, `None` included (#321).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        let cls = self.cls.bind(value.py());
+        std::ptr::eq(
+            unsafe { pyo3::ffi::Py_TYPE(value.as_ptr()) },
+            cls.as_type_ptr(),
+        ) || value.is_instance(cls).unwrap_or(true)
+    }
+
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         Some(self)
     }
@@ -1714,12 +2174,20 @@ impl StreamingObject for EntityEncoder {
         self.has_flatten
     }
     #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
+    }
+    #[inline(always)]
     fn omit_none(&self) -> bool {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -1797,6 +2265,9 @@ pub struct TypedDictEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (all fields required, so
     /// no skipped optional keys and no omit_none rollbacks).
     pub(crate) dump_sized: bool,
@@ -1901,12 +2372,20 @@ impl StreamingObject for TypedDictEncoder {
         self.has_flatten
     }
     #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
+    }
+    #[inline(always)]
     fn omit_none(&self) -> bool {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -1975,6 +2454,12 @@ impl Encoder for UUIDEncoder {
         Ok(value.str()?.into_any())
     }
 
+    // `dump` stringifies anything: in a union, take only what `load` reads as a UUID (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>() || is_subtype_of(value, self.uuid_cls.bind(value.py()))
+    }
+
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
@@ -1994,6 +2479,9 @@ impl Encoder for UUIDEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("uuid", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }
@@ -2215,6 +2703,11 @@ impl Encoder for OptionalEncoder {
         matches!(kind, Kind::Null) || self.encoder.accepts_kind(kind)
     }
 
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_none() || self.encoder.dump_accepts(value)
+    }
+
     fn is_sequence(&self) -> bool {
         self.encoder.is_sequence()
     }
@@ -2279,7 +2772,7 @@ impl Encoder for TupleEncoder {
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
-            writer.begin_array(Some(seq_len));
+            writer.begin_array(Len::Exact(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
                 encoder.dump_format(&item, writer, ctx)?;
@@ -2354,6 +2847,89 @@ impl Encoder for TupleEncoder {
     }
 }
 
+/// `tuple[T, ...]`: wraps the `Sequence[T]` encoder (with its length constraints), so dump
+/// reuses its in-place tuple loop; load turns the loaded list into a tuple.
+#[derive(Debug, Clone)]
+pub struct VarTupleEncoder {
+    pub(crate) inner: Box<TEncoder>,
+}
+
+impl VarTupleEncoder {
+    /// The loaded list is copied into a tuple instead of adding a tuple twin of every
+    /// per-leaf list loop (see `array_load_items`); constraints still see the list.
+    fn into_tuple<'py>(loaded: Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyAny>> {
+        let list = loaded.cast_into::<PyList>().map_err(PyErr::from)?;
+        // Fallible: `PyList::to_tuple` panics if the allocation fails.
+        Ok(list.as_sequence().to_tuple()?.into_any())
+    }
+}
+
+impl Encoder for VarTupleEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.dump(value, ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        // Like a fixed-size tuple, takes any non-string sequence on the dict path.
+        let loaded = if value.is_instance_of::<PyList>() {
+            self.inner.load(value, ctx)?
+        } else if let Ok(tuple) = value.cast::<PyTuple>() {
+            // By index, like the dump loop: a tuple subclass may override `__iter__`.
+            self.inner
+                .load(PyList::new(value.py(), tuple)?.as_any(), ctx)?
+        } else {
+            match copy_sequence_to_list(value) {
+                Some(list) => self.inner.load(list?.as_any(), ctx)?,
+                None => invalid_type!("sequence", value),
+            }
+        };
+        Self::into_tuple(loaded)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.inner.dump_format(value, writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        // Checked here so the error names the same type as the dict path and fixed-size tuples.
+        if parser.peek()? != Kind::Array {
+            return Err(wrong_type_at_cursor(parser, "sequence"));
+        }
+        Self::into_tuple(self.inner.load_format(py, parser, ctx)?)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
@@ -2361,9 +2937,14 @@ pub struct UnionEncoder {
 }
 
 impl Encoder for UnionEncoder {
+    // `dump_accepts` first: scalar members pass any value through on `dump`, so
+    // without it `str | Entity` would return the entity unconverted (#321).
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         for encoder in &self.encoders {
+            if !encoder.dump_accepts(value) {
+                continue;
+            }
             match encoder.dump(value, ctx) {
                 Ok(v) => return Ok(v),
                 Err(SerdeError::Schema(_)) => continue,
@@ -2386,8 +2967,7 @@ impl Encoder for UnionEncoder {
     }
 
     // Probe each member's *validating* dump_format; the first that succeeds is
-    // kept. The bridge default is unusable: self.dump's scalar members don't
-    // type-validate (they clone), so `int | Entity` would wrongly take int.
+    // kept. The guard is still needed for entities, which accept any object here.
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -2395,6 +2975,9 @@ impl Encoder for UnionEncoder {
         ctx: &Context,
     ) -> SerdeResult<()> {
         for encoder in &self.encoders {
+            if !encoder.dump_accepts(value) {
+                continue;
+            }
             let cp = writer.checkpoint();
             match encoder.dump_format(value, writer, ctx) {
                 Ok(()) => return Ok(()),
@@ -2458,12 +3041,17 @@ impl Encoder for UnionEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         self.encoders.iter().any(|e| e.accepts_kind(kind))
     }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.encoders.iter().any(|e| e.dump_accepts(value))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DiscriminatorKey(String);
 
-// Lets `HashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
+// Lets `FxHashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
 // throwaway key alloc). Hash/Eq are `str`-consistent via the inner `String`.
 impl std::borrow::Borrow<str> for DiscriminatorKey {
     fn borrow(&self) -> &str {
@@ -2493,7 +3081,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: HashMap<DiscriminatorKey, Child>,
+    pub(crate) encoders: FxHashMap<DiscriminatorKey, Child>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -2504,25 +3092,69 @@ pub struct DiscriminatedUnionEncoder {
     pub(crate) keys: Arc<str>,
 }
 
+/// `str(value)` is `value`'s own text: `str` itself or a subclass keeping `str.__str__` (`StrEnum`).
+#[inline(always)]
+fn str_is_own_text(value: &Bound<'_, PyString>) -> bool {
+    // Slots are C function addresses from the interpreter, so comparing them is exact.
+    let slot = |f: Option<pyo3::ffi::reprfunc>| f.map(|f| f as usize);
+    unsafe {
+        let tp = pyo3::ffi::Py_TYPE(value.as_ptr());
+        slot((*tp).tp_str) == slot(pyo3::ffi::PyUnicode_Type.tp_str)
+    }
+}
+
+impl DiscriminatedUnionEncoder {
+    /// The variant named by `value`'s discriminator attribute; shared by both dump paths.
+    #[inline(always)]
+    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let Ok(tag) = value.getattr(&self.dump_discriminator) else {
+            return Err(missing_required_property(
+                self.dump_discriminator.bind(value.py()),
+            ));
+        };
+        self.variant_for_tag(&tag)
+    }
+
+    #[inline(always)]
+    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        match tag.cast::<PyString>() {
+            Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+            // `DiscriminatorKey` keys other str subclasses by `str()` (`SE.A` for a `(str, Enum)`).
+            Ok(_) => self.dump_variant_slow(tag),
+            // A plain `Enum` member: its `.value` is the tag, as in `DiscriminatorKey::try_from`.
+            Err(_) => match tag.getattr(intern!(tag.py(), "value")) {
+                Ok(inner) => match inner.cast::<PyString>() {
+                    Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+                    _ => self.dump_variant_slow(tag),
+                },
+                Err(_) => self.dump_variant_slow(tag),
+            },
+        }
+    }
+
+    #[inline(always)]
+    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&Child> {
+        let tag = tag.to_string_lossy();
+        match self.encoders.get(&*tag) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(tag, &self.keys)),
+        }
+    }
+
+    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let key = DiscriminatorKey::try_from(tag)
+            .map_err(|_| no_encoder_for_discriminator_obj(tag, &self.keys))?;
+        match self.encoders.get(&key) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
+        }
+    }
+}
+
 impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        let key = match value.getattr(&self.dump_discriminator) {
-            Ok(val) => val,
-            Err(_) => {
-                return Err(missing_required_property(
-                    self.dump_discriminator.bind(value.py()),
-                ));
-            }
-        };
-
-        let key = DiscriminatorKey::try_from(&key)
-            .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
-
-        match self.encoders.get(&key) {
-            Some(encoder) => encoder.dump(value, ctx),
-            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
-        }
+        self.dump_variant(value)?.dump(value, ctx)
     }
 
     #[inline]
@@ -2553,7 +3185,15 @@ impl Encoder for DiscriminatedUnionEncoder {
         }
     }
 
-    // dump_format stays on the bridge default (self.dump selects the variant).
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.dump_variant(value)?.dump_format(value, writer, ctx)
+    }
 
     fn load_format<'py>(
         &self,
@@ -2607,6 +3247,20 @@ impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Map)
+    }
+
+    // The variant the tag selects decides, so a foreign object carrying a valid tag is
+    // skipped. `getattr_opt`: a tagless value (`str` in `Tagged | str`) raises nothing.
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        match value.getattr_opt(&self.dump_discriminator) {
+            Ok(Some(tag)) => self
+                .variant_for_tag(&tag)
+                .is_ok_and(|variant| variant.dump_accepts(value)),
+            Ok(None) => false,
+            // Let `dump` surface what the attribute raised.
+            Err(_) => true,
+        }
     }
 }
 
@@ -2855,6 +3509,13 @@ impl Encoder for LazyEncoder {
             ))),
         }
     }
+
+    // Not forwarded: a self-referencing union (`type K = int | Optional[K]`) would recurse
+    // here with no depth guard. The member's own dump still rejects by its shape.
+    #[inline(always)]
+    fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2919,6 +3580,12 @@ impl Encoder for CustomEncoder {
         }
     }
 
+    // A user dump callback decides on its own what it takes.
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.dump.is_some() || self.inner.dump_accepts(value)
+    }
+
     fn is_sequence(&self) -> bool {
         self.inner.is_sequence()
     }
@@ -2977,6 +3644,11 @@ impl Encoder for PostLoadEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
     }
 
     // `load_query_params` reads only the field layout from this view; it loads through `self`.

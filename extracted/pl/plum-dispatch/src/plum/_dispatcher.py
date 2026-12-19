@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, TypeVar, cast, overload
 
-from ._function import Function
+from ._function import Function, _identity_conversions
 from ._overload import get_overloads
 from ._signature import Signature
 from ._util import Callable, TypeHint, get_class, is_in_class
@@ -98,10 +98,10 @@ class Dispatcher:
 
         return decorator
 
-    def abstract(self, method: Callable[..., Any], /) -> Function:
+    def abstract(self, method: T, /) -> T:
         """Decorator for an abstract function definition. The abstract function
         definition does not implement any methods."""
-        return self._get_function(method)
+        return cast(T, self._get_function(method))
 
     def _get_function(self, method: Callable[..., Any], /) -> Function:
         # If a class is the owner, use a namespace specific for that class. Otherwise,
@@ -148,6 +148,7 @@ def clear_all_cache() -> None:
     if types are modified."""
     for f in Function._instances:
         f.clear_cache()
+    _identity_conversions.clear()
 
 
 dispatch: Dispatcher = Dispatcher()  #: A default dispatcher for convenience purposes.

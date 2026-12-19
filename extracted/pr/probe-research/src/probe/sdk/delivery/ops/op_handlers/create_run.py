@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from .... import errors
 from .....foundation.durable.durable import write_text_atomic
 from .....foundation.safe_warn import safe_warn as _diagnostics
-from probe.sdk.routes import WriteOp, is_foreign_run, path_for
+from probe.sdk.routes import WriteOp, path_for
 
 if TYPE_CHECKING:
     from ....client.client import Client
@@ -62,21 +62,10 @@ def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) ->
     # The run the bearer may write, when it is a run token (the one it sends, not the `token` setting a team key
     # may outrank: #6859 round 7 low).
     own = client.settings.get_bearer_run_id() if client is not None else None
-    entry = read_mapping(journal.dir).get(key)
-    if own and entry and entry.get("id") and is_foreign_run(own, entry["id"]):
-        entry = None  # root's id for another launch's run (a login drain wrote it): those writes wait for its holder
+    entry = read_local_run(journal.dir, journal.outbox_root, key, own_run=own)
     is_outbox = read_manifest(journal.dir) is None  # the outbox itself (T9.8), not a `probe sync` folder
     if (not entry or not entry.get("id")) and is_outbox:
-        if own:
-            # A Ray worker's (E9): `take_run_token` recorded the id beside its token's queue, never root's (that
-            # would re-bind tokenless workers' handles, #6859 R5-M3); the creation-key route 404s a run token. Only
-            # this token's own run: another launch's id is refused as a foreign run and dead-lettered (R6-H1), so
-            # that launch's writes wait in root for its own token holder.
-            entry = next((found for queue in credential_queue_dirs(journal.outbox_root)
-                          if (found := read_mapping(queue).get(key)) and found.get("id")
-                          and not is_foreign_run(own, found["id"])),
-                         None)
-        elif client is not None:
+        if not own and client is not None:  # a run token may not ask: `read_local_run` read what this machine has
             entry = _fetch_created_run(journal, client, key)
         if not entry or not entry.get("id"):
             _raise_if_create_refused(journal, client, ref, "This write is set aside with it")
@@ -632,8 +621,7 @@ def _mark_supersede(client: Client, row: dict, incumbent: str | None, attempt: i
         )
 from probe.sdk.values.stage_key import PLAN_STAGES_FEATURE, warn_if_stage_not_applied, warn_stage_once  # noqa: E402 -- pieces need each other
 from probe.sdk.delivery.offline.offline import CREATE_KINDS, LOCAL_PREFIX, local_ref  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.journal.paths import credential_queue_dirs  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.offline.queue import _write_mapping, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.offline.queue import _write_mapping, read_local_run, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.waiting_creates import HOME_MARKS_KEY, HOME_PROJECT_KEY, get_bound_home_marks, keep_home_marks  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.artifact.storage_handlers.multipart import list_letters_waiting_for_run  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -29,7 +29,7 @@ class ToolsJobExecutionSchema(UniversalBaseModel):
 
     status: typing.Optional[str] = pydantic.Field(default=None)
     """
-    pending until a worker picks the execution up, then running. completed, failed, and skipped are final.
+    pending until a worker picks the execution up, then running. completed, failed, skipped, and canceled are final.
     """
 
     started_at: typing.Optional[dt.datetime] = pydantic.Field(default=None)

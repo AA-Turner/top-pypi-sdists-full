@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: type_enforced
-Version: 2.13.2
+Version: 2.14.0
 Summary: A dependency free type enforcer for python type annotations
 Author-Email: Connor Makowski <conmak@mit.edu>
 Classifier: Programming Language :: Python :: 3
@@ -20,11 +20,11 @@ Requires-Dist: nox>=2026.4.10; extra == "dev"
 Requires-Dist: nox-uv>=0.8.0; extra == "dev"
 Requires-Dist: pdoc>=15.0.1; extra == "dev"
 Requires-Dist: twine>=6.1.0; extra == "dev"
-Requires-Dist: pydantic==2.13.4; extra == "dev"
-Requires-Dist: beartype==0.22.9; extra == "dev"
-Requires-Dist: typeguard==4.6.0; extra == "dev"
-Requires-Dist: msgspec>=0.21.1; implementation_name != "pypy" and extra == "dev"
-Requires-Dist: cattrs>=26.1.0; extra == "dev"
+Requires-Dist: pydantic==2.14.4; extra == "dev"
+Requires-Dist: beartype==0.23.1; extra == "dev"
+Requires-Dist: typeguard==4.7.0; extra == "dev"
+Requires-Dist: msgspec>=0.23.0; implementation_name != "pypy" and extra == "dev"
+Requires-Dist: cattrs>=26.2.1; extra == "dev"
 Requires-Dist: scikit-build-core>=1.0.3; extra == "dev"
 Requires-Dist: nanobind>=3.1.0; extra == "dev"
 Description-Content-Type: text/markdown
@@ -651,8 +651,8 @@ uv sync --extra dev
 |:---|:---|
 | `uv run pytest` | Run tests in local environment |
 | `uv run pytest -v` | Run tests with verbose output |
-| `uv run nox` | Run test suite across Python 3.11–3.14 (C++ and pure-Python fallback) |
-| `uv run nox -s tests-3.14` | Run test suite on a specific Python version |
+| `uv run nox` | Run test suite across Python 3.11–3.15 (C++ and pure-Python fallback) |
+| `uv run nox -s tests-3.15` | Run test suite on a specific Python version |
 | `uv run python utils/minibench.py` | Run quick performance at a glance benchmark |
 | `uv run python utils/cpp_vs_python_bench.py` | Run C++ accelerated vs pure Python benchmark |
 | `uv run python utils/prettify.py` | Auto-format with `autoflake` and `black` (80 col) |

@@ -11,6 +11,9 @@ attaches to the same environment, and never deletes it: `destroy(ref)` does.
 | `SandboxdWorkspace` | A `sandboxd` session, so the agent's process holds no Docker socket | — |
 | `KubernetesWorkspace` | A pod, reached through `pods/exec` | `kubernetes` |
 | `DaytonaWorkspace` | A Daytona sandbox | `daytona` |
+| `FlooWorkspace` | A Floo sandbox | `floo` |
+| `BoxdWorkspace` | An isolated boxd machine | `boxd` |
+| `SandboxPleaseWorkspace` | A sandbox on a provider SandboxPlease routes to | `sandboxplease` |
 | `StateWorkspace` | A JSON document, files only | — |
 
 `ConfinedWorkspace` wraps any of them, or Pydantic AI's local workspace, to keep
@@ -22,8 +25,10 @@ Compose one with tools that use the workspace: this library's
 
 from pydantic_ai_backends._confined import ConfinedWorkspace, WorkspacePathError
 from pydantic_ai_backends.remote.wire import FilesystemBinding
+from pydantic_ai_backends.workspaces._boxd import BoxdWorkspace, BoxdWorkspaceBackend
 from pydantic_ai_backends.workspaces._daytona import DaytonaWorkspace, DaytonaWorkspaceBackend
 from pydantic_ai_backends.workspaces._docker import DockerWorkspace, DockerWorkspaceBackend
+from pydantic_ai_backends.workspaces._floo import FlooWorkspace, FlooWorkspaceBackend
 from pydantic_ai_backends.workspaces._kubernetes import (
     KubernetesWorkspace,
     KubernetesWorkspaceBackend,
@@ -33,20 +38,30 @@ from pydantic_ai_backends.workspaces._sandboxd import (
     SandboxdWorkspace,
     SandboxdWorkspaceBackend,
 )
+from pydantic_ai_backends.workspaces._sandboxplease import (
+    SandboxPleaseWorkspace,
+    SandboxPleaseWorkspaceBackend,
+)
 from pydantic_ai_backends.workspaces._state import StateWorkspace, StateWorkspaceBackend
 
 __all__ = [
+    "BoxdWorkspace",
+    "BoxdWorkspaceBackend",
     "ConfinedWorkspace",
     "DaytonaWorkspace",
     "DaytonaWorkspaceBackend",
     "DockerWorkspace",
     "DockerWorkspaceBackend",
     "FilesystemBinding",
+    "FlooWorkspace",
+    "FlooWorkspaceBackend",
     "KubernetesWorkspace",
     "KubernetesWorkspaceBackend",
     "SandboxdSessionAccess",
     "SandboxdWorkspace",
     "SandboxdWorkspaceBackend",
+    "SandboxPleaseWorkspace",
+    "SandboxPleaseWorkspaceBackend",
     "StateWorkspace",
     "StateWorkspaceBackend",
     "WorkspacePathError",

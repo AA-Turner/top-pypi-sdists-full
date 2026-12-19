@@ -93,9 +93,11 @@ import logging
 import math
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from aiperf.common import random_generator as _rng
 from aiperf.common.enums import (
     CacheBustTarget,
     ConversationBranchMode,
@@ -199,6 +201,14 @@ class PendingBranchJoin:
     # cache-bust for that one turn).
     parent_cache_bust_marker: str | None = None
     parent_cache_bust_target: CacheBustTarget = CacheBustTarget.NONE
+    # True iff the gated (join) turn is itself request-free -- carried so
+    # ``dispatch_join_turn`` builds a ``no_request`` ``TurnToSend`` (a
+    # request-free orchestrator spine's join turns issue no HTTP request).
+    parent_no_request_on_gated_turn: bool = False
+    # Per-round think-time (ms) applied before the gated turn is dispatched --
+    # the coordinator's wait after a round's branches drain, before the next
+    # round fires. Median for the sampled-distribution draw in _resolve_think_ms.
+    parent_delay_ms_on_gated_turn: float = 0.0
     replay_deadline_elapsed: bool = True
     """Whether the gated turn's recorded replay deadline has elapsed.
 
@@ -240,97 +250,6 @@ class ChildJoinEntry:
     prereq_key: str | None
 
 
-_MISSING: Any = object()
-
-
-class _ChildJoinMap(dict[str, list[ChildJoinEntry]]):
-    """``child_corr -> join entries``, keeping a per-parent entry count in step.
-
-    The orchestrator asks "does this parent still have tracked children?" on
-    every credit that spawns children (``_finalize_failed_dispatches``), so
-    walking every entry of every child is O(total tracked entries) per credit
-    -- the timing_manager hotspot at 50k lanes. Maintaining the index inside
-    the mapping means no mutation path -- including tests that assign into
-    the map directly -- can desynchronize it.
-
-    Invariant: an entry list is treated as immutable once stored. Replace it
-    by assigning a new list (``m[k] = new``); mutating a stored list in place
-    would bypass the index. Every mutating ``dict`` method is overridden;
-    ``copy()`` returns a plain ``dict`` (no index) by design.
-    """
-
-    __slots__ = ("_entry_counts_by_parent",)
-
-    def __init__(self, entry_counts_by_parent: dict[str, int]) -> None:
-        super().__init__()
-        self._entry_counts_by_parent = entry_counts_by_parent
-
-    def _count(self, entries: list[ChildJoinEntry]) -> None:
-        counts = self._entry_counts_by_parent
-        for entry in entries:
-            parent = entry.parent_correlation_id
-            counts[parent] = counts.get(parent, 0) + 1
-
-    def _uncount(self, entries: list[ChildJoinEntry]) -> None:
-        counts = self._entry_counts_by_parent
-        for entry in entries:
-            parent = entry.parent_correlation_id
-            remaining = counts.get(parent, 0) - 1
-            if remaining > 0:
-                counts[parent] = remaining
-            else:
-                # Drop at zero so the index stays sized by live parents.
-                counts.pop(parent, None)
-
-    def __setitem__(self, child_corr: str, entries: list[ChildJoinEntry]) -> None:
-        previous = dict.get(self, child_corr, _MISSING)
-        if previous is not _MISSING:
-            self._uncount(previous)
-        dict.__setitem__(self, child_corr, entries)
-        self._count(entries)
-
-    def __delitem__(self, child_corr: str) -> None:
-        entries = dict.__getitem__(self, child_corr)
-        dict.__delitem__(self, child_corr)
-        self._uncount(entries)
-
-    def pop(self, child_corr: str, default: Any = _MISSING) -> Any:
-        if default is _MISSING:
-            entries = dict.pop(self, child_corr)
-        else:
-            entries = dict.pop(self, child_corr, _MISSING)
-            if entries is _MISSING:
-                return default
-        self._uncount(entries)
-        return entries
-
-    def popitem(self) -> tuple[str, list[ChildJoinEntry]]:
-        child_corr, entries = dict.popitem(self)
-        self._uncount(entries)
-        return child_corr, entries
-
-    def setdefault(
-        self, child_corr: str, default: list[ChildJoinEntry] | None = None
-    ) -> list[ChildJoinEntry]:
-        if child_corr in self:
-            return dict.__getitem__(self, child_corr)
-        entries = [] if default is None else default
-        self[child_corr] = entries
-        return entries
-
-    def update(self, *args: Any, **kwargs: Any) -> None:
-        for child_corr, entries in dict(*args, **kwargs).items():
-            self[child_corr] = entries
-
-    def __ior__(self, other: Any) -> _ChildJoinMap:
-        self.update(other)
-        return self
-
-    def clear(self) -> None:
-        dict.clear(self)
-        self._entry_counts_by_parent.clear()
-
-
 class BranchOrchestrator:
     """Handles DAG branch dispatch (FORK and SPAWN modes).
 
@@ -361,6 +280,9 @@ class BranchOrchestrator:
         # prefix-cache domain; None when no ledger is wired (e.g. unit tests with
         # cache-bust disabled).
         self._marker_ledger = cache_bust_ledger
+        # Set by PhaseRunner only for fixed schedule; see
+        # set_schedule_target_resolver.
+        self._schedule_target_perf_sec: Callable[[float], float] | None = None
         # Per-tree session-slot ledger (agentic replay only; None otherwise).
         # Every descendant this orchestrator spawns or snapshot-seeds is
         # registered against its tree's root_correlation_id so the tree's
@@ -383,13 +305,7 @@ class BranchOrchestrator:
         # an active join dispatches the gated turn.
         self._future_joins: dict[str, dict[int, PendingBranchJoin]] = {}
         self._active_joins: dict[str, PendingBranchJoin] = {}
-        # parent_corr -> number of ChildJoinEntry objects naming it across
-        # every tracked child; maintained by _ChildJoinMap so the "any child
-        # still tracked for this parent?" check is O(1) instead of a full walk.
-        self._tracked_children_by_parent: dict[str, int] = {}
-        self._child_to_join: _ChildJoinMap = _ChildJoinMap(
-            self._tracked_children_by_parent
-        )
+        self._child_to_join: dict[str, list[ChildJoinEntry]] = ChildJoinIndex()
         self._parent_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._descendant_counts: dict[str, int] = {}
         # Phase 2b: records (conv_id, branch_id) for branches that were
@@ -398,13 +314,26 @@ class BranchOrchestrator:
         # children are not dispatched a second time when the parent's
         # turn 0 credit returns.
         self._pre_dispatched_branches: set[tuple[str, str]] = set()
-        self._overlap_dispatched_branches: set[tuple[str, str]] = set()
+        self._overlap_dispatched_branches: set[tuple[str, str, str]] = set()
         # Same membership indexed by root. close_replay_root runs every time a
         # session tree drains; rebuilding a set sized by every live tree is
         # O(live lanes) per drain, which is O(50k) at the 50k target.
-        self._overlap_by_root: dict[str, set[str]] = {}
+        self._overlap_by_root: dict[str, set[tuple[str, str, str]]] = {}
         self._fail_fast = Environment.DAG.FAIL_FAST
         self._cleaning_up: bool = False
+        # Pulsed (set, then replaced) by cleanup() and at the sending cutoff
+        # (expire_replay_deadlines) to wake think-time sleepers. A woken sleeper
+        # returns early only if its gated turn would now be refused; otherwise it
+        # keeps its authored pacing (e.g. a nested spine still running its rounds
+        # after --num-conversations stops root sending).
+        self._think_time_wake: asyncio.Event = asyncio.Event()
+        # Latched once the run stops wanting a recorded-timestamp hold: at the
+        # sending cutoff (expire_replay_deadlines) or at teardown (cleanup).
+        # A latch rather than a pulse because, unlike think-time, the hold it
+        # guards can never become legal again -- the issuer refuses the turn
+        # past that boundary, so waiting on would only stretch the measured
+        # window.
+        self._schedule_stopped: asyncio.Event = asyncio.Event()
         # SPAWN children whose recorded first request starts after the branch
         # spawn dispatch through the shared replay scheduler (see
         # _start_delayed_first_turn), so the system-idle cap can advance those
@@ -413,6 +342,7 @@ class BranchOrchestrator:
         # keyed by child x_correlation_id so the sending cutoff cancels only
         # tasks still waiting out their offset, never one already dispatching.
         self._delayed_dispatch_tasks: dict[str, asyncio.Task] = {}
+        self._finite_dispatch_tasks: set[asyncio.Task] = set()
         # Delayed children whose turn-0 has not dispatched yet:
         # child x_correlation_id -> (child session, parent x_correlation_id).
         # Their bookkeeping is registered at spawn time, so when the phase
@@ -442,12 +372,8 @@ class BranchOrchestrator:
         # declared branch back to the turn on which it was authored so
         # spawn-time code can register the future join directly.
         self._prereq_index: dict[tuple[str, int], list[tuple[str, int, str]]] = {}
-        # Phase 3 fan-in seed: (conv_id, gated_turn_idx) -> set of all
-        # prereq_keys that the gated turn needs. When a pending join is
-        # created we pre-seed ``outstanding`` with an unregistered
-        # PrereqState for every expected prereq so fan-in doesn't fire
-        # early when one branch completes before another branch's spawning
-        # turn has been reached.
+        # Include even the branches that have yet to spawn so an early
+        # completion cannot release a gate before all branches have run.
         self._gated_turn_prereq_keys: dict[tuple[str, int], set[str]] = {}
         # (conv_id, gated_turn_idx, prereq_key) -> spawning turn index.
         # Snapshot seeding consults this to tell prereqs whose spawning turn
@@ -468,8 +394,18 @@ class BranchOrchestrator:
 
     def close_replay_root(self, root_correlation_id: str) -> None:
         """Discard per-instance overlap markers after a tree drains."""
-        for branch_id in self._overlap_by_root.pop(root_correlation_id, ()):
-            self._overlap_dispatched_branches.discard((root_correlation_id, branch_id))
+        self._overlap_dispatched_branches.difference_update(
+            self._overlap_by_root.pop(root_correlation_id, ())
+        )
+
+    def _mark_overlap_dispatched(self, credit, branch_ids: list[str]) -> None:
+        root_corr = credit.effective_root_correlation_id
+        markers = {
+            (root_corr, credit.x_correlation_id, branch_id) for branch_id in branch_ids
+        }
+        if markers:
+            self._overlap_dispatched_branches.update(markers)
+            self._overlap_by_root.setdefault(root_corr, set()).update(markers)
 
     def snapshot_annotations(
         self,
@@ -484,7 +420,7 @@ class BranchOrchestrator:
         blocked = {
             correlation_id: pending.gated_turn_index
             for correlation_id, pending in self._active_joins.items()
-            if pending.gated_turn_index is not None
+            if pending.gated_turn_index is not None and not pending.is_satisfied
         }
         children: dict[str, list[tuple[str | None, int | None]]] = {}
         for correlation_id, entries in self._child_to_join.items():
@@ -529,6 +465,14 @@ class BranchOrchestrator:
                     self._prereq_spawning_turn[
                         (conv.conversation_id, gated_idx, prereq_key)
                     ] = spawning_idx
+        # Per-round think-time distributions, keyed by orchestrator conversation
+        # id. Present only for spines authored with a sampled think-time; the
+        # median is each gated turn's stamped delay_ms.
+        self._think_time_by_conv = {
+            c.conversation_id: c.think_time
+            for c in conversations
+            if getattr(c, "think_time", None) is not None
+        }
 
     def get_branch_ids(self, credit) -> list[str]:
         """Look up the completed turn's ``branch_ids`` from metadata.
@@ -544,26 +488,74 @@ class BranchOrchestrator:
 
     async def on_credit_issued(self, credit) -> None:
         """Start branches that overlapped their spawning request in the capture."""
+        if credit.finite_replay:
+            return
         if self._cleaning_up or credit.agent_depth > 0:
             return
         if credit.phase == CreditPhase.WARMUP and not self._accelerated_warmup_started:
             return
+        overlapping = self._overlapping_spawn_branch_ids(credit)
+        if not overlapping:
+            return
+        parent_corr = credit.x_correlation_id
         parent_meta = self._cs.get_metadata(credit.conversation_id)
-        if getattr(parent_meta, "replay_scope_id", None) is None:
+        parent_start_ms = _as_timestamp_ms(
+            parent_meta.turns[credit.turn_index].timestamp_ms
+        )
+        async with self._parent_locks[parent_corr]:
+            await self._spawn_children_and_register_gates(
+                credit,
+                overlapping,
+                dispatch_origin_ms=parent_start_ms,
+            )
+            self._mark_overlap_dispatched(credit, overlapping)
+
+    async def on_transport_dispatched(self, credit) -> None:
+        if self._cleaning_up or not credit.finite_replay:
             return
-        if credit.turn_index >= len(parent_meta.turns):
+        overlapping = self._overlapping_spawn_branch_ids(credit)
+        if not overlapping:
             return
+        parent_meta = self._cs.get_metadata(credit.conversation_id)
+        parent_start_ms = _as_timestamp_ms(
+            parent_meta.turns[credit.turn_index].timestamp_ms
+        )
+        assert parent_start_ms is not None
+        parent_corr = credit.x_correlation_id
+        async with self._parent_locks[parent_corr]:
+            overlapping = [
+                branch_id
+                for branch_id in overlapping
+                if (
+                    credit.effective_root_correlation_id,
+                    parent_corr,
+                    branch_id,
+                )
+                not in self._overlap_dispatched_branches
+            ]
+            if not overlapping:
+                return
+            await self._spawn_children_and_register_gates(
+                credit,
+                overlapping,
+                dispatch_origin_ms=parent_start_ms,
+            )
+            self._mark_overlap_dispatched(credit, overlapping)
+
+    def _overlapping_spawn_branch_ids(self, credit) -> list[str]:
+        parent_meta = self._cs.get_metadata(credit.conversation_id)
+        if getattr(
+            parent_meta, "replay_scope_id", None
+        ) is None or credit.turn_index >= len(parent_meta.turns):
+            return []
         turn_meta = parent_meta.turns[credit.turn_index]
         parent_start_ms = _as_timestamp_ms(turn_meta.timestamp_ms)
         parent_api_ms = _as_timestamp_ms(turn_meta.api_time_ms)
         if parent_start_ms is None or parent_api_ms is None or parent_api_ms <= 0:
-            return
+            return []
         parent_end_ms = parent_start_ms + parent_api_ms
         branches_by_id = {branch.branch_id: branch for branch in parent_meta.branches}
-        # Overlap-at-issue is SPAWN-only: FORK children sticky-clone the parent
-        # turn_list and must wait until the declaring turn returns (response
-        # stored). Dispatching FORK here would hand the child incomplete context.
-        overlapping = [
+        return [
             branch_id
             for branch_id in turn_meta.branch_ids
             if (branch := branches_by_id.get(branch_id)) is not None
@@ -571,19 +563,6 @@ class BranchOrchestrator:
             and (branch_start := self._branch_start_timestamp_ms(branch)) is not None
             and branch_start < parent_end_ms
         ]
-        if not overlapping:
-            return
-        parent_corr = credit.x_correlation_id
-        async with self._parent_locks[parent_corr]:
-            await self._spawn_children_and_register_gates(
-                credit,
-                overlapping,
-                dispatch_origin_ms=parent_start_ms,
-            )
-            self._overlap_dispatched_branches.update(
-                (parent_corr, branch_id) for branch_id in overlapping
-            )
-            self._overlap_by_root.setdefault(parent_corr, set()).update(overlapping)
 
     def _marker_for_root(self, root_correlation_id: str | None) -> str | None:
         """Resolve the tree-root cache-bust marker for a spawned descendant.
@@ -710,7 +689,10 @@ class BranchOrchestrator:
             self._session_tree_registry.on_descendant_done(root_corr)
 
     def _register_fork_routing(
-        self, parent_corr: str, mode: ConversationBranchMode
+        self,
+        parent_corr: str,
+        mode: ConversationBranchMode,
+        child_corr: str | None = None,
     ) -> None:
         """Bump the parent's sticky routing refcount for a FORK child.
 
@@ -720,7 +702,10 @@ class BranchOrchestrator:
         own id instead.
         """
         if mode == ConversationBranchMode.FORK and self._sticky_router is not None:
-            self._sticky_router.register_child_routing(parent_corr)
+            # Pass the child's own id so its descendants resolve to the same
+            # entry: only the session root owns one, so a depth-2 grandchild
+            # looking up its depth-1 parent used to miss entirely.
+            self._sticky_router.register_child_routing(parent_corr, child_corr)
 
     def _seeded_join_entries(
         self,
@@ -821,7 +806,11 @@ class BranchOrchestrator:
         )
         for child_state in child_states:
             self._child_modes[child_state.x_correlation_id] = child_state.branch_mode
-            self._register_fork_routing(parent_corr, child_state.branch_mode)
+            self._register_fork_routing(
+                parent_corr,
+                child_state.branch_mode,
+                child_state.x_correlation_id,
+            )
             self._child_to_join[child_state.x_correlation_id] = (
                 self._seeded_join_entries(
                     parent_corr=parent_corr,
@@ -856,6 +845,26 @@ class BranchOrchestrator:
             self._register_tree_descendants(tree_root, count)
         self.stats.children_spawned += tracked_children
 
+    def _seed_join_prerequisites(
+        self,
+        pending: PendingBranchJoin,
+        conversation_id: str,
+        gated_idx: int,
+        next_turn_index: int,
+    ) -> None:
+        # With no live children at handoff, a join may first be built when
+        # a later branch spawns. Earlier turns won't replay. Any children
+        # still alive at handoff are counted separately by _seeded_join_entries.
+        for key in self._gated_turn_prereq_keys.get(
+            (conversation_id, gated_idx), set()
+        ):
+            spawning_idx = self._prereq_spawning_turn.get(
+                (conversation_id, gated_idx, key)
+            )
+            pending.outstanding[key] = PrereqState(
+                registered=spawning_idx is not None and spawning_idx < next_turn_index
+            )
+
     def _ensure_seeded_join(
         self,
         *,
@@ -873,8 +882,18 @@ class BranchOrchestrator:
             return future
 
         has_forks = False
+        no_request = False
+        delay_ms = 0.0
         if 0 <= gated_idx < len(parent_meta.turns):
-            has_forks = bool(getattr(parent_meta.turns[gated_idx], "has_forks", False))
+            gated_turn = parent_meta.turns[gated_idx]
+            has_forks = bool(getattr(gated_turn, "has_forks", False))
+            # Parity with _ensure_future_join: a request-free spine's gated
+            # turn must stay no_request and keep its per-round think-time even
+            # when the join is reconstructed on the t*-warmup seeding path,
+            # otherwise a seeded spine silently sends a real join request with
+            # no inter-round wait.
+            no_request = bool(getattr(gated_turn, "no_request", False))
+            delay_ms = float(getattr(gated_turn, "delay_ms", 0.0) or 0.0)
 
         pending = PendingBranchJoin(
             parent_x_correlation_id=parent_corr,
@@ -890,23 +909,15 @@ class BranchOrchestrator:
             parent_has_forks_on_gated_turn=has_forks,
             parent_cache_bust_marker=cache_bust_marker,
             parent_cache_bust_target=self._cache_bust_target,
+            parent_no_request_on_gated_turn=no_request,
+            parent_delay_ms_on_gated_turn=delay_ms,
         )
-        for prereq_key in self._gated_turn_prereq_keys.get(
-            (parent_state.conversation_id, gated_idx), set()
-        ):
-            state = PrereqState()
-            spawning_idx = self._prereq_spawning_turn.get(
-                (parent_state.conversation_id, gated_idx, prereq_key)
-            )
-            if spawning_idx is not None and spawning_idx < parent_state.next_turn_index:
-                # The spawning turn fired before t* and will never replay.
-                # Children still alive at t* re-register with expected
-                # counts during this same seeding pass; a branch with no
-                # live children completed entirely pre-t* and must seed as
-                # satisfied, or the gate is permanently unsatisfiable and
-                # the parent lane silently wedges for the whole phase.
-                state.registered = True
-            pending.outstanding[prereq_key] = state
+        self._seed_join_prerequisites(
+            pending,
+            parent_state.conversation_id,
+            gated_idx,
+            parent_state.next_turn_index,
+        )
 
         if (
             parent_state.waiting_on_children
@@ -950,12 +961,49 @@ class BranchOrchestrator:
         # ``_maybe_suspend_parent`` (which returns False for them), so the
         # agentic tree-descendant path is unaffected.
 
+        # Root0 pre-delay: applied before round 0's branches fire, outside the
+        # per-parent lock (mirrors the between-round wait in _release_blocked_join,
+        # which sleeps before dispatching the gated turn -- not under the lock).
+        await self._maybe_apply_root0_think_ms(credit)
+
+        # Graph-admission event: turn 0 of a request-free orchestrator instance.
+        if getattr(credit, "no_request", False) and credit.turn_index == 0:
+            self.stats.graphs_admitted += 1
+
         parent_corr = credit.x_correlation_id
+        branch_ids = self.get_branch_ids(credit)
+        if not branch_ids and getattr(credit, "no_request", False):
+            self.stats.graphs_completed_to_end += 1
+            self._cs.forget_ordinal(credit.x_correlation_id)
+
+        if self._schedule_stopped.is_set() and (
+            not self._issuer.can_dispatch_child_turn()
+            or (
+                not credit.is_final_turn
+                and not self._issuer.can_dispatch_join(credit.agent_depth)
+            )
+        ):
+            self._discard_undispatchable_future_joins(parent_corr)
+            self._notify_drain()
+            return False
 
         async with self._parent_locks[parent_corr]:
-            branch_ids = self.get_branch_ids(credit)
             if branch_ids:
                 await self._spawn_children_and_register_gates(credit, branch_ids)
+                if credit.finite_replay:
+                    self._mark_overlap_dispatched(
+                        credit, self._overlapping_spawn_branch_ids(credit)
+                    )
+
+            # Breeze-through: the parent's next turn is a gate whose children
+            # already drained before the parent arrived. Rather than let the
+            # strategy dispatch the gated turn immediately (dropping the
+            # between-round think-time), apply the same wait + dispatch as the
+            # blocked path and suppress the strategy's default dispatch.
+            breezed = self._take_satisfied_future(credit)
+            if breezed is not None:
+                await self._release_blocked_join(breezed)
+                return True
             return self._maybe_suspend_parent(credit)
 
     async def _spawn_children_and_register_gates(
@@ -1010,7 +1058,12 @@ class BranchOrchestrator:
             # (dispatch_origin_ms is None) must not dispatch it a second time.
             if (
                 dispatch_origin_ms is None
-                and (parent_corr, b_id) in self._overlap_dispatched_branches
+                and (
+                    credit.effective_root_correlation_id,
+                    parent_corr,
+                    b_id,
+                )
+                in self._overlap_dispatched_branches
             ):
                 continue
             branch_gates = gate_for_branch.get(branch.branch_id, [])
@@ -1073,7 +1126,7 @@ class BranchOrchestrator:
                 all_children.append(child)
 
                 # Only FORK-mode children sticky-route to the parent's worker.
-                self._register_fork_routing(parent_corr, branch.mode)
+                self._register_fork_routing(parent_corr, branch.mode, child_corr)
                 self.stats.children_spawned += 1
 
                 # Register in _child_to_join (one entry per gate this child
@@ -1136,6 +1189,15 @@ class BranchOrchestrator:
             # registered so the gate considers this prereq satisfied (0
             # expected, 0 completed, registered=True -> is_done).
             state.registered = True
+
+        if credit.finite_replay:
+            for child in all_children:
+                self._start_finite_first_turn(child, parent_corr)
+            if not all_children:
+                await self._finalize_failed_dispatches(
+                    parent_corr, next_turn_index=credit.turn_index + 1
+                )
+            return
 
         # Dispatch children. A SPAWN child whose recorded first request
         # starts after the branch spawn dispatches through the shared replay
@@ -1212,6 +1274,9 @@ class BranchOrchestrator:
         #     ``dispatch_pre_session_branches``).
         #   * REJECTED (including legacy False/None) -> stop-condition
         #     refusal; not an error.
+        # Both call sites gate on `isinstance(result, BaseException) or
+        # ChildDispatchResult.normalize(result) is ChildDispatchResult.REJECTED`
+        # before calling this method, so `result` is always one of the two.
         if isinstance(result, BaseException):
             logger.error(
                 "dispatch_first_turn failed for child %s",
@@ -1219,15 +1284,8 @@ class BranchOrchestrator:
                 exc_info=result,
             )
             self.stats.children_errored += 1
-        elif ChildDispatchResult.normalize(result) is ChildDispatchResult.REJECTED:
-            self.stats.children_truncated += 1
         else:
-            logger.warning(
-                "dispatch_first_turn returned unexpected value %r for child %s",
-                result,
-                child_corr,
-            )
-            self.stats.children_errored += 1
+            self.stats.children_truncated += 1
         self.stats.children_spawned -= 1
 
     async def _finalize_failed_dispatches(
@@ -1316,7 +1374,7 @@ class BranchOrchestrator:
         # (does not race / double-decrement registered children).
         if self._sticky_router is not None:
             self._sticky_router.evict_unclaimed_sticky(parent_corr)
-        if not self._tracked_children_by_parent.get(parent_corr, 0):
+        if not any_child_tracked_for_parent(self._child_to_join, parent_corr):
             self._release_parent_slot_if_drained(parent_corr)
         # Dispatch each drained gate's gated turn immediately. The gate was
         # satisfied with zero outstanding children (every child rolled back),
@@ -1399,6 +1457,26 @@ class BranchOrchestrator:
         )
         self.stats.children_delayed += 1
 
+    def _start_finite_first_turn(self, child, parent_corr: str) -> None:
+        task = asyncio.create_task(self._dispatch_finite_first_turn(child, parent_corr))
+        self._finite_dispatch_tasks.add(task)
+        task.add_done_callback(self._finite_dispatch_tasks.discard)
+
+    async def _dispatch_finite_first_turn(self, child, parent_corr: str) -> None:
+        async def rollback() -> None:
+            async with self._parent_locks[parent_corr]:
+                self._rollback_failed_first_turn(child, False, parent_corr)
+                await self._finalize_failed_dispatches(parent_corr)
+
+        try:
+            async with self._parent_locks[parent_corr]:
+                await self._issuer.dispatch_first_turn(child, on_refused=rollback)
+        except Exception as exc:
+            self._issuer.replay_gate.fail_finite(exc)
+            async with self._parent_locks[parent_corr]:
+                self._rollback_failed_first_turn(child, exc, parent_corr)
+                await self._finalize_failed_dispatches(parent_corr)
+
     def _forget_delayed_dispatch_task(
         self, child_corr: str, task: asyncio.Task
     ) -> None:
@@ -1446,10 +1524,13 @@ class BranchOrchestrator:
         pending = gates_for_parent.get(gated_idx)
         if pending is None:
             has_forks = False
+            no_request = False
+            delay_ms = 0.0
             if 0 <= gated_idx < len(parent_meta.turns):
-                has_forks = bool(
-                    getattr(parent_meta.turns[gated_idx], "has_forks", False)
-                )
+                gated_turn = parent_meta.turns[gated_idx]
+                has_forks = bool(getattr(gated_turn, "has_forks", False))
+                no_request = bool(getattr(gated_turn, "no_request", False))
+                delay_ms = float(getattr(gated_turn, "delay_ms", 0.0) or 0.0)
             pending = PendingBranchJoin(
                 parent_x_correlation_id=parent_corr,
                 parent_conversation_id=credit.conversation_id,
@@ -1471,17 +1552,12 @@ class BranchOrchestrator:
                 parent_cache_bust_target=getattr(
                     credit, "cache_bust_target", CacheBustTarget.NONE
                 ),
+                parent_no_request_on_gated_turn=no_request,
+                parent_delay_ms_on_gated_turn=delay_ms,
             )
-            # Phase 3 fan-in seed: pre-populate every prereq_key declared
-            # by the gated turn with an unregistered PrereqState so the
-            # gate cannot be is_satisfied until every contributing branch
-            # has actually fired (registered=True) and reported all its
-            # children.
-            expected_keys = self._gated_turn_prereq_keys.get(
-                (credit.conversation_id, gated_idx), set()
+            self._seed_join_prerequisites(
+                pending, credit.conversation_id, gated_idx, credit.turn_index
             )
-            for prereq_key in expected_keys:
-                pending.outstanding[prereq_key] = PrereqState()
             gates_for_parent[gated_idx] = pending
         return pending
 
@@ -1514,6 +1590,27 @@ class BranchOrchestrator:
             for pending in gates.values():
                 out.append((parent_corr, pending))
         return out
+
+    def _take_satisfied_future(self, credit) -> PendingBranchJoin | None:
+        """Pop and return the parent's next-turn gate iff it is a request-free
+        SPINE gate that children already satisfied before the parent arrived.
+
+        Only spine gates carry between-round think-time, so only they need this
+        path: routing the pending through ``_release_blocked_join`` honors the
+        think-time even when the parent never had to block. A normal DAG gate has
+        no think-time -- it is left for ``_maybe_suspend_parent`` to breeze
+        through the strategy path unchanged (preserving normal-DAG dispatch
+        timing). Returns None when the next turn is not a satisfied spine gate.
+        """
+        parent_corr = credit.x_correlation_id
+        next_idx = credit.turn_index + 1
+        future = self._future_joins.get(parent_corr, {}).get(next_idx)
+        if future is None or not future.is_satisfied:
+            return None
+        if not future.parent_no_request_on_gated_turn:
+            return None
+        self._pop_future_join(parent_corr, next_idx)
+        return future
 
     def _maybe_suspend_parent(self, credit) -> bool:
         """Suspend the parent iff its NEXT turn is a gated turn.
@@ -1590,21 +1687,43 @@ class BranchOrchestrator:
         # mandatory, so this cannot release a parent ahead of its subagents.
         if self._accelerated_warmup_started:
             delay_ms = 0.0
-        if delay_ms <= 0.0 or self._scheduler is None:
+
+        # Under fixed schedule the deadline is an instant on the recorded
+        # timeline, not a stopwatch started here. ``delay_ms`` is an
+        # end-to-start delta, so arming relative to now inherits however late
+        # the previous turn's response landed, and the error tracks server
+        # latency -- the replay stretches the very trace it exists to
+        # reproduce. The lower-bound wait in ``_await_recorded_join_target``
+        # cannot pull that back; it only ever delays further. Child completion
+        # remains the other prerequisite, so this still cannot release a parent
+        # ahead of its subagents.
+        target = self._recorded_join_target_perf_sec(pending)
+        on_recorded_timeline = (
+            target is not None and not self._accelerated_warmup_started
+        )
+        delay_sec = (
+            max(0.0, target - time.perf_counter())
+            if on_recorded_timeline
+            else delay_ms / 1000.0
+        )
+
+        if delay_sec <= 0.0 or self._scheduler is None:
             pending.replay_deadline_elapsed = True
             return
         pending.replay_deadline_armed = True
         pending.replay_deadline_elapsed = False
-        self._scheduler.schedule_later(
-            delay_ms / 1000.0,
-            self._on_join_replay_deadline(
-                pending.parent_x_correlation_id,
-                pending.gated_turn_index,
-            ),
-            group_id=(
-                pending.parent_root_correlation_id or pending.parent_x_correlation_id
-            ),
+        deadline = self._on_join_replay_deadline(
+            pending.parent_x_correlation_id,
+            pending.gated_turn_index,
         )
+        group_id = pending.parent_root_correlation_id or pending.parent_x_correlation_id
+        # The recorded instant is handed over as-is: re-deriving a relative
+        # delay here would resample ``perf_counter`` a second time and give
+        # back the drift the absolute target exists to remove.
+        if on_recorded_timeline:
+            self._scheduler.schedule_at_perf_sec(target, deadline, group_id=group_id)
+        else:
+            self._scheduler.schedule_later(delay_sec, deadline, group_id=group_id)
 
     async def _on_join_replay_deadline(
         self, parent_corr: str, gated_idx: int | None
@@ -1690,8 +1809,12 @@ class BranchOrchestrator:
         condition is also complete. This preserves the two-condition join
         state machine without leaving cancelled timers as phantom DAG work.
         Delayed child dispatches cancelled at the same boundary are rolled
-        back first so the joins they gated can drain.
+        back first so the joins they gated can drain. Think-time sleepers are
+        woken before any join is released here; each returns at once if its
+        gated turn would now be refused and otherwise keeps its think-time.
         """
+        self._schedule_stopped.set()
+        self._wake_think_time_sleepers()
         await self._abandon_cancelled_child_dispatches()
         releasable: list[PendingBranchJoin] = []
         for parent_corr, pending in list(self._active_joins.items()):
@@ -1702,7 +1825,17 @@ class BranchOrchestrator:
                 releasable.append(pending)
         for pending in releasable:
             await self._release_blocked_join(pending)
+        for parent_corr in list(self._future_joins):
+            self._discard_undispatchable_future_joins(parent_corr)
         self._notify_drain()
+
+    def _discard_undispatchable_future_joins(self, parent_corr: str) -> None:
+        for gated_idx, pending in list(self._future_joins.get(parent_corr, {}).items()):
+            if pending.total_outstanding == 0 and not self._issuer.can_dispatch_join(
+                pending.parent_agent_depth
+            ):
+                self._pop_future_join(parent_corr, gated_idx)
+        self._release_parent_slot_if_drained(parent_corr)
 
     async def _satisfy_prerequisite(
         self,
@@ -1741,25 +1874,259 @@ class BranchOrchestrator:
         if child_corr in outstanding.completed:
             return None
         outstanding.completed.add(child_corr)
-        if not pending.is_satisfied:
-            return None
         if pending.is_blocked and pending.can_release:
             return self._active_joins.pop(parent_corr, None)
         if pending.is_blocked:
             return None
-        # Satisfied before the parent arrived — pop the future entry and
-        # let the parent breeze through when it reaches the turn.
-        self._pop_future_join(parent_corr, gated_idx)
+        if pending.total_outstanding == 0 and not self._issuer.can_dispatch_join(
+            pending.parent_agent_depth
+        ):
+            self._pop_future_join(parent_corr, gated_idx)
+            return None
+        if not pending.is_satisfied:
+            return None
+        # Satisfied before the parent arrived. A request-free SPINE gate carries
+        # between-round think-time, so leave it in place (marked satisfied) for
+        # ``_take_satisfied_future`` to pick up and apply the wait before
+        # dispatching. A normal DAG gate has no think-time, so pop it now and let
+        # the parent breeze through the strategy path unchanged.
+        if not pending.parent_no_request_on_gated_turn:
+            self._pop_future_join(parent_corr, gated_idx)
         return None
+
+    def _resolve_think_ms(self, pending: PendingBranchJoin) -> float:
+        """Resolve this round's think-time (milliseconds) before the gated turn.
+
+        The base value is the gated turn's stamped ``delay_ms`` (the median). If
+        the orchestrator conversation declared a sampled distribution, draw a
+        lognormal value around that median with an independent, reproducible
+        stream seeded per (conversation instance, round) -- so no value is shared
+        across instances or rounds and runs are stable under ``--random-seed``.
+        The draw plugs into a mean-pinned lognormal/weibull sampler (e.g. PR
+        #1188's ``common/distributions.py``) without changing this seam.
+        """
+        # Per-round think-time applies ONLY to request-free orchestrator spine
+        # gates. A normal DAG join turn may carry an authored ``delay_ms`` (trace
+        # timing); agentx fires such joins immediately (``dispatch_join_turn``
+        # applies no delay), so we must NOT turn that delay into a pre-join sleep
+        # here. Spine gates are ``no_request``; normal DAG gates are not.
+        if not pending.parent_no_request_on_gated_turn:
+            return 0.0
+        return self._sample_think_ms(
+            pending.parent_conversation_id,
+            pending.parent_x_correlation_id,
+            pending.gated_turn_index,
+            pending.parent_delay_ms_on_gated_turn,
+        )
+
+    def _sample_think_ms(
+        self,
+        conversation_id: str,
+        x_correlation_id: str,
+        round_index: int,
+        median_ms: float,
+    ) -> float:
+        """Resolve one round's think-time (ms) around ``median_ms``.
+
+        Fixed when the conversation declared no distribution; otherwise a
+        lognormal draw seeded on a STABLE per-(instance, round) key so runs
+        reproduce under ``--random-seed``. The orchestrator root's deterministic
+        sampling ordinal replaces its random-UUID ``x_correlation_id`` (which
+        varies per run); fall back to the id only if the ordinal is unavailable.
+        """
+        spec = self._think_time_by_conv.get(conversation_id)
+        if spec is None or median_ms <= 0.0:
+            return median_ms
+        ordinal = self._cs.sample_ordinal(x_correlation_id)
+        instance_key = str(ordinal) if ordinal is not None else x_correlation_id
+        stream = _rng.derive(f"dag_think:{instance_key}:{round_index}")
+        # Lognormal with median == median_ms: median * exp(N(0, sigma)). Cap the
+        # exponent below math.exp's overflow threshold (~709) so no draw can raise
+        # OverflowError even if inputs are pathological.
+        draw = median_ms * math.exp(min(stream.normal(0.0, spec.sigma), 700.0))
+        # Even with the exponent capped, ``median * exp(700)`` can overflow to
+        # inf for a large median (Cristian's spec uses 31 s medians). Reject a
+        # non-finite draw so it never reaches asyncio.sleep -- fall back to the
+        # (load-clamped, finite) median.
+        if not math.isfinite(draw):
+            draw = median_ms
+        if spec.min_ms is not None:
+            draw = max(draw, spec.min_ms)
+        if spec.max_ms is not None:
+            draw = min(draw, spec.max_ms)
+        return draw
+
+    async def _maybe_apply_root0_think_ms(self, credit) -> None:
+        """Apply the orchestrator root's turn-0 think-time before round 0 fires.
+
+        Between-round waits ride the gated join (``_release_blocked_join``), but
+        round 0 has no join -- so root0's authored delay (the pre-delay before
+        the graph's first branches) would otherwise be dropped. Applied here on
+        the turn-0 return, before its branches spawn, mirroring the later rounds.
+        Only orchestrator spine turn-0 credits qualify (``no_request`` +
+        ``turn_index == 0``); normal roots are paced by the strategy.
+        """
+        if credit.turn_index != 0 or not getattr(credit, "no_request", False):
+            return
+        meta = self._cs.get_metadata(credit.conversation_id)
+        if not meta.turns:
+            return
+        median_ms = float(meta.turns[0].delay_ms or 0.0)
+        if median_ms <= 0.0:
+            return
+        think_ms = self._sample_think_ms(
+            credit.conversation_id, credit.x_correlation_id, 0, median_ms
+        )
+        if think_ms > 0.0 and math.isfinite(think_ms):
+            # Round 0's branches are child dispatches, so they share the child gate.
+            await self._sleep_think_ms(
+                think_ms / 1000.0, self._issuer.can_dispatch_child_turn
+            )
+
+    def _wake_think_time_sleepers(self) -> None:
+        """Wake every in-flight think-time sleep so it re-checks its turn.
+
+        Replaces the event so a sleeper that keeps waiting can be woken again.
+        """
+        wake, self._think_time_wake = self._think_time_wake, asyncio.Event()
+        wake.set()
+
+    async def _sleep_think_ms(
+        self, seconds: float, still_sendable: Callable[[], bool]
+    ) -> None:
+        """Sleep for ``seconds`` unless the turn it precedes would be refused.
+
+        Returns at once when ``still_sendable()`` is False (before sleeping, or
+        when woken by the sending cutoff) or ``cleanup()`` has run, so a
+        duration / request-count / cancel cutoff does not wait out a refused
+        turn's (possibly large, sampled) think-time. A turn that is still
+        sendable when woken -- a nested spine's join after --num-conversations
+        stops root sending -- keeps the rest of its think-time.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while not self._cleaning_up and still_sendable():
+            try:
+                await asyncio.wait_for(
+                    self._think_time_wake.wait(), timeout=deadline - loop.time()
+                )
+            except TimeoutError:
+                return
+
+    def set_schedule_target_resolver(
+        self, resolver: Callable[[float], float] | None
+    ) -> None:
+        """Teach the orchestrator when a gated turn is *scheduled* to fire.
+
+        Only fixed schedule supplies one. Every other timing mode leaves it
+        None and joins stay purely reactive, which is their documented
+        behaviour.
+        """
+        self._schedule_target_perf_sec = resolver
+
+    async def _await_recorded_join_target(self, pending: PendingBranchJoin) -> None:
+        """Hold a fixed-schedule join until its recorded timestamp as well.
+
+        A gated parent has two independent constraints: its children must
+        finish, and -- under fixed schedule -- its own recorded timestamp must
+        arrive. Releasing on the children alone makes the turn fire early, so
+        every turn after a subagent lands sooner than it was recorded and the
+        replay silently compresses the trace it exists to reproduce.
+
+        Waits for whichever is later. A target already in the past (children
+        overran their recorded window) dispatches immediately: the recorded
+        time cannot be honoured any more, and delaying further would only
+        compound the drift.
+        """
+        target = self._recorded_join_target_perf_sec(pending)
+        if target is None or self._schedule_stopped.is_set():
+            return
+
+        remaining = target - time.perf_counter()
+        if remaining > 0:
+            await self._interruptible_sleep(
+                remaining,
+                lambda: self._issuer.can_dispatch_join(pending.parent_agent_depth),
+            )
+
+    def _recorded_join_target_perf_sec(
+        self, pending: PendingBranchJoin
+    ) -> float | None:
+        """When the gated turn was recorded to fire, as a perf-counter instant.
+
+        ``None`` outside fixed schedule, or when the turn carries no recorded
+        timestamp -- those joins stay purely reactive, which is their
+        documented behaviour.
+        """
+        resolver = self._schedule_target_perf_sec
+        if resolver is None or pending.gated_turn_index is None:
+            return None
+        try:
+            meta = self._cs.get_metadata(pending.parent_conversation_id)
+        except (AttributeError, KeyError):
+            return None
+        turns = getattr(meta, "turns", None) or []
+        if pending.gated_turn_index >= len(turns):
+            return None
+        timestamp_ms = getattr(turns[pending.gated_turn_index], "timestamp_ms", None)
+        if timestamp_ms is None:
+            return None
+        return resolver(timestamp_ms)
+
+    async def _interruptible_sleep(
+        self, seconds: float, still_sendable: Callable[[], bool]
+    ) -> None:
+        """Hold for ``seconds``, or until the run stops wanting the hold.
+
+        Returns early once the phase stops scheduling, cleanup fires, or the
+        held turn would now be refused. Past any of those boundaries the
+        issuer refuses the turn anyway, so continuing to wait cannot produce a
+        legal replay -- it only keeps the run alive, and the stalled span is
+        the window throughput gets divided by. A parent recorded at t=20s
+        under ``--benchmark-duration 4`` would otherwise hold to t=20s and
+        report its requests over that window.
+
+        Unlike ``_sleep_think_ms``, a sleeper here does *not* keep waiting
+        just because its turn is still sendable: the instant it holds for is a
+        point on the recorded timeline, which stops meaning anything once the
+        phase stops replaying it. Both cutoff setters pulse
+        ``_think_time_wake``, which is what wakes this loop to re-check.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while (
+            not self._cleaning_up
+            and not self._schedule_stopped.is_set()
+            and still_sendable()
+        ):
+            try:
+                await asyncio.wait_for(
+                    self._think_time_wake.wait(), timeout=deadline - loop.time()
+                )
+            except TimeoutError:
+                return
 
     async def _release_blocked_join(self, pending: PendingBranchJoin) -> None:
         """Dispatch the parent's gated turn and update stats."""
         assert pending.gated_turn_index is not None, (
             "_release_blocked_join called without a gated_turn_index"
         )
-        issued = await self._issuer.dispatch_join_turn(pending)
-        if issued:
+        # Per-round think-time: wait after this round's branches have all drained
+        # and before the gated turn fires (which releases the next round).
+        think_ms = self._resolve_think_ms(pending)
+        if think_ms > 0.0 and math.isfinite(think_ms):
+            await self._sleep_think_ms(
+                think_ms / 1000.0,
+                lambda: self._issuer.can_dispatch_join(pending.parent_agent_depth),
+            )
+        await self._await_recorded_join_target(pending)
+        result = ChildDispatchResult.normalize(
+            await self._issuer.dispatch_join_turn(pending)
+        )
+        if result is ChildDispatchResult.ISSUED:
             self.stats.parents_resumed += 1
+        elif result is ChildDispatchResult.DEFERRED:
+            self._active_joins[pending.parent_x_correlation_id] = pending
         else:
             self.stats.joins_suppressed += 1
 
@@ -1799,8 +2166,10 @@ class BranchOrchestrator:
         """
         if self._cleaning_up:
             return
+        self._discard_undispatchable_future_joins(child_x_correlation_id)
         entries = self._child_to_join.get(child_x_correlation_id)
         if not entries:
+            self._notify_drain()
             return
         self.stats.children_truncated += 1
         await self._handle_child_done(child_x_correlation_id, entries)
@@ -1965,10 +2334,14 @@ class BranchOrchestrator:
         if self._cleaning_up:
             return
         self._cleaning_up = True
+        self._wake_think_time_sleepers()
         self._drain_observer = None
         for task in self._delayed_dispatch_tasks.values():
             task.cancel()
         self._delayed_dispatch_tasks.clear()
+        for task in self._finite_dispatch_tasks:
+            task.cancel()
+        self._finite_dispatch_tasks.clear()
         self._pending_delayed_children.clear()
         self._parked_child_turns.clear()
         s = self.stats
@@ -2021,17 +2394,66 @@ class BranchOrchestrator:
         self._overlap_by_root.clear()
 
 
+class ChildJoinIndex(dict[str, list[ChildJoinEntry]]):
+    """``child_corr -> join entries`` that also counts tracked children per parent.
+
+    ``any_child_tracked_for_parent`` runs after every immediate child gather,
+    and scanning every tracked child there grew with the number of in-flight
+    subagents. The count is maintained on every write, so the answer is one
+    lookup. A child counts for each parent named by its entries, exactly the
+    set the full scan would find.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tracked_per_parent: dict[str, int] = {}
+
+    def _parents(self, entries: list[ChildJoinEntry]) -> set[str]:
+        return {e.parent_correlation_id for e in entries}
+
+    def _untrack(self, child_corr: str) -> None:
+        for parent in self._parents(super().get(child_corr, [])):
+            remaining = self.tracked_per_parent[parent] - 1
+            if remaining:
+                self.tracked_per_parent[parent] = remaining
+            else:
+                del self.tracked_per_parent[parent]
+
+    def __setitem__(self, child_corr: str, entries: list[ChildJoinEntry]) -> None:
+        self._untrack(child_corr)
+        super().__setitem__(child_corr, entries)
+        for parent in self._parents(entries):
+            self.tracked_per_parent[parent] = self.tracked_per_parent.get(parent, 0) + 1
+
+    def __delitem__(self, child_corr: str) -> None:
+        self._untrack(child_corr)
+        super().__delitem__(child_corr)
+
+    def pop(self, child_corr: str, *default: Any) -> Any:
+        self._untrack(child_corr)
+        return super().pop(child_corr, *default)
+
+    def clear(self) -> None:
+        super().clear()
+        self.tracked_per_parent.clear()
+
+    def _unsupported(self, *args: Any, **kwargs: Any) -> Any:
+        raise TypeError("this mutator would bypass the per-parent count")
+
+    setdefault = update = popitem = __ior__ = _unsupported
+
+
 def any_child_tracked_for_parent(
     child_to_join: dict[str, list[ChildJoinEntry]], parent_corr: str
 ) -> bool:
-    """Brute-force reference: True if any entry in ``child_to_join`` names ``parent_corr``.
+    """Return True if any child in ``child_to_join`` belongs to ``parent_corr``.
 
-    TEST-ONLY. Production code reads ``BranchOrchestrator._tracked_children_by_parent``
-    (maintained by ``_ChildJoinMap``) instead, because this walk is
-    O(total tracked entries) and ran on every child-spawning credit. Kept as
-    the oracle the index is checked against in
-    ``tests/unit/timing/test_branch_orchestrator_child_index.py``.
+    Module-level helper (rather than method) because it is called from inside
+    _spawn_children_and_register_gates to decide whether all children rolled
+    back and no per-parent state should remain reserved.
     """
+    if isinstance(child_to_join, ChildJoinIndex):
+        return parent_corr in child_to_join.tracked_per_parent
     return any(
         any(e.parent_correlation_id == parent_corr for e in ents)
         for ents in child_to_join.values()

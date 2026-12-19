@@ -155,7 +155,7 @@ def read_staged():
         early = None
         if held and not plain and len(fills) == 1:
             early = getattr(fills[0], "early", None)
-        spin = None if plain or early is not None else _awake()
+        spin = None if plain else _awake()
         for fill in fills:
             fill()
     except BaseException:
@@ -419,15 +419,15 @@ def _advise(base, row, row_bytes):
     return _madvise(first, start + row_bytes - first, mmap.MADV_WILLNEED) == 0
 
 
-def _advise_rows(tables, found, here):
-    # Larger calibrated decode batches can start code reads on the file before faulting the mapping.
-    if here and len(found) > _ADVISED_READS:
+def _advise_rows(tables, found, here, planes = False):
+    # One resident scale page does not imply the other scales and biases survived eviction.
+    if planes:
         try:
             for _, index, row in found:
                 table = tables[index]
-                field = table.fields[0]
-                span = _RADVISORY.pack(field.offset + row * field.row_bytes, field.row_bytes)
-                fcntl.fcntl(table.cached_fd, _F_RDADVISE, span)
+                for i, field in enumerate(table.fields):
+                    span = _RADVISORY.pack(field.offset + row * field.row_bytes, field.row_bytes)
+                    fcntl.fcntl(field.fd if i else table.cached_fd, _F_RDADVISE, span)
             return True
         except OSError:
             pass
@@ -690,7 +690,8 @@ class DiskEmbedding(nn.Module):
                 and _in_core(first[1].map, int(rows[0]), first[1].row_bytes))
         found = list(zip(miss.tolist(), shards.tolist(), rows.tolist()))
         limit = _MAPPED_READS if decode and self._advised_decode else _ADVISED_READS
-        if 0 < len(found) <= limit and _advise_rows(self._tables, found, here):
+        planes = decode and self._advised_decode and len(found) > _SERIAL_READS
+        if 0 < len(found) <= limit and _advise_rows(self._tables, found, here, planes):
             for position, index, row in found:
                 for field, view in zip(self._tables[index].fields, views):
                     view[position] = field.map[row]
@@ -1055,6 +1056,38 @@ class _DeepseekV41Steps:
         if not cls.applies(cache) or layer.layer_idx != cache.n_layers - 1:
             return None
         return cls._snapshot(cache, cache.offset + rows, {name: list(getattr(cache, name)) for name in cls._layer_lists(cache)})
+
+
+_engram_steps = threading.local()
+
+
+class _SteppedEngram:
+    """DeepSeek V4.1's model runs a block's Engram over the whole call, before the block; its output rows depend on the
+    call's row count (mlx 0.33.0), so where the blocks step it steps with them."""
+
+    def __call__(self, x, hash_ids, token_mask = None):
+        step = super().__call__
+        if x.shape[0] != 1 or x.shape[1] <= _PREFILL_STEP or not getattr(_engram_steps, "active", False):
+            return step(x, hash_ids, token_mask)
+        return mx.concatenate([step(x[:, s:s + _PREFILL_STEP], hash_ids[:, s:s + _PREFILL_STEP],
+                                    None if token_mask is None else token_mask[:, s:s + _PREFILL_STEP])
+                               for s in range(0, x.shape[1], _PREFILL_STEP)], axis = 1)
+
+
+class _EngramSteps:
+    """The model call, whose cache decides whether its blocks, and so its Engrams, step (None: the model makes one that does)."""
+
+    def __call__(self, *args, **kwargs):
+        cache = kwargs.get("cache", args[2] if len(args) > 2 else None)
+        previous = getattr(_engram_steps, "active", False)
+        _engram_steps.active = not cache or _DeepseekV41Steps.applies(cache[0])
+        try:
+            return super().__call__(*args, **kwargs)
+        finally:
+            _engram_steps.active = previous
+
+
+_STEPPED_CLASSES = {}
 
 
 # Wider-than-prefill calls step on its cache. Entries: token axes; masks (causal, 'array' for array
@@ -1665,8 +1698,8 @@ def capture_prefill_rows(rows, copy):
 
 def _widen_layers(model, switches):
     """Gives each _WIDE_LAYERS layer of a stack with switches (path -> OffloadSwitchGLU) its wide calls; chains each offloaded layer to the next for read-ahead."""
-    layers = []
-    for path, layer in model.named_modules():
+    layers, modules = [], dict(model.named_modules())
+    for path, layer in modules.items():
         base = type(layer)
         spec = _WIDE_LAYERS.get(f"{base.__module__}.{base.__qualname__}")
         if spec is not None:
@@ -1683,6 +1716,18 @@ def _widen_layers(model, switches):
             })
         layer.__class__ = _WIDE_CLASSES[base]
         object.__setattr__(layer, "_offload_switch", held[0] if held else None)
+        engram = getattr(layer, "engram", None)
+        if spec[2:] == (_DeepseekV41Steps,) and engram is not None and not isinstance(engram, _SteppedEngram):
+            kind = type(engram)
+            if kind not in _STEPPED_CLASSES:
+                _STEPPED_CLASSES[kind] = type(kind.__name__, (_SteppedEngram, kind), {})
+            engram.__class__ = _STEPPED_CLASSES[kind]
+            owner = modules[path.rpartition(".")[0].rpartition(".")[0]]
+            if not isinstance(owner, _EngramSteps):
+                kind = type(owner)
+                if kind not in _STEPPED_CLASSES:
+                    _STEPPED_CLASSES[kind] = type(kind.__name__, (_EngramSteps, kind), {})
+                owner.__class__ = _STEPPED_CLASSES[kind]
         parent, _, index = path.rpartition(".")
         if held and index.isdigit():
             stacks.setdefault(parent, []).append((int(index), held[0]))

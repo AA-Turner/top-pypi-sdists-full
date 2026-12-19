@@ -15,6 +15,7 @@ from dagster import (
 from dagster._annotations import public
 from dagster._core.definitions.metadata.metadata_set import TableMetadataSet
 from dagster._core.definitions.metadata.table import TableColumn, TableSchema
+from dagster._utils.env import environ
 from dlt.common.pipeline import LoadInfo
 from dlt.common.schema import Schema
 from dlt.extract.resource import DltResource
@@ -23,6 +24,7 @@ from dlt.pipeline.pipeline import Pipeline
 
 from dagster_dlt.constants import META_KEY_PIPELINE, META_KEY_SOURCE, META_KEY_TRANSLATOR
 from dagster_dlt.dlt_event_iterator import DltEventIterator, DltEventType
+from dagster_dlt.query_tag import snowflake_query_tag_env
 from dagster_dlt.translator import DagsterDltTranslator, DltResourceTranslatorData
 
 
@@ -80,7 +82,11 @@ class DagsterDltResource(ConfigurableResource):
                             other=[*column.keys()],  # e.g. "primary_key" or "foreign_key"
                         ),
                     )
-                    for column in schema.get_table_columns(table_name).values()
+                    for column in (
+                        # shallow-copy so the pop() calls above do not mutate the live dlt schema
+                        dict(c)
+                        for c in schema.get_table_columns(table_name).values()
+                    )
                 ]
             )
         except KeyError:
@@ -121,7 +127,13 @@ class DagsterDltResource(ConfigurableResource):
         # shared metadata that is displayed for all assets
         base_metadata = {k: v for k, v in load_info_dict.items() if k in dlt_base_metadata_types}
         default_schema = dlt_pipeline.default_schema
-        normalized_table_name = default_schema.naming.normalize_table_identifier(
+        # Normalize the table name the same way dlt does when it stores tables in the schema.
+        # `normalize_tables_path` treats the naming convention's path separator (e.g. `__`
+        # for snake_case) as a nesting boundary and normalizes each component separately, so
+        # `my__test__resource` stays as-is while `MyResource` still becomes `my_resource`.
+        # Using `normalize_table_identifier` here would collapse `__` and miss the stored table.
+        # See https://github.com/dagster-io/dagster/issues/33573
+        normalized_table_name = default_schema.naming.normalize_tables_path(
             str(resource.table_name)
         )
         # job metadata for specific target `normalized_table_name`
@@ -131,8 +143,12 @@ class DagsterDltResource(ConfigurableResource):
             for job in load_package.get("jobs", [])
             if job.get("table_name") == normalized_table_name
         ]
-        rows_loaded = dlt_pipeline.last_trace.last_normalize_info.row_counts.get(
-            normalized_table_name
+        last_trace = dlt_pipeline.last_trace
+        normalize_info = last_trace.last_normalize_info if last_trace is not None else None
+        rows_loaded = (
+            normalize_info.row_counts.get(normalized_table_name)
+            if normalize_info is not None
+            else None
         )
         if rows_loaded:
             base_metadata["rows_loaded"] = MetadataValue.int(rows_loaded)
@@ -295,7 +311,11 @@ class DagsterDltResource(ConfigurableResource):
         else:
             dlt_pipeline.drop_pending_packages()
 
-        load_info = dlt_pipeline.run(dlt_source, **kwargs)
+        # Tag dlt's Snowflake sessions with the Dagster run/asset. os.environ is process-wide,
+        # so threads running other dlt pipelines concurrently in this process would see it too.
+        destination = kwargs.get("destination") or dlt_pipeline.destination
+        with environ(snowflake_query_tag_env(context, destination)):
+            load_info = dlt_pipeline.run(dlt_source, **kwargs)
 
         load_info.raise_on_failed_jobs()
 

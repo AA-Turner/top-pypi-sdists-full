@@ -30,10 +30,11 @@ class OrderCustomerAction:
                 secret), or `""`. Never stored by the platform — it is re-read from the gateway each time this endpoint is
                 called, so it is always fresh.
             publishable_key (str | Unset): The Stripe publishable key of the account that owns `token`, to load Stripe.js
-                with before calling `handleNextAction` (3-D Secure). Set only on a Stripe `authenticate` action settled on the
-                platform's own account; `""` otherwise. A token with an empty key cannot be completed in this browser (it
-                belongs to a reseller's own Stripe account), so the client tells the customer to contact support rather than
-                loading Stripe.js against the wrong account.
+                with before calling `handleNextAction` (3-D Secure). Set only on a Stripe `authenticate` action: the platform's
+                key for an intent on the platform's own account, the RESELLER's own publishable key (stored by its Stripe
+                connect) for an intent on a reseller's account; `""` otherwise. A token with an empty key (a reseller that
+                connected without its publishable key) cannot be completed in this browser, so the client tells the customer to
+                contact support rather than loading Stripe.js against the wrong account.
     """
 
     kind: OrderCustomerActionKind

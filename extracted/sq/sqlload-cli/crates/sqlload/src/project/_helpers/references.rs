@@ -1,3 +1,4 @@
+use crate::adapters::session::constants::SOURCE_SESSION_KINDS;
 use crate::column_types::models::ColumnType;
 use crate::files_source::constants::LOADER_COLUMNS;
 use crate::files_source::main::constant_columns::constant_columns;
@@ -19,6 +20,7 @@ use crate::project::constants::{
     STAGE_NAME_PARTS, TABLE_PLACEHOLDER,
 };
 use crate::project::main::clickhouse_settings::clickhouse_settings;
+use crate::project::main::databricks_sign_in::databricks_sign_in;
 use crate::project::main::databricks_warehouse_id::databricks_warehouse_id;
 use crate::project::main::motherduck_stage::motherduck_stage;
 use crate::project::main::snowflake_auth::snowflake_auth;
@@ -64,6 +66,9 @@ pub(crate) fn reference_problems(project: &ProjectConfig) -> Vec<String> {
                 Ok(AuthConfig::Password { .. }) if targeted => problems.push(format!(
                     "[connections.{name}] signs in with a password, which reads Snowflake sources but can't load a target: loads use Snowflake's SQL API and Snowpipe, which take no password session; sign the target's connection in with a key pair, a programmatic access token or OAuth"
                 )),
+                Ok(AuthConfig::WorkloadIdentity { .. }) if targeted => problems.push(format!(
+                    "[connections.{name}] signs in with workload identity, which reads Snowflake sources but can't load a target: loads use Snowflake's SQL API and Snowpipe, which take no workload identity session; sign the target's connection in with a key pair, a programmatic access token or OAuth"
+                )),
                 Ok(_) => {}
             }
             problems.extend(
@@ -85,6 +90,11 @@ pub(crate) fn reference_problems(project: &ProjectConfig) -> Vec<String> {
         if let ConnectionConfig::Databricks { http_path, .. } = connection {
             problems.extend(
                 databricks_warehouse_id(http_path)
+                    .err()
+                    .map(|problem| format!("[connections.{name}] {problem}")),
+            );
+            problems.extend(
+                databricks_sign_in(connection)
                     .err()
                     .map(|problem| format!("[connections.{name}] {problem}")),
             );
@@ -242,6 +252,7 @@ fn source_problems(project: &ProjectConfig, name: &str, source: &SourceConfig) -
         SourceKind::Databricks => (&["databricks"], "databricks"),
         SourceKind::DuckDb => (&["duckdb"], "duckdb"),
         SourceKind::MotherDuck => (&["motherduck"], "motherduck"),
+        SourceKind::Session => (SOURCE_SESSION_KINDS, "a session the caller attaches"),
         SourceKind::Files => (
             &["s3", "gcs", "filesystem", "sftp"],
             "s3, gcs, filesystem or sftp",
@@ -253,6 +264,29 @@ fn source_problems(project: &ProjectConfig, name: &str, source: &SourceConfig) -
         None if source.connection.is_empty() && source.kind == SourceKind::Python => {}
         None if source.connection.is_empty() => {
             problems.push(format!("{place} needs a connection"));
+        }
+        None if source.kind == SourceKind::Session => problems.push(format!(
+            "{place} connection {:?} is not a connection the caller attaches as a session, which a session source reads through",
+            source.connection
+        )),
+        Some(ConnectionConfig::Session(session))
+            if source.kind == SourceKind::Session && !kinds.contains(&session.kind()) =>
+        {
+            problems.push(format!(
+                "{place} connection {:?}: a {} session can't be read as a source yet; a session source reads a duckdb, motherduck, snowflake, bigquery or databricks session",
+                source.connection,
+                session.kind()
+            ));
+        }
+        Some(connection)
+            if source.kind == SourceKind::Session
+                && !matches!(connection, ConnectionConfig::Session(_)) =>
+        {
+            problems.push(format!(
+                "{place} connection {:?} is a {} connection of [connections], not a connection the caller attaches as a session, which a session source reads through",
+                source.connection,
+                connection.kind()
+            ));
         }
         None => problems.push(format!(
             "{place} connection {:?} is not a [connections] entry",
@@ -377,10 +411,11 @@ fn kind_problems(place: &str, source: &SourceConfig) -> Vec<String> {
             | SourceKind::Databricks
             | SourceKind::DuckDb
             | SourceKind::MotherDuck
+            | SourceKind::Session
     ) && queries
     {
         problems.push(format!(
-            "{place} sql is for kind = \"snowflake\", \"odbc\", \"bigquery\", \"databricks\", \"duckdb\" and \"motherduck\""
+            "{place} sql is for kind = \"snowflake\", \"odbc\", \"bigquery\", \"databricks\", \"duckdb\", \"motherduck\" and \"session\""
         ));
     }
     if source.kind != SourceKind::BigQuery && source.project.is_some() {
@@ -429,10 +464,11 @@ fn kind_problems(place: &str, source: &SourceConfig) -> Vec<String> {
             | SourceKind::Databricks
             | SourceKind::DuckDb
             | SourceKind::MotherDuck
+            | SourceKind::Session
     );
     if !selects && sheet_settings(source).any(|settings| settings.row_filter.is_some()) {
         problems.push(format!(
-            "{place} where is for kind = \"postgres\", \"snowflake\", \"odbc\", \"bigquery\", \"databricks\", \"duckdb\" and \"motherduck\", whose tables SQLLoad reads with a SELECT"
+            "{place} where is for kind = \"postgres\", \"snowflake\", \"odbc\", \"bigquery\", \"databricks\", \"duckdb\", \"motherduck\" and \"session\", whose tables SQLLoad reads with a SELECT"
         ));
     }
     problems.extend(
@@ -460,7 +496,8 @@ fn kind_problems(place: &str, source: &SourceConfig) -> Vec<String> {
         | SourceKind::BigQuery
         | SourceKind::Databricks
         | SourceKind::DuckDb
-        | SourceKind::MotherDuck => {
+        | SourceKind::MotherDuck
+        | SourceKind::Session => {
             if source.include.is_empty() && !queries {
                 let tables = match source.kind {
                     SourceKind::Snowflake
@@ -468,7 +505,8 @@ fn kind_problems(place: &str, source: &SourceConfig) -> Vec<String> {
                     | SourceKind::BigQuery
                     | SourceKind::Databricks
                     | SourceKind::DuckDb
-                    | SourceKind::MotherDuck => {
+                    | SourceKind::MotherDuck
+                    | SourceKind::Session => {
                         "; list tables in include, or give a table a sql query"
                     }
                     _ => "",

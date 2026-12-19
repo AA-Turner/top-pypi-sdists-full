@@ -12,6 +12,7 @@ linked via SPAWN + SPAWN_JOIN prerequisites.
 from __future__ import annotations
 
 import math
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,17 +34,26 @@ from aiperf.dataset.loader.weka_trace_models import (
     WekaNormalRequest,
     WekaStreamingRequest,
     WekaSubagentEntry,
+    WekaTimestampResolution,
     WekaTrace,
 )
 from aiperf.plugin.enums import DatasetSamplingStrategy
 
 if TYPE_CHECKING:
     from aiperf.config.resolution.plan import BenchmarkRun
+    from aiperf.dataset.loader.weka_agent_chains import AgentChain
+    from aiperf.dataset.loader.weka_synth_buf import ParentPrefixes
 
 _logger = AIPerfLogger(__name__)
 
 _NormalRequestT = WekaNormalRequest | WekaStreamingRequest
 _JOIN_EPSILON_SECONDS = 1e-6
+
+
+def _reconstruction_worker_count(configured_workers: int, trace_count: int) -> int:
+    """Resolve the pool size before choosing serial or parallel reconstruction."""
+    requested = configured_workers or min((os.cpu_count() or 4) - 1, 16)
+    return max(1, min(requested, trace_count))
 
 
 def _replay_scope_for_session(session_id: str, parent_trace_id: str) -> str:
@@ -96,19 +106,284 @@ def _install_replay_dependencies(conversations: list[Conversation]) -> None:
             ]
 
 
-def _subagent_request_absolute_t(
-    entry: WekaSubagentEntry, req: WekaNormalRequest
-) -> float:
-    """Return a subagent inner request timestamp in root-trace coordinates.
+def _weka_trace_location(trace_id: str, source_by_trace: dict[str, str]) -> str:
+    source = source_by_trace.get(trace_id)
+    return f"Trace '{trace_id}'" + (f" in {source}" if source else "")
 
-    Current Weka captures store inner request ``t`` as an absolute timestamp,
-    while older synthetic/unit fixtures used subagent-relative values. Treat a
-    child timestamp before the spawn marker as relative so both shapes land on
-    the same root-trace timeline.
-    """
-    if req.t + _JOIN_EPSILON_SECONDS < entry.t:
-        return entry.t + req.t
-    return req.t
+
+def _validate_weka_timestamp(value: float, *, location: str, field: str) -> None:
+    if not math.isfinite(value) or value < 0.0 or not math.isfinite(value * 1000.0):
+        raise DatasetLoaderError(
+            f"{location}: {field} must be finite, non-negative, and representable "
+            f"in milliseconds, got {value!r}"
+        )
+
+
+@dataclass
+class _WekaTimestampScan:
+    first_absolute_evidence: str | None = None
+    first_relative_evidence: str | None = None
+    relative_evidence_count: int = 0
+    subagent_count: int = 0
+    trace_count: int = 0
+    inner_request_count: int = 0
+    all_populated_markers_zero: bool = True
+
+
+def _scan_weka_trace_timestamps(
+    trace_id: str,
+    trace: WekaTrace,
+    *,
+    source_by_trace: dict[str, str],
+    scan: _WekaTimestampScan,
+) -> None:
+    """Collect timestamp-basis evidence and validate raw timestamp scalars."""
+    scan.trace_count += 1
+    location = _weka_trace_location(trace_id, source_by_trace)
+    for outer_idx, request in enumerate(trace.requests):
+        if isinstance(request, WekaNormalRequest | WekaStreamingRequest):
+            _validate_weka_timestamp(
+                request.t, location=location, field=f"request[{outer_idx}].t"
+            )
+            continue
+        _validate_weka_timestamp(
+            request.t,
+            location=location,
+            field=f"subagent '{request.agent_id}' marker t",
+        )
+        scan.subagent_count += 1
+        if request.requests and request.t != 0.0:
+            scan.all_populated_markers_zero = False
+        for inner_idx, inner in enumerate(request.requests):
+            _validate_weka_timestamp(
+                inner.t,
+                location=location,
+                field=f"subagent '{request.agent_id}' inner request[{inner_idx}].t",
+            )
+            scan.inner_request_count += 1
+            if inner.t < request.t - _JOIN_EPSILON_SECONDS:
+                scan.relative_evidence_count += 1
+                if scan.first_relative_evidence is None:
+                    scan.first_relative_evidence = (
+                        f"{location}, subagent '{request.agent_id}', inner "
+                        f"request[{inner_idx}] (marker={request.t}, inner={inner.t})"
+                    )
+        if not request.requests:
+            continue
+        first_t = request.requests[0].t
+        looks_absolute = abs(first_t - request.t) <= _JOIN_EPSILON_SECONDS
+        evidence = (
+            f"{location}, subagent '{request.agent_id}' "
+            f"(marker={request.t}, first_inner={first_t})"
+        )
+        if (
+            looks_absolute
+            and request.t > _JOIN_EPSILON_SECONDS
+            and scan.first_absolute_evidence is None
+        ):
+            scan.first_absolute_evidence = evidence
+
+
+def _infer_weka_timestamp_basis(scan: _WekaTimestampScan) -> tuple[str, str]:
+    """Apply the Weka corpus heuristic selected for auto mode."""
+    if scan.relative_evidence_count:
+        return "relative", "auto_heuristic"
+    if scan.subagent_count == 0 or scan.inner_request_count == 0:
+        return "absolute", "not_applicable"
+    if scan.all_populated_markers_zero:
+        return "absolute", "ambiguous_but_equivalent"
+    return "absolute", "auto_heuristic"
+
+
+def _canonicalize_weka_subagent(
+    request: WekaSubagentEntry, *, basis: str, location: str
+) -> tuple[WekaSubagentEntry, int]:
+    """Canonicalize one subagent's requests to root-absolute time."""
+    inner_requests: list[_NormalRequestT] = []
+    clamped = 0
+    changed = False
+    for inner_idx, inner in enumerate(request.requests):
+        canonical_t = inner.t
+        if basis == "absolute":
+            if inner.t < request.t - _JOIN_EPSILON_SECONDS:
+                raise DatasetLoaderError(
+                    f"{location}, subagent '{request.agent_id}': inner "
+                    f"request[{inner_idx}] timestamp {inner.t} precedes its marker "
+                    f"timestamp {request.t} under the absolute timestamp basis"
+                )
+            canonical_t = max(inner.t, request.t)
+            clamped += canonical_t != inner.t
+        elif basis == "relative":
+            canonical_t = request.t + inner.t
+            _validate_weka_timestamp(
+                canonical_t,
+                location=f"{location}, subagent '{request.agent_id}'",
+                field=(
+                    f"canonical inner request[{inner_idx}].t after adding marker "
+                    f"{request.t}"
+                ),
+            )
+        else:
+            raise ValueError(f"Unsupported Weka nested timestamp basis: {basis!r}")
+        if canonical_t == inner.t:
+            inner_requests.append(inner)
+        else:
+            inner_requests.append(inner.model_copy(update={"t": canonical_t}))
+            changed = True
+    canonical = (
+        request.model_copy(update={"requests": inner_requests}) if changed else request
+    )
+    return canonical, clamped
+
+
+def _canonicalize_weka_trace(
+    trace: WekaTrace, *, basis: str, location: str
+) -> tuple[WekaTrace, int]:
+    """Canonicalize every nested request in one validated trace."""
+    outer: list[_NormalRequestT | WekaSubagentEntry] = []
+    clamped = 0
+    changed = False
+    for request in trace.requests:
+        if isinstance(request, WekaNormalRequest | WekaStreamingRequest):
+            outer.append(request)
+            continue
+        canonical, entry_clamped = _canonicalize_weka_subagent(
+            request, basis=basis, location=location
+        )
+        outer.append(canonical)
+        clamped += entry_clamped
+        changed |= canonical is not request
+    canonical_trace = (
+        trace.model_copy(update={"requests": outer}) if changed else trace.model_copy()
+    )
+    return canonical_trace, clamped
+
+
+def _canonicalize_weka_nested_timestamps(
+    data: dict[str, list[WekaTrace]],
+    *,
+    configured_basis: str,
+    source_by_trace: dict[str, str],
+) -> tuple[dict[str, list[WekaTrace]], WekaTimestampResolution]:
+    """Resolve one nested timestamp basis for the corpus and emit absolute time."""
+    if configured_basis not in {"auto", "absolute", "relative"}:
+        raise ValueError(
+            "configured_basis must be 'auto', 'absolute', or 'relative'; "
+            f"got {configured_basis!r}"
+        )
+    scan = _WekaTimestampScan()
+    for trace_id, traces in data.items():
+        for trace in traces:
+            _scan_weka_trace_timestamps(
+                trace_id, trace, source_by_trace=source_by_trace, scan=scan
+            )
+    basis, reason = (
+        _infer_weka_timestamp_basis(scan)
+        if configured_basis == "auto"
+        else (configured_basis, "configured")
+    )
+    warning = None
+    if basis == "relative" and scan.first_absolute_evidence is not None:
+        if configured_basis == "relative":
+            warning = (
+                "Configured relative Weka timestamps conflict with absolute-looking "
+                f"anchor evidence at {scan.first_absolute_evidence}; honoring the "
+                "explicit corpus-wide setting because timestamp values cannot prove "
+                "their basis."
+            )
+        else:
+            warning = (
+                "Auto-selected relative Weka timestamps while also finding "
+                "absolute-looking anchor evidence at "
+                f"{scan.first_absolute_evidence}; honoring the corpus-wide ordering "
+                "heuristic because timestamp values cannot prove their basis."
+            )
+    normalized: dict[str, list[WekaTrace]] = {}
+    clamped = 0
+    for trace_id, traces in data.items():
+        location = _weka_trace_location(trace_id, source_by_trace)
+        normalized[trace_id] = []
+        for trace in traces:
+            canonical, trace_clamped = _canonicalize_weka_trace(
+                trace, basis=basis, location=location
+            )
+            normalized[trace_id].append(canonical)
+            clamped += trace_clamped
+    resolution = WekaTimestampResolution(
+        basis=basis,
+        reason=reason,
+        trace_count=scan.trace_count,
+        subagent_count=scan.subagent_count,
+        inner_request_count=scan.inner_request_count,
+        clamped_request_count=clamped,
+        heuristic_evidence_count=scan.relative_evidence_count,
+        first_relative_evidence=scan.first_relative_evidence,
+        warning=warning,
+    )
+    for traces in normalized.values():
+        for trace in traces:
+            trace.weka_timestamp_resolution = resolution
+            trace._weka_timestamp_resolution = resolution
+    return normalized, resolution
+
+
+def _validate_reloaded_canonical_shape(
+    data: dict[str, list[WekaTrace]],
+) -> None:
+    """Check that reloaded timestamps have a possible canonical root-time shape."""
+    scan = _WekaTimestampScan()
+    for trace_id, traces in data.items():
+        location = _weka_trace_location(trace_id, {})
+        for trace in traces:
+            _scan_weka_trace_timestamps(trace_id, trace, source_by_trace={}, scan=scan)
+            for request in trace.requests:
+                if isinstance(request, WekaNormalRequest | WekaStreamingRequest):
+                    continue
+                for inner_idx, inner in enumerate(request.requests):
+                    if inner.t < request.t:
+                        raise DatasetLoaderError(
+                            f"{location}, subagent '{request.agent_id}': serialized "
+                            "timestamp metadata accompanies a non-canonical shape; "
+                            f"inner request[{inner_idx}] timestamp {inner.t} precedes "
+                            f"its marker timestamp {request.t}"
+                        )
+
+
+def _read_preflighted_timestamp_resolution(
+    data: dict[str, list[WekaTrace]],
+) -> WekaTimestampResolution | None:
+    """Recover canonicalization metadata without relying on container identity."""
+    trace_models = [trace for traces in data.values() for trace in traces]
+    resolutions: list[WekaTimestampResolution | None] = []
+    needs_validation = False
+    for trace in trace_models:
+        private = trace._weka_timestamp_resolution
+        durable = trace.weka_timestamp_resolution
+        if private is not None and durable != private:
+            raise DatasetLoaderError(
+                f"Weka trace '{trace.id}' has conflicting in-memory and serialized "
+                "timestamp metadata; rebuild it from one canonical corpus boundary"
+            )
+        resolutions.append(private if private is not None else durable)
+        needs_validation |= private is None and durable is not None
+    if not resolutions or all(resolution is None for resolution in resolutions):
+        return None
+    if any(resolution is None for resolution in resolutions):
+        raise DatasetLoaderError(
+            "Weka corpus mixes raw and already-canonicalized traces; provide one "
+            "consistent corpus boundary"
+        )
+    first = resolutions[0]
+    assert first is not None
+    if any(resolution != first for resolution in resolutions[1:]):
+        raise DatasetLoaderError(
+            "Weka corpus combines traces canonicalized by different preflight runs"
+        )
+    if needs_validation:
+        _validate_reloaded_canonical_shape(data)
+        for trace in trace_models:
+            trace._weka_timestamp_resolution = first
+    return first
 
 
 def _request_end_seconds(start_seconds: float, api_time: float | None) -> float:
@@ -182,10 +457,7 @@ def _sa_end_seconds(entry: WekaSubagentEntry) -> float:
             duration_s = 0.0
         return entry.t + duration_s
     if entry.requests:
-        return max(
-            _request_end_seconds(_subagent_request_absolute_t(entry, ir), ir.api_time)
-            for ir in entry.requests
-        )
+        return max(_request_end_seconds(ir.t, ir.api_time) for ir in entry.requests)
     return entry.t
 
 
@@ -300,9 +572,8 @@ class _ChildPlan:
     chain_index: int
     """0 = the subagent's main chain; >0 = a spawned chain (see
     :func:`_expand_subagent_to_child_plans`)."""
-    requests: list[WekaNormalRequest]
-    """The chain's requests in time order, with ``t`` normalized to
-    root-trace coordinates."""
+    requests: list[_NormalRequestT]
+    """The chain's requests in time order, with ``t`` in root-trace coordinates."""
     request_inner_indices: list[int]
     """Original zero-based indexes within ``entry.requests`` aligned with
     ``requests``."""
@@ -317,6 +588,12 @@ class _ChildPlan:
     ``:aux:NNN`` rather than the ``:fa:NNN`` agent marker).
     See :func:`weka_agent_chains.is_aux_chain` /
     :func:`weka_agent_chains.is_reduction_chain`. Always False for the main chain."""
+    fork_inner_idx: int | None = None
+    """Inner index of the request this spawned chain forked from (nested LCP
+    detection); None for the main chain or a chain with no shared prefix."""
+    fork_source: tuple[str, int] | None = None
+    """``(session_id, turn)`` whose message layout turn 0 follows over the
+    shared prefix; see :func:`_assign_fork_sources`."""
 
 
 def _expand_subagent_to_child_plans(
@@ -344,10 +621,9 @@ def _expand_subagent_to_child_plans(
     back onto their chain via the seam-join election, so a context edit never
     fabricates an agent.
 
-    Inner timestamps are normalized to root-trace coordinates up front
-    (legacy captures recorded them relative to the spawn marker), so the
-    detection's temporal-feasibility rule, turn timing, and metric ordering
-    all share one timeline. Requests without hash evidence ride the main
+    Inner timestamps are canonicalized to root-trace coordinates during the
+    corpus preflight, so the detection's temporal-feasibility rule, turn timing, and metric
+    ordering all share one timeline. Requests without hash evidence ride the main
     chain in time order (no LCP evidence, spec section 8); a fully
     evidence-less subagent is therefore exactly one sequential child.
 
@@ -365,27 +641,16 @@ def _expand_subagent_to_child_plans(
     -- the system role is never fabricated for a thread that did not record
     the declared prefix.
     """
-    normalized_pairs = [
-        (
-            inner_idx,
-            req.model_copy(update={"t": _subagent_request_absolute_t(entry, req)})
-            if req.t + _JOIN_EPSILON_SECONDS < entry.t
-            else req,
-        )
-        for inner_idx, req in enumerate(entry.requests)
-    ]
-    normalized = [req for _, req in normalized_pairs]
-    inner_idx_by_normalized_idx = {
-        normalized_idx: inner_idx
-        for normalized_idx, (inner_idx, _) in enumerate(normalized_pairs)
-    }
+    indexed_requests = list(enumerate(entry.requests))
 
-    chain_items: list[list[tuple[int, WekaNormalRequest]]]
+    chain_items: list[list[tuple[int, _NormalRequestT]]]
     chain_wg_coord: list[tuple[int, int] | None]
-    if not split_chains or not normalized:
-        ordered = sorted(enumerate(normalized), key=lambda it: (it[1].t, it[0]))
+    chain_fork_idx: list[int | None]
+    if not split_chains or not indexed_requests:
+        ordered = sorted(indexed_requests, key=lambda it: (it[1].t, it[0]))
         chain_items = [ordered]
         chain_wg_coord = [None]
+        chain_fork_idx = [None]
         classify_main = [req for _, req in chain_items[0]]
     else:
         from aiperf.dataset.loader.weka_agent_chains import (
@@ -398,7 +663,7 @@ def _expand_subagent_to_child_plans(
         # Same preamble rule as the top level: a leading prefix-disjoint
         # throwaway call must not found the main chain and hijack the
         # subagent's identity; it re-attaches to the main chain for replay.
-        preamble, detect_inner = _split_off_preamble(list(enumerate(normalized)))
+        preamble, detect_inner = _split_off_preamble(indexed_requests)
         detection = detect_agent_chains(
             detect_inner,
             seam_max_gap_seconds=Environment.DATASET.WEKA_SEAM_MAX_GAP_SECONDS,
@@ -421,6 +686,9 @@ def _expand_subagent_to_child_plans(
             detection, group_min=Environment.DATASET.WEKA_WORKER_GROUP_MIN
         )
         chain_wg_coord = [None] + [wg_coords.get(ci) for ci in detection.worker_indices]
+        chain_fork_idx = [None] + [
+            _fork_request_idx(detection.chains[ci]) for ci in detection.worker_indices
+        ]
         classify_main = [req for _, req in detected_main]
 
     # Classification yardstick = the DETECTED main chain (preamble excluded).
@@ -435,10 +703,7 @@ def _expand_subagent_to_child_plans(
     plans: list[_ChildPlan] = []
     for chain_idx, chain_items_for_plan in enumerate(chain_items):
         chain_requests = [req for _, req in chain_items_for_plan]
-        request_inner_indices = [
-            inner_idx_by_normalized_idx[normalized_idx]
-            for normalized_idx, _ in chain_items_for_plan
-        ]
+        request_inner_indices = [inner_idx for inner_idx, _ in chain_items_for_plan]
         is_aux = is_reduction = False
         wg_coord: tuple[int, int] | None = None
         if chain_idx == 0:
@@ -496,9 +761,61 @@ def _expand_subagent_to_child_plans(
                 init_tool_tokens=init_tool,
                 init_system_tokens=init_system,
                 is_aux=is_aux or is_reduction,
+                fork_inner_idx=chain_fork_idx[chain_idx],
             )
         )
     return plans
+
+
+def _fork_request_idx(chain: AgentChain) -> int | None:
+    fork = chain.fork
+    if fork is None or fork.depth <= 0:
+        return None
+    return fork.fork_outer_idx
+
+
+def _assign_fork_sources(
+    plan: _ParentPlan,
+    child_plans: list[_ChildPlan],
+    flat_plans: list[_FlatChainPlan],
+) -> None:
+    """Set ``fork_source`` on each child of one trace.
+
+    A flat chain or a subagent's inner chain forks from the request that chain
+    detection recorded. Seam re-keying can move that to a later request of the
+    same parent chain; this is safe, because the child inherits only the
+    segments inside the hash prefix it shares with that request. A subagent's
+    main chain forks from the root turn that spawns it. Every source is
+    reconstructed before its child, so its segments are captured when the
+    child's turn 0 is built. A child with no source keeps the flat turn-0 split.
+    """
+    by_outer = {outer: (plan.trace_id, k) for k, (outer, _) in enumerate(plan.normals)}
+    for fp in flat_plans:
+        by_outer.update(
+            {outer: (fp.session_id, k) for k, (outer, _) in enumerate(fp.requests)}
+        )
+    for fp in flat_plans:
+        if fp.fork_outer_idx is not None:
+            fp.fork_source = by_outer.get(fp.fork_outer_idx)
+
+    by_inner: dict[tuple[int, int], tuple[str, int]] = {}
+    for cp in child_plans:
+        for k, inner_idx in enumerate(cp.request_inner_indices):
+            by_inner[(cp.subagent_index, inner_idx)] = (cp.session_id, k)
+    for cp in child_plans:
+        if cp.chain_index == 0:
+            spawn_turn = max(
+                (
+                    k
+                    for k, (outer, _) in enumerate(plan.normals)
+                    if outer < cp.source_outer_idx
+                ),
+                default=None,
+            )
+            if spawn_turn is not None:
+                cp.fork_source = (plan.trace_id, spawn_turn)
+        elif cp.fork_inner_idx is not None:
+            cp.fork_source = by_inner.get((cp.subagent_index, cp.fork_inner_idx))
 
 
 @dataclass
@@ -522,6 +839,10 @@ class _FlatChainPlan:
     is_aux: bool = False
     """True when the chain is an auxiliary one-shot sidecar (emitted as
     ``::aux:`` rather than ``::fa:``). See :func:`weka_agent_chains.is_aux_chain`."""
+    fork_outer_idx: int | None = None
+    """Outer index of the request this chain forked from; None when the chain
+    shares no prefix with an earlier chain."""
+    fork_source: tuple[str, int] | None = None
 
 
 def _flat_chain_end_seconds(fp: _FlatChainPlan) -> float:
@@ -732,6 +1053,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         run: BenchmarkRun | None = None,
         prompt_generator: PromptGenerator | None = None,
         default_block_size: int | None = None,
+        nested_timestamp_basis: str | None = None,
         **kwargs: Any,
     ) -> None:
         # filename=None is the HF-delegation mode: the trace rows come from the
@@ -746,6 +1068,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             super().__init__(filename=filename, run=run, **kwargs)
         self._path = Path(filename) if filename is not None else None
         self.prompt_generator = prompt_generator
+        self._source_by_trace: dict[str, str] = {}
 
         # Resolve all config reads off the v2 BenchmarkRun once at construction
         # so the (large) reconstruction body references plain instance
@@ -755,6 +1078,20 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         # FixedSchedulePhase entries.
         cfg = self.run.cfg
         dataset = cfg.get_default_dataset()
+        configured_basis = (
+            nested_timestamp_basis
+            if nested_timestamp_basis is not None
+            else getattr(dataset, "weka_nested_timestamp_basis", None)
+        )
+        self._weka_nested_timestamp_basis = (
+            "auto" if configured_basis is None else configured_basis
+        )
+        self._weka_nested_timestamp_basis_explicit = configured_basis is not None
+        if self._weka_nested_timestamp_basis not in {"auto", "absolute", "relative"}:
+            raise ValueError(
+                "nested_timestamp_basis must be 'auto', 'absolute', or 'relative'; "
+                f"got {self._weka_nested_timestamp_basis!r}"
+            )
         tokenizer_cfg = cfg.tokenizer
         model_names = cfg.get_model_names()
         synthesis = getattr(dataset, "synthesis", None)
@@ -785,6 +1122,21 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                 break
         self._fixed_schedule_start_offset = start_offset
         self._fixed_schedule_end_offset = end_offset
+
+        # ``ignore_trace_delays`` is documented as having no effect under fixed
+        # schedule -- timestamps drive that mode, so stripping them leaves the
+        # orchestrator with nothing to schedule on and it fails on the first
+        # turn. Honour that contract here rather than emitting None timestamps
+        # the phase cannot use.
+        from aiperf.plugin.enums import PhaseType
+
+        under_fixed_schedule = any(
+            phase.type == PhaseType.FIXED_SCHEDULE
+            for phase in cfg.get_profiling_phases()
+        )
+        self._ignore_trace_delays_effective = (
+            self._ignore_trace_delays and not under_fixed_schedule
+        )
 
         tok_name = tokenizer_cfg.name if tokenizer_cfg is not None else None
         if prompt_generator is not None:
@@ -919,6 +1271,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     f"'{path}' conflicts with a prior file"
                 )
             data[trace.id] = [trace]
+            self._source_by_trace[trace.id] = str(path)
             if i % log_every == 0 and i != n:
                 _logger.info(
                     f"WekaTraceLoader: parsed {i}/{n} trace files "
@@ -1051,6 +1404,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         for trace_id, wekas in data.items():
             trace = wekas[0]
             trace_bs = self._block_size_for_trace(trace)
+            first_child, first_flat = len(child_plans), len(flat_plans)
             normals: list[tuple[int, _NormalRequestT]] = []
             subagents: list[tuple[int, WekaSubagentEntry]] = []
             for idx, req in enumerate(trace.requests):
@@ -1082,6 +1436,10 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             plan = _ParentPlan(trace_id, normals, subagents, block_size=trace_bs)
             self._reject_duplicate_retained_agent_ids(plan)
             parent_plans.append(plan)
+            if Environment.DATASET.WEKA_FORK_PARENT_MESSAGES:
+                _assign_fork_sources(
+                    plan, child_plans[first_child:], flat_plans[first_flat:]
+                )
         return _ReconstructionPlans(
             parent_plans=parent_plans,
             child_plans=child_plans,
@@ -1215,6 +1573,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     fork_depth=chain.fork.depth if chain.fork else 0,
                     block_size=trace_bs,
                     is_aux=aux or reduction,
+                    fork_outer_idx=_fork_request_idx(chain),
                 )
             )
         split_stats.traces_split += 1
@@ -1225,21 +1584,25 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         split_stats.total_seams += detection.seams_merged
         split_stats.total_empty_hash += detection.unclassified_empty_hash
         _logger.debug(
-            lambda: f"Trace {trace_id}: detected {1 + len(detection.worker_indices)} "
-            f"agents ({detection.seams_merged} seams merged, "
-            f"{len(detection.worker_indices)} spawned chains "
-            f"[{n_aux} aux sidecars ({n_red} reductions), {n_wg} worker-group], "
-            f"{detection.unclassified_empty_hash} empty-hash kept on main)"
+            lambda: (
+                f"Trace {trace_id}: detected {1 + len(detection.worker_indices)} "
+                f"agents ({detection.seams_merged} seams merged, "
+                f"{len(detection.worker_indices)} spawned chains "
+                f"[{n_aux} aux sidecars ({n_red} reductions), {n_wg} worker-group], "
+                f"{detection.unclassified_empty_hash} empty-hash kept on main)"
+            )
         )
         # True-DAG fork edges live only in this log in v1 (the orchestrator
         # cannot replay nested spawns, so all chains attach to the root).
         _logger.debug(
-            lambda: f"Trace {trace_id} fork detail: "
-            + "; ".join(
-                f"fa:{n:03d} parent_chain={detection.chains[ci].fork.parent_chain} "
-                f"depth={detection.chains[ci].fork.depth}"
-                for n, ci in enumerate(detection.worker_indices)
-                if detection.chains[ci].fork is not None
+            lambda: (
+                f"Trace {trace_id} fork detail: "
+                + "; ".join(
+                    f"fa:{n:03d} parent_chain={detection.chains[ci].fork.parent_chain} "
+                    f"depth={detection.chains[ci].fork.depth}"
+                    for n, ci in enumerate(detection.worker_indices)
+                    if detection.chains[ci].fork is not None
+                )
             )
         )
         main_normals = list(detection.chains[detection.main_index].requests)
@@ -1410,6 +1773,9 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         """
         self._delay_cap_tracker.reset()
 
+        data, timestamp_resolution = self.preflight_nested_timestamps(data)
+        self._log_timestamp_resolution(timestamp_resolution)
+
         # Track subagents whose branch was dropped during the second pass;
         # their child conversations must also be pruned.
         dropped_per_trace: dict[str, set[int]] = {}
@@ -1450,7 +1816,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
 
         import time as _time
 
-        ignore_delays = self._ignore_trace_delays
+        ignore_delays = self._ignore_trace_delays_effective
         think_time_only = self._use_think_time_only
         cap_seconds = self._inter_turn_delay_cap_seconds
         self._delay_cap_tracker.cap_seconds = cap_seconds
@@ -1460,11 +1826,13 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         _n_plans = len(parent_plans)
 
         parallel_threshold = Environment.DATASET.WEKA_PARALLEL_THRESHOLD
-        configured_workers = Environment.DATASET.WEKA_PARALLEL_WORKERS
+        num_workers = _reconstruction_worker_count(
+            Environment.DATASET.WEKA_PARALLEL_WORKERS, _n_plans
+        )
         use_parallel = (
             self.prompt_generator is not None
             and _n_plans >= parallel_threshold
-            and configured_workers != 1
+            and num_workers > 1
         )
 
         try:
@@ -1476,7 +1844,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     ignore_delays=ignore_delays,
                     think_time_only=think_time_only,
                     cap_seconds=cap_seconds,
-                    configured_workers=configured_workers,
+                    configured_workers=num_workers,
                     t_start=_t1,
                     model_map_per_trace=model_map_per_trace,
                     metric_values_by_trace=metric_values_by_trace,
@@ -1537,6 +1905,93 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         )
         return conversations
 
+    def preflight_nested_timestamps(
+        self,
+        data: dict[str, list[WekaTrace]],
+        *,
+        source_by_trace: dict[str, str] | None = None,
+    ) -> tuple[dict[str, list[WekaTrace]], WekaTimestampResolution]:
+        """Resolve and canonicalize one timestamp basis before corpus selection."""
+        preflighted = _read_preflighted_timestamp_resolution(data)
+        if preflighted is not None:
+            if (
+                self._weka_nested_timestamp_basis_explicit
+                and self._weka_nested_timestamp_basis in {"absolute", "relative"}
+                and preflighted.basis != self._weka_nested_timestamp_basis
+            ):
+                raise DatasetLoaderError(
+                    "--weka-nested-timestamp-basis explicitly requests "
+                    f"'{self._weka_nested_timestamp_basis}', but the corpus carries "
+                    f"canonicalization metadata for '{preflighted.basis}'; use the "
+                    "matching basis or rebuild the corpus from raw producer traces"
+                )
+            return data, preflighted
+        if source_by_trace is not None:
+            self._source_by_trace = source_by_trace
+        elif not self._source_by_trace:
+            dataset = self.run.cfg.get_default_dataset()
+            source = getattr(dataset, "hf_weka_dataset", None) or getattr(
+                dataset, "dataset", None
+            )
+            if source is not None:
+                self._source_by_trace = {trace_id: str(source) for trace_id in data}
+        return _canonicalize_weka_nested_timestamps(
+            data,
+            configured_basis=self._weka_nested_timestamp_basis,
+            source_by_trace=self._source_by_trace,
+        )
+
+    def _log_timestamp_resolution(
+        self, timestamp_resolution: WekaTimestampResolution
+    ) -> None:
+        """Emit one auditable corpus-level timestamp interpretation summary."""
+        if timestamp_resolution.reason == "auto_heuristic":
+            evidence = timestamp_resolution.heuristic_evidence_count
+            if timestamp_resolution.basis == "relative":
+                decision = (
+                    f"auto heuristic found {evidence} nested request(s) with "
+                    "inner.t < marker.t - 1e-6 and selected relative for the "
+                    "whole corpus"
+                )
+                if timestamp_resolution.first_relative_evidence is not None:
+                    decision += (
+                        "; first relative witness: "
+                        f"{timestamp_resolution.first_relative_evidence}"
+                    )
+            else:
+                decision = (
+                    "auto heuristic found no nested request with "
+                    "inner.t < marker.t - 1e-6 and selected absolute for the "
+                    "whole corpus"
+                )
+            decision += (
+                "; this heuristic is not proof of the producer format and cannot "
+                "reliably detect mixed producer conventions"
+            )
+        elif timestamp_resolution.reason == "ambiguous_but_equivalent":
+            decision = (
+                "auto selected absolute because every populated subagent marker is "
+                "zero, where relative and absolute interpretations are equivalent"
+            )
+        elif timestamp_resolution.reason == "not_applicable":
+            decision = (
+                "timestamp basis is not applicable because no nested requests exist"
+            )
+        else:
+            decision = "basis was explicitly configured"
+        self.info(
+            "Weka nested timestamp basis "
+            f"{timestamp_resolution.basis!r} "
+            f"({decision}); validated "
+            f"{timestamp_resolution.trace_count} trace(s), "
+            f"{timestamp_resolution.subagent_count} subagent(s), and "
+            f"{timestamp_resolution.inner_request_count} inner request(s); "
+            f"clamped {timestamp_resolution.clamped_request_count} "
+            "sub-microsecond pre-marker timestamp(s)."
+        )
+        if timestamp_resolution.warning is not None:
+            self.warning(timestamp_resolution.warning)
+
     def _reconstruct_serial(
         self,
         *,
@@ -1566,12 +2021,16 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         )
         from aiperf.dataset.loader.weka_synth_buf import (
             ConversationReconstructor,
+            ParentPrefixes,
             compute_asst_block_caps,
         )
 
         flat_plans_by_trace: dict[str, list[_FlatChainPlan]] = defaultdict(list)
         for fp in flat_plans or []:
             flat_plans_by_trace[fp.parent_trace_id].append(fp)
+        parent_prefixes = ParentPrefixes(
+            {p.fork_source for p in (*child_plans, *(flat_plans or []))}
+        )
 
         conversations: list[Conversation] = []
         n_plans = len(parent_plans)
@@ -1669,6 +2128,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     if delay_ms is not None:
                         delay_ms = max(delay_ms, 0.0)
                 delta = recon.turn_delta()
+                parent_prefixes.capture(plan.trace_id, k, recon, req.hash_ids)
                 theoretical_hit_blocks, theoretical_total_blocks = trace_metric_values[
                     (plan.trace_id, k)
                 ]
@@ -1890,6 +2350,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         think_time_only=think_time_only,
                         model_map=model_map_per_trace.get(cp.parent_trace_id, {}),
                         metric_values=metric_values_by_trace[cp.parent_trace_id],
+                        parent_prefixes=parent_prefixes,
                     )
                 )
                 continue
@@ -1925,9 +2386,11 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                 ),
             )
             child_metric_values = metric_values_by_trace[cp.parent_trace_id]
+            child_pullbacks: set[int] = set()
             child_asst_block_caps = compute_asst_block_caps(
                 [(r.hash_ids, r.input_length) for r in cp.requests],
                 cp.block_size,
+                child_pullbacks,
             )
             for k, creq in enumerate(cp.requests):
                 seed = f"{cp.session_id}:turn_{k}:partial_tail"
@@ -1943,6 +2406,8 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         system_tokens=cp.init_system_tokens,
                         seed=seed,
                         is_tool_result=is_tool_result,
+                        parent_prefix=parent_prefixes.layouts.get(cp.fork_source),
+                        turn_0_pullbacks=child_pullbacks,
                     )
                 else:
                     prev_creq = cp.requests[k - 1]
@@ -1956,8 +2421,9 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         is_tool_result=is_tool_result,
                         max_asst_blocks=child_asst_block_caps[k],
                     )
-                # Plan requests are already in root-trace coordinates,
-                # matching metric ordering and parent turn timestamps.
+                # Plan requests are already in root-trace coordinates
+                # (canonicalized during corpus preflight), matching metric
+                # ordering and parent turn timestamps.
                 t_ms = creq.t * 1000.0
                 if k == 0:
                     child_delay_ms = None
@@ -1970,7 +2436,14 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     )
                 if child_delay_ms is not None:
                     child_delay_ms = self._delay_cap_tracker.clamp(child_delay_ms)
+                    # Floor at 0, mirroring the parent loop: a negative delay
+                    # violates TurnMetadata.delay_ms's ge=0 contract and would
+                    # tell the load generator to dispatch a request in the past.
+                    # Clamp maps non-finite delays to None — skip the floor.
+                    if child_delay_ms is not None:
+                        child_delay_ms = max(child_delay_ms, 0.0)
                 child_delta = child_recon.turn_delta()
+                parent_prefixes.capture(cp.session_id, k, child_recon, creq.hash_ids)
                 theoretical_hit_blocks, theoretical_total_blocks = child_metric_values[
                     (cp.session_id, k)
                 ]
@@ -2008,6 +2481,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         think_time_only: bool,
         model_map: dict[str, str],
         metric_values: dict[tuple[str, int], tuple[int, int]],
+        parent_prefixes: ParentPrefixes,
     ) -> Conversation:
         """Reconstruct one detected flat chain as a child Conversation.
 
@@ -2034,9 +2508,11 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         from aiperf.common.models import Turn
         from aiperf.dataset.loader.weka_synth_buf import compute_asst_block_caps
 
+        pullbacks: set[int] = set()
         asst_block_caps = compute_asst_block_caps(
             [(r.hash_ids, r.input_length) for _, r in fp.requests],
             fp.block_size,
+            pullbacks,
         )
         for k, (outer_idx, req) in enumerate(fp.requests):
             seed = f"{fp.session_id}:turn_{k}:partial_tail"
@@ -2050,6 +2526,8 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     system_tokens=fp.init_system_tokens,
                     seed=seed,
                     is_tool_result=is_tool_result,
+                    parent_prefix=parent_prefixes.layouts.get(fp.fork_source),
+                    turn_0_pullbacks=pullbacks,
                 )
             else:
                 prev_req = fp.requests[k - 1][1]
@@ -2070,6 +2548,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                 think_time_only=think_time_only,
             )
             delta = recon.turn_delta()
+            parent_prefixes.capture(fp.session_id, k, recon, req.hash_ids)
             hit_blocks, total_blocks = metric_values[(fp.session_id, k)]
             conv.turns.append(
                 Turn(
@@ -2128,6 +2607,12 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             )
         if delay_ms is not None:
             delay_ms = self._delay_cap_tracker.clamp(delay_ms)
+            # Floor at 0, mirroring the parent loop: a negative delay violates
+            # TurnMetadata.delay_ms's ge=0 contract and would tell the load
+            # generator to dispatch a request in the past.
+            # Clamp maps non-finite delays to None — skip the floor.
+            if delay_ms is not None:
+                delay_ms = max(delay_ms, 0.0)
         return t_ms, delay_ms
 
     def _build_parallel_reconstruction_tasks(
@@ -2172,7 +2657,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     "input_length": creq.input_length,
                     "output_length": creq.output_length,
                     "model": creq.model,
-                    # Already root-trace coordinates (normalized at expansion)
+                    # Already root-trace coordinates (canonicalized in preflight)
                     # so worker-side turn timestamps and delay deltas match
                     # the serial path.
                     "t": creq.t,
@@ -2198,6 +2683,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     "tool_tokens": cp.init_tool_tokens,
                     "system_tokens": cp.init_system_tokens,
                     "requests": requests_dicts,
+                    "fork_source": cp.fork_source,
                 }
             )
             sids_by_subagent[(cp.parent_trace_id, cp.subagent_index)].append(
@@ -2314,6 +2800,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             "tool_tokens": fp.init_tool_tokens,
             "system_tokens": fp.init_system_tokens,
             "requests": requests_dicts,
+            "fork_source": fp.fork_source,
         }
 
     def _parallel_parent_normals(
@@ -2394,7 +2881,6 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         against fresh per-scope cache + RNG. Output is byte-identical to
         :meth:`_reconstruct_serial`.
         """
-        import os
         import time as _time
 
         from aiperf.common.enums import (
@@ -2423,11 +2909,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         )
 
         n_plans = len(tasks)
-        if configured_workers > 0:
-            num_workers = min(configured_workers, n_plans)
-        else:
-            num_workers = min((os.cpu_count() or 4) - 1, 16, n_plans)
-        num_workers = max(1, num_workers)
+        num_workers = _reconstruction_worker_count(configured_workers, n_plans)
 
         pg = self.prompt_generator
         _logger.info(

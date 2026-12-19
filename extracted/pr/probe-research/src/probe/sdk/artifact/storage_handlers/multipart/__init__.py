@@ -49,6 +49,7 @@ _HOMES = {
     "_live_op_ids": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "list_letters": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "list_letters_waiting_for_run": "probe.sdk.artifact.storage_handlers.multipart.queue",
+    "is_resent_when_its_run_lands": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "still_uploading": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "find_newer_version": "probe.sdk.artifact.storage_handlers.multipart.queue",
     "get_replace_warning": "probe.sdk.artifact.storage_handlers.multipart.queue",

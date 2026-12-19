@@ -37,6 +37,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from aiperf.common.aiperf_logger import AIPerfLogger
+from aiperf.common.enums import TrajectoryStartWeighting
 from aiperf.config.accuracy import (
     AccuracyConfig,
 )
@@ -496,6 +497,63 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
         return self
 
     @model_validator(mode="after")
+    def validate_trajectory_start_weighting_is_run_level(self) -> Self:
+        """Reject a start weighting that no phase would use.
+
+        The starting lanes are drawn once per run, with the value of the first
+        profiling phase. The CLI flag also lands on the warmup phase, so the
+        same value is accepted there.
+        """
+        first = next((p for p in self.phases if p.kind == "profiling"), None)
+        if first is None:
+            return self
+        for phase in self.phases:
+            weighting = phase.trajectory_start_weighting
+            if weighting not in (
+                TrajectoryStartWeighting.NONE,
+                first.trajectory_start_weighting,
+            ):
+                raise ValueError(
+                    f"trajectory_start_weighting={weighting} on phase '{phase.name}' "
+                    "would be ignored: the starting lanes are drawn once per run, "
+                    f"with the value of the first profiling phase '{first.name}' "
+                    f"({first.trajectory_start_weighting}). Set it there instead."
+                )
+        return self
+
+    @model_validator(mode="after")
+    def reject_tokenizer_options_on_non_tokenizing_endpoint(self) -> Self:
+        """Reject explicit tokenizer options on endpoints that never tokenize.
+
+        Endpoints that neither tokenize input nor produce token counts (image
+        retrieval, rankings, embeddings) skip tokenizer resolution entirely, so
+        a ``tokenizer:`` block there is silently discarded. Failing loudly turns
+        a misplaced or typo'd option into an actionable error instead of a
+        benchmark that quietly ignored it.
+
+        ``resolved_names`` is excluded because the CLI writes it back after
+        alias resolution; it is never user input.
+        """
+        from aiperf.plugin import plugins
+
+        if self.tokenizer is None:
+            return self
+        explicit = self.tokenizer.model_fields_set - {"resolved_names"}
+        if not explicit:
+            return self
+
+        meta = plugins.get_endpoint_metadata(self.endpoint.type)
+        if meta.produces_tokens or meta.tokenizes_input:
+            return self
+
+        raise ValueError(
+            f"Tokenizer options cannot be used with endpoint type "
+            f"'{self.endpoint.type}': it neither tokenizes input nor produces "
+            f"token counts, so {sorted(explicit)} would be ignored. Remove the "
+            f"tokenizer configuration."
+        )
+
+    @model_validator(mode="after")
     def default_tokenizer_when_unset(self) -> Self:
         """Materialize a default ``TokenizerConfig`` when the user omitted one.
 
@@ -524,6 +582,30 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
         return self
 
     @model_validator(mode="after")
+    def validate_hf_mooncake_replay(self) -> Self:
+        from aiperf.plugin.enums import EndpointType, PhaseType, PublicDatasetType
+
+        if (
+            getattr(self.get_default_dataset(), "dataset", None)
+            != PublicDatasetType.MOONCAKE_HF
+        ):
+            return self
+        if self.endpoint.type != EndpointType.CHAT:
+            raise ValueError("mooncake_hf requires --endpoint-type chat")
+        if any(p.type == PhaseType.FIXED_SCHEDULE for p in self.phases):
+            raise ValueError(
+                "mooncake_hf has no recorded timing; use concurrency or request-rate, "
+                "not --fixed-schedule"
+            )
+        if keys := {"messages", "input", "model", "tools"}.intersection(
+            self.endpoint.extra
+        ):
+            raise ValueError(
+                f"mooncake_hf: --extra-inputs must not override {sorted(keys)}"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_phase_dataset_compatibility(self) -> Self:
         """Validate that each phase is compatible with the dataset.
 
@@ -548,9 +630,12 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
         Cache-bust markers are minted by every timing strategy and injected by
         the worker into structured endpoint turns. Endpoint plugins opt in via
         ``supports_cache_bust`` metadata; timing mode is not a restriction.
+        ``media_uuids`` is further limited to the chat endpoint, the only one
+        that sends ``Image.uuids``, like ``--uuid-and-strip``.
         """
         from aiperf.common.enums import CacheBustTarget
         from aiperf.plugin import plugins
+        from aiperf.plugin.enums import EndpointType
 
         if self.get_cache_bust_target() == CacheBustTarget.NONE:
             return self
@@ -561,6 +646,14 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
                 "cache-bust is not supported by endpoint "
                 f"{self.endpoint.type}; select an endpoint whose plugin metadata "
                 "sets supports_cache_bust=true"
+            )
+        if (
+            self.is_cache_bust_media_uuids_enabled()
+            and self.endpoint.type != EndpointType.CHAT
+        ):
+            raise ValueError(
+                "--cache-bust-media-uuids requires endpoint type 'chat', "
+                f"got '{self.endpoint.type}'"
             )
 
         return self
@@ -756,7 +849,7 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
             getattr(phase, "warmup_requests_per_lane", None) is not None
             and getattr(phase, "agentic_cache_warmup_duration", None) is not None
             for phase in profiling_phases
-        ):
+        ) or (has_duration and has_request_budget):
             raise ValueError(
                 "--warmup-requests-per-lane and "
                 "--agentic-cache-warmup-duration are mutually exclusive."

@@ -164,7 +164,7 @@ def _generate_decorators() -> None:
             (False, obj.unless_decorator_id, f"Requires {obj.name}"),
         ):
             decorator = pytest.mark.skipif(
-                _DeferredCondition(detect, invert=not skip),  # type: ignore[arg-type]
+                _DeferredCondition(detect, invert=not skip),  # ty: ignore[invalid-argument-type]
                 # Use the name verbatim: down-casing its first letter would
                 # mangle acronyms and brands (like CI, GitHub or iTerm2).
                 reason=reason,
@@ -177,7 +177,7 @@ def _generate_decorators() -> None:
 _generate_decorators()
 
 
-# Explicitly declare all generated decorators after their generation, as mypy
+# Explicitly declare all generated decorators after their generation, as ty
 # doesn't understand dynamic type annotation. See the module docstring. These
 # annotations are checked and enforced in unittests.
 if TYPE_CHECKING:
@@ -204,6 +204,7 @@ if TYPE_CHECKING:
     skip_arch: MarkDecorator
     skip_arch_32_bit: MarkDecorator
     skip_arch_64_bit: MarkDecorator
+    skip_archarm: MarkDecorator
     skip_arm: MarkDecorator
     skip_armv5tel: MarkDecorator
     skip_armv6l: MarkDecorator
@@ -258,6 +259,7 @@ if TYPE_CHECKING:
     skip_gnome_terminal: MarkDecorator
     skip_gnu_screen: MarkDecorator
     skip_gpu_terminals: MarkDecorator
+    skip_gravity: MarkDecorator
     skip_guix: MarkDecorator
     skip_haiku: MarkDecorator
     skip_hermetic_build: MarkDecorator
@@ -398,6 +400,7 @@ if TYPE_CHECKING:
     unless_arch: MarkDecorator
     unless_arch_32_bit: MarkDecorator
     unless_arch_64_bit: MarkDecorator
+    unless_archarm: MarkDecorator
     unless_arm: MarkDecorator
     unless_armv5tel: MarkDecorator
     unless_armv6l: MarkDecorator
@@ -452,6 +455,7 @@ if TYPE_CHECKING:
     unless_gnome_terminal: MarkDecorator
     unless_gnu_screen: MarkDecorator
     unless_gpu_terminals: MarkDecorator
+    unless_gravity: MarkDecorator
     unless_guix: MarkDecorator
     unless_haiku: MarkDecorator
     unless_hermetic_build: MarkDecorator

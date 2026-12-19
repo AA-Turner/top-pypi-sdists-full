@@ -30,10 +30,14 @@ class DomainForwardReading:
         domain_id (UUID):
         eligible (bool):
         ineligible_reason (DomainForwardReadingIneligibleReasonType1 | DomainForwardReadingIneligibleReasonType2Type1 |
-            DomainForwardReadingIneligibleReasonType3Type1 | None):
+            DomainForwardReadingIneligibleReasonType3Type1 | None): Why the domain cannot forward. `not_delegated`: we hold
+            its zone but the public nameservers point somewhere else, so visitors would never reach the forward.
         forward (DomainForwardReadingForwardType0 | None):
-        dns (str | Unset): PUT only: the holder pass outcome for the apex and `www` (`written`, `already`,
-            `live_content`, `no_zone`, `failed`, `not_configured`).
+        dns (None | str | Unset): The background DNS pass that points the apex and `www` at the forward. A PUT answers
+            `pending` (the pass is queued, never run in the request); poll GET until it reads its outcome: `written` or
+            `already` (visitors are forwarded), or `live_content`, `no_zone`, `failed`, `not_configured` (they are not). A
+            pass still `pending` after five minutes is queued again by the next GET. Null: no forward, or one saved before
+            the pass was recorded.
     """
 
     domain_id: UUID
@@ -45,7 +49,7 @@ class DomainForwardReading:
         | None
     )
     forward: DomainForwardReadingForwardType0 | None
-    dns: str | Unset = UNSET
+    dns: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,7 +75,11 @@ class DomainForwardReading:
         else:
             forward = self.forward
 
-        dns = self.dns
+        dns: None | str | Unset
+        if isinstance(self.dns, Unset):
+            dns = UNSET
+        else:
+            dns = self.dns
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -156,7 +164,14 @@ class DomainForwardReading:
 
         forward = _parse_forward(d.pop("forward"))
 
-        dns = d.pop("dns", UNSET)
+        def _parse_dns(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        dns = _parse_dns(d.pop("dns", UNSET))
 
         domain_forward_reading = cls(
             domain_id=domain_id,

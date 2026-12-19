@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tokio_postgres::Client;
 
 use crate::adapters::contract::models::TableName;
+use crate::adapters::dispatch::main::session::open_source_session::open_source_session;
 use crate::adapters::dispatch::main::session::text_values::text_values;
 use crate::adapters::dispatch::models::Destination;
 use crate::batch_plan::main::source_readers::source_readers;
@@ -21,6 +22,8 @@ use crate::databricks_source::main::databricks_reader::databricks_reader;
 use crate::databricks_source::main::read_catalog::read_catalog as read_databricks_catalog;
 use crate::databricks_source::main::read_rows::read_rows as read_databricks_rows;
 use crate::databricks_source::models::DatabricksReadRequest;
+use crate::duckdb_source::constants::{DUCKDB_SOURCE, MOTHERDUCK_SOURCE};
+use crate::duckdb_source::main::unloaded_read::unloaded_read;
 #[cfg(feature = "duckdb")]
 use crate::duckdb_source::main::{
     duckdb_reader::duckdb_reader, read_catalog::read_catalog as read_duckdb_catalog,
@@ -45,6 +48,7 @@ use crate::files_source::models::{
     AfterLoad, BatchFooters, DataFile, FileColumn, FileSelection, FilesEncoding, FilesRead,
     FilesTable, LoadedFile, OnEmpty, StoredRead, TextChecks,
 };
+use crate::kept_tables::main::adopts::adopts;
 use crate::load_events::main::end_step::end_step;
 use crate::load_events::main::step_doing::step_doing;
 use crate::load_events::models::{Role, StepEnd};
@@ -55,7 +59,7 @@ use crate::loader::_helpers::destination::nanosecond_columns;
 use crate::loader::_helpers::python::read_schema;
 use crate::loader::_helpers::python::{fitting_type, python_tables};
 use crate::loader::_helpers::resolve::{
-    display_name, resolve_tables, source_target, spec_names, target_display_name,
+    display_name, resolve_tables, selected, source_target, spec_selected, target_display_name,
 };
 use crate::loader::_helpers::run_log::unmarked;
 use crate::loader::_helpers::run_log::{
@@ -69,8 +73,8 @@ use crate::loader::_helpers::specs::{returned_columns, runnable_transform, trans
 use crate::loader::constants::NO_DUCKDB_SOURCE;
 use crate::loader::constants::NO_TRANSFORM_HOST;
 use crate::loader::constants::{
-    DRAINED_REASON, KEPT_TABLES_COLUMN_FIX, LOCALHOST, PRIMARY_KEY_PLACEHOLDER, RELOAD_FIX,
-    SOURCE_BATCH_ROWS,
+    ADOPTED_TABLES_COLUMN_FIX, DRAINED_REASON, KEPT_TABLES_COLUMN_FIX, LOCALHOST,
+    PRIMARY_KEY_PLACEHOLDER, RELOAD_FIX, SOURCE_BATCH_ROWS,
 };
 use crate::loader::errors::LoaderError;
 use crate::loader::models::FilesTransform;
@@ -104,7 +108,10 @@ use crate::python_sources::models::{TransformCall, TransformContext, TransformFi
 use crate::python_sources::types::PythonHost;
 use crate::row_batches::main::loaded_batch::loaded_batch;
 use crate::row_batches::main::read_types::read_types;
+use crate::schema_plan::main::owned_table::owned_table;
 use crate::schema_plan::models::LiveColumn;
+use crate::session_source::main::session_rows::session_rows;
+use crate::session_source::main::session_tables::session_tables;
 use crate::sheets_source::constants::{EMPTY_SHEET_COLUMN_KIND, SCOPE, SHEET_COLUMN_KIND};
 use crate::sheets_source::main::a1_width::a1_width;
 use crate::sheets_source::main::duplicate_key::duplicate_key;
@@ -223,6 +230,9 @@ pub(crate) async fn open_source(
             let (client, spreadsheet_id) = sheets_reader(project, source)?;
             Ok(SourceReader::Sheets(client, spreadsheet_id))
         }
+        SourceKind::Session => Ok(SourceReader::Session(Box::new(
+            open_source_session(project, &source.connection).await?,
+        ))),
     }
 }
 
@@ -378,6 +388,10 @@ pub(crate) async fn source_tables(
         SourceKind::DuckDb | SourceKind::MotherDuck => {
             Ok(Err(LoaderError::Invalid(NO_DUCKDB_SOURCE.to_owned()).into()))
         }
+        SourceKind::Session => Ok(session_tables(project, source)
+            .await
+            .map(|tables| (tables, None, Vec::new()))
+            .map_err(SourceProblem::from)),
         SourceKind::Python => Ok(Ok((python_tables(source), None, Vec::new()))),
         SourceKind::GoogleSheets => Ok(match sheets_tables(project, source).await {
             Ok((tables, warnings)) => Ok((tables, None, warnings)),
@@ -1192,11 +1206,33 @@ pub(crate) fn live_has(live: Option<&[LiveColumn]>, column: &str) -> bool {
     }
 }
 
-/// How to give a table with rows a column a load needs, on `warehouse`.
-pub(crate) fn column_fix(warehouse: Warehouse) -> &'static str {
-    match sql_adapter(warehouse).keeps_tables() {
-        true => KEPT_TABLES_COLUMN_FIX,
-        false => RELOAD_FIX,
+/// How to give `spec`'s table, which has rows (`live` its columns), a column a load needs: by `--reload`, except on a warehouse that keeps tables or in a table the load adopts, which are never rebuilt.
+pub(crate) fn column_fix(spec: &TableSpec, live: Option<&[LiveColumn]>) -> &'static str {
+    match (
+        sql_adapter(spec.warehouse).keeps_tables(),
+        adopts(spec, live),
+    ) {
+        (true, _) => KEPT_TABLES_COLUMN_FIX,
+        (false, true) => ADOPTED_TABLES_COLUMN_FIX,
+        (false, false) => RELOAD_FIX,
+    }
+}
+
+/// How to fix `spec`'s table, which has rows (`live` its columns) but no cursor value to read from: `--reload` in a table SQLLoad created; on a warehouse that keeps tables (Postgres), which `--reload` never rebuilds, filling the cursor or emptying the table; and filling the cursor or setting `cursor_start` in a table SQLLoad didn't create there or under `keep_existing_tables = true`.
+pub(crate) fn cursorless_fix(spec: &TableSpec, live: Option<&[LiveColumn]>) -> String {
+    let keeps = sql_adapter(spec.warehouse).keeps_tables();
+    let theirs = live.is_some_and(|live| !owned_table(live, spec.compat));
+    let label = spec
+        .cursor
+        .as_ref()
+        .map(|cursor| cursor.label())
+        .unwrap_or_default();
+    match (adopts(spec, live) || (keeps && theirs), keeps) {
+        (true, _) => format!("fill {label} on the existing rows, or set cursor_start"),
+        (false, true) => format!(
+            "SQLLoad never drops and recreates a Postgres table (--reload), so fill {label} on the existing rows, or empty the table, and load again"
+        ),
+        (false, false) => RELOAD_FIX.to_owned(),
     }
 }
 
@@ -1570,6 +1606,20 @@ async fn read_each(
             }
             Ok(rows)
         }
+        (SourceReader::Session(session), _) => {
+            let filter = table
+                .spec
+                .read_filter(part.filter.or_else(|| table.source_filter.clone()));
+            if !matches!(session.connection.kind(), DUCKDB_SOURCE | MOTHERDUCK_SOURCE) {
+                return session_rows(session, table, filter.as_deref(), on_batch).await;
+            }
+            let (_folder, opened, read) = unloaded_read(session, table, filter.as_deref()).await?;
+            let mut on_batch = on_batch;
+            let loaded = async |batch: RecordBatch| {
+                on_batch(loaded_batch(&batch, &table.spec.source_table)?).await
+            };
+            Ok(read_files(&opened, &read, &BatchFooters::default(), loaded).await?)
+        }
         (SourceReader::Files(_), None) => Err(LoaderError::Invalid(format!(
             "{}: a files source has no files planned",
             table.spec.source_table.qualified_name()
@@ -1702,6 +1752,7 @@ pub(crate) fn unload_request<'a>(
     filter: Option<&'a str>,
 ) -> UnloadRequest<'a> {
     UnloadRequest {
+        database: None,
         table: &table.spec.source_table,
         sql: table.spec.query_sql(),
         columns: &table.read_columns,
@@ -1745,38 +1796,6 @@ pub(crate) async fn source_ends(
         );
     }
     Ok(specs)
-}
-
-/// Whether `--select` picks a table and `--exclude` does not, each by source name or one of the table's `names` (its destination name, the destination's display name, or its source's `schema.table`; empty ones match nothing), the destination name, first, as `warehouse` resolves table names (see `SqlAdapter::names_one_table`); no `--select` picks every table.
-pub(crate) fn selected(
-    options: &PlanOptions,
-    (source, names, warehouse): (&str, &[String], Option<Warehouse>),
-) -> bool {
-    let picks = |selector: &String| {
-        selector == source
-            || names
-                .iter()
-                .any(|name| !name.is_empty() && name == selector)
-            || names
-                .first()
-                .zip(warehouse)
-                .is_some_and(|(name, warehouse)| {
-                    !name.is_empty() && sql_adapter(warehouse).names_one_table(name, selector)
-                })
-    };
-    (options.select.is_empty() || options.select.iter().any(picks))
-        && !options.exclude.iter().any(picks)
-}
-
-/// Whether `--select` picks `spec`, a table of source `source_name`, and `--exclude` does not (see [`selected`]).
-pub(crate) fn spec_selected(
-    options: &PlanOptions,
-    (source_name, spec): (&str, &TableSpec),
-) -> bool {
-    selected(
-        options,
-        (source_name, &spec_names(spec), Some(spec.warehouse)),
-    )
 }
 
 /// Source `source_name`'s tables resolved to their settings, with its files for a files source, or `Err` with its problem when it cannot list them (`None` when out of scope); its problems count only when the selection in `options` takes something from it (see [`source_in_scope`]), and are dropped otherwise.

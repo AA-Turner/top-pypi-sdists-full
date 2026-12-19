@@ -27,6 +27,8 @@ class AgencyBoardCardUpdate:
             column; marking a column shared while it already holds internal cards) fail towards hiding.
         assignee_id (None | Unset | UUID):
         due_at (datetime.datetime | None | Unset):
+        start_at (datetime.datetime | None | Unset): When the work starts; `null` clears it. Refused with 422 when it
+            would fall after the due date (checked against the due date already on the card too).
         cover_colour (AgencyBoardCardUpdateCoverColour | Unset): A palette token, or the empty string to clear the
             cover. ⛔ The empty string is the CLEAR rather than `null`, so there is exactly one spelling of "no cover".
     """
@@ -36,6 +38,7 @@ class AgencyBoardCardUpdate:
     visibility: AgencyBoardVisibility | Unset = UNSET
     assignee_id: None | Unset | UUID = UNSET
     due_at: datetime.datetime | None | Unset = UNSET
+    start_at: datetime.datetime | None | Unset = UNSET
     cover_colour: AgencyBoardCardUpdateCoverColour | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -64,6 +67,14 @@ class AgencyBoardCardUpdate:
         else:
             due_at = self.due_at
 
+        start_at: None | str | Unset
+        if isinstance(self.start_at, Unset):
+            start_at = UNSET
+        elif isinstance(self.start_at, datetime.datetime):
+            start_at = self.start_at.isoformat()
+        else:
+            start_at = self.start_at
+
         cover_colour: str | Unset = UNSET
         if not isinstance(self.cover_colour, Unset):
             cover_colour = self.cover_colour.value
@@ -81,6 +92,8 @@ class AgencyBoardCardUpdate:
             field_dict["assignee_id"] = assignee_id
         if due_at is not UNSET:
             field_dict["due_at"] = due_at
+        if start_at is not UNSET:
+            field_dict["start_at"] = start_at
         if cover_colour is not UNSET:
             field_dict["cover_colour"] = cover_colour
 
@@ -134,6 +147,23 @@ class AgencyBoardCardUpdate:
 
         due_at = _parse_due_at(d.pop("due_at", UNSET))
 
+        def _parse_start_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                start_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return start_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        start_at = _parse_start_at(d.pop("start_at", UNSET))
+
         _cover_colour = d.pop("cover_colour", UNSET)
         cover_colour: AgencyBoardCardUpdateCoverColour | Unset
         if isinstance(_cover_colour, Unset):
@@ -147,6 +177,7 @@ class AgencyBoardCardUpdate:
             visibility=visibility,
             assignee_id=assignee_id,
             due_at=due_at,
+            start_at=start_at,
             cover_colour=cover_colour,
         )
 

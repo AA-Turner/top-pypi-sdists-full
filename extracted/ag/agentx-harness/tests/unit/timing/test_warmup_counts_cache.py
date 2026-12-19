@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Warmup credit counts follow the ``trajectories`` list they were computed from."""
 
-from unittest.mock import MagicMock
+import gc
+import weakref
 
 from aiperf.timing.trajectory_source import (
     ConversationState,
@@ -10,9 +11,10 @@ from aiperf.timing.trajectory_source import (
     TrajectorySnapshot,
     TrajectorySource,
 )
-from tests.unit.timing.test_trajectory_source import (
-    _make_timestamped_subagent_dataset,
-)
+
+
+class _TrackedList(list):
+    """A list that can be weakly referenced, to observe when it is freed."""
 
 
 def _trajectory(lane: int, warmable: int) -> Trajectory:
@@ -31,55 +33,32 @@ def _trajectory(lane: int, warmable: int) -> Trajectory:
     )
 
 
-def _assembled_source(trajectories: list[Trajectory]) -> TrajectorySource:
+def _source(trajectories: list[Trajectory]) -> TrajectorySource:
     source = TrajectorySource.__new__(TrajectorySource)
     source.trajectories = trajectories
     return source
 
 
-def _built_source() -> TrajectorySource:
-    sampler = MagicMock()
-    sampler.next_conversation_id.side_effect = ["trace"]
-    return TrajectorySource(
-        dataset_metadata=_make_timestamped_subagent_dataset(),
-        dataset_sampler=sampler,
-        concurrency=1,
-        random_seed=123,
-        start_min_ratio=0.675,
-        start_max_ratio=0.675,
-    )
-
-
-def test_warmup_counts_reassign_after_first_read_reflects_new_trajectories() -> None:
-    source = _built_source()
-    assert source.warmup_credit_count == 2
-
-    # The warmup handoff (``finalize_phase``) replaces the list wholesale.
-    source.trajectories = [Trajectory(conversation_id="trace", start_turn_index=0)]
-
-    assert source.warmup_credit_counts_by_lane == (1,)
-    assert source.warmup_credit_count == 1
-
-
-def test_warmup_counts_assembled_source_follows_replacement() -> None:
-    source = _assembled_source([_trajectory(0, 1), _trajectory(1, 3)])
+def test_counts_follow_trajectory_replacement() -> None:
+    source = _source([_trajectory(0, 1), _trajectory(1, 3)])
     assert source.warmup_credit_counts_by_lane == (1, 3)
     assert source.warmup_credit_count == 4
 
+    # The warmup handoff replaces the list wholesale.
     source.trajectories = [_trajectory(0, 2)]
 
     assert source.warmup_credit_counts_by_lane == (2,)
     assert source.warmup_credit_count == 2
 
 
-def test_warmup_counts_are_computed_once_per_list() -> None:
-    trajectories = [_trajectory(0, 1), _trajectory(1, 3)]
-    source = _assembled_source(trajectories)
-    assert source.warmup_credit_count == 4
+def test_replaced_trajectory_list_is_released() -> None:
+    old = _TrackedList([_trajectory(0, 1), _trajectory(1, 2)])
+    source = _source(old)
+    assert source.warmup_credit_count == 3
+    old_ref = weakref.ref(old)
+    del old
 
-    # Only assignment invalidates; an in-place edit is not observed, which
-    # shows the read is served from the cache rather than recomputed.
-    trajectories.append(_trajectory(2, 2))
+    source.trajectories = [_trajectory(0, 1)]
+    gc.collect()
 
-    assert source.warmup_credit_counts_by_lane == (1, 3)
-    assert source.warmup_credit_count == 4
+    assert old_ref() is None

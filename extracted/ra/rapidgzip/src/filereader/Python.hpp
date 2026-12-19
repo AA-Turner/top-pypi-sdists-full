@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <functional>
 #include <sstream>
@@ -19,6 +20,34 @@
 
 namespace rapidgzip
 {
+[[nodiscard]] inline std::string
+pythonErrorMessage()
+{
+    PyObject* type{ nullptr };
+    PyObject* value{ nullptr };
+    PyObject* traceback{ nullptr };
+    PyErr_Fetch( &type, &value, &traceback );
+    PyErr_NormalizeException( &type, &value, &traceback );
+
+    std::string message;
+    if ( value != nullptr ) {
+        if ( auto* const string = PyObject_Str( value ); string != nullptr ) {
+            Py_ssize_t size{ 0 };
+            if ( const auto* const utf8 = PyUnicode_AsUTF8AndSize( string, &size ); utf8 != nullptr ) {
+                message.assign( utf8, static_cast<size_t>( size ) );
+            }
+            Py_DECREF( string );
+        }
+    }
+
+    Py_XDECREF( type );
+    Py_XDECREF( value );
+    Py_XDECREF( traceback );
+    PyErr_Clear();
+    return message;
+}
+
+
 template<typename Value,
          typename std::enable_if_t<std::is_integral_v<Value> && std::is_signed_v<Value>, void*> = nullptr>
 [[nodiscard]] PyObject*
@@ -45,12 +74,13 @@ toPyObject( Value value )
 }
 
 
-[[nodiscard]] PyObject*
+[[nodiscard]] inline PyObject*
 toPyObject( PyObject* value )
 {
     if ( value == nullptr ) {
         throw std::runtime_error( "Got null PyObject as argument to toPyObject!" );
     }
+    Py_INCREF( value );
     return value;
 }
 
@@ -59,22 +89,31 @@ template<typename Result>
 [[nodiscard]] Result
 fromPyObject( PyObject* pythonObject );
 
+
 /* For "long" objects, see https://docs.python.org/3/c-api/long.html */
 
 template<>
 [[nodiscard]] long long int
 fromPyObject<long long int>( PyObject* pythonObject )
 {
-    /** @todo How to do better error reporting if the object can't be converted to the specified type? */
-    return PyLong_AsLongLong( pythonObject );
+    const auto value = PyLong_AsLongLong( pythonObject );
+    if ( ( value == -1 ) && PyErr_Occurred() ) {
+        throw std::invalid_argument( "Failed to convert Python object to an integer: " + pythonErrorMessage() );
+    }
+    return value;
 }
 
 
 template<>
-[[nodiscard]] size_t
-fromPyObject<size_t>( PyObject* pythonObject )
+[[nodiscard]] inline std::uintmax_t
+fromPyObject<std::uintmax_t>( PyObject* pythonObject )
 {
-    return PyLong_AsSize_t( pythonObject );
+    const auto value = PyLong_AsUnsignedLongLong( pythonObject );
+    if ( ( value == std::numeric_limits<unsigned long long int>::max() ) && PyErr_Occurred() ) {
+        throw std::invalid_argument( "Failed to convert Python object to a non-negative integer: "
+                                     + pythonErrorMessage() );
+    }
+    return static_cast<std::uintmax_t>( value );
 }
 
 /* For bool objects, see https://docs.python.org/3/c-api/long.html */
@@ -83,7 +122,11 @@ template<>
 [[nodiscard]] bool
 fromPyObject<bool>( PyObject* pythonObject )
 {
-    return pythonObject == Py_True;
+    const auto value = PyObject_IsTrue( pythonObject );
+    if ( value < 0 ) {
+        throw std::invalid_argument( "Failed to convert Python object to a boolean: " + pythonErrorMessage() );
+    }
+    return value != 0;
 }
 
 
@@ -95,36 +138,90 @@ fromPyObject<PyObject*>( PyObject* pythonObject )
 }
 
 
+/** Build an argument tuple from new references returned by toPyObject(). */
+template<typename... Args>
+[[nodiscard]] PyObject*
+packPyArguments( Args... args )
+{
+    std::array<PyObject*, sizeof...( Args )> objects{ toPyObject( args )... };
+    auto* const tuple = PyTuple_New( static_cast<Py_ssize_t>( objects.size() ) );
+    if ( tuple == nullptr ) {
+        for ( auto* const object : objects ) {
+            Py_XDECREF( object );
+        }
+        return nullptr;
+    }
+
+    for ( size_t i = 0; i < objects.size(); ++i ) {
+        if ( objects[i] == nullptr ) {
+            Py_DECREF( tuple );
+            for ( size_t j = i; j < objects.size(); ++j ) {
+                Py_XDECREF( objects[j] );
+            }
+            return nullptr;
+        }
+        if ( PyTuple_SetItem( tuple, static_cast<Py_ssize_t>( i ), objects[i] ) != 0 ) {
+            /* PyTuple_SetItem steals the reference on success and failure. */
+            Py_DECREF( tuple );
+            for ( size_t j = i + 1; j < objects.size(); ++j ) {
+                Py_XDECREF( objects[j] );
+            }
+            return nullptr;
+        }
+    }
+
+    return tuple;
+}
+
+
 template<typename Result,
          typename... Args>
 Result
 callPyObject( PyObject* pythonObject,
               Args...   args )
 {
-    constexpr auto nArgs = sizeof...( Args );
-
     if ( pythonObject == nullptr ) {
         throw std::invalid_argument( "[callPyObject] Got null PyObject!" );
     }
 
     const ScopedGILLock gilLock;
 
-    if constexpr ( std::is_same_v<Result, void> ) {
-        PyObject_Call( pythonObject, PyTuple_Pack( nArgs, toPyObject( args )... ), nullptr );
-    } else {
-        const auto result = PyObject_Call( pythonObject, PyTuple_Pack( nArgs, toPyObject( args )... ), nullptr );
-        if ( result == nullptr ) {
-            std::stringstream message;
-            message << "Cannot convert nullptr Python object to the requested result type ("
-                    << typeid( Result ).name() << ")!";
-        #if !defined( Py_LIMITED_API )
-            if ( ( pythonObject != nullptr ) && ( pythonObject->ob_type != nullptr ) ) {
-                message << " Got no result when calling: " << pythonObject->ob_type->tp_name;
-            }
-        #endif
-            throw std::invalid_argument( std::move( message ).str() );
+    auto* const arguments = packPyArguments( args... );
+    if ( arguments == nullptr ) {
+        throw std::invalid_argument( "[callPyObject] Failed to build the argument tuple: " + pythonErrorMessage() );
+    }
+
+    auto* const result = PyObject_Call( pythonObject, arguments, nullptr );
+    Py_DECREF( arguments );
+
+    if ( result == nullptr ) {
+        std::stringstream message;
+        message << "Python call failed";
+    #if !defined( Py_LIMITED_API )
+        if ( ( pythonObject != nullptr ) && ( pythonObject->ob_type != nullptr ) ) {
+            message << " for " << pythonObject->ob_type->tp_name;
         }
-        return fromPyObject<Result>( result );
+    #endif
+        const auto detail = pythonErrorMessage();
+        if ( !detail.empty() ) {
+            message << ": " << detail;
+        }
+        throw std::invalid_argument( std::move( message ).str() );
+    }
+
+    if constexpr ( std::is_same_v<Result, void> ) {
+        Py_DECREF( result );
+    } else if constexpr ( std::is_same_v<Result, PyObject*> ) {
+        return result;
+    } else {
+        try {
+            const auto converted = fromPyObject<Result>( result );
+            Py_DECREF( result );
+            return converted;
+        } catch ( ... ) {
+            Py_DECREF( result );
+            throw;
+        }
     }
 }
 
@@ -135,19 +232,34 @@ class PythonFileReader :
 public:
     explicit
     PythonFileReader( PyObject* pythonObject ) :
-        m_pythonObject( checkNullptr( pythonObject ) ),
-        mpo_tell( getAttribute( m_pythonObject, "tell" ) ),
-        mpo_seek( getAttribute( m_pythonObject, "seek" ) ),
-        mpo_read( getAttribute( m_pythonObject, "read" ) ),
-        mpo_write( getAttribute( m_pythonObject, "write" ) ),
-        mpo_seekable( getAttribute( m_pythonObject, "seekable" ) ),
-        mpo_close( getAttribute( m_pythonObject, "close" ) ),
-        m_initialPosition( callPyObject<long long int>( mpo_tell ) ),
-        m_seekable( callPyObject<bool>( mpo_seekable ) )
+        m_pythonObject( checkNullptr( pythonObject ) )
     {
-        if ( m_seekable ) {
-            m_fileSizeBytes = seek( 0, SEEK_END );
-            seek( 0, SEEK_SET );
+        try {
+            const ScopedGILLock gilLock;
+
+            mpo_tell = getAttribute( m_pythonObject, "tell" );
+            mpo_seek = getAttribute( m_pythonObject, "seek" );
+            mpo_read = getAttribute( m_pythonObject, "read" );
+            mpo_write = getAttribute( m_pythonObject, "write" );
+            mpo_seekable = getAttribute( m_pythonObject, "seekable" );
+            mpo_close = getAttribute( m_pythonObject, "close" );
+
+            m_initialPosition = callPyObject<long long int>( mpo_tell );
+            m_seekable = callPyObject<bool>( mpo_seekable );
+
+            if ( m_seekable ) {
+                m_fileSizeBytes = seek( 0, SEEK_END );
+                seek( 0, SEEK_SET );
+            }
+        } catch ( ... ) {
+            /* The ScopedGILLock is destroyed before this handler runs. Reacquire the GIL for the decrefs. */
+            const ScopedGILLock gilLock;
+            /* The destructor is not called for a throwing constructor, so release the attributes acquired
+             * before the exception here. */
+            releaseNonLifetimeAttributes();
+            Py_XDECREF( mpo_close );
+            mpo_close = nullptr;
+            throw;
         }
 
         /* No throws should come after incrementing the reference count because an exception thrown inside the
@@ -176,15 +288,38 @@ public:
             return;
         }
 
-        /* Try to restore the file position the file had before it was given to us. */
-        if ( m_seekable ) {
-            seek( m_initialPosition );
+        /* During interpreter finalization, acquiring the GIL is not possible anymore. Leaking the
+         * references is safe because the process is shutting down. */
+        if ( pythonIsFinalizing() ) {
+            m_pythonObject = nullptr;
+            return;
         }
 
+        /* Try to restore the file position the file had before it was given to us. This is best-effort:
+         * close() is called from the destructor and from a noexcept shared_ptr deleter, so it must never
+         * propagate an exception. */
+        try {
+            if ( m_seekable ) {
+                seek( m_initialPosition );
+            }
+        } catch ( ... ) {}
+
         const ScopedGILLock gilLock;
-        if ( Py_REFCNT( m_pythonObject ) == 1 ) {
-            callPyObject<void>( mpo_close );
+
+        /* The bound methods keep the instance alive. Release all except close() first so that the
+         * reference count tells us whether the caller still owns the object. */
+        releaseNonLifetimeAttributes();
+
+        if ( Py_REFCNT( m_pythonObject ) == 2 ) {
+            /* A file-like object's close() may raise, e.g., when flushing fails. That must not escape a
+             * destructor either. */
+            try {
+                callPyObject<void>( mpo_close );
+            } catch ( ... ) {}
         }
+
+        Py_XDECREF( mpo_close );
+        mpo_close = nullptr;
         Py_DECREF( m_pythonObject );
         m_pythonObject = nullptr;
     }
@@ -296,7 +431,14 @@ public:
         const ScopedGILLock gilLock;
 
         auto* const bytes = PyBytes_FromStringAndSize( buffer, nBytesToWrite );
-        const auto nBytesWritten = callPyObject<long long int>( mpo_write, bytes );
+        long long int nBytesWritten{ -1 };
+        try {
+            nBytesWritten = callPyObject<long long int>( mpo_write, bytes );
+        } catch ( ... ) {
+            Py_XDECREF( bytes );
+            throw;
+        }
+        Py_XDECREF( bytes );
 
         if ( ( nBytesWritten < 0 ) || ( static_cast<size_t>( nBytesWritten ) < nBytesToWrite ) ) {
             std::stringstream message;
@@ -312,7 +454,7 @@ public:
         return static_cast<size_t>( nBytesWritten );
     }
 
-    size_t
+    uintmax_t
     seek( long long int offset,
           int           origin = SEEK_SET ) override
     {
@@ -335,24 +477,24 @@ public:
             break;
         }
 
-        m_currentPosition = callPyObject<size_t>( mpo_seek, offset, pythonWhence );
+        m_currentPosition = callPyObject<uintmax_t>( mpo_seek, offset, pythonWhence );
 
         return m_currentPosition;
     }
 
-    [[nodiscard]] std::optional<size_t>
+    [[nodiscard]] std::optional<uintmax_t>
     size() const override
     {
-        return m_fileSizeBytes;
+        return m_seekable ? std::optional<uintmax_t>{ m_fileSizeBytes } : std::nullopt;
     }
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tell() const override
     {
         if ( m_pythonObject == nullptr ) {
             throw std::invalid_argument( "Cannot call 'tell' on invalid file!" );
         }
-        return callPyObject<size_t>( mpo_tell );
+        return callPyObject<uintmax_t>( mpo_tell );
     }
 
     void
@@ -380,26 +522,45 @@ private:
         if ( attribute == nullptr ) {
             std::stringstream message;
             message << "The given Python file-like object must have a '" << name << "' method!";
+            const auto detail = pythonErrorMessage();
+            if ( !detail.empty() ) {
+                message << " " << detail;
+            }
             throw std::invalid_argument( std::move( message ).str() );
         }
 
         return attribute;
     }
 
+    void
+    releaseNonLifetimeAttributes() noexcept
+    {
+        Py_XDECREF( mpo_tell );
+        mpo_tell = nullptr;
+        Py_XDECREF( mpo_seek );
+        mpo_seek = nullptr;
+        Py_XDECREF( mpo_read );
+        mpo_read = nullptr;
+        Py_XDECREF( mpo_write );
+        mpo_write = nullptr;
+        Py_XDECREF( mpo_seekable );
+        mpo_seekable = nullptr;
+    }
+
 protected:
     PyObject* m_pythonObject{ nullptr };
-    PyObject* const mpo_tell;
-    PyObject* const mpo_seek;
-    PyObject* const mpo_read;
-    PyObject* const mpo_write;
-    PyObject* const mpo_seekable;
-    PyObject* const mpo_close;
+    PyObject* mpo_tell{ nullptr };
+    PyObject* mpo_seek{ nullptr };
+    PyObject* mpo_read{ nullptr };
+    PyObject* mpo_write{ nullptr };
+    PyObject* mpo_seekable{ nullptr };
+    PyObject* mpo_close{ nullptr };
 
-    const long long int m_initialPosition;
-    const bool m_seekable;
-    size_t m_fileSizeBytes;
+    long long int m_initialPosition{ 0 };
+    bool m_seekable{ false };
+    uintmax_t m_fileSizeBytes{ 0 };
 
-    size_t m_currentPosition{ 0 };  /**< Only necessary for unseekable files. */
+    uintmax_t m_currentPosition{ 0 };  /**< Only necessary for unseekable files. */
     bool m_lastReadSuccessful{ true };
 };
 }  // namespace rapidgzip

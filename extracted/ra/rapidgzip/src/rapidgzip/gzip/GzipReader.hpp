@@ -139,13 +139,13 @@ public:
         throw std::logic_error( "Not implemented!" );
     }
 
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tell() const final
     {
         return m_currentPosition;
     }
 
-    [[nodiscard]] std::optional<size_t>
+    [[nodiscard]] std::optional<uintmax_t>
     size() const final
     {
         if ( m_atEndOfFile ) {
@@ -156,10 +156,10 @@ public:
             return m_blockMap->back().second;
         }
 
-        throw std::invalid_argument( "Can't get stream size when not finished reading at least once!" );
+        return std::nullopt;
     }
 
-    size_t
+    uintmax_t
     seek( long long int offset,
           int           origin = SEEK_SET ) final
     {
@@ -200,6 +200,18 @@ public:
         m_adler32Calculator.reset();
         /* A stream that is not read from its start cannot have its checksum verified against the footer. */
         m_checksumStateValid = positiveOffset == 0;
+
+        /* The end sentinel has no decoded size, so findDataOffset does not report it as containing its own
+         * offset. Seeking to or past the known size must still position at the end instead of throwing. */
+        if ( m_blockMap->finalized() && ( positiveOffset >= m_blockMap->back().second ) ) {
+            m_currentPosition = m_blockMap->back().second;
+            m_atEndOfFile = true;
+            m_currentPoint = StoppingPoint::END_OF_STREAM;
+            /* Keep the compressed position consistent with the logical end. Do not reset the deflate block:
+             * a later backward seek resets it before reading the next block header. */
+            m_bitReader.seekTo( m_blockMap->back().first );
+            return m_currentPosition;
+        }
 
         const auto blockInfo = m_blockMap->findDataOffset( positiveOffset );
         if ( !blockInfo.contains( positiveOffset ) ) {
@@ -243,7 +255,7 @@ public:
      * @return number of processed bits of compressed input file stream.
      * @note It's only useful for a rough estimate because of buffering and because deflate is block based.
      */
-    [[nodiscard]] size_t
+    [[nodiscard]] uintmax_t
     tellCompressed() const
     {
         return m_bitReader.tell();
@@ -386,7 +398,8 @@ public:
                 /* Containers additionally require the footer. A never-started empty input is kept lenient
                  * because existing callers use zero-sized files as empty streams. */
                 if ( !loopWasInterrupted && m_currentDeflateBlock.has_value()
-                     && ( !m_currentPoint.has_value() || ( *m_currentPoint != StoppingPoint::END_OF_STREAM ) ) ) {
+                     && ( !m_currentPoint.has_value()
+                          || ( *m_currentPoint != StoppingPoint::END_OF_STREAM ) ) ) {
                     throw EndOfFileReached();
                 }
                 break;
@@ -479,9 +492,8 @@ private:
         case FileType::NONE:
         case FileType::BGZF:
         case FileType::GZIP:
-        {
-            auto [header, error] = gzip::readHeader( m_bitReader );
-            if ( error != Error::NONE ) {
+            if ( const auto error = gzip::readHeader( m_bitReader, /* maxCapturedFieldSize */ 0 ).second;
+                 error != Error::NONE ) {
                 if ( hasPreviousMember && remainingInputIsZero( headerStart ) ) {
                     m_atEndOfFile = true;
                     return;
@@ -491,7 +503,7 @@ private:
                 throw std::domain_error( std::move( message ).str() );
             }
             break;
-        }
+
         case FileType::ZLIB:
         {
             auto [header, error] = zlib::readHeader( m_bitReader );
@@ -536,7 +548,7 @@ private:
      * @note @p offsetInBits must be byte-aligned. Member boundaries are byte-aligned.
      */
     [[nodiscard]] bool
-    remainingInputIsZero( const size_t offsetInBits ) const
+    remainingInputIsZero( const uintmax_t offsetInBits ) const
     {
         if ( !m_fileReader->seekable() || ( offsetInBits % CHAR_BIT != 0 ) ) {
             return false;
@@ -574,29 +586,20 @@ private:
     void
     setBlockOffsets( const GzipIndex& index )
     {
-        if ( index.checkpoints.empty() || !index.windows ) {
+        if ( index.checkpoints.empty() ) {
             return;
         }
 
-        const auto lockedWindows = index.windows->data();
-        if ( lockedWindows.second == nullptr ) {
-            throw std::invalid_argument( "Index window map must be a valid pointer!" );
-        }
-
-        const auto lessOffset =
-            [] ( const auto& a, const auto& b ) {
-                return a.uncompressedOffsetInBytes < b.uncompressedOffsetInBytes;
-            };
-        if ( !std::is_sorted( index.checkpoints.begin(), index.checkpoints.end(), lessOffset ) ) {
-            throw std::invalid_argument( "Index checkpoints must be sorted by uncompressed offsets!" );
-        }
+        index.validate( m_fileReader->size() );
 
         if ( index.hasLineOffsets ) {
             throw std::invalid_argument( "Index with line offsets is not supported!" );
         }
 
+        const auto lockedWindows = index.windows->data();
+
         /* Generate simple compressed to uncompressed offset map from index. */
-        std::map<size_t, size_t> newBlockOffsets;
+        std::map<uint64_t, uint64_t> newBlockOffsets;
         auto windowMap = std::make_shared<WindowMap>();
         for ( const auto& checkpoint: index.checkpoints ) {
             newBlockOffsets.emplace( checkpoint.compressedOffsetInBits, checkpoint.uncompressedOffsetInBytes );
@@ -607,22 +610,24 @@ private:
             }
         }
 
-        /* Input file-end offset if not included in checkpoints. */
-        if ( const auto fileEndOffset = newBlockOffsets.find( index.compressedSizeInBytes * 8 );
-             fileEndOffset == newBlockOffsets.end() )
-        {
+        /* Some index writers might omit an empty window at the file start. */
+        if ( !newBlockOffsets.empty() && ( newBlockOffsets.begin()->first == 0 ) && !windowMap->get( 0 ) ) {
+            windowMap->emplace( 0, {}, CompressionType::NONE );
+        }
+
+        /* Input file-end offset if not included in checkpoints. validate() already checked that a checkpoint
+         * at the file end matches the uncompressed size. */
+        if ( newBlockOffsets.find( index.compressedSizeInBytes * 8 ) == newBlockOffsets.end() ) {
             newBlockOffsets.emplace( index.compressedSizeInBytes * 8, index.uncompressedSizeInBytes );
             windowMap->emplace( index.compressedSizeInBytes * 8, {}, CompressionType::NONE );
-        } else if ( fileEndOffset->second != index.uncompressedSizeInBytes ) {
-            throw std::invalid_argument( "Index has contradicting information for the file end information!" );
         }
-        m_windowMap = std::move( windowMap );
 
         setBlockOffsets( newBlockOffsets );
+        m_windowMap = std::move( windowMap );
     }
 
     void
-    setBlockOffsets( const std::map<size_t, size_t>& offsets )
+    setBlockOffsets( const std::map<uint64_t, uint64_t>& offsets )
     {
         if ( offsets.empty() ) {
             if ( !m_blockMap || m_blockMap->dataBlockCount() == 0 ) {
@@ -645,7 +650,7 @@ private:
 
     gzip::BitReader m_bitReader;
 
-    size_t m_currentPosition{ 0 };  /** the current position as can only be modified with read or seek calls. */
+    uintmax_t m_currentPosition{ 0 };  /** the current position as can only be modified with read or seek calls. */
     bool m_atEndOfFile{ false };
 
     /**
@@ -665,7 +670,7 @@ private:
      */
     std::optional<StoppingPoint> m_currentPoint{ END_OF_STREAM };
 
-    size_t m_streamBytesCount{ 0 };
+    uintmax_t m_streamBytesCount{ 0 };
 
     /* These are necessary states to return partial results and resume returning further ones.
      * I.e., things which would not be necessary with coroutines supports. This optional has no value
@@ -764,6 +769,14 @@ GzipReader::readBlock( const WriteFunctor& writeFunctor,
                 throw std::domain_error( std::move( message ).str() );
             }
 
+            /* The sequential reader has no way to materialize marker output. A block without a known
+             * initial window must be rejected instead of silently dropping the marker bytes. */
+            if ( m_lastBlockData.containsMarkers() ) {
+                throw std::logic_error(
+                          "GzipReader decoded marker output, which requires an initial window. The imported index "
+                          "is missing the window for the current block!" );
+            }
+
             if ( ( m_lastBlockData.size() == 0 ) && !m_currentDeflateBlock->eob() ) {
                 throw std::logic_error( "Could not read anything so it should be the end of the block!" );
             }
@@ -834,20 +847,19 @@ GzipReader::readFooter()
         break;
     }
     case FileType::DEFLATE:
-    {
-        const auto remainder = m_bitReader.tell() % BYTE_SIZE;
-        if ( remainder != 0 ) {
-            /* Try to read the remaining bits and the start of the next byte to determine whether we should
-             * regard the remaining bits as end-of-file padding for the end of the raw deflate stream. */
+        if ( const auto remainder = m_bitReader.tell() % BYTE_SIZE; remainder != 0 ) {
+            /* Peek for a whole byte, not only the maximum seven padding bits. If no full byte remains, the
+             * remaining bits can only be final padding. Consume them so that the reader enters the EOF state.
+             * A truncated stream with fewer than BYTE_SIZE - remainder padding bits still throws in read(). */
             try {
-                m_bitReader.peek<7>();
+                m_bitReader.peek<8>();
             } catch ( const EndOfFileReached& ) {
                 /* Skip the padding bits to get into correct EOF state. */
                 m_bitReader.read( BYTE_SIZE - remainder );
             }
         }
         break;
-    }
+
     case FileType::BZIP2:
         throw std::domain_error( "Bzip2 not supported by this class!" );
     }

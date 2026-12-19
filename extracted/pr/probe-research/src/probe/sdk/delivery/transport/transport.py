@@ -3,7 +3,7 @@ the ingest token and an HMAC), its retries and its typed errors; stages in DESIG
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -207,6 +207,9 @@ class Transport(_TransportParts):
         # the hosted MCP memoizes one transport per token for many callers, so one boolean
         # would let the first caller's session answer for everyone.
         self._tracking_marked: set[str] = set()
+        #: Called with each write's path before it is sent, never raising: a run-token write opens its uploader slot
+        #: first (D19b). Its client sets it.
+        self.write_watch: Callable[[str], None] | None = None
 
     # -- lifecycle ----------------------------------------------------------
     def _build_http_client(self) -> httpx.Client:
@@ -245,6 +248,10 @@ class Transport(_TransportParts):
     def close(self) -> None:
         self._client.close()
 
+    @property
+    def is_closed(self) -> bool:
+        return self._http_client.is_closed
+
     def __enter__(self) -> "Transport":
         return self
 
@@ -276,6 +283,8 @@ class Transport(_TransportParts):
         need_api_path(path)
         refuse_non_api_endpoint(self.settings.base_url)
         _refuse_foreign_run(self.settings, method, path)
+        if self.write_watch is not None and method.upper() != "GET":
+            self.write_watch(path)
         json_body = self._prepare_json_body(method, path, json_body, params)
         # Serialize ourselves so the HMAC signs the exact sanitized bytes.
         if content is not None:

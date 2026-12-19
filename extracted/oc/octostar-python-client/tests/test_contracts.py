@@ -93,7 +93,6 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v2/ai/speech/translate": "Transcript translation in the UI (no SDK flow)",
     # File operations (multipart upload/download, not yet SDK-wrapped)
     "/api/v1/files/content/{os_workspace}/{entity_id}": "Database-stored file content",
-    "/api/v1/files/download-blob/{filename}": "Blob download",
     "/api/v1/files/download/{os_workspace}/{path}": "File download",
     "/api/v1/files/list/{os_workspace}": "File listing",
     "/api/v1/files/list/{os_workspace}/{path}": "File listing at path",
@@ -104,7 +103,6 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/files/source/extract/{os_workspace}": "Selection extraction job from a zip (frontend Archive Previewer)",
     "/api/v1/files/stat/{os_workspace}": "File stat",
     "/api/v1/files/stat/{os_workspace}/{path}": "File stat at path",
-    "/api/v1/files/upload-blob/{filename}": "Blob upload",
     "/api/v1/files/create/{os_workspace}": "File creation",
     "/api/v1/files/create/{os_workspace}/{file_path}": "File creation at path",
     "/api/v1/files/move/{os_workspace}/{path}": "File move",
@@ -227,11 +225,8 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/apps/{app_id}/secrets": "RESTful app secrets (GET/PUT/DELETE)",
     # Archive / workspace import-export
     "/api/v1/archive/export/{os_workspace}": "Archive export",
-    "/api/v1/archive/import/": "Archive import",
     "/api/v1/workspace/export/{os_workspace}": "Workspace export",
-    "/api/v1/workspace/import/": "Workspace import",
     "/api/v1/folders/export": "Folder export",
-    "/api/v1/folders/import": "Folder import",
     # Pipeline operations
     "/api/v1/pipeline/send": "Pipeline send",
     "/api/v1/pipeline/stop": "Pipeline processing cancel",
@@ -256,9 +251,6 @@ SPEC_ROUTES_WITHOUT_SDK = {
 KNOWN_RAW_API_UTILS = {
     "utils/workspace/get_attachment_url.py": "known using raw api, to be changed",
     "utils/workspace/read_file.py": "known using raw api, to be changed",
-    "utils/workspace/read_temporary_blob.py": "builds API URLs directly for presigned URL + HEAD flow",
-    "utils/workspace/write_temporary_blob.py": "builds API URLs directly for presigned upload flow",
-    "utils/workspace/delete_temporary_blob.py": "builds API URLs directly for delete flow",
 }
 
 # ---------------------------------------------------------------------------

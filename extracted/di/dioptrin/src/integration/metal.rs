@@ -34,12 +34,8 @@
 
 use std::{fmt, str::FromStr};
 
-use super::{
-    Bslz4Dtype, Fixed1dResult, Fixed2dResult, InputOrder, IntegrationMethod, Integrator, MaskMode,
-};
+use super::{Bslz4Dtype, Fixed1dResult, Fixed2dResult, InputOrder, Integrator, gpu_common};
 
-#[cfg(all(feature = "metal", target_os = "macos", test))]
-mod bench;
 #[cfg(all(feature = "metal", target_os = "macos"))]
 mod device;
 #[cfg(test)]
@@ -388,22 +384,16 @@ impl Metal1dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if !stack.len().is_multiple_of(pixels) {
-            return Err(MetalError::InvalidInput(format!(
-                "stack length {} is not a multiple of frame pixels {pixels}",
-                stack.len()
-            )));
-        }
-        let n_frames = stack.len() / pixels;
-        let expected = n_frames * self.n_points;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(MetalError::InvalidInput(
-                "output buffer length does not match frames * n_points".into(),
-            ));
-        }
+        let n_frames = gpu_common::validate_stack_len(stack.len(), self.shape.0 * self.shape.1)
+            .map_err(MetalError::InvalidInput)?;
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            n_frames,
+            self.n_points,
+            "frames * n_points",
+        )
+        .map_err(MetalError::InvalidInput)?;
         if stack.is_empty() {
             return Ok(());
         }
@@ -434,14 +424,14 @@ impl Metal1dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        let expected = chunks.len() * self.n_points;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(MetalError::InvalidInput(
-                "output buffer length does not match chunks * n_points".into(),
-            ));
-        }
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            chunks.len(),
+            self.n_points,
+            "chunks * n_points",
+        )
+        .map_err(MetalError::InvalidInput)?;
         if chunks.is_empty() {
             return Ok(());
         }
@@ -462,27 +452,23 @@ impl Metal1dPlan {
         }
     }
 
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run(
         &self,
         frames: sealed::Frames<'_, '_>,
         stacked: bool,
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, MetalError> {
-        self.engine.run_1d(frames, stacked, errors, &self.radial)
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine.run_1d(frames, stacked, errors, &self.radial)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (frames, stacked, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _errors: bool,
-    ) -> Result<Vec<Fixed1dResult>, MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_into(
         &self,
         frames: sealed::Frames<'_, '_>,
@@ -490,43 +476,36 @@ impl Metal1dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        self.engine
-            .run_into(frames, stacked, out_intensity, out_errors)
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine
+                .run_into(frames, stacked, out_intensity, out_errors)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (frames, stacked, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_into(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_bslz4(
         &self,
         chunks: &[&[u8]],
         dtype: Bslz4Dtype,
         errors: bool,
     ) -> Result<Vec<Fixed1dResult>, MetalError> {
-        self.engine
-            .run_bslz4_1d(chunks, dtype, errors, &self.radial)
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine
+                .run_bslz4_1d(chunks, dtype, errors, &self.radial)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (chunks, dtype, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_bslz4(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _errors: bool,
-    ) -> Result<Vec<Fixed1dResult>, MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_bslz4_into(
         &self,
         chunks: &[&[u8]],
@@ -534,19 +513,16 @@ impl Metal1dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        self.engine
-            .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
-    }
-
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_bslz4_into(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), MetalError> {
-        match self.engine {}
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine
+                .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (chunks, dtype, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 }
 
@@ -661,22 +637,16 @@ impl Metal2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        let pixels = self.shape.0 * self.shape.1;
-        if !stack.len().is_multiple_of(pixels) {
-            return Err(MetalError::InvalidInput(format!(
-                "stack length {} is not a multiple of frame pixels {pixels}",
-                stack.len()
-            )));
-        }
-        let n_frames = stack.len() / pixels;
-        let expected = n_frames * self.n_radial * self.n_azimuthal;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(MetalError::InvalidInput(
-                "output buffer length does not match frames * n_radial * n_azimuthal".into(),
-            ));
-        }
+        let n_frames = gpu_common::validate_stack_len(stack.len(), self.shape.0 * self.shape.1)
+            .map_err(MetalError::InvalidInput)?;
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            n_frames,
+            self.n_radial * self.n_azimuthal,
+            "frames * n_radial * n_azimuthal",
+        )
+        .map_err(MetalError::InvalidInput)?;
         if stack.is_empty() {
             return Ok(());
         }
@@ -707,14 +677,14 @@ impl Metal2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        let expected = chunks.len() * self.n_radial * self.n_azimuthal;
-        if out_intensity.len() != expected
-            || out_errors.as_ref().is_some_and(|e| e.len() != expected)
-        {
-            return Err(MetalError::InvalidInput(
-                "output buffer length does not match chunks * n_radial * n_azimuthal".into(),
-            ));
-        }
+        gpu_common::validate_output_len(
+            out_intensity,
+            out_errors.as_deref(),
+            chunks.len(),
+            self.n_radial * self.n_azimuthal,
+            "chunks * n_radial * n_azimuthal",
+        )
+        .map_err(MetalError::InvalidInput)?;
         if chunks.is_empty() {
             return Ok(());
         }
@@ -735,41 +705,29 @@ impl Metal2dPlan {
         }
     }
 
-    #[cfg(all(feature = "metal", target_os = "macos"))]
-    fn wrap_results(&self, raw: Vec<(Vec<f64>, Option<Vec<f64>>)>) -> Vec<Fixed2dResult> {
-        raw.into_iter()
-            .map(|(intensity, errors)| Fixed2dResult {
-                radial: self.radial.clone(),
-                azimuthal: self.azimuthal.clone(),
-                intensity,
-                errors,
-                n_radial: self.n_radial,
-                n_azimuthal: self.n_azimuthal,
-            })
-            .collect()
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run(
         &self,
         frames: sealed::Frames<'_, '_>,
         stacked: bool,
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, MetalError> {
-        Ok(self.wrap_results(self.engine.run_raw(frames, stacked, errors)?))
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            Ok(gpu_common::wrap_2d_results(
+                self.engine.run_raw(frames, stacked, errors)?,
+                &self.radial,
+                &self.azimuthal,
+                self.n_radial,
+                self.n_azimuthal,
+            ))
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (frames, stacked, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _errors: bool,
-    ) -> Result<Vec<Fixed2dResult>, MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_into(
         &self,
         frames: sealed::Frames<'_, '_>,
@@ -777,42 +735,41 @@ impl Metal2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        self.engine
-            .run_into(frames, stacked, out_intensity, out_errors)
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine
+                .run_into(frames, stacked, out_intensity, out_errors)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (frames, stacked, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_into(
-        &self,
-        _frames: sealed::Frames<'_, '_>,
-        _stacked: bool,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_bslz4(
         &self,
         chunks: &[&[u8]],
         dtype: Bslz4Dtype,
         errors: bool,
     ) -> Result<Vec<Fixed2dResult>, MetalError> {
-        Ok(self.wrap_results(self.engine.run_bslz4_raw(chunks, dtype, errors)?))
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            Ok(gpu_common::wrap_2d_results(
+                self.engine.run_bslz4_raw(chunks, dtype, errors)?,
+                &self.radial,
+                &self.azimuthal,
+                self.n_radial,
+                self.n_azimuthal,
+            ))
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (chunks, dtype, errors);
+            match self.engine {}
+        }
     }
 
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_bslz4(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _errors: bool,
-    ) -> Result<Vec<Fixed2dResult>, MetalError> {
-        match self.engine {}
-    }
-
-    #[cfg(all(feature = "metal", target_os = "macos"))]
     fn run_bslz4_into(
         &self,
         chunks: &[&[u8]],
@@ -820,78 +777,26 @@ impl Metal2dPlan {
         out_intensity: &mut [f64],
         out_errors: Option<&mut [f64]>,
     ) -> Result<(), MetalError> {
-        self.engine
-            .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
-    }
-
-    #[cfg(not(all(feature = "metal", target_os = "macos")))]
-    fn run_bslz4_into(
-        &self,
-        _chunks: &[&[u8]],
-        _dtype: Bslz4Dtype,
-        _out_intensity: &mut [f64],
-        _out_errors: Option<&mut [f64]>,
-    ) -> Result<(), MetalError> {
-        match self.engine {}
+        #[cfg(all(feature = "metal", target_os = "macos"))]
+        {
+            self.engine
+                .run_bslz4_into(chunks, dtype, out_intensity, out_errors)
+        }
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        {
+            let _ = (chunks, dtype, out_intensity, out_errors);
+            match self.engine {}
+        }
     }
 }
 
-fn check_configuration(
-    integrator: &Integrator,
-    shape: (usize, usize),
-    n_points: usize,
-    max_batch_bytes: Option<usize>,
-) -> Result<usize, MetalError> {
-    if n_points == 0 || n_points > i32::MAX as usize {
-        return Err(MetalError::InvalidInput(format!(
-            "n_points must be between 1 and {}, got {n_points}",
-            i32::MAX
-        )));
+impl From<gpu_common::ConfigError> for MetalError {
+    fn from(error: gpu_common::ConfigError) -> Self {
+        match error {
+            gpu_common::ConfigError::InvalidInput(msg) => Self::InvalidInput(msg),
+            gpu_common::ConfigError::Unsupported(msg) => Self::Unsupported(msg),
+        }
     }
-    if shape.0 == 0 || shape.1 == 0 {
-        return Err(MetalError::InvalidInput(format!(
-            "image shape ({}, {}) has a zero side",
-            shape.0, shape.1
-        )));
-    }
-    let pixels = shape
-        .0
-        .checked_mul(shape.1)
-        .filter(|&pixels| pixels <= u32::MAX as usize)
-        .ok_or_else(|| {
-            MetalError::InvalidInput(format!(
-                "image shape ({}, {}) exceeds {} pixels",
-                shape.0,
-                shape.1,
-                u32::MAX
-            ))
-        })?;
-    if max_batch_bytes == Some(0) {
-        return Err(MetalError::InvalidInput(
-            "max_batch_bytes must be positive".into(),
-        ));
-    }
-    if integrator.mask_mode != MaskMode::Fixed {
-        return Err(MetalError::Unsupported(
-            "Metal requires mask_mode fixed".into(),
-        ));
-    }
-    if !matches!(
-        integrator.method,
-        IntegrationMethod::Counting
-            | IntegrationMethod::PixelSplit
-            | IntegrationMethod::PyfaiFull
-            | IntegrationMethod::Supersampled { .. }
-    ) {
-        return Err(MetalError::Unsupported(format!(
-            "Metal supports the counting, pixel_split, pyfai_full and supersampled methods, not {:?}",
-            integrator.method
-        )));
-    }
-    integrator
-        .check_frame_shape(shape.0, shape.1)
-        .map_err(MetalError::InvalidInput)?;
-    Ok(pixels)
 }
 
 impl Integrator {
@@ -903,7 +808,13 @@ impl Integrator {
         n_points: usize,
         options: &Metal1dOptions,
     ) -> Result<Metal1dPlan, MetalError> {
-        let pixels = check_configuration(self, shape, n_points, options.max_batch_bytes)?;
+        let pixels = gpu_common::check_configuration(
+            self,
+            shape,
+            n_points,
+            options.max_batch_bytes,
+            "Metal",
+        )?;
         #[cfg(all(feature = "metal", target_os = "macos"))]
         {
             device::prepare(self, shape, pixels, n_points, options)
@@ -932,27 +843,15 @@ impl Integrator {
         azimuthal_range: Option<(f64, f64)>,
         options: &Metal2dOptions,
     ) -> Result<Metal2dPlan, MetalError> {
-        let total_bins = n_radial
-            .checked_mul(n_azimuthal)
-            .filter(|&b| b > 0 && b <= i32::MAX as usize)
-            .ok_or_else(|| {
-                MetalError::InvalidInput(format!(
-                    "2D bin count ({n_radial} x {n_azimuthal}) must be in 1..={}",
-                    i32::MAX
-                ))
-            })?;
-        let pixels = check_configuration(self, shape, total_bins, options.max_batch_bytes)?;
-        if let Some((min, _)) = self.radial_range()
-            && (!min.is_finite() || min < 0.0)
-        {
-            return Err(MetalError::InvalidInput(
-                "2D integration requires radial_range min >= 0".into(),
-            ));
-        }
-        if let Some(range) = azimuthal_range {
-            super::grid::IntegrationGrid2d::new(n_radial, n_azimuthal, (0.0, 1.0), range)
-                .map_err(MetalError::InvalidInput)?;
-        }
+        let pixels = gpu_common::check_configuration_2d(
+            self,
+            shape,
+            n_radial,
+            n_azimuthal,
+            azimuthal_range,
+            options.max_batch_bytes,
+            "Metal",
+        )?;
         #[cfg(all(feature = "metal", target_os = "macos"))]
         {
             device::prepare_2d(

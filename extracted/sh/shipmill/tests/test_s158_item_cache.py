@@ -4,12 +4,14 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,6 +23,7 @@ from shipmill.model import ItemFacts, ItemRef, Kind, Known, Labels, Unread
 from shipmill.question_family import relay_pair
 
 from . import items, questions, threads, verdicts
+from . import test_s158_triage_facts as nodes
 
 REPO = "acme/widget"
 OTHER = "acme/lib"
@@ -54,6 +57,7 @@ FINGERPRINT = {
     21: "3bcd463ebafd750ae5bb8a82bab8e7eddd15974b687f5016d8bab0ab2e43e21f",  # #2960: the slimmed Remark and ItemFacts
     22: "36bf80e4f9fae3923a3b39b41bb24d18e9335e8587c6e3aae3288dbded6268f1",  # #3053: goals, their ref, kind and facts
     23: "db3a2b4014353821dc0311a25c103d53aa40329714dc2758e0d05242fe30785f",  # #2918: verdicts, and all tables
+    24: "db3a2b4014353821dc0311a25c103d53aa40329714dc2758e0d05242fe30785f",  # #3041: the facts' comment count
 }
 
 
@@ -98,6 +102,7 @@ class Forge:
         self.item_reads: list[ItemRef] = []
         self.list_reads: list[str] = []
         self.broken: set[ItemRef] = set()
+        self.batches: list[list[ItemRef]] = []
 
     def put(self, facts: ItemFacts, *, blockers: tuple[item_list.Blocker, ...] = ()) -> None:
         self.facts[facts.ref] = facts
@@ -128,6 +133,15 @@ class Forge:
         if ref in self.broken:
             raise ReleaseError(f"{ref} can't be read: HTTP 502")
         return self.facts[ref]
+
+    def items(self, refs: Sequence[ItemRef]) -> dict[ItemRef, ItemFacts | Unread]:
+        """#3095: the batched read, each call's refs kept in batches"""
+        self.batches.append(list(refs))
+        found: dict[ItemRef, ItemFacts | Unread] = {}
+        for r in refs:
+            self.item_reads.append(r)
+            found[r] = Unread(r, f"{r} can't be read: HTTP 502") if r in self.broken else self.facts[r]
+        return found
 
 
 def issue(number: int, at: dt.datetime = T0, repo: str = REPO, **fields: object) -> ItemFacts:
@@ -333,6 +347,7 @@ def test_s158_4_a_change_to_a_markers_extraction_fails_until_the_schema_is_raise
         "closed_as": None,
         "close": None,
         "child_count": 0,
+        "comment_count": 5,  # #3041
         "blocked_by": ["acme/lib#4"],
         "pulls": [],
         "assignees": ["amy"],
@@ -540,6 +555,19 @@ def test_item_cache_a_login_github_serves_round_trips(cache: Cache, forge: Forge
     assert decoded(item_cache.encode(facts, T0)) == Known(facts, T0)
 
 
+def test_3041_a_row_missing_its_last_comments_texts_row_fails_its_read() -> None:
+    """#3041: the facts record the comment count, so a texts row lost from the end, which leaves
+    the places in order, still fails the read rather than reading a shorter thread"""
+    author = model.Author("jane", model.Association.MEMBER)
+    said = tuple(threads.remark(questions.note(f"note {n}", by="jane"), author, T0, repo=REPO) for n in (1, 2))
+    encoded = item_cache.encode(issue(8, author=author, comments=said), T0)
+    last = max(int(str(t[1])) for t in encoded.texts)
+    assert decoded(encoded).facts.comments == said
+    with pytest.raises(ReleaseError, match="holds 1 comments' texts rows, its facts say 2"):
+        texts = [t for t in encoded.texts if t[1] != last]
+        decoded(replace(encoded, texts=texts, marks=[m for m in encoded.marks if m[1] != last]))
+
+
 def test_s158_25_each_link_row_comes_from_a_relation_field(cache: Cache, forge: Forge) -> None:
     facts = issue(1, waits_on=(ref(2),), parent=ref(3), children=(ref(4),), closes=(ref(5),))
     links = item_cache.encode(facts, T0).links
@@ -613,10 +641,64 @@ def test_s158_29_an_older_write_or_one_after_a_tombstone_is_refused(cache: Cache
     assert cache.known(ref(1)) is None
     assert cache.write(newer, clock.at + MINUTE)
     clock.at = T0 + 2 * DAY
-    cache.refresh(REPO)  # the next list read drops the tombstone
+    cache.refresh(REPO)  # the next list read drops the tombstone, keeping only those it leaves itself (#3097)
     db = sqlite3.connect(Path(cache._opened.db.execute("PRAGMA database_list").fetchone()[2]))  # type: ignore[union-attr]
-    assert db.execute("SELECT count(*) FROM forgotten").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM forgotten WHERE at < ?", (item_cache.stamp(clock.at),)).fetchone()[0] == 0
     db.close()
+
+
+def test_s158_29_a_write_read_before_a_refresh_deleted_its_row_is_refused(
+    tmp_path: Path, forge: Forge, clock: Clock
+) -> None:
+    """#3097: a list read that deletes a stale row leaves a tombstone at its start, as forget does,
+    so another reader's write of facts read before it is refused, and one read after it is kept"""
+    folder = tmp_path / "shipmill"
+    slow, lister = cache_in(folder, forge, clock), cache_in(folder, forge, clock)
+    forge.put(issue(1))
+    lister.read([ref(1)], max_age=DAY)
+    read_began = T0 + MINUTE  # the slow reader reads #1 from GitHub, its facts still those of T0
+    clock.at = T0 + 2 * MINUTE
+    forge.put(issue(1, T0 + MINUTE))  # #1 moves on GitHub
+    lister.refresh(REPO)  # the list shows it moved: its row is deleted
+    assert lister.known(ref(1)) is None
+    assert not slow.write(issue(1), read_began)
+    assert slow.known(ref(1)) is None
+    assert slow.write(issue(1, T0 + MINUTE), clock.at)  # read at the list read's start: kept
+    assert lister.known(ref(1)) == Known(issue(1, T0 + MINUTE), clock.at)
+    slow.close()
+    lister.close()
+
+
+def test_s158_5_a_write_between_a_rows_reads_gives_no_mixed_facts(tmp_path: Path, forge: Forge, clock: Clock) -> None:
+    """#3097: a row's items, links, texts and marks are read in one snapshot: a second connection's
+    write committed between the items read and the links read, run from the first connection's
+    trace hook, is not seen by that read, and the next read sees all of it"""
+    folder = tmp_path / "shipmill"
+    reader, writer = cache_in(folder, forge, clock), cache_in(folder, forge, clock)
+    jane = model.Author("jane", model.Association.MEMBER)
+    said = threads.remark(questions.note("one", by="jane"), jane, T0, repo=REPO)
+    again = threads.remark(questions.note("two", by="jane"), jane, T0 + MINUTE, repo=REPO)
+    before = issue(1, waits_on=(ref(2),), comments=(said,))
+    after = issue(1, T0 + MINUTE, waits_on=(ref(3),), comments=(again,))
+    assert writer.write(before, T0)
+    db = reader._opened.db
+    assert db is not None
+    written: list[bool] = []
+
+    def between(statement: str) -> None:
+        if statement.startswith("SELECT * FROM links") and not written:
+            written.append(writer.write(after, T0 + MINUTE))
+
+    db.set_trace_callback(between)
+    try:
+        found = reader.known(ref(1))
+    finally:
+        db.set_trace_callback(None)
+    assert written == [True]
+    assert found == Known(before, T0)
+    assert reader.known(ref(1)) == Known(after, T0 + MINUTE)
+    reader.close()
+    writer.close()
 
 
 def test_s158_19_cache_days_loads_from_1_to_the_day_bound_7_by_default() -> None:
@@ -634,3 +716,154 @@ def test_s158_19_cache_days_loads_from_1_to_the_day_bound_7_by_default() -> None
     for bad in ("cache_days = 0", "cache_days = 91", 'cache_days = "7"', "cache_days = true", "cache_days = 1.5"):
         with pytest.raises(ReleaseError, match="cache_days"):
             parsed(bad)
+
+
+# -- #3095: the item cache reads its missing refs in batched GraphQL queries -----------------------
+
+ALIASED = re.compile(r"(\w+): issueOrPullRequest\(number: (\d+)\)")
+SINGLE = re.compile(r"issueOrPullRequest\(number: (\d+)\)")
+BEFORE = re.compile(r'before: "([^"]+)"')
+
+
+def open_node(number: int, *comments: dict[str, Any]) -> dict[str, Any]:
+    """An open issue as GitHub answers the item cache's read of it"""
+    node = nodes.issue(*comments, number=number)
+    return {**node, "__typename": "Issue", "state": "OPEN", "stateReason": None, "closedAt": None}
+
+
+class Runner:
+    """A stand-in GraphQL runner for GitHubReads: each item's node by (repo, number), None for one
+    GitHub has not; an alias it answers with an error; numbers whose query fails whole; and the
+    older comments each cursor names. It keeps every query with its repo"""
+
+    def __init__(
+        self,
+        found: Mapping[tuple[str, int], dict[str, Any] | None],
+        errors: Mapping[tuple[str, int], str] | None = None,
+        failing: frozenset[tuple[str, int]] = frozenset(),
+        older: Mapping[str, dict[str, Any]] | None = None,
+    ) -> None:
+        self.found = found
+        self.errors = errors or {}
+        self.failing = failing
+        self.older = older or {}
+        self.queries: list[tuple[str, str]] = []
+
+    def __call__(self, query: str, variables: Mapping[str, str]) -> dict[str, Any]:
+        repo = f"{variables['owner']}/{variables['name']}"
+        self.queries.append((repo, query))
+        cursor = BEFORE.search(query)
+        if cursor is not None:
+            return {"data": {"repository": {"issueOrPullRequest": {"comments": self.older[cursor[1]]}}}}
+        aliased = [(alias, (repo, int(n))) for alias, n in ALIASED.findall(query)]
+        if not aliased:
+            single = SINGLE.search(query)
+            assert single is not None
+            node = self.found.get((repo, int(single[1])))
+            return {"data": {"repository": {"issueOrPullRequest": json.loads(json.dumps(node))}}}
+        if any(k in self.failing for _, k in aliased):
+            raise ReleaseError("gh api graphql exited 1: HTTP 502")
+        data: dict[str, Any] = {}
+        errors = []
+        for alias, k in aliased:
+            if k in self.errors:
+                data[alias] = None
+                errors.append({"type": "FORBIDDEN", "path": ["repository", alias], "message": self.errors[k]})
+            else:
+                data[alias] = json.loads(json.dumps(self.found.get(k)))
+        answer: dict[str, Any] = {"data": {"repository": data}}
+        return {**answer, "errors": errors} if errors else answer
+
+    def item_queries(self) -> list[tuple[str, list[int]]]:
+        """Each batched item query's repo and numbers, in order"""
+        return [(repo, [int(n) for _, n in ALIASED.findall(q)]) for repo, q in self.queries if ALIASED.search(q)]
+
+
+def github_reads(runner: Runner) -> item_cache.GitHubReads:
+    return item_cache.GitHubReads(runner, bot_login=lambda: nodes.BOT)
+
+
+def test_s161_18_sixty_missing_refs_make_three_item_queries_with_the_single_reads_facts() -> None:
+    """proves: S-161-18 (#3095): an empty cache's reads cost a query per 25 items, not one each"""
+    found = {("o/r", n): open_node(n, nodes.said(f"comment on {n}")) for n in range(1, 61)}
+    refs = [ItemRef("o/r", n) for n in range(1, 61)]
+    batched = Runner(found)
+    read = github_reads(batched).items(refs)
+    assert batched.item_queries() == [
+        ("o/r", list(range(1, 26))),
+        ("o/r", list(range(26, 51))),
+        ("o/r", list(range(51, 61))),
+    ]
+    assert len(batched.queries) == 3  # no thread holds more: nothing is paged back
+    single = Runner(found)
+    assert read == {r: github_reads(single).item(r) for r in refs}
+    assert len(single.queries) == 60
+
+
+def test_3095_a_null_node_or_an_erroring_alias_is_unread_and_the_others_are_read() -> None:
+    found: dict[tuple[str, int], dict[str, Any] | None] = {("o/r", n): open_node(n) for n in (1, 3, 4, 5)}
+    found["o/r", 2] = None
+    runner = Runner(found, errors={("o/r", 4): "Resource not accessible by integration"})
+    read = github_reads(runner).items([ItemRef("o/r", n) for n in range(1, 6)])
+    assert len(runner.queries) == 1
+    assert read[ItemRef("o/r", 2)] == Unread(
+        ItemRef("o/r", 2), "o/r#2 can't be read: GitHub has no such issue or pull request"
+    )
+    unread = read[ItemRef("o/r", 4)]
+    assert isinstance(unread, Unread) and "o/r#4 can't be read" in unread.why
+    assert "Resource not accessible by integration" in unread.why
+    for n in (1, 3, 5):
+        facts = read[ItemRef("o/r", n)]
+        assert isinstance(facts, ItemFacts) and facts.ref == ItemRef("o/r", n)
+
+
+def test_3095_a_failed_batch_leaves_its_refs_unread_and_the_next_batch_is_read() -> None:
+    found = {("o/r", n): open_node(n) for n in range(1, 31)}
+    runner = Runner(found, failing=frozenset({("o/r", 3)}))
+    read = github_reads(runner).items([ItemRef("o/r", n) for n in range(1, 31)])
+    assert len(runner.item_queries()) == 2
+    for n in range(1, 26):
+        assert read[ItemRef("o/r", n)] == Unread(ItemRef("o/r", n), "gh api graphql exited 1: HTTP 502")
+    assert all(isinstance(read[ItemRef("o/r", n)], ItemFacts) for n in range(26, 31))
+
+
+def test_3095_a_long_thread_is_paged_back_for_its_item_alone() -> None:
+    whole = open_node(2, nodes.said("the oldest"), nodes.said("a newer one"))
+    thread = whole["comments"]["nodes"]
+    capped = {**whole, "comments": {"pageInfo": {"hasPreviousPage": True, "startCursor": "c2"}, "nodes": thread[1:]}}
+    found = {("o/r", 1): open_node(1), ("o/r", 2): capped, ("o/r", 3): open_node(3)}
+    older = {"c2": {"pageInfo": {"hasPreviousPage": False, "startCursor": "c1"}, "nodes": thread[:1]}}
+    runner = Runner(found, older=older)
+    read = github_reads(runner).items([ItemRef("o/r", n) for n in (1, 2, 3)])
+    assert len(runner.item_queries()) == 1 and len(runner.queries) == 2
+    assert 'issueOrPullRequest(number: 2) { ... on Issue { comments(last: 100, before: "c2")' in runner.queries[1][1]
+    assert read[ItemRef("o/r", 2)] == github_reads(Runner({("o/r", 2): whole})).item(ItemRef("o/r", 2))
+    paged = read[ItemRef("o/r", 2)]
+    assert isinstance(paged, ItemFacts) and len(paged.comments) == len(thread)
+
+
+def test_3095_refs_of_two_repos_go_in_separate_queries_and_no_refs_make_no_call() -> None:
+    found = {("o/r", 1): open_node(1), ("o/r", 2): open_node(2), ("o/s", 1): open_node(1)}
+    runner = Runner(found)
+    read = github_reads(runner).items([ItemRef("o/r", 1), ItemRef("o/s", 1), ItemRef("O/R", 2)])
+    assert runner.item_queries() == [("o/r", [1, 2]), ("o/s", [1])]
+    assert set(read) == {ItemRef("o/r", 1), ItemRef("o/s", 1), ItemRef("o/r", 2)}
+    assert all(isinstance(f, ItemFacts) for f in read.values())
+    assert github_reads(runner).items([]) == {} and len(runner.queries) == 2
+
+
+def test_s161_18_a_cache_read_hands_its_missing_refs_to_one_batched_read(
+    cache: Cache, forge: Forge, clock: Clock
+) -> None:
+    """proves: S-161-18 (#3095): a read's missing or stale refs are read together, and a read that
+    misses none reads no item"""
+    for n in range(1, 61):
+        forge.put(issue(n))
+    refs = [ref(n) for n in range(1, 61)]
+    first = cache.read(refs, max_age=DAY)
+    assert forge.batches == [refs] and first[ref(60)] == Known(forge.facts[ref(60)], T0)
+    clock.at = T0 + dt.timedelta(hours=2)
+    assert cache.read(refs, max_age=DAY) == first and forge.batches == [refs]
+    forge.put(issue(7, T0 + dt.timedelta(hours=1)))  # its updatedAt moved: the next list read drops its row
+    cache.read(refs, max_age=DAY, list_age=dt.timedelta(hours=1))
+    assert forge.batches == [refs, [ref(7)]]

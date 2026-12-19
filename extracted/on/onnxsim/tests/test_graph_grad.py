@@ -55,6 +55,30 @@ class Erf(OpRun):  # noqa: D101 -- the class name is how the evaluator binds it
         return (np.vectorize(math.erf, otypes=[np.float64])(x).astype(x.dtype),)
 
 
+class LayerNormalization(OpRun):  # noqa: D101 -- the class name is how the evaluator binds it
+    """A dtype-faithful ``LayerNormalization`` for the reference evaluator.
+
+    onnx >= 1.24's own reference implementation always computes in float32
+    (and refuses any ``stash_type`` but FLOAT), which puts ~1e-7 of round-off
+    back into the float64 finite difference -- a few percent error on the
+    gradient. This one computes in the dtype it is given.
+    """
+
+    op_domain = ""
+
+    def _run(self, x, scale, bias=None, axis=None, epsilon=None, stash_type=None):
+        axis = -1 if axis is None else axis
+        eps = 1e-5 if epsilon is None else epsilon
+        axis = axis + x.ndim if axis < 0 else axis
+        axes = tuple(range(axis, x.ndim))
+        mean = x.mean(axis=axes, keepdims=True)
+        inv_std = 1.0 / np.sqrt(((x - mean) ** 2).mean(axis=axes, keepdims=True) + eps)
+        y = (x - mean) * inv_std * scale
+        if bias is not None:
+            y = y + bias
+        return (y.astype(x.dtype), mean.astype(x.dtype), inv_std.astype(x.dtype))
+
+
 # Same opset/IR pairing qat_graph builds its step graphs with.
 _HEADER = '<ir_version: 8, opset_import: ["": 17]>'
 
@@ -107,7 +131,12 @@ def _as_double(model: onnx.ModelProto) -> onnx.ModelProto:
     return doubled
 
 
-def _backward_model(model: onnx.ModelProto, targets, seed_name="dY"):
+def _backward_model(
+    model: onnx.ModelProto,
+    targets,
+    seed_name="dY",
+    seed_type=onnx.TensorProto.FLOAT,
+):
     """``model``'s forward nodes followed by the emitted backward, as one
     graph whose outputs are the requested gradients.
 
@@ -131,6 +160,11 @@ def _backward_model(model: onnx.ModelProto, targets, seed_name="dY"):
     shapes = _static_shapes(model)
     output = model.graph.output[0].name
     b = qat_graph.GraphBuilder("bw_")
+    # Forward constants (a Slice's starts, a Pad's pads, an Expand's shape) are
+    # read by the rules from the builder's own initializer list, the way
+    # compile_training.py seeds it, so the forward initializers go there and
+    # the emitted graph's initializer list is that one list, not a second copy.
+    b.initializer = list(model.graph.initializer)
     grads = graph_grad.build_backward(
         b, list(model.graph.node), shapes, {output: seed_name}, targets
     )
@@ -156,16 +190,14 @@ def _backward_model(model: onnx.ModelProto, targets, seed_name="dY"):
             )
         )
     inputs = list(model.graph.input) + [
-        onnx.helper.make_tensor_value_info(
-            seed_name, onnx.TensorProto.FLOAT, shapes[output]
-        )
+        onnx.helper.make_tensor_value_info(seed_name, seed_type, shapes[output])
     ]
     graph = onnx.helper.make_graph(
         nodes,
         "backward",
         inputs,
         outputs,
-        initializer=list(model.graph.initializer) + list(b.initializer),
+        initializer=list(b.initializer),
     )
     opset_imports = [onnx.helper.make_opsetid("", 17)]
     opset_imports += [onnx.helper.make_opsetid(fn.domain, 1) for fn in b.functions]
@@ -249,7 +281,7 @@ def _check(model, targets=None, overrides=None, seed=0, rtol=2e-3, atol=2e-4):
     )
     analytic = session.run([f"grad_{t}" for t in targets], dict(feeds, dY=grad_seed))
 
-    evaluator = ReferenceEvaluator(_as_double(model), new_ops=[Erf])
+    evaluator = ReferenceEvaluator(_as_double(model), new_ops=[Erf, LayerNormalization])
     feeds64 = {k: v.astype(np.float64) for k, v in feeds.items()}
     for target, got in zip(targets, analytic):
         expected = _finite_difference(
@@ -493,6 +525,51 @@ _CASES = {
         """
         g (float[3,4] A) => (float[3,4] Y) {
           Y = Softmax (A)
+        }
+        """,
+        None,
+    ),
+    # ReduceMax/ReduceMin with random (tie-free) inputs: the arg-extreme
+    # is unique almost surely, so the finite difference is a clean
+    # reference here. Ties are checked exactly below, where the central
+    # difference is not a valid reference (it gives 1/2 per tied element,
+    # not 1/k for k ties).
+    "reducemax_all": (
+        """
+        g (float[3,4] A) => (float Y) {
+          Y = ReduceMax <keepdims = 0> (A)
+        }
+        """,
+        None,
+    ),
+    "reducemax_axis1_keepdims": (
+        """
+        g (float[3,4] A) => (float[3,1] Y) {
+          Y = ReduceMax <axes = [1], keepdims = 1> (A)
+        }
+        """,
+        None,
+    ),
+    "reducemin_axis0": (
+        """
+        g (float[3,4] A) => (float[4] Y) {
+          Y = ReduceMin <axes = [0], keepdims = 0> (A)
+        }
+        """,
+        None,
+    ),
+    "logsoftmax_last_axis": (
+        """
+        g (float[3,4] A) => (float[3,4] Y) {
+          Y = LogSoftmax (A)
+        }
+        """,
+        None,
+    ),
+    "logsoftmax_axis0": (
+        """
+        g (float[3,4] A) => (float[3,4] Y) {
+          Y = LogSoftmax <axis = 0> (A)
         }
         """,
         None,
@@ -918,7 +995,7 @@ _CASES = {
     ),
     # Gather: an embedding lookup. `idx` is a text-literal int64 initializer,
     # not a graph input -- `_feeds` only ever produces random float32, so an
-    # integer index has to be spelled as a constant the way CLAUDE.md's
+    # integer index has to be spelled as a constant the way AGENTS.md's
     # guidance describes, and it also means `data` is the only graph input,
     # so it is the only (and therefore the default) differentiation target.
     "gather_embedding": (
@@ -1019,7 +1096,7 @@ _CASES = {
     # condition depends on the very value being perturbed would put the
     # decision boundary itself in the differentiated path, which is not what
     # this rule's gradient (a *fixed* mask multiplied in) means to test --
-    # `docs/axera-audio-speech-op-coverage.md`'s wav2vec2 finding this rule
+    # `nfcxx docs/notes/axera-audio-speech-op-coverage.md`'s wav2vec2 finding this rule
     # exists for is exactly this shape: a condition computed once, reused as
     # a constant selector against the branch tensors.
     "where_branch_select": (
@@ -1046,7 +1123,7 @@ _CASES = {
         None,
     ),
     # The real shape this pair of rules exists for (see
-    # `docs/axera-audio-speech-op-coverage.md`'s wav2vec2 finding):
+    # `nfcxx docs/notes/axera-audio-speech-op-coverage.md`'s wav2vec2 finding):
     # numerical-stability cleanup sitting inline in a forward slice,
     # `Y = Where(IsNaN(X), 0, X)`. `X` is ordinary random data and so never
     # actually NaN, which is the point of this case -- it exercises
@@ -1066,8 +1143,73 @@ _CASES = {
         """,
         None,
     ),
+    "abs": (
+        """
+        g (float[3,4] X) => (float[3,4] Y) {
+          Y = Abs(X)
+        }
+        """,
+        None,
+    ),
+    # Exact zeros, every third element. A central difference across |x| at 0
+    # is (|h| - |-h|) / 2h = 0, so the finite difference itself lands on the
+    # convention sign(0) = 0 that _grad_abs documents.
+    "abs_at_zero": (
+        """
+        g (float[3,4] X) => (float[3,4] Y) {
+          Y = Abs(X)
+        }
+        """,
+        {
+            "X": lambda rng, shape: np.where(
+                np.arange(12).reshape(shape) % 3 == 0, 0.0, rng.standard_normal(shape)
+            )
+        },
+    ),
+    # Broadcasting: B is narrower than the output, so its gradient has to be
+    # summed back down over the broadcast axis.
+    "max": (
+        """
+        g (float[3,4] A, float[4] B) => (float[3,4] Y) {
+          Y = Max(A, B)
+        }
+        """,
+        None,
+    ),
+    "min": (
+        """
+        g (float[3,4] A, float[4] B) => (float[3,4] Y) {
+          Y = Min(A, B)
+        }
+        """,
+        None,
+    ),
+    # Exact ties against a constant: A == C at four of the six positions (the
+    # other two are strict wins, so both kinds are in the one case). A central
+    # difference across a kink is the average of the two one-sided slopes,
+    # which is exactly the even split (1/2 each) that _grad_max_min documents.
+    "max_ties": (
+        """
+        g (float[2,3] A) => (float[2,3] Y)
+        <float[2,3] C = {0.5, -1.0, 2.0, 0.5, -1.0, 2.0}>
+        {
+          Y = Max(A, C)
+        }
+        """,
+        {"A": lambda rng, shape: np.array([[0.5, 3.0, 2.0], [0.5, -1.0, 4.0]])},
+    ),
+    "min_ties": (
+        """
+        g (float[2,3] A) => (float[2,3] Y)
+        <float[2,3] C = {0.5, -1.0, 2.0, 0.5, -1.0, 2.0}>
+        {
+          Y = Min(A, C)
+        }
+        """,
+        {"A": lambda rng, shape: np.array([[0.5, -3.0, 2.0], [0.5, -1.0, -4.0]])},
+    ),
     # Found real and load-bearing, not theoretical: a real NVIDIA Parakeet
-    # decoder export (docs/axera-audio-speech-op-coverage.md's LSTM/GRU
+    # decoder export (nfcxx docs/notes/axera-audio-speech-op-coverage.md's LSTM/GRU
     # section) has a bare `Squeeze` between its two LSTM layers that
     # `build_backward` refused to walk over at all before `_grad_
     # squeeze_or_unsqueeze` existed.
@@ -1093,7 +1235,7 @@ _CASES = {
     ),
     # `nn.PixelShuffle`'s ONNX form -- the sub-pixel convolution upsampler
     # every real super-resolution architecture surveyed
-    # (docs/axera-super-resolution-op-coverage.md) uses. `CRD` is
+    # (nfcxx docs/notes/axera-super-resolution-op-coverage.md) uses. `CRD` is
     # what `torch.onnx.export` always emits for `nn.PixelShuffle`; `DCR`
     # (TensorFlow's own convention) is covered too since `_grad_depth_to_
     # space` branches on `mode` and a wrong branch would fail silently, not
@@ -1116,6 +1258,107 @@ _CASES = {
         """,
         None,
     ),
+    # Slice with constant parameters, one per shape of the rule: the unit
+    # step, a strided step (the selection matrix picks the strided positions
+    # exactly, so no Pad or scatter is needed), and two axes at once with
+    # negative bounds and an axis that is not the last one (so the Transposes
+    # run). Starts/ends/axes/steps are initializers, as they are in every
+    # exported model.
+    "slice_unit": (
+        """
+        g (float[4,6] X) => (float[4,4] Y)
+        <int64[1] starts = {1}, int64[1] ends = {5}, int64[1] axes = {1}>
+        {
+          Y = Slice(X, starts, ends, axes)
+        }
+        """,
+        None,
+    ),
+    "slice_strided": (
+        """
+        g (float[4,7] X) => (float[4,3] Y)
+        <int64[1] starts = {1}, int64[1] ends = {7}, int64[1] axes = {1},
+         int64[1] steps = {2}>
+        {
+          Y = Slice(X, starts, ends, axes, steps)
+        }
+        """,
+        None,
+    ),
+    "slice_two_axes_negative_bounds": (
+        """
+        g (float[4,6,5] X) => (float[2,6,3] Y)
+        <int64[2] starts = {1,-6}, int64[2] ends = {-1,5}, int64[2] axes = {0,2},
+         int64[2] steps = {1,2}>
+        {
+          Y = Slice(X, starts, ends, axes, steps)
+        }
+        """,
+        None,
+    ),
+    # Concat over three inputs of different widths, and a negative axis.
+    "concat_three_inputs": (
+        """
+        g (float[2,3] A, float[2,1] B, float[2,4] C) => (float[2,8] Y) {
+          Y = Concat <axis = 1> (A, B, C)
+        }
+        """,
+        None,
+    ),
+    "concat_negative_axis": (
+        """
+        g (float[2,3] A, float[2,3] B) => (float[4,3] Y) {
+          Y = Concat <axis = -2> (A, B)
+        }
+        """,
+        None,
+    ),
+    # Asymmetric constant-mode Pad: front padding on one axis, back padding
+    # on the other. The second case has a nonzero constant value, which is a
+    # constant of the forward and so has no gradient of its own.
+    "pad_asymmetric": (
+        """
+        g (float[2,3] X) => (float[3,5] Y)
+        <int64[4] pads = {1,0,0,2}>
+        {
+          Y = Pad <mode = "constant"> (X, pads)
+        }
+        """,
+        None,
+    ),
+    "pad_nonzero_value": (
+        """
+        g (float[2,3] X) => (float[4,5] Y)
+        <int64[4] pads = {1,1,1,1}, float value = {1.5}>
+        {
+          Y = Pad(X, pads, value)
+        }
+        """,
+        None,
+    ),
+    # Expand is a broadcast, so its gradient sums over the broadcast axes:
+    # one axis that was a size-1 leading axis of the data, and a rank
+    # extension plus a size-1 trailing axis.
+    "expand_leading_size_one": (
+        """
+        g (float[1,4] X) => (float[3,4] Y)
+        <int64[2] shape = {3,4}>
+        {
+          Y = Expand(X, shape)
+        }
+        """,
+        None,
+    ),
+    "expand_rank_extension": (
+        """
+        g (float[3,1] X) => (float[2,3,4] Y)
+        <int64[3] shape = {2,3,4}>
+        {
+          Y = Expand(X, shape)
+        }
+        """,
+        None,
+    ),
 }
 
 
@@ -1127,6 +1370,197 @@ def test_rule_matches_finite_differences(case, seed):
     # cheap at these sizes.
     body, overrides = _CASES[case]
     _check(_model(body), overrides=overrides, seed=seed)
+
+
+def _exact_gradients(body, feeds, seed, targets):
+    """The emitted backward's gradients for ``targets``, as onnxruntime
+    computes them -- compared against hand-derived arrays, not a finite
+    difference, so the expected values can be exact."""
+    backward = _backward_model(_model(body), targets)
+    session = ort.InferenceSession(
+        backward.SerializeToString(), providers=["CPUExecutionProvider"]
+    )
+    return session.run([f"grad_{t}" for t in targets], dict(feeds, dY=seed))
+
+
+# Every value below is a small integer or a half, so the float32 products and
+# sums are exact and the comparisons are exact too.
+_MINMAX_BODY = """
+    g (float[2,3] A, float[3] B) => (float[2,3] Y) {{
+      Y = {op}(A, B)
+    }}
+    """
+_MINMAX_A = np.array([[1.0, 3.0, 2.0], [0.0, -1.0, 4.0]], dtype=np.float32)
+_MINMAX_B = np.array([2.0, 3.0, -5.0], dtype=np.float32)
+_MINMAX_SEED = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+
+
+def test_abs_gradient_is_the_sign_of_the_input_with_zero_at_zero():
+    body = """
+        g (float[4] X) => (float[4] Y) {
+          Y = Abs(X)
+        }
+        """
+    x = np.array([-2.0, 0.0, 3.0, -0.5], dtype=np.float32)
+    seed = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    (dx,) = _exact_gradients(body, {"X": x}, seed, ["X"])
+    # dX = seed * sign(X): the 0 at x = 0 is the convention, not a slope.
+    np.testing.assert_array_equal(dx, [-1.0, 0.0, 3.0, -4.0])
+
+
+def test_max_routes_the_gradient_to_the_larger_input_and_splits_ties():
+    # A = [[1, 3, 2], [0, -1, 4]] against a broadcast B = [2, 3, -5]:
+    #   (0,0) B wins; (0,1) tie; (0,2) A wins; (1,0) B wins; (1,1) B wins;
+    #   (1,2) A wins. So A's share is [[0, 1/2, 1], [0, 0, 1]] of the seed,
+    # and B's share is the complement, summed over the broadcast axis:
+    #   dA = [[0, 1, 3], [0, 0, 6]];  dB = [1 + 4, 1 + 5, 0] = [5, 6, 0].
+    da, db = _exact_gradients(
+        _MINMAX_BODY.format(op="Max"),
+        {"A": _MINMAX_A, "B": _MINMAX_B},
+        _MINMAX_SEED,
+        ["A", "B"],
+    )
+    np.testing.assert_array_equal(da, [[0.0, 1.0, 3.0], [0.0, 0.0, 6.0]])
+    np.testing.assert_array_equal(db, [5.0, 6.0, 0.0])
+
+
+def test_min_routes_the_gradient_to_the_smaller_input_and_splits_ties():
+    # The same inputs under Min: (0,0) A wins; (0,1) tie; (0,2) B wins;
+    # (1,0) A wins; (1,1) A wins; (1,2) B wins.
+    #   dA = [[1, 1, 0], [4, 5, 0]];  dB = [0 + 0, 1 + 0, 3 + 6] = [0, 1, 9].
+    da, db = _exact_gradients(
+        _MINMAX_BODY.format(op="Min"),
+        {"A": _MINMAX_A, "B": _MINMAX_B},
+        _MINMAX_SEED,
+        ["A", "B"],
+    )
+    np.testing.assert_array_equal(da, [[1.0, 1.0, 0.0], [4.0, 5.0, 0.0]])
+    np.testing.assert_array_equal(db, [0.0, 1.0, 9.0])
+
+
+def test_where_routes_the_gradient_by_condition_and_never_to_the_condition():
+    body = """
+        g (float[3] X, float[2,3] Z) => (float[2,3] Out)
+        <bool[2,3] cond = {1, 0, 1, 0, 0, 1}>
+        {
+          Out = Where(cond, X, Z)
+        }
+        """
+    x = np.array([10.0, 20.0, 30.0], dtype=np.float32)
+    z = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+    seed = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+    dx, dz = _exact_gradients(body, {"X": x, "Z": z}, seed, ["X", "Z"])
+    # cond = [[1, 0, 1], [0, 0, 1]]: X takes seed where cond is true, summed
+    # over the broadcast axis: [1 + 0, 0 + 0, 3 + 6] = [1, 0, 9].
+    # Z takes the complement: [[0, 2, 0], [4, 5, 0]].
+    np.testing.assert_array_equal(dx, [1.0, 0.0, 9.0])
+    np.testing.assert_array_equal(dz, [[0.0, 2.0, 0.0], [4.0, 5.0, 0.0]])
+
+
+def test_a_variadic_max_is_refused_rather_than_guessed():
+    # Only the two-input form has a single "selected input" to route to.
+    body = """
+        g (float[3] A, float[3] B, float[3] C) => (float[3] Y) {
+          Y = Max(A, B, C)
+        }
+        """
+    model = _model(body)
+    with pytest.raises(graph_grad.UnsupportedOpError, match="two-input"):
+        graph_grad.build_backward(
+            qat_graph.GraphBuilder("bw_"),
+            list(model.graph.node),
+            _static_shapes(model),
+            {"Y": "dY"},
+            ["A"],
+        )
+
+
+@pytest.mark.parametrize(
+    "op, expected",
+    [
+        # Max: the selected-A mask is Greater(A, B) then Greater(B, A).
+        ("Max", ["Greater", "Cast", "Greater", "Cast"]),
+        # Min: the same shape with Less, so the two rules differ only there.
+        ("Min", ["Less", "Cast", "Less", "Cast"]),
+    ],
+)
+def test_the_minmax_rules_emit_a_fixed_node_sequence_and_names(op, expected):
+    """The exact emitted sequence, names included, for the rules whose C++
+    port (``GradMaxMin``) pins the same list in ``graph_grad_test.cpp``. A
+    reorder on either side is a parity break, and this is what says so."""
+    model = _model(_MINMAX_BODY.format(op=op))
+    b = qat_graph.GraphBuilder("bw_")
+    grads = graph_grad.build_backward(
+        b, list(model.graph.node), _static_shapes(model), {"Y": "dY"}, ["A", "B"]
+    )
+    assert [n.op_type for n in b.nodes] == expected + [
+        "Sub",
+        "Add",
+        "Mul",
+        "Sub",
+        "Mul",
+        "Mul",
+        "ReduceSum",
+        "Reshape",
+    ]
+    assert [n.output[0] for n in b.nodes] == [
+        "bw_greater_1" if op == "Max" else "bw_less_1",
+        "bw_cast_2",
+        "bw_greater_3" if op == "Max" else "bw_less_3",
+        "bw_cast_4",
+        "bw_sub_5",
+        "bw_add_8",
+        "bw_mul_9",
+        "bw_sub_10",
+        "bw_mul_11",
+        "bw_mul_12",
+        "bw_unbcast_14",
+        "bw_unbcast_16",
+    ]
+    assert grads == {"A": "bw_mul_11", "B": "bw_unbcast_16"}
+    assert len(b.initializer) == 4
+
+
+def test_the_new_rules_are_in_the_python_rule_table_and_the_cpp_port_agrees():
+    """Parity of the rule table and emittable-op set, checked without building
+    the C++ port: the Python tables against the fixture, and the C++ source's
+    own ``Rules()`` and ``BackwardOps()`` against the same Python sets.
+
+    graph_grad_test.cpp and qat_graph_parity_test.cpp check the C++ side the
+    other way round, when the C++ is built; this is the check that runs with
+    only Python."""
+    import os
+    import re
+
+    new = {"Abs", "Max", "Min", "Where"}
+    assert new <= graph_grad.SUPPORTED_OPS
+    assert new <= graph_grad.supported_ops()
+    assert not (new & set(graph_grad._PYTHON_ONLY_RULES))
+
+    root = os.path.join(os.path.dirname(__file__), "..", "onnxsim")
+    fixture = open(os.path.join(root, "qat_parity_fixtures.txt")).read()
+    pinned = {
+        line.split(" ", 1)[0]: line.split(" ", 1)[1].split(",")
+        for line in fixture.splitlines()
+        if line.startswith(("rules ", "backward_ops "))
+    }
+    assert pinned["rules"] == sorted(graph_grad.SUPPORTED_OPS)
+    assert pinned["backward_ops"] == sorted(graph_grad.BACKWARD_OPS)
+
+    cpp = open(os.path.join(root, "graph_grad.cpp")).read()
+
+    def cpp_block(opener, closer):
+        start = cpp.index(opener)
+        return cpp[start : cpp.index(closer, start)]
+
+    rules_block = cpp_block("Rules() {", "return *rules;")
+    cpp_rules = set(re.findall(r'\{"(\w+)", &Grad\w+\}', rules_block))
+    assert cpp_rules == set(graph_grad.SUPPORTED_OPS)
+    assert new <= cpp_rules
+
+    allow_block = cpp_block("BackwardOps() {", "return *ops;")
+    cpp_backward = set(re.findall(r'"(\w+)"', allow_block))
+    assert cpp_backward == set(graph_grad.BACKWARD_OPS)
 
 
 @pytest.mark.parametrize(
@@ -2267,7 +2701,7 @@ def test_the_backward_composes_into_a_step_graph_that_trains():
     x = rng.standard_normal((rows, k)).astype(np.float32)
     w1 = rng.standard_normal((k, hidden)).astype(np.float32)
     w2_true = rng.standard_normal((hidden, k)).astype(np.float32)
-    teacher = ReferenceEvaluator(_as_double(forward), new_ops=[Erf])
+    teacher = ReferenceEvaluator(_as_double(forward), new_ops=[Erf, LayerNormalization])
     y = teacher.run(
         None,
         {
@@ -2395,3 +2829,452 @@ def test_reduce_mean_over_a_dynamic_axis_is_refused():
         graph_grad.build_backward(
             b, list(forward.graph.node), shapes, {"Y": "dY"}, ["X"]
         )
+
+
+def _emitted_casts(backward):
+    """The Cast nodes the backward builder emitted, not the forward's own
+    (the builder names every node it emits with its ``bw_`` prefix)."""
+    return [
+        n
+        for n in backward.graph.node
+        if n.op_type == "Cast" and n.output[0].startswith("bw_")
+    ]
+
+
+def _analytic(model, feeds, seed, target, seed_type=onnx.TensorProto.FLOAT):
+    """The emitted backward's gradient of ``model``'s output w.r.t.
+    ``target``, run through onnxruntime. ``seed`` is the incoming gradient
+    of the output, fed as-is."""
+    backward = _backward_model(model, [target], seed_type=seed_type)
+    session = ort.InferenceSession(
+        backward.SerializeToString(), providers=["CPUExecutionProvider"]
+    )
+    (grad,) = session.run([f"grad_{target}"], dict(feeds, dY=seed))
+    return grad
+
+
+# The structural rules (Slice, Concat, Pad, Expand, Squeeze, Unsqueeze) are
+# checked against finite differences above, and against hand-derived values
+# here. Finite differences show the gradient is the derivative; the exact
+# values show *which* entries it lands in, which a derivative check on random
+# inputs can get right only by accident of the seed.
+
+
+def _gradient_of(model, target, feeds, seed):
+    """The emitted backward's gradient for ``target``, run through ORT."""
+    backward = _backward_model(model, [target])
+    session = ort.InferenceSession(
+        backward.SerializeToString(), providers=["CPUExecutionProvider"]
+    )
+    (grad,) = session.run([f"grad_{target}"], dict(feeds, dY=seed))
+    return grad
+
+
+# Ties for ReduceMax/ReduceMin. The expected gradients are written out by
+# hand: the arg-extreme elements of each reduced group share the incoming
+# gradient evenly, so a group with k ties gives each of them 1/k.
+@pytest.mark.parametrize(
+    "op,values,seed,expected",
+    [
+        (
+            "ReduceMax",
+            # Row 0: max 3 tied twice. Row 1: max 2 tied twice. Row 2: all
+            # three tied at 5.
+            [[1.0, 3.0, 3.0], [2.0, 2.0, 0.0], [5.0, 5.0, 5.0]],
+            [1.0, 2.0, 3.0],
+            [[0.0, 0.5, 0.5], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]],
+        ),
+        (
+            "ReduceMin",
+            [[4.0, 1.0, 1.0], [2.0, 2.0, 3.0], [0.0, 0.0, 0.0]],
+            [1.0, 2.0, 3.0],
+            [[0.0, 0.5, 0.5], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]],
+        ),
+    ],
+)
+def test_reduce_max_and_min_split_a_tie_evenly(op, values, seed, expected):
+    model = _model(
+        f"""
+        g (float[3,3] A) => (float[3] Y) {{
+          Y = {op} <axes = [1], keepdims = 0> (A)
+        }}
+        """
+    )
+    feeds = {"A": np.asarray(values, dtype=np.float32)}
+    got = _analytic(model, feeds, np.asarray(seed, dtype=np.float32), "A")
+    np.testing.assert_allclose(got, np.asarray(expected, dtype=np.float32), atol=1e-7)
+
+
+def test_reduce_max_over_a_fully_tied_tensor_splits_across_all_elements():
+    """All four elements tie, so each takes a quarter of the gradient --
+    the k-way case the central difference cannot be used to check."""
+    model = _model(
+        """
+        g (float[2,2] A) => (float Y) {
+          Y = ReduceMax <keepdims = 0> (A)
+        }
+        """
+    )
+    feeds = {"A": np.full((2, 2), 7.0, dtype=np.float32)}
+    got = _analytic(model, feeds, np.asarray(8.0, dtype=np.float32), "A")
+    np.testing.assert_allclose(got, np.full((2, 2), 2.0, dtype=np.float32))
+
+
+def test_reduce_max_gradient_sums_to_the_seed_per_reduced_group():
+    """Each reduced group passes exactly its own incoming gradient on, however
+    many elements tie: the gradients in a group sum to the seed."""
+    model = _model(
+        """
+        g (float[4,3] A) => (float[4] Y) {
+          Y = ReduceMax <axes = [1], keepdims = 0> (A)
+        }
+        """
+    )
+    rng = np.random.default_rng(3)
+    values = rng.integers(0, 3, size=(4, 3)).astype(np.float32)
+    seed = rng.standard_normal(4).astype(np.float32)
+    got = _analytic(model, {"A": values}, seed, "A")
+    np.testing.assert_allclose(got.sum(axis=1), seed, rtol=1e-6, atol=1e-6)
+
+
+# LogSoftmax against the Softmax-based identity log_softmax(x) = log(softmax(x)).
+# Two independent emissions -- the new LogSoftmax rule, and the existing
+# Softmax rule chained through the existing Log rule -- must produce the same
+# gradient for the same forward value.
+@pytest.mark.parametrize("axis", [-1, 0])
+def test_logsoftmax_gradient_matches_log_of_softmax(axis):
+    direct = _model(
+        f"""
+        g (float[3,4] A) => (float[3,4] Y) {{
+          Y = LogSoftmax <axis = {axis}> (A)
+        }}
+        """
+    )
+    via_softmax = _model(
+        f"""
+        g (float[3,4] A) => (float[3,4] Y) {{
+          S = Softmax <axis = {axis}> (A)
+          Y = Log (S)
+        }}
+        """
+    )
+    rng = np.random.default_rng(11)
+    feeds = {"A": rng.standard_normal((3, 4)).astype(np.float32)}
+    seed = rng.standard_normal((3, 4)).astype(np.float32)
+    np.testing.assert_allclose(
+        _analytic(direct, feeds, seed, "A"),
+        _analytic(via_softmax, feeds, seed, "A"),
+        rtol=1e-4,
+        atol=1e-5,
+    )
+
+
+def test_cast_to_double_gradient_is_cast_back_to_float32_with_rounding():
+    """A float32 -> float64 Cast is exact in the forward; its VJP narrows the
+    incoming float64 gradient to float32, which rounds. So the gradient is
+    the float32 nearest the seed, exactly -- the one place the rounding is
+    visible, and it is the rounding the emitted Cast actually does."""
+    model = _model(
+        """
+        g (float[2,3] A) => (double[2,3] Y) {
+          Y = Cast <to = 11> (A)
+        }
+        """
+    )
+    backward = _backward_model(model, ["A"], seed_type=onnx.TensorProto.DOUBLE)
+    casts = _emitted_casts(backward)
+    assert [n.attribute[0].i for n in casts] == [onnx.TensorProto.FLOAT]
+    rng = np.random.default_rng(5)
+    seed = rng.standard_normal((2, 3))
+    got = _analytic(
+        model,
+        {"A": rng.standard_normal((2, 3)).astype(np.float32)},
+        seed,
+        "A",
+        seed_type=onnx.TensorProto.DOUBLE,
+    )
+    np.testing.assert_array_equal(got, seed.astype(np.float32))
+
+
+def test_cast_round_trip_through_double_matches_the_analytic_square():
+    """``y = (double(x))**2``: the Cast sits inside a chain whose derivative is
+    known in closed form, ``2 x seed``. The gradient is correct to float32
+    precision, which is what the narrowing back to float32 leaves."""
+    model = _model(
+        """
+        g (float[2,3] A) => (double[2,3] Y) {
+          D = Cast <to = 11> (A)
+          Y = Mul (D, D)
+        }
+        """
+    )
+    rng = np.random.default_rng(7)
+    x = rng.standard_normal((2, 3)).astype(np.float32)
+    seed = rng.standard_normal((2, 3))
+    got = _analytic(model, {"A": x}, seed, "A", seed_type=onnx.TensorProto.DOUBLE)
+    expected = 2.0 * x.astype(np.float64) * seed
+    np.testing.assert_allclose(got, expected.astype(np.float32), rtol=1e-6, atol=1e-6)
+
+
+def test_cast_to_float16_gradient_is_widened_exactly():
+    """A narrowing Cast (float32 -> float16) rounds in the forward; its VJP
+    widens the gradient back to float32, which is exact. The emitted node is
+    the widening Cast, with no other op."""
+    model = _model(
+        """
+        g (float[2,3] A) => (float16[2,3] Y) {
+          Y = Cast <to = 10> (A)
+        }
+        """
+    )
+    backward = _backward_model(model, ["A"])
+    casts = _emitted_casts(backward)
+    assert [n.attribute[0].i for n in casts] == [onnx.TensorProto.FLOAT]
+
+
+@pytest.mark.parametrize(
+    "to,type_name",
+    [
+        (onnx.TensorProto.FLOAT, "float"),
+        (onnx.TensorProto.INT64, "int64"),
+        (onnx.TensorProto.BOOL, "bool"),
+    ],
+)
+def test_a_cast_this_rule_cannot_invert_is_refused(to, type_name):
+    """A Cast to float32 leaves the input type unknowable (see
+    ``graph_grad._grad_cast``), and a Cast to a non-float type carries no
+    gradient. Both are refused rather than guessed."""
+    forward = _model(
+        f"""
+        g (float[2,3] A) => ({type_name}[2,3] Y) {{
+          Y = Cast <to = {to}> (A)
+        }}
+        """
+    )
+    b = qat_graph.GraphBuilder()
+    with pytest.raises(graph_grad.UnsupportedOpError, match="not differentiated"):
+        graph_grad.build_backward(
+            b, list(forward.graph.node), _static_shapes(forward), {"Y": "dY"}, ["A"]
+        )
+
+
+def test_a_strided_slice_scatters_the_seed_to_the_strided_positions():
+    # X[7] sliced [1:7:2] keeps positions 1, 3, 5. The seed [10, 20, 30] must
+    # land exactly there, with zeros elsewhere -- not merely have the right
+    # total or the right derivative at a random point.
+    model = _model(
+        """
+        g (float[7] X) => (float[3] Y)
+        <int64[1] starts = {1}, int64[1] ends = {7}, int64[1] axes = {0},
+         int64[1] steps = {2}>
+        {
+          Y = Slice(X, starts, ends, axes, steps)
+        }
+        """
+    )
+    feeds = {"X": np.arange(7, dtype=np.float32)}
+    seed = np.array([10, 20, 30], dtype=np.float32)
+    grad = _gradient_of(model, "X", feeds, seed)
+    np.testing.assert_array_equal(grad, [0, 10, 0, 20, 0, 30, 0])
+
+
+def test_a_concat_splits_the_seed_back_into_its_inputs_exactly():
+    model = _model(
+        """
+        g (float[2,2] A, float[2,1] B) => (float[2,3] Y) {
+          Y = Concat <axis = 1> (A, B)
+        }
+        """
+    )
+    feeds = {
+        "A": np.zeros((2, 2), dtype=np.float32),
+        "B": np.zeros((2, 1), dtype=np.float32),
+    }
+    seed = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32)
+    np.testing.assert_array_equal(
+        _gradient_of(model, "A", feeds, seed), [[1, 2], [4, 5]]
+    )
+    np.testing.assert_array_equal(_gradient_of(model, "B", feeds, seed), [[3], [6]])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            """
+            g (float[2,2] X) => (float[3,3] Y)
+            <int64[4] pads = {1,0,0,1}>
+            {
+              Y = Pad <mode = "constant"> (X, pads)
+            }
+            """,
+            id="zero-pad-value",
+        ),
+        pytest.param(
+            """
+            g (float[2,2] X) => (float[3,3] Y)
+            <int64[4] pads = {1,0,0,1}, float value = {1.5}>
+            {
+              Y = Pad(X, pads, value)
+            }
+            """,
+            id="nonzero-pad-value",
+        ),
+    ],
+)
+def test_an_asymmetric_pad_crops_the_seed_exactly(body):
+    # pads [1,0, 0,1] pads one row in front and one column behind, so the
+    # input occupies rows 1..2 and columns 0..1 of the [3, 3] output. Its
+    # gradient is seed[1:3, 0:2]. A nonzero constant value changes the output
+    # but not that gradient.
+    model = _model(body)
+    feeds = {"X": np.ones((2, 2), dtype=np.float32)}
+    seed = np.arange(9, dtype=np.float32).reshape(3, 3)
+    np.testing.assert_array_equal(
+        _gradient_of(model, "X", feeds, seed), [[3, 4], [6, 7]]
+    )
+
+
+def test_an_expand_sums_each_broadcast_axis_exactly():
+    # X[3,1] broadcast to [2,3,4]: axis 0 (new) and axis 2 (size 1 to 4) are
+    # summed. For row i the gradient is the sum of seed[:, i, :]. With seed =
+    # arange(24) that is 0..3 + 12..15 = 60, 4..7 + 16..19 = 92, and
+    # 8..11 + 20..23 = 124.
+    model = _model(
+        """
+        g (float[3,1] X) => (float[2,3,4] Y)
+        <int64[3] shape = {2,3,4}>
+        {
+          Y = Expand(X, shape)
+        }
+        """
+    )
+    feeds = {"X": np.zeros((3, 1), dtype=np.float32)}
+    seed = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+    np.testing.assert_array_equal(
+        _gradient_of(model, "X", feeds, seed), [[60], [92], [124]]
+    )
+
+
+def test_the_structural_rules_are_builtin_and_not_python_only():
+    # They are in the parity-pinned table, not the Python-only one, because
+    # graph_grad.cpp now carries a mirror of each. tests/test_qat_parity.py
+    # checks that mirror against the fixture.
+    structural = {"Concat", "Expand", "Pad", "Slice", "Squeeze", "Unsqueeze"}
+    assert structural <= graph_grad.SUPPORTED_OPS
+    assert not (structural & set(graph_grad._PYTHON_ONLY_RULES))
+
+
+def _refused(body, fragment):
+    """``build_backward`` on ``body`` must raise UnsupportedOpError naming
+    ``fragment``. Built directly, not through the harness, since the harness
+    would only re-raise the same refusal."""
+    model = _model(body)
+    shapes = _static_shapes(model)
+    b = qat_graph.GraphBuilder("bw_")
+    b.initializer = list(model.graph.initializer)
+    with pytest.raises(graph_grad.UnsupportedOpError, match=fragment):
+        graph_grad.build_backward(
+            b,
+            list(model.graph.node),
+            shapes,
+            {model.graph.output[0].name: "dY"},
+            [value.name for value in model.graph.input],
+        )
+
+
+@pytest.mark.parametrize(
+    "body, fragment",
+    [
+        pytest.param(
+            """
+            g (float[2,1,4] A, int64[1] axes) => (float[2,4] Y) {
+              Y = Squeeze(A, axes)
+            }
+            """,
+            "'axes' must be a constant initializer",
+            id="squeeze-runtime-axes",
+        ),
+        pytest.param(
+            """
+            g (float[2,4] A, int64[1] axes) => (float[2,1,4] Y) {
+              Y = Unsqueeze(A, axes)
+            }
+            """,
+            "'axes' must be a constant initializer",
+            id="unsqueeze-runtime-axes",
+        ),
+        pytest.param(
+            """
+            g (float[4,6] X, int64[1] starts) => (float[4,4] Y)
+            <int64[1] ends = {5}, int64[1] axes = {1}>
+            {
+              Y = Slice(X, starts, ends, axes)
+            }
+            """,
+            "'starts' must be a constant initializer",
+            id="slice-runtime-starts",
+        ),
+        pytest.param(
+            """
+            g (float[4,6] X) => (float[4,5] Y)
+            <int64[1] starts = {5}, int64[1] ends = {0}, int64[1] axes = {1},
+             int64[1] steps = {-1}>
+            {
+              Y = Slice(X, starts, ends, axes, steps)
+            }
+            """,
+            "positive steps",
+            id="slice-negative-step",
+        ),
+        pytest.param(
+            """
+            g (float[2,3] X) => (float[2,5] Y)
+            <int64[4] pads = {0,1,0,1}>
+            {
+              Y = Pad <mode = "reflect"> (X, pads)
+            }
+            """,
+            "Pad mode",
+            id="pad-reflect",
+        ),
+        pytest.param(
+            """
+            g (float[2,3] X, int64[4] pads) => (float[2,5] Y) {
+              Y = Pad(X, pads)
+            }
+            """,
+            "'pads' must be a constant initializer",
+            id="pad-runtime-pads",
+        ),
+        pytest.param(
+            """
+            g (float[3,1] X, int64[3] shape) => (float[2,3,4] Y) {
+              Y = Expand(X, shape)
+            }
+            """,
+            "'shape' must be a constant initializer",
+            id="expand-runtime-shape",
+        ),
+    ],
+)
+def test_a_structural_op_outside_its_static_contract_is_refused(body, fragment):
+    _refused(body, fragment)
+
+
+def test_constant_node_axes_are_read_like_an_initializer():
+    """A Squeeze whose axes are a Constant node's value builds the one Reshape an initializer would."""
+    model = onnx.parser.parse_model(
+        """
+        <ir_version: 8, opset_import: ["" : 18]>
+        g (float[2,1,4] A) => (float[2,4] Y) {
+          axes = Constant<value = int64[1] {1}>()
+          Y = Squeeze(A, axes)
+        }
+        """
+    )
+    b = qat_graph.GraphBuilder("bw_")
+    graph_grad.build_backward(
+        b, list(model.graph.node), _static_shapes(model), {"Y": "dY"}, ["A"]
+    )
+    assert [node.op_type for node in b.nodes] == ["Reshape"]

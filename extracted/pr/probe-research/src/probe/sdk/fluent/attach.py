@@ -122,6 +122,7 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     run_id = _adopt_run_token(named, client)
     if not run_id:
         return None
+    _refuse_join_without_token(client, run_id)
     from_token = run_id != named or (bool(named) and named == _EXPORTED_RUN_ID)
     if kw.get("stage") is not None:
         # The run's stage is the launcher's to set (R34): named on its own, not in the generic list below.
@@ -367,6 +368,24 @@ def _is_this_runs_home(client: Client, run: dict, kind: str, ref: str) -> bool |
 def _is_run_token(client: Client) -> bool:
     """This client's credential is a per-run token (`probe exec`'s hand-off)."""
     return _get_sent_token_run_id(client) is not None
+
+
+def _refuse_join_without_token(client: Client, run_id: str) -> None:
+    """D21: a job given PROBE_RUN_ID and no credential (a plain `probe exec`, a `kubectl exec` that forwards no
+    environment) is told how its launcher hands it the run's token, before any request. A client without real
+    settings (a test double) or a credential clash (the transport names it) passes. The transport's settings are the
+    ones its requests carry (a Client built on its own Transport may hold none of its own)."""
+    settings = getattr(getattr(client, "transport", None), "settings", None) or getattr(client, "settings", None)
+    if not callable(getattr(settings, "get_api_bearer", None)) or settings.get_api_bearer():
+        return
+    if getattr(settings, "credential_conflict", None):
+        return
+    raise errors.AuthError(
+        f"this job has PROBE_RUN_ID={run_id} but no token: launch it with `probe exec --job-token -- <launcher>` "
+        "and forward PROBE_TOKEN (with PROBE_RUN_ID and PROBE_RUN_EPOCH) into the job's environment (kubectl exec, "
+        "ssh and Modal pass on none of the launcher's environment). For a job already running, "
+        f"`probe run token {run_id}` prints the run's token."
+    )
 
 
 def _get_sent_token_run_id(client: Client) -> str | None:
