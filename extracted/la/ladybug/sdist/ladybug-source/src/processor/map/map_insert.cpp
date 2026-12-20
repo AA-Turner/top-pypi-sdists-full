@@ -1,9 +1,11 @@
+#include "binder/expression/property_expression.h"
 #include "binder/expression/rel_expression.h"
 #include "catalog/catalog.h"
 #include "catalog/catalog_entry/node_table_catalog_entry.h"
 #include "common/partition_routing.h"
 #include "common/partition_routing_hook.h"
 #include "common/string_utils.h"
+#include "main/attached_database.h"
 #include "main/client_context.h"
 #include "planner/operator/persistent/logical_insert.h"
 #include "processor/expression_mapper.h"
@@ -71,6 +73,24 @@ const NodeTableCatalogEntry* PlanMapper::getPartitionParent(const NodeExpression
     return nullptr;
 }
 
+static std::vector<column_id_t> populateInsertColumnIDs(const LogicalInsertInfo& boundInfo,
+    const TableCatalogEntry& entry) {
+    std::vector<column_id_t> columnIDs;
+    columnIDs.reserve(boundInfo.columnExprs.size());
+    for (auto i = 0u; i < boundInfo.columnExprs.size(); ++i) {
+        auto& expr = boundInfo.columnExprs[i];
+        if (expr->expressionType == ExpressionType::PROPERTY) {
+            auto propName = expr->constCast<PropertyExpression>().getPropertyName();
+            if (entry.containsProperty(propName)) {
+                columnIDs.push_back(entry.getColumnID(propName));
+                continue;
+            }
+        }
+        columnIDs.push_back(i);
+    }
+    return columnIDs;
+}
+
 NodeInsertExecutor PlanMapper::getNodeInsertExecutor(const LogicalInsertInfo* boundInfo,
     const Schema& inSchema, const Schema& outSchema) const {
     auto& node = boundInfo->pattern->constCast<NodeExpression>();
@@ -89,6 +109,7 @@ NodeInsertExecutor PlanMapper::getNodeInsertExecutor(const LogicalInsertInfo* bo
         const auto& childTableIDs = parent->getChildTableIDs();
         const auto* hooks = common::getPartitionRoutingHooks();
         auto tableInfo = NodeTableInsertInfo(nullptr, std::move(evaluators));
+        tableInfo.columnIDs = populateInsertColumnIDs(*boundInfo, *parent);
         tableInfo.partitionPKColumnID = parent->getColumnID(parent->getPrimaryKeyName());
         tableInfo.partitionKeyColumnID = parent->getPartitionColumnID();
         tableInfo.partitionMethod =
@@ -116,6 +137,7 @@ NodeInsertExecutor PlanMapper::getNodeInsertExecutor(const LogicalInsertInfo* bo
     auto table =
         storage::PartitionStorageRegistry::resolveNodeTable(clientContext, *node.getEntry(0));
     auto tableInfo = NodeTableInsertInfo(table, std::move(evaluators));
+    tableInfo.columnIDs = populateInsertColumnIDs(*boundInfo, *node.getEntry(0));
     if (firstEntry->isPartitionChild()) {
         tableInfo.partitionConstraint = firstEntry;
         auto* parent = Catalog::Get(*clientContext)
@@ -134,8 +156,14 @@ RelInsertExecutor PlanMapper::getRelInsertExecutor(const LogicalInsertInfo* boun
     auto dstNode = rel.getDstNode();
     auto srcNodeIDPos = getDataPos(*srcNode->getInternalID(), inSchema);
     auto dstNodeIDPos = getDataPos(*dstNode->getInternalID(), inSchema);
+    auto relIDPos = DataPos::getInvalidPos();
+    if (outSchema.isExpressionInScope(*rel.getInternalID())) {
+        relIDPos = getDataPos(*rel.getInternalID(), outSchema);
+    } else if (inSchema.isExpressionInScope(*rel.getInternalID())) {
+        relIDPos = getDataPos(*rel.getInternalID(), inSchema);
+    }
     auto columnsPos = populateReturnColumnsPos(*boundInfo, outSchema);
-    auto info = RelInsertInfo(srcNodeIDPos, dstNodeIDPos, std::move(columnsPos));
+    auto info = RelInsertInfo(srcNodeIDPos, dstNodeIDPos, relIDPos, std::move(columnsPos));
     auto storageManager = StorageManager::Get(*clientContext);
     DASSERT(srcNode->getNumEntries() == 1 && dstNode->getNumEntries() == 1);
     auto srcTableID = srcNode->getEntry(0)->getTableID();
@@ -149,12 +177,22 @@ RelInsertExecutor PlanMapper::getRelInsertExecutor(const LogicalInsertInfo* boun
     for (auto& expr : boundInfo->columnDataExprs) {
         evaluators.push_back(exprMapper.getEvaluator(expr));
     }
-    auto tableInfo = RelTableInsertInfo(table, std::move(evaluators));
+    auto columnIDs = populateInsertColumnIDs(*boundInfo, relGroupEntry);
+    auto tableInfo = RelTableInsertInfo(table, std::move(evaluators), std::move(columnIDs));
     return RelInsertExecutor(std::move(info), std::move(tableInfo));
 }
 
 std::unique_ptr<PhysicalOperator> PlanMapper::mapInsert(const LogicalOperator* logicalOperator) {
     auto& logicalInsert = logicalOperator->constCast<LogicalInsert>();
+    for (const auto& info : logicalInsert.getInfos()) {
+        if (auto* extAttachedDB =
+                tryGetExtensionAttachedDB(info.pattern->constCast<NodeOrRelExpression>());
+            extAttachedDB != nullptr) {
+            auto prevOperator = mapOperator(logicalOperator->getChild(0).get());
+            return extAttachedDB->getCatalog()->planInsert(*this, logicalInsert,
+                std::move(prevOperator));
+        }
+    }
     auto inSchema = logicalInsert.getChild(0)->getSchema();
     auto outSchema = logicalInsert.getSchema();
     auto prevOperator = mapOperator(logicalOperator->getChild(0).get());

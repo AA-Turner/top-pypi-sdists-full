@@ -2,6 +2,58 @@
 
 use super::*;
 
+/// Serve on the pre-bound bootstrap listener when given (ST-023), otherwise
+/// bind `addr`. A std listener must be moved into non-blocking mode before
+/// tokio adopts it; the mode bit sits on the shared open file description,
+/// and the bootstrap caller drops its std handle once this conversion owns
+/// the socket.
+#[cfg(feature = "streaming")]
+async fn tokio_listener(
+    pre_bound: Option<std::net::TcpListener>,
+    addr: &str,
+) -> Result<TcpListener> {
+    match pre_bound {
+        Some(std_listener) => {
+            std_listener.set_nonblocking(true).map_err(|e| {
+                StreamingError::ServerError(format!(
+                    "Failed to set the pre-bound listener handoff: {}",
+                    e
+                ))
+            })?;
+            TcpListener::from_std(std_listener).map_err(|e| {
+                StreamingError::ServerError(format!(
+                    "Failed to adopt the pre-bound listener: {}",
+                    e
+                ))
+            })
+        }
+        None => TcpListener::bind(addr)
+            .await
+            .map_err(|e| StreamingError::ServerError(format!("Failed to bind: {}", e))),
+    }
+}
+
+/// Write a minimal HTTP refusal to a raw connection that has not yet
+/// negotiated anything (IMP-008): an over-cap client learns the server is
+/// full with a 503 instead of a bare drop or a 101-then-reset. Best-effort
+/// and bounded: the connection is about to close regardless.
+#[cfg(feature = "streaming")]
+async fn write_http_refusal<S>(stream: &mut S, status: u16, reason: &'static str, body: &str)
+where
+    S: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.flush().await;
+    })
+    .await;
+}
+
 impl StreamingServer {
     /// Build the full HTTP application (API routes + static frontend)
     /// shared by the plain and TLS listeners.
@@ -14,7 +66,6 @@ impl StreamingServer {
     #[cfg(feature = "streaming")]
     pub(super) fn build_http_app(self: &Arc<Self>) -> axum::Router {
         use axum::{routing::get, Router};
-        use tower_http::services::ServeDir;
 
         // Build API routes (protected by auth)
         let api_routes = Router::new()
@@ -44,8 +95,21 @@ impl StreamingServer {
         // static fallback carries a Host allowlist (SEC-003, DNS-rebinding
         // defense) — the API routes keep their own auth/origin checks.
         let csp = csp_header_value(self.config.csp_connect_origins.as_deref());
+        // ST-009: the confined static service replaces ServeDir — every
+        // resolved path must stay under the canonical web root, so a link
+        // planted in the root can no longer publish files outside it.
+        let static_server = Arc::clone(self);
         let static_routes = Router::new()
-            .fallback_service(ServeDir::new(&self.config.web_root))
+            .fallback_service(tower::service_fn(
+                move |req: axum::http::Request<axum::body::Body>| {
+                    let static_server = Arc::clone(&static_server);
+                    async move {
+                        Ok::<_, std::convert::Infallible>(
+                            serve_web_root_file(static_server, req).await,
+                        )
+                    }
+                },
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 StaticHostGuard::from_bind_addr(&self.addr),
                 static_host_guard_middleware,
@@ -62,7 +126,10 @@ impl StreamingServer {
 
     /// Start server with HTTP static file serving using Axum
     #[cfg(feature = "streaming")]
-    pub(super) async fn start_with_http(self: Arc<Self>) -> Result<()> {
+    pub(super) async fn start_with_http(
+        self: Arc<Self>,
+        pre_bound: Option<std::net::TcpListener>,
+    ) -> Result<()> {
         crate::debug_info!("STREAMING", "Server with HTTP listening on {}", self.addr);
 
         self.spawn_default_broadcaster();
@@ -70,10 +137,7 @@ impl StreamingServer {
 
         let app = self.build_http_app();
 
-        // Start server
-        let listener = tokio::net::TcpListener::bind(&self.addr)
-            .await
-            .map_err(|e| StreamingError::ServerError(format!("Failed to bind: {}", e)))?;
+        let listener = tokio_listener(pre_bound, &self.addr).await?;
 
         axum::serve(
             listener,
@@ -87,7 +151,10 @@ impl StreamingServer {
 
     /// Start server with HTTPS/TLS static file serving using Axum
     #[cfg(feature = "streaming")]
-    pub(super) async fn start_with_https(self: Arc<Self>) -> Result<()> {
+    pub(super) async fn start_with_https(
+        self: Arc<Self>,
+        pre_bound: Option<std::net::TcpListener>,
+    ) -> Result<()> {
         use axum_server::tls_rustls::RustlsConfig;
 
         let tls_config = self
@@ -115,23 +182,39 @@ impl StreamingServer {
         .await
         .map_err(|e| StreamingError::ServerError(format!("Failed to create TLS config: {}", e)))?;
 
-        // Parse address for axum-server
-        let addr: std::net::SocketAddr = self.addr.parse().map_err(|e| {
-            StreamingError::ServerError(format!("Invalid address '{}': {}", self.addr, e))
-        })?;
-
-        // Start HTTPS server
-        axum_server::bind_rustls(addr, rustls_config)
-            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .await
-            .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
+        // Start HTTPS server: on the bootstrap-bound listener (ST-023) when
+        // handed one, otherwise bind `addr` as before.
+        match pre_bound {
+            Some(std_listener) => {
+                let server =
+                    axum_server::from_tcp_rustls(std_listener, rustls_config).map_err(|e| {
+                        StreamingError::ServerError(format!("Failed to bind TLS listener: {}", e))
+                    })?;
+                server
+                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                    .await
+                    .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
+            }
+            None => {
+                let addr: std::net::SocketAddr = self.addr.parse().map_err(|e| {
+                    StreamingError::ServerError(format!("Invalid address '{}': {}", self.addr, e))
+                })?;
+                axum_server::bind_rustls(addr, rustls_config)
+                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                    .await
+                    .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
+            }
+        }
 
         Ok(())
     }
 
     /// Start WebSocket-only server (original implementation)
-    pub(super) async fn start_websocket_only(self: Arc<Self>) -> Result<()> {
-        let listener = TcpListener::bind(&self.addr).await?;
+    pub(super) async fn start_websocket_only(
+        self: Arc<Self>,
+        pre_bound: Option<std::net::TcpListener>,
+    ) -> Result<()> {
+        let listener = tokio_listener(pre_bound, &self.addr).await?;
         crate::debug_info!(
             "STREAMING",
             "WebSocket-only server listening on {}",
@@ -146,7 +229,10 @@ impl StreamingServer {
     }
 
     /// Start WebSocket-only server with TLS (WSS)
-    pub(super) async fn start_websocket_only_tls(self: Arc<Self>) -> Result<()> {
+    pub(super) async fn start_websocket_only_tls(
+        self: Arc<Self>,
+        pre_bound: Option<std::net::TcpListener>,
+    ) -> Result<()> {
         let tls_config = self
             .config
             .tls
@@ -156,7 +242,7 @@ impl StreamingServer {
         let rustls_config = tls_config.build_rustls_config()?;
         let acceptor = TlsAcceptor::from(Arc::new(rustls_config));
 
-        let listener = TcpListener::bind(&self.addr).await?;
+        let listener = tokio_listener(pre_bound, &self.addr).await?;
         crate::debug_info!(
             "STREAMING",
             "WebSocket-only server with TLS (WSS) listening on {}",
@@ -201,13 +287,14 @@ impl StreamingServer {
                 }
             };
             if !self.can_accept_client() {
-                crate::debug_error!(
-                    "STREAMING",
-                    "Max clients reached ({}), rejecting {} connection from {}",
+                log::warn!(
+                    "[STREAMING] Max clients reached ({}), rejecting {} connection from {}",
                     self.config.max_clients,
                     label,
                     addr
                 );
+                let mut stream = stream;
+                write_http_refusal(&mut stream, 503, "Service Unavailable", "server full").await;
                 continue;
             }
             if let Err(e) = stream.set_nodelay(true) {
@@ -244,13 +331,14 @@ impl StreamingServer {
         // indefinitely, uncapped by max_clients (SEC-004). The guard
         // releases on drop: handshake failure, timeout, or session end.
         if !self.try_add_client() {
-            crate::debug_error!(
-                "STREAMING",
-                "Max clients reached ({}), rejecting {} connection from {}",
+            log::warn!(
+                "[STREAMING] Max clients reached ({}), rejecting {} connection from {}",
                 self.config.max_clients,
                 label,
                 addr
             );
+            let mut stream = stream;
+            write_http_refusal(&mut stream, 503, "Service Unavailable", "server full").await;
             return;
         }
         let global_guard = GlobalClientGuard { server: self };
@@ -258,9 +346,11 @@ impl StreamingServer {
         let stream = match tokio::time::timeout(WS_HANDSHAKE_TIMEOUT, upgrade(stream)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(e)) => {
-                crate::debug_error!(
-                    "STREAMING",
-                    "{} transport handshake failed from {}: {}",
+                // IMP-004: a transport handshake that fails (a port probe
+                // that never speaks TLS, a scan) is routine, not an
+                // operator-actionable error.
+                log::debug!(
+                    "[STREAMING] {} transport handshake failed from {}: {}",
                     label,
                     addr,
                     e
@@ -268,9 +358,8 @@ impl StreamingServer {
                 return;
             }
             Err(_) => {
-                crate::debug_error!(
-                    "STREAMING",
-                    "{} transport handshake timed out from {} after {}s",
+                log::warn!(
+                    "[STREAMING] {} transport handshake timed out from {} after {}s",
                     label,
                     addr,
                     WS_HANDSHAKE_TIMEOUT.as_secs()
@@ -300,19 +389,26 @@ impl StreamingServer {
         {
             Ok(Ok(ws_stream)) => ws_stream,
             Ok(Err(e)) => {
-                crate::debug_error!(
-                    "STREAMING",
-                    "{} WebSocket handshake failed from {}: {}",
-                    label,
-                    addr,
-                    e
-                );
+                // IMP-004: a handshake that never started (a bare TCP
+                // readiness probe or port scan) is routine traffic, not an
+                // operator-actionable error; anything else is a client
+                // misconfiguration and warns.
+                let text = e.to_string();
+                if text.contains("Handshake not finished") {
+                    log::debug!("[STREAMING] {} probe handshake from {}: {}", label, addr, e);
+                } else {
+                    log::warn!(
+                        "[STREAMING] {} WebSocket handshake failed from {}: {}",
+                        label,
+                        addr,
+                        e
+                    );
+                }
                 return;
             }
             Err(_) => {
-                crate::debug_error!(
-                    "STREAMING",
-                    "{} WebSocket handshake timed out from {} after {}s",
+                log::warn!(
+                    "[STREAMING] {} WebSocket handshake timed out from {} after {}s",
                     label,
                     addr,
                     WS_HANDSHAKE_TIMEOUT.as_secs()
@@ -327,9 +423,13 @@ impl StreamingServer {
             .handle_ws_connection(ws_stream, &params, global_guard, label, Some(addr))
             .await
         {
-            crate::debug_error!(
-                "STREAMING",
-                "{} connection error from {}: {}",
+            // IMP-002/ST-020: a refused session (unknown pane, unreachable
+            // daemon, full session) is an expected condition — the client
+            // was told why with an Error message and a close frame, so the
+            // log stays at WARN; real session-loop failures still log at
+            // ERROR from inside the loop.
+            log::warn!(
+                "[STREAMING] {} connection refused for {}: {}",
                 label,
                 addr,
                 e

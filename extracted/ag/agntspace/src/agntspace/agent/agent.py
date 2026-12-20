@@ -5852,6 +5852,10 @@ class Agent:
     _LITERAL_PAYLOAD_ACTIONS = frozenset({"run_command", "browser_act", "browser_submit", "send_email"})  # arch:deterministic — card rendering, not policy
 
     def _confirmation_summary(self, contract_action: str, tool_input: dict | None) -> str:
+        if contract_action == "delete_transaction":
+            # Keep the entire ID, including any suffix beyond the usual preview limit.
+            target = str((tool_input or {}).get("txn_id") or "").strip()
+            return f"Archive transaction {target!r}"
         if contract_action in self._LITERAL_PAYLOAD_ACTIONS:
             if contract_action == "run_command":
                 argv = (tool_input or {}).get("argv")
@@ -6002,7 +6006,10 @@ class Agent:
         refused = self._confirmation_precheck(contract_action, tool_input)
         if refused is not None:
             return refused
-        if conversation_id and gate.consume(conversation_id, contract_action):
+        approval_target = {}
+        if contract_action == "delete_transaction":
+            approval_target["archive_summary"] = self._confirmation_summary(contract_action, tool_input)
+        if conversation_id and gate.consume(conversation_id, contract_action, **approval_target):
             self._log_activity(
                 "contract", "confirmation_approved_execution",
                 f"Executing user-confirmed action: {tool_name} ({contract_action})",
@@ -6279,7 +6286,7 @@ class Agent:
                 # turnstile "confirmed" on the LLM's own retry, which is
                 # how confirm-tier actions (update_memory, send_email, …)
                 # executed without the user ever being asked.
-                if _check.requires_confirmation:
+                if _check.requires_confirmation or _tool.contract_action == "delete_transaction":
                     _gated = self._contract_confirmation_gate(
                         _tool.contract_action, tool_name, tool_input,
                         reason="contract_confirm", reason_text=_check.reason,

@@ -2006,11 +2006,13 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_RowCoderImpl {
  *     cdef MaskUtils _mask_utils
  * 
  * cdef class ArrowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
- *     cdef object _schema
- *     cdef list _field_types
+ *     cdef object _batch_format
+ *     cdef bint _returns_table_row
 */
 struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl {
   struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FieldCoderImpl __pyx_base;
+  PyObject *_batch_format;
+  int _returns_table_row;
   PyObject *_schema;
   PyObject *_field_types;
   PyObject *_timezone;
@@ -2019,8 +2021,8 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":101
- *     cdef list decode_one_batch_from_stream(self, InputStream in_stream, size_t size)
+/* "pyflink/fn_execution/coder_impl_fast.pxd":103
+ *     cdef decode_one_batch_from_stream(self, InputStream in_stream, size_t size)
  * 
  * cdef class OverWindowArrowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
  *     cdef ArrowCoderImpl _arrow_coder
@@ -2033,7 +2035,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderI
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":105
+/* "pyflink/fn_execution/coder_impl_fast.pxd":107
  *     cdef IntCoderImpl _int_coder
  * 
  * cdef class TinyIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2045,7 +2047,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":108
+/* "pyflink/fn_execution/coder_impl_fast.pxd":110
  *     pass
  * 
  * cdef class SmallIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2057,7 +2059,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":111
+/* "pyflink/fn_execution/coder_impl_fast.pxd":113
  *     pass
  * 
  * cdef class IntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2069,7 +2071,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":114
+/* "pyflink/fn_execution/coder_impl_fast.pxd":116
  *     pass
  * 
  * cdef class BigIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2081,7 +2083,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":117
+/* "pyflink/fn_execution/coder_impl_fast.pxd":119
  *     pass
  * 
  * cdef class BooleanCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2093,7 +2095,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":120
+/* "pyflink/fn_execution/coder_impl_fast.pxd":122
  *     pass
  * 
  * cdef class FloatCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2105,7 +2107,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":123
+/* "pyflink/fn_execution/coder_impl_fast.pxd":125
  *     pass
  * 
  * cdef class DoubleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2117,7 +2119,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":126
+/* "pyflink/fn_execution/coder_impl_fast.pxd":128
  *     pass
  * 
  * cdef class BinaryCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2129,7 +2131,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":129
+/* "pyflink/fn_execution/coder_impl_fast.pxd":131
  *     pass
  * 
  * cdef class CharCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2141,7 +2143,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":132
+/* "pyflink/fn_execution/coder_impl_fast.pxd":134
  *     pass
  * 
  * cdef class BigDecimalCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2154,7 +2156,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":135
+/* "pyflink/fn_execution/coder_impl_fast.pxd":137
  *     cdef CharCoderImpl _value_coder
  * 
  * cdef class DecimalCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2169,7 +2171,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":140
+/* "pyflink/fn_execution/coder_impl_fast.pxd":142
  *     cdef CharCoderImpl _value_coder
  * 
  * cdef class DateCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2182,7 +2184,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":143
+/* "pyflink/fn_execution/coder_impl_fast.pxd":145
  *     cdef int _EPOCH_ORDINAL
  * 
  * cdef class TimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2194,7 +2196,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":146
+/* "pyflink/fn_execution/coder_impl_fast.pxd":148
  *     pass
  * 
  * cdef class TimestampCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2207,7 +2209,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":151
+/* "pyflink/fn_execution/coder_impl_fast.pxd":153
  *     cdef _decode_timestamp_data_from_stream(self, InputStream in_stream)
  * 
  * cdef class LocalZonedTimestampCoderImpl(TimestampCoderImpl):             # <<<<<<<<<<<<<<
@@ -2220,7 +2222,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCo
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":154
+/* "pyflink/fn_execution/coder_impl_fast.pxd":156
  *     cdef object _timezone
  * 
  * cdef class InstantCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2234,7 +2236,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":158
+/* "pyflink/fn_execution/coder_impl_fast.pxd":160
  *     cdef int32_t _null_nanos
  * 
  * cdef class CloudPickleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2246,7 +2248,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl 
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":161
+/* "pyflink/fn_execution/coder_impl_fast.pxd":163
  *     pass
  * 
  * cdef class PickleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2258,7 +2260,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":164
+/* "pyflink/fn_execution/coder_impl_fast.pxd":166
  *     pass
  * 
  * cdef class GenericArrayCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2271,7 +2273,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":167
+/* "pyflink/fn_execution/coder_impl_fast.pxd":169
  *     cdef FieldCoderImpl _elem_coder
  * 
  * cdef class PrimitiveArrayCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2284,7 +2286,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderIm
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":170
+/* "pyflink/fn_execution/coder_impl_fast.pxd":172
  *     cdef FieldCoderImpl _elem_coder
  * 
  * cdef class MapCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2298,7 +2300,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":174
+/* "pyflink/fn_execution/coder_impl_fast.pxd":176
  *     cdef FieldCoderImpl _value_coder
  * 
  * cdef class TupleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2312,7 +2314,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":178
+/* "pyflink/fn_execution/coder_impl_fast.pxd":180
  *     cdef size_t _field_count
  * 
  * cdef class TimeWindowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2324,7 +2326,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":181
+/* "pyflink/fn_execution/coder_impl_fast.pxd":183
  *     pass
  * 
  * cdef class CountWindowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2336,7 +2338,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl 
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":184
+/* "pyflink/fn_execution/coder_impl_fast.pxd":186
  *     pass
  * 
  * cdef class DataViewFilterCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2350,7 +2352,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderIm
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":188
+/* "pyflink/fn_execution/coder_impl_fast.pxd":190
  *     cdef PickleCoderImpl _pickle_coder
  * 
  * cdef class AvroCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2368,7 +2370,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":196
+/* "pyflink/fn_execution/coder_impl_fast.pxd":198
  *     cdef object _writer
  * 
  * cdef class LocalDateCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2380,7 +2382,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":199
+/* "pyflink/fn_execution/coder_impl_fast.pxd":201
  *     pass
  * 
  * cdef class LocalTimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2392,7 +2394,7 @@ struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl {
 };
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":202
+/* "pyflink/fn_execution/coder_impl_fast.pxd":204
  *     pass
  * 
  * cdef class LocalDateTimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2881,8 +2883,8 @@ static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_RowCode
  *     cdef MaskUtils _mask_utils
  * 
  * cdef class ArrowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
- *     cdef object _schema
- *     cdef list _field_types
+ *     cdef object _batch_format
+ *     cdef bint _returns_table_row
 */
 
 struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl {
@@ -2892,8 +2894,8 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_ArrowCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":101
- *     cdef list decode_one_batch_from_stream(self, InputStream in_stream, size_t size)
+/* "pyflink/fn_execution/coder_impl_fast.pxd":103
+ *     cdef decode_one_batch_from_stream(self, InputStream in_stream, size_t size)
  * 
  * cdef class OverWindowArrowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
  *     cdef ArrowCoderImpl _arrow_coder
@@ -2906,7 +2908,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArro
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":105
+/* "pyflink/fn_execution/coder_impl_fast.pxd":107
  *     cdef IntCoderImpl _int_coder
  * 
  * cdef class TinyIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2920,7 +2922,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderIm
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":108
+/* "pyflink/fn_execution/coder_impl_fast.pxd":110
  *     pass
  * 
  * cdef class SmallIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2934,7 +2936,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderI
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":111
+/* "pyflink/fn_execution/coder_impl_fast.pxd":113
  *     pass
  * 
  * cdef class IntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2948,7 +2950,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl {
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":114
+/* "pyflink/fn_execution/coder_impl_fast.pxd":116
  *     pass
  * 
  * cdef class BigIntCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2962,7 +2964,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImp
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":117
+/* "pyflink/fn_execution/coder_impl_fast.pxd":119
  *     pass
  * 
  * cdef class BooleanCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2976,7 +2978,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderIm
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":120
+/* "pyflink/fn_execution/coder_impl_fast.pxd":122
  *     pass
  * 
  * cdef class FloatCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -2990,7 +2992,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":123
+/* "pyflink/fn_execution/coder_impl_fast.pxd":125
  *     pass
  * 
  * cdef class DoubleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3004,7 +3006,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImp
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":126
+/* "pyflink/fn_execution/coder_impl_fast.pxd":128
  *     pass
  * 
  * cdef class BinaryCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3018,7 +3020,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImp
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":129
+/* "pyflink/fn_execution/coder_impl_fast.pxd":131
  *     pass
  * 
  * cdef class CharCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3032,7 +3034,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl 
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":132
+/* "pyflink/fn_execution/coder_impl_fast.pxd":134
  *     pass
  * 
  * cdef class BigDecimalCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3046,7 +3048,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCode
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":135
+/* "pyflink/fn_execution/coder_impl_fast.pxd":137
  *     cdef CharCoderImpl _value_coder
  * 
  * cdef class DecimalCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3060,7 +3062,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderIm
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":140
+/* "pyflink/fn_execution/coder_impl_fast.pxd":142
  *     cdef CharCoderImpl _value_coder
  * 
  * cdef class DateCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3074,7 +3076,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl 
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":143
+/* "pyflink/fn_execution/coder_impl_fast.pxd":145
  *     cdef int _EPOCH_ORDINAL
  * 
  * cdef class TimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3088,7 +3090,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl 
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":146
+/* "pyflink/fn_execution/coder_impl_fast.pxd":148
  *     pass
  * 
  * cdef class TimestampCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3103,7 +3105,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoder
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":151
+/* "pyflink/fn_execution/coder_impl_fast.pxd":153
  *     cdef _decode_timestamp_data_from_stream(self, InputStream in_stream)
  * 
  * cdef class LocalZonedTimestampCoderImpl(TimestampCoderImpl):             # <<<<<<<<<<<<<<
@@ -3117,7 +3119,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTime
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":154
+/* "pyflink/fn_execution/coder_impl_fast.pxd":156
  *     cdef object _timezone
  * 
  * cdef class InstantCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3131,7 +3133,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderIm
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":158
+/* "pyflink/fn_execution/coder_impl_fast.pxd":160
  *     cdef int32_t _null_nanos
  * 
  * cdef class CloudPickleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3145,7 +3147,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCod
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":161
+/* "pyflink/fn_execution/coder_impl_fast.pxd":163
  *     pass
  * 
  * cdef class PickleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3159,7 +3161,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImp
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":164
+/* "pyflink/fn_execution/coder_impl_fast.pxd":166
  *     pass
  * 
  * cdef class GenericArrayCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3173,7 +3175,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCo
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":167
+/* "pyflink/fn_execution/coder_impl_fast.pxd":169
  *     cdef FieldCoderImpl _elem_coder
  * 
  * cdef class PrimitiveArrayCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3187,7 +3189,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArray
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":170
+/* "pyflink/fn_execution/coder_impl_fast.pxd":172
  *     cdef FieldCoderImpl _elem_coder
  * 
  * cdef class MapCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3201,7 +3203,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl {
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":174
+/* "pyflink/fn_execution/coder_impl_fast.pxd":176
  *     cdef FieldCoderImpl _value_coder
  * 
  * cdef class TupleCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3215,7 +3217,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":178
+/* "pyflink/fn_execution/coder_impl_fast.pxd":180
  *     cdef size_t _field_count
  * 
  * cdef class TimeWindowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3229,7 +3231,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCode
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":181
+/* "pyflink/fn_execution/coder_impl_fast.pxd":183
  *     pass
  * 
  * cdef class CountWindowCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3243,7 +3245,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCod
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":184
+/* "pyflink/fn_execution/coder_impl_fast.pxd":186
  *     pass
  * 
  * cdef class DataViewFilterCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3257,7 +3259,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilter
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":188
+/* "pyflink/fn_execution/coder_impl_fast.pxd":190
  *     cdef PickleCoderImpl _pickle_coder
  * 
  * cdef class AvroCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3271,7 +3273,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl 
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":196
+/* "pyflink/fn_execution/coder_impl_fast.pxd":198
  *     cdef object _writer
  * 
  * cdef class LocalDateCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3285,7 +3287,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoder
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":199
+/* "pyflink/fn_execution/coder_impl_fast.pxd":201
  *     pass
  * 
  * cdef class LocalTimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -3299,7 +3301,7 @@ struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoder
 static struct __pyx_vtabstruct_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl *__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl;
 
 
-/* "pyflink/fn_execution/coder_impl_fast.pxd":202
+/* "pyflink/fn_execution/coder_impl_fast.pxd":204
  *     pass
  * 
  * cdef class LocalDateTimeCoderImpl(FieldCoderImpl):             # <<<<<<<<<<<<<<
@@ -23433,8 +23435,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl) __PYX_ERR(3, 101, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl) != 1)) __PYX_ERR(3, 101, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl) __PYX_ERR(3, 103, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_OverWindowArrowCoderImpl) != 1)) __PYX_ERR(3, 103, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "TinyIntCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl),
@@ -23443,8 +23445,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl) __PYX_ERR(3, 105, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl) != 1)) __PYX_ERR(3, 105, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl) __PYX_ERR(3, 107, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TinyIntCoderImpl) != 1)) __PYX_ERR(3, 107, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "SmallIntCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl),
@@ -23453,8 +23455,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl) __PYX_ERR(3, 108, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl) != 1)) __PYX_ERR(3, 108, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl) __PYX_ERR(3, 110, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_SmallIntCoderImpl) != 1)) __PYX_ERR(3, 110, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "IntCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl),
@@ -23463,8 +23465,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl) __PYX_ERR(3, 111, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl) != 1)) __PYX_ERR(3, 111, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl) __PYX_ERR(3, 113, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_IntCoderImpl) != 1)) __PYX_ERR(3, 113, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "BigIntCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl),
@@ -23473,8 +23475,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl) __PYX_ERR(3, 114, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl) != 1)) __PYX_ERR(3, 114, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl) __PYX_ERR(3, 116, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigIntCoderImpl) != 1)) __PYX_ERR(3, 116, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "BooleanCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl),
@@ -23483,8 +23485,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl) __PYX_ERR(3, 117, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl) != 1)) __PYX_ERR(3, 117, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl) __PYX_ERR(3, 119, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BooleanCoderImpl) != 1)) __PYX_ERR(3, 119, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "FloatCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl),
@@ -23493,8 +23495,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl) __PYX_ERR(3, 120, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl) != 1)) __PYX_ERR(3, 120, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl) __PYX_ERR(3, 122, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_FloatCoderImpl) != 1)) __PYX_ERR(3, 122, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "DoubleCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl),
@@ -23503,8 +23505,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl) __PYX_ERR(3, 123, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl) != 1)) __PYX_ERR(3, 123, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl) __PYX_ERR(3, 125, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DoubleCoderImpl) != 1)) __PYX_ERR(3, 125, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "BinaryCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl),
@@ -23513,8 +23515,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl) __PYX_ERR(3, 126, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl) != 1)) __PYX_ERR(3, 126, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl) __PYX_ERR(3, 128, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BinaryCoderImpl) != 1)) __PYX_ERR(3, 128, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "CharCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl),
@@ -23523,8 +23525,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl) __PYX_ERR(3, 129, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl) != 1)) __PYX_ERR(3, 129, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl) __PYX_ERR(3, 131, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CharCoderImpl) != 1)) __PYX_ERR(3, 131, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "BigDecimalCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl),
@@ -23533,8 +23535,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl) __PYX_ERR(3, 132, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl) != 1)) __PYX_ERR(3, 132, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl) __PYX_ERR(3, 134, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_BigDecimalCoderImpl) != 1)) __PYX_ERR(3, 134, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "DecimalCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl),
@@ -23543,8 +23545,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl) __PYX_ERR(3, 135, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl) != 1)) __PYX_ERR(3, 135, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl) __PYX_ERR(3, 137, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DecimalCoderImpl) != 1)) __PYX_ERR(3, 137, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "DateCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl),
@@ -23553,8 +23555,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl) __PYX_ERR(3, 140, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl) != 1)) __PYX_ERR(3, 140, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl) __PYX_ERR(3, 142, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DateCoderImpl) != 1)) __PYX_ERR(3, 142, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "TimeCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl),
@@ -23563,8 +23565,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl) __PYX_ERR(3, 143, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl) != 1)) __PYX_ERR(3, 143, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl) __PYX_ERR(3, 145, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeCoderImpl) != 1)) __PYX_ERR(3, 145, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "TimestampCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl),
@@ -23573,8 +23575,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl) __PYX_ERR(3, 146, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl) != 1)) __PYX_ERR(3, 146, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl) __PYX_ERR(3, 148, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimestampCoderImpl) != 1)) __PYX_ERR(3, 148, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "LocalZonedTimestampCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl),
@@ -23583,8 +23585,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl) __PYX_ERR(3, 151, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl) != 1)) __PYX_ERR(3, 151, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl) __PYX_ERR(3, 153, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalZonedTimestampCoderImpl) != 1)) __PYX_ERR(3, 153, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "InstantCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl),
@@ -23593,8 +23595,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl) __PYX_ERR(3, 154, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl) != 1)) __PYX_ERR(3, 154, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl) __PYX_ERR(3, 156, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_InstantCoderImpl) != 1)) __PYX_ERR(3, 156, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "CloudPickleCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl),
@@ -23603,8 +23605,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl) __PYX_ERR(3, 158, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl) != 1)) __PYX_ERR(3, 158, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl) __PYX_ERR(3, 160, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CloudPickleCoderImpl) != 1)) __PYX_ERR(3, 160, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "PickleCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl),
@@ -23613,8 +23615,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl) __PYX_ERR(3, 161, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl) != 1)) __PYX_ERR(3, 161, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl) __PYX_ERR(3, 163, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PickleCoderImpl) != 1)) __PYX_ERR(3, 163, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "GenericArrayCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl),
@@ -23623,8 +23625,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl) __PYX_ERR(3, 164, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl) != 1)) __PYX_ERR(3, 164, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl) __PYX_ERR(3, 166, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_GenericArrayCoderImpl) != 1)) __PYX_ERR(3, 166, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "PrimitiveArrayCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl),
@@ -23633,8 +23635,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl) __PYX_ERR(3, 167, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl) != 1)) __PYX_ERR(3, 167, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl) __PYX_ERR(3, 169, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_PrimitiveArrayCoderImpl) != 1)) __PYX_ERR(3, 169, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "MapCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl),
@@ -23643,8 +23645,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl) __PYX_ERR(3, 170, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl) != 1)) __PYX_ERR(3, 170, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl) __PYX_ERR(3, 172, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_MapCoderImpl) != 1)) __PYX_ERR(3, 172, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "TupleCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl),
@@ -23653,8 +23655,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl) __PYX_ERR(3, 174, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl) != 1)) __PYX_ERR(3, 174, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl) __PYX_ERR(3, 176, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TupleCoderImpl) != 1)) __PYX_ERR(3, 176, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "TimeWindowCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl),
@@ -23663,8 +23665,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl) __PYX_ERR(3, 178, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl) != 1)) __PYX_ERR(3, 178, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl) __PYX_ERR(3, 180, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_TimeWindowCoderImpl) != 1)) __PYX_ERR(3, 180, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "CountWindowCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl),
@@ -23673,8 +23675,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl) __PYX_ERR(3, 181, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl) != 1)) __PYX_ERR(3, 181, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl) __PYX_ERR(3, 183, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_CountWindowCoderImpl) != 1)) __PYX_ERR(3, 183, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "DataViewFilterCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl),
@@ -23683,8 +23685,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl) __PYX_ERR(3, 184, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl) != 1)) __PYX_ERR(3, 184, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl) __PYX_ERR(3, 186, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_DataViewFilterCoderImpl) != 1)) __PYX_ERR(3, 186, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "AvroCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl),
@@ -23693,8 +23695,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl) __PYX_ERR(3, 188, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl) != 1)) __PYX_ERR(3, 188, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl) __PYX_ERR(3, 190, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_AvroCoderImpl) != 1)) __PYX_ERR(3, 190, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "LocalDateCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl),
@@ -23703,8 +23705,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl) __PYX_ERR(3, 196, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl) != 1)) __PYX_ERR(3, 196, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl) __PYX_ERR(3, 198, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalDateCoderImpl) != 1)) __PYX_ERR(3, 198, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "LocalTimeCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl),
@@ -23713,8 +23715,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl) __PYX_ERR(3, 199, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl) != 1)) __PYX_ERR(3, 199, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl) __PYX_ERR(3, 201, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalTimeCoderImpl) != 1)) __PYX_ERR(3, 201, __pyx_L1_error)
   __pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl = __Pyx_ImportType_3_3_2(__pyx_t_1, "pyflink.fn_execution.coder_impl_fast", "LocalDateTimeCoderImpl",
   #if defined(PYPY_VERSION_NUM) && PYPY_VERSION_NUM < 0x050B0000
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl),
@@ -23723,8 +23725,8 @@ static int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate) {
   #else
   sizeof(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl), __PYX_GET_STRUCT_ALIGNMENT_3_3_2(struct __pyx_obj_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl),
   #endif
-  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl) __PYX_ERR(3, 202, __pyx_L1_error)
-  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl) != 1)) __PYX_ERR(3, 202, __pyx_L1_error)
+  __Pyx_ImportType_CheckSize_Warn_3_3_2); if (!__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl) __PYX_ERR(3, 204, __pyx_L1_error)
+  if (unlikely(__Pyx_GetVtable(__pyx_mstate->__pyx_ptype_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl, (void**)&__pyx_vtabptr_7pyflink_12fn_execution_15coder_impl_fast_LocalDateTimeCoderImpl) != 1)) __PYX_ERR(3, 204, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   __pyx_t_1 = PyImport_ImportModule("pyflink.fn_execution.table.aggregate_fast"); if (unlikely(!__pyx_t_1)) __PYX_ERR(4, 21, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);

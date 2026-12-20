@@ -79,11 +79,21 @@ def _command_failed(exit_code, output: str) -> bool:
 
 
 _TEST_RUNNER_RE = re.compile(
-    r"(?:^|[;&|]\s*)(?:"
+    r"(?:^|[;&|]\s*)(?:(?:[A-Za-z_]\w*=\S+\s+)+|tokensafe\s+wrap\s+['\"]?(?:[A-Za-z_]\w*=\S+\s+)*)?(?:"
     r"pytest|py\.test|python3?\s+-m\s+(?:pytest|unittest)|"
-    r"(?:npm|yarn|pnpm)\s+(?:run\s+)?test\b|go\s+test\b|cargo\s+test\b|"
+    r"(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b|go\s+test\b|cargo\s+test\b|"
     r"vitest|jest|npx\s+(?:vitest|jest)|tokensafe\s+tests\b"
     r")", re.IGNORECASE)
+
+_HOOK_CI_FAILURE_RE = re.compile(
+    r"'CI'\s+is\s+not\s+recognized\s+as\s+an\s+internal\s+or\s+external\s+command",
+    re.IGNORECASE,
+)
+
+_ERROR_LINE_RE = re.compile(
+    r"(?:error|exception|traceback|fatal:|not recognized|cannot find|enoent|syntaxerror|failed|denied|refused|mismatch|missing\s+)",
+    re.IGNORECASE,
+)
 
 
 def _is_test_runner_command(cmd: str) -> bool:
@@ -93,6 +103,11 @@ def _is_test_runner_command(cmd: str) -> bool:
     pytest command into this turn's guard as if it were a dead-end.
     """
     return bool(_TEST_RUNNER_RE.search(str(cmd or "")))
+
+
+def _is_hook_induced_ci_error(output: str) -> bool:
+    """True when a Windows shell rejected a POSIX `CI=true` prefix injected by a hook."""
+    return bool(_HOOK_CI_FAILURE_RE.search(str(output or "")))
 
 
 def _failure_summary(cmd: str, exit_code, output: str) -> str:
@@ -118,8 +133,12 @@ def _failure_summary(cmd: str, exit_code, output: str) -> str:
         else:
             label = one_line(flat, 70)
     out_lines = [ln for ln in str(output or "").strip().splitlines() if ln.strip()]
-    reason = one_line(out_lines[-1], 70) if out_lines else ""
-    summary = f"Command failed (exit {exit_code or 'err'}): {label}"
+    # Prefer a diagnostic line over a trailing separator like "---BUNNY/LOCAL PROCS---".
+    err_lines = [ln for ln in out_lines if _ERROR_LINE_RE.search(ln) and not ln.strip().startswith("---")]
+    non_banner = [ln for ln in out_lines if not re.match(r"^[-=]{3,}.*[-=]{3,}$", ln.strip())]
+    picked = err_lines[-1] if err_lines else (non_banner[-1] if non_banner else (out_lines[-1] if out_lines else ""))
+    reason = one_line(picked, 70) if picked else ""
+    summary = f"Command failed (exit {exit_code if exit_code is not None else 'err'}): {label}"
     if reason and reason.lower() not in label.lower():
         summary += f" — {reason}"
     return one_line(summary, 200)
@@ -161,12 +180,17 @@ def main():
             # server is reachable, so strict PreToolUse enforcement may keep
             # denying raw reads instead of degrading to advise.
             try:
-                from tokensafe.protocol_enforcement import note_mcp_tool_used
-                note_mcp_tool_used(
-                    tool_name,
-                    session_id=str(payload.get("conversationId") or payload.get("session_id") or ""),
-                    agent="antigravity",
+                resp_obj = payload.get("toolResponse") or payload.get("tool_response") or {}
+                call_failed = bool(payload.get("isError")) or (
+                    isinstance(resp_obj, dict) and bool(resp_obj.get("isError") or resp_obj.get("error"))
                 )
+                if not call_failed:
+                    from tokensafe.protocol_enforcement import note_mcp_tool_used
+                    note_mcp_tool_used(
+                        tool_name,
+                        session_id=str(payload.get("conversationId") or payload.get("session_id") or ""),
+                        agent="antigravity",
+                    )
             except Exception:
                 pass
 
@@ -248,7 +272,12 @@ def main():
                         exit_code = derived
                 is_failed = _command_failed(exit_code, output_str)
 
-                if is_failed and cmd and not (exit_code is not None and _is_test_runner_command(cmd)):
+                if (
+                    is_failed
+                    and cmd
+                    and not (exit_code is not None and _is_test_runner_command(cmd))
+                    and not _is_hook_induced_ci_error(output_str)
+                ):
                     try:
                         from tokensafe.mistakes import MistakesLedger
                         hook_cwd = _payload_root(payload)

@@ -29,6 +29,7 @@ from .plan_graph import PlanGraphError, validate_plan_edges
 from . import runtime_gates
 from . import budget_gate
 from guardianhub.agents import eval_selection
+from guardianhub.agents import governance
 from .constants import get_activity_options
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
@@ -51,6 +52,15 @@ def _plan_steps(plan: Any) -> List[Any]:
     if isinstance(plan, dict):
         return list(plan.get("steps") or [])
     return list(getattr(plan, "steps", None) or [])
+
+
+def _plan_is_empty(plan_dump: Any) -> bool:
+    """A plan nothing can run: no steps and no gate it asks for (a gate-only plan, e.g. a preflight, is not empty)."""
+    if not isinstance(plan_dump, dict):
+        return False
+    gates = plan_dump.get("enable_gates") or {}
+    required = gates.get("required_gates") if isinstance(gates, dict) else None
+    return not plan_dump.get("steps") and not required
 
 
 def _remediation_not_performed(request: "MissionRequest") -> bool:
@@ -211,7 +221,7 @@ class SpecialistMissionWorkflow:
 
                 item["status"] = gateway_status
                 updated_any = True
-                if str(gate or "").upper() == runtime_gates.RISK_GATE and workflow.patched("runtime-risk-review-v1"):
+                if runtime_gates.is_runtime_gate(gate) and workflow.patched("runtime-risk-review-v1"):
                     item["decided_by"] = actor
                     item["reason"] = payload.get("reason")
                 break
@@ -222,7 +232,7 @@ class SpecialistMissionWorkflow:
 
         logger.info(f"[GATE UPDATE SIGNAL] Updated gate - {gate} ? : {updated_any}")
 
-        if updated_any and str(gate or "").upper() == runtime_gates.RISK_GATE \
+        if updated_any and runtime_gates.is_runtime_gate(gate) \
                 and workflow.patched("runtime-risk-review-v1"):
             # A runtime gate: Sutram's graph is waiting on the specialist, not on this gate, so no callback; the
             # decision goes on the timeline and the waiting workflow carries on (_hold_for_risk_review)
@@ -399,7 +409,8 @@ class SpecialistMissionWorkflow:
         if status == "PARTIAL":
             await self._ledger_close("COMPLETED", "Partial success: not every plan step attained its objective")
         elif status == "HALTED":
-            await self._ledger_close("FAILED", f"Halted by tactical audit: {(result or {}).get('reason', '')}")
+            by = "the planner" if (result or {}).get("halted_by") == "planner" else "tactical audit"
+            await self._ledger_close("FAILED", f"Halted by {by}: {(result or {}).get('reason', '')}")
         else:
             await self._ledger_close(status)
         await self._check_budget(self._budget_request, "end", final=True)
@@ -430,8 +441,7 @@ class SpecialistMissionWorkflow:
             check = await workflow.execute_activity(
                 "check_mission_budget",
                 arg={"tenant_id": self._ledger_tenant, "session_id": self._ledger_session,
-                     "metadata": {k: v for k, v in (request.metadata or {}).items()
-                                  if k in ("budget_usd", "budget_tokens")},
+                     "metadata": governance.for_agents(request.metadata),
                      "checkpoint": checkpoint, "final": final},
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RetryPolicy(maximum_attempts=2),
@@ -442,9 +452,30 @@ class SpecialistMissionWorkflow:
         band = (check or {}).get("band")
         if band and budget_gate.worse(band, self._budget_band):
             self._budget_band = band
-            workflow.logger.warning(f"💰 [BUDGET] {request.session_id}: {band} at {checkpoint} (shadow)")
+            workflow.logger.warning(f"💰 [BUDGET] {request.session_id}: {band} at {checkpoint}"
+                                    f"{'' if (check or {}).get('hold') else ' (shadow)'}")
             await self._post_timeline(request, budget_gate.timeline_event(check, checkpoint))
         return check
+
+    async def _enforce_budget(self, request: Optional[MissionRequest], checkpoint: str):
+        """The budget check; over the limit on an enforcing policy with budget.on_over=hold, a RUNTIME_BUDGET hold.
+        None to go on; the HALTED result when the hold is rejected."""
+        check = await self._check_budget(request, checkpoint)
+        if not check or not check.get("hold") or request is None or not workflow.patched("budget-hold-v1"):
+            return None
+        if getattr(self, "_budget_approved", False):
+            return None          # one approval covers the rest of the run
+        item = runtime_gates.runtime_hold_gate(
+            runtime_gates.BUDGET_GATE,
+            f"Held for budget review: {budget_gate.summary(check)} at {checkpoint}. Approve to go on, or reject to "
+            f"stop the mission.",
+            {"checkpoint": checkpoint, "band": check.get("band"), "ratio": check.get("ratio"),
+             "usage": check.get("usage"), "limits": check.get("limits"), "profile": check.get("profile")},
+            request.metadata, runtime_gates.staged_approver(self.gate_statuses))
+        held = await self._hold_for_review(request, item, "budget review")
+        if held is None:
+            self._budget_approved = True
+        return held
 
     async def _record_scores(self, session_id: Optional[str], scores: List[Dict[str, Any]]) -> None:
         """Gate decisions as scores on the mission's Langfuse trace (best effort; replays skip the call)."""
@@ -467,11 +498,16 @@ class SpecialistMissionWorkflow:
         clearance). None when approved; the HALTED result when rejected or when nobody decides in time."""
         item = runtime_gates.risk_review_gate(decision, risk_score, justification, error_message, request.metadata,
                                               runtime_gates.staged_approver(self.gate_statuses))
+        return await self._hold_for_review(request, item, "risk review")
+
+    async def _hold_for_review(self, request: MissionRequest, item: Dict[str, Any], what: str):
+        """A runtime gate (risk, budget or plan review): added to the gates, a timeline card, then a wait for its
+        approver. None when approved; the HALTED result when rejected or when nobody decides in time."""
+        gateway = str(item.get("gateway") or runtime_gates.RISK_GATE).upper()
         self.gate_statuses = [g for g in self.gate_statuses
-                              if not (isinstance(g, dict) and str(g.get("gateway") or "").upper()
-                                      == runtime_gates.RISK_GATE)] + [item]
+                              if not (isinstance(g, dict) and str(g.get("gateway") or "").upper() == gateway)] + [item]
         self._risk_request = request
-        workflow.logger.warning(f"⏸️ [RISK_REVIEW] {request.session_id}: {item['message']}")
+        workflow.logger.warning(f"⏸️ [{gateway}] {request.session_id}: {item['message']}")
         await self._post_timeline(request, runtime_gates.timeline_event(item, "PENDING"))
         hours = item["evidence"]["review_hours"]
         try:
@@ -488,8 +524,8 @@ class SpecialistMissionWorkflow:
             who = item.get("decided_by")
             why = item.get("reason")
             return {"status": "HALTED", "mission_id": request.session_id,
-                    "reason": f"Rejected at risk review{f' by {who}' if who else ''}{f': {why}' if why else ''}"}
-        workflow.logger.info(f"▶️ [RISK_REVIEW] {request.session_id}: approved by {item.get('decided_by')}")
+                    "reason": f"Rejected at {what}{f' by {who}' if who else ''}{f': {why}' if why else ''}"}
+        workflow.logger.info(f"▶️ [{gateway}] {request.session_id}: approved by {item.get('decided_by')}")
         return None
 
     async def _collect_evaluations(self) -> None:
@@ -767,6 +803,13 @@ class SpecialistMissionWorkflow:
                 workflow.logger.info(f"🧭 [PLAN] {len(edge_report['unproven'])} unproven dependencies kept (report mode)")
         anchored_data["proposed_plan"] = plan_dump
 
+        # No steps (the planner answered instead of planning, twice): stop with the reason, not an empty proposal
+        # that nobody can approve (19 Dec, testing3, YO_Mission__1IHCM7F2C)
+        if workflow.patched("empty-plan-halt-v1") and _plan_is_empty(plan_dump):
+            workflow.logger.error(f"🛑 [PLAN] {request.agent_name}: the planner returned no steps; stopping")
+            return {"status": "HALTED", "mission_id": request.session_id, "halted_by": "planner",
+                    "reason": f"{request.agent_name} could not plan this mission: its planner returned no steps it can run"}
+
         # =====================================================================
         # 🟢 DYNAMIC GATE SYNCHRONIZATION FROM PROPOSED PLAN ENABLE_GATES
         # =====================================================================
@@ -778,14 +821,38 @@ class SpecialistMissionWorkflow:
         )
 
         self._sync_dynamic_gates(enable_gates)
-        await self._check_budget(request, "planning")
+
+        # Plan confidence (runtime policy plan.min_confidence): below it, a RUNTIME_PLAN hold (enforce) or a card
+        if workflow.patched("plan-confidence-v1") and isinstance(plan_dump, dict):
+            pb = runtime_gates.plan_band(plan_dump.get("confidence_score"), request.metadata)
+            if pb["band"] == "hold":
+                item = runtime_gates.runtime_hold_gate(
+                    runtime_gates.PLAN_GATE,
+                    f"Held for plan review: the plan's confidence is {pb['confidence']:.2f}, below "
+                    f"{pb['min_confidence']:.2f}. Approve to run it, or reject to stop the mission.",
+                    {"confidence": pb["confidence"], "min_confidence": pb["min_confidence"],
+                     "steps": len(plan_dump.get("steps") or [])},
+                    request.metadata, runtime_gates.staged_approver(self.gate_statuses))
+                if pb["enforce"]:
+                    held = await self._hold_for_review(request, item, "plan review")
+                    if held is not None:
+                        return held
+                else:
+                    workflow.logger.warning(f"📉 [RUNTIME_PLAN] {request.session_id}: would hold (shadow)")
+                    await self._post_timeline(request, {**runtime_gates.timeline_event(item, "PENDING"),
+                                                        "status": "info",
+                                                        "title": "Would hold for plan review (shadow)"})
+
+        held = await self._enforce_budget(request, "planning")
+        if held is not None:
+            return held
 
         # =====================================================================
         # 5. 🛡️ TACTICAL AUDIT: The Safety Gate (Narasimha)
         # =====================================================================
         workflow.logger.info(f"⏳ [GATEKEEPER] Active gate states: {self.gate_statuses}")
         workflow.logger.info(
-            f"🛡️ [TACTICAL] Running safety audit | Risk threshold: {request.metadata.get('risk_threshold', 0.7)}")
+            f"🛡️ [TACTICAL] Running safety audit | Risk threshold: {runtime_gates.thresholds(request.metadata)['hold_at']}")
 
         audit = await workflow.execute_activity(
             mapping[ActivityRoles.TACTICAL],
@@ -793,7 +860,7 @@ class SpecialistMissionWorkflow:
                 proposed_plan=request.macro_plan,
                 recon_intelligence=intelligence,
                 history_intelligence=past_lessons,
-                risk_threshold=request.metadata.get("risk_threshold", 0.7),
+                risk_threshold=runtime_gates.thresholds(request.metadata)["hold_at"],
                 metadata=request.metadata,
                 **request.technical_context
             ),
@@ -971,7 +1038,9 @@ class SpecialistMissionWorkflow:
         )
 
         logger.debug(f"🎯 [DEBRIEF] Created SummaryBrief: - {debrief_brief.model_dump()}")
-        await self._check_budget(request, "execution")
+        held = await self._enforce_budget(request, "execution")
+        if held is not None:
+            return held
 
         final_report: IntelligenceReport = await workflow.execute_activity(
             mapping[ActivityRoles.DEBRIEF],

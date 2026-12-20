@@ -79,6 +79,10 @@ class SiteProviderOptions:
             default_stack (str | Unset): The stack the create form opens on for this line when the customer has not chosen
                 one: the line's own product (Node on Developer Hosting, Nextcloud on the Nextcloud line), otherwise the first of
                 `stacks` in display order. Always a member of `stacks`, or empty when `stacks` is empty. Example: wordpress.
+            default_application (str | Unset): The fleet application the create form pre-selects with `default_stack` on a
+                line whose product is one application on a choice stack (Magento Open Source on the Magento line), or empty.
+                Always an application `default_stack` installs. A plan that names its own application still wins, and so does
+                the customer's choice. Example: magento.
             wordpress_install (SiteProviderOptionsWordpressInstall | Unset): What the create wizard's "Advanced" install
                 options may offer, from the same rule `POST /v1/sites` validates `wp_locale` and `wp_version` against.
     """
@@ -94,6 +98,7 @@ class SiteProviderOptions:
     deploy_targets: list[SiteDeployTargetOffer]
     labels: SiteProviderOptionsLabels | Unset = UNSET
     default_stack: str | Unset = UNSET
+    default_application: str | Unset = UNSET
     wordpress_install: SiteProviderOptionsWordpressInstall | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -131,6 +136,8 @@ class SiteProviderOptions:
 
         default_stack = self.default_stack
 
+        default_application = self.default_application
+
         wordpress_install: dict[str, Any] | Unset = UNSET
         if not isinstance(self.wordpress_install, Unset):
             wordpress_install = self.wordpress_install.to_dict()
@@ -154,6 +161,8 @@ class SiteProviderOptions:
             field_dict["labels"] = labels
         if default_stack is not UNSET:
             field_dict["default_stack"] = default_stack
+        if default_application is not UNSET:
+            field_dict["default_application"] = default_application
         if wordpress_install is not UNSET:
             field_dict["wordpress_install"] = wordpress_install
 
@@ -212,6 +221,8 @@ class SiteProviderOptions:
 
         default_stack = d.pop("default_stack", UNSET)
 
+        default_application = d.pop("default_application", UNSET)
+
         _wordpress_install = d.pop("wordpress_install", UNSET)
         wordpress_install: SiteProviderOptionsWordpressInstall | Unset
         if isinstance(_wordpress_install, Unset):
@@ -231,6 +242,7 @@ class SiteProviderOptions:
             deploy_targets=deploy_targets,
             labels=labels,
             default_stack=default_stack,
+            default_application=default_application,
             wordpress_install=wordpress_install,
         )
 

@@ -254,6 +254,9 @@ def _observe_step(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[
         step_id = step.get("step_id") or "step"
         tool = step.get("tool_name") or step_id
         board_meta = board.get("metadata") or {}
+        if session_id:
+            from guardianhub.observability.context_utils import bind
+            bind(str(session_id), board_meta)
         agent = step.get("agent_name") or board.get("agent_name") or board_meta.get("agent_name")
         span = obs.start_span(f"step.{tool}", session_id, input=step.get("tool_args"),
                               metadata={"step_id": step_id, "agent": agent},
@@ -420,6 +423,9 @@ def _phase_context(contract: Dict[str, Any]) -> Dict[str, Optional[str]]:
     """session / tenant / agent from a lifecycle contract (SovereignBaseContract or a raw dict)."""
     metadata = contract.get("metadata") or {}
     session_id = contract.get("session_id") or contract.get("correlation_id") or metadata.get("session_id")
+    if session_id:
+        from guardianhub.observability.context_utils import bind
+        bind(str(session_id), metadata)          # a gate's or dispatch's session joins its run's trace
     tenant_id = contract.get("tenant_id") or metadata.get("tenant_id")
     if not tenant_id:
         try:  # set per activity by the Temporal tenant interceptor

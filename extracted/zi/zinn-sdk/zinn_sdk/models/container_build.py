@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_build_failure_code import ContainerBuildFailureCode
 from ..models.container_build_status import ContainerBuildStatus
 from ..types import UNSET, Unset
 
@@ -31,6 +32,11 @@ class ContainerBuild:
         created_at (datetime.datetime):
         started_at (datetime.datetime | None):
         finished_at (datetime.datetime | None):
+        failure_code (ContainerBuildFailureCode | Unset): A failed build's cause in a form the dashboard explains in the
+            customer's language: `web_page` (the link fetched a web page, not a repository), `no_dockerfile` (no Dockerfile
+            at the given path), `not_in_context` (a COPY/ADD source is not in the repository). Empty when the cause is not
+            one of these.
+        failure_file (str | Unset): The Dockerfile path or COPY/ADD source the failure names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.
     """
 
@@ -47,6 +53,8 @@ class ContainerBuild:
     created_at: datetime.datetime
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
+    failure_code: ContainerBuildFailureCode | Unset = UNSET
+    failure_file: str | Unset = UNSET
     log_tail: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -86,6 +94,12 @@ class ContainerBuild:
         else:
             finished_at = self.finished_at
 
+        failure_code: str | Unset = UNSET
+        if not isinstance(self.failure_code, Unset):
+            failure_code = self.failure_code.value
+
+        failure_file = self.failure_file
+
         log_tail = self.log_tail
 
         field_dict: dict[str, Any] = {}
@@ -107,6 +121,10 @@ class ContainerBuild:
                 "finished_at": finished_at,
             }
         )
+        if failure_code is not UNSET:
+            field_dict["failure_code"] = failure_code
+        if failure_file is not UNSET:
+            field_dict["failure_file"] = failure_file
         if log_tail is not UNSET:
             field_dict["log_tail"] = log_tail
 
@@ -172,6 +190,15 @@ class ContainerBuild:
 
         finished_at = _parse_finished_at(d.pop("finished_at"))
 
+        _failure_code = d.pop("failure_code", UNSET)
+        failure_code: ContainerBuildFailureCode | Unset
+        if isinstance(_failure_code, Unset):
+            failure_code = UNSET
+        else:
+            failure_code = ContainerBuildFailureCode(_failure_code)
+
+        failure_file = d.pop("failure_file", UNSET)
+
         log_tail = d.pop("log_tail", UNSET)
 
         container_build = cls(
@@ -188,6 +215,8 @@ class ContainerBuild:
             created_at=created_at,
             started_at=started_at,
             finished_at=finished_at,
+            failure_code=failure_code,
+            failure_file=failure_file,
             log_tail=log_tail,
         )
 

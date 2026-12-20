@@ -37,7 +37,9 @@ from tkv.integrations.sglang._resolution import (  # noqa: F401  (re-exported)
     _PRE_RESOLUTION_STEP,
     _SGLANG_BASE,
     _TKV_ATTENTION_BACKEND,
+    _TKV_BF16_KV_CACHE_DTYPE,
     _TKV_BYPASS_KV_CACHE_DTYPE,
+    _TKV_BYPASS_KV_CACHE_DTYPES,
     _TKV_DECLARATION_SOURCE,
     _TKV_KV_CACHE_DTYPE,
     _TKV_KV_CACHE_DTYPES,
@@ -497,9 +499,9 @@ def _create_tkv_multi_step_backend(runner, topk: int, speculative_num_steps: int
 
 
 def _is_tkv_bypass(runner) -> bool:
-    "Return whether the run selected tkv-bypass mode."
+    "Return whether the run selected tkv-bypass / tkv-bf16 mode."
     sa = runner_args(runner)
-    return getattr(sa, "kv_cache_dtype", None) == _TKV_BYPASS_KV_CACHE_DTYPE
+    return getattr(sa, "kv_cache_dtype", None) in _TKV_BYPASS_KV_CACHE_DTYPES
 
 
 def _require_seam(fn, param: str, where: str) -> None:
@@ -543,8 +545,10 @@ def _config_plan():
 
 
 def _adopt_bypass_kv_cache_dtype(slot) -> None:
-    "Bind tkv-bypass to the dtype required by the native slot."
-    _config_plan().adapter.bind_cache_dtype(_TKV_BYPASS_KV_CACHE_DTYPE, slot.cache_dtype)
+    "Bind tkv-bypass and tkv-bf16 to the dtype required by the native slot."
+    adapter = _config_plan().adapter
+    for dtype_name in _TKV_BYPASS_KV_CACHE_DTYPES:
+        adapter.bind_cache_dtype(dtype_name, slot.cache_dtype)
 
 
 def register() -> None:

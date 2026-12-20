@@ -23,6 +23,7 @@
 #include "function/rewrite_function.h"
 #include "function/schema/vector_node_rel_functions.h"
 #include "main/client_context.h"
+#include "main/database.h"
 #include "main/database_manager.h"
 #include "transaction/transaction.h"
 #include <format>
@@ -34,13 +35,12 @@ using namespace lbug::catalog;
 namespace lbug {
 namespace binder {
 
-// Returns true only for attached native LBUG databases. Foreign attached databases
-// (sqlite/duckdb/postgres/...) must not participate in default-database or rel-context
-// resolution: rel tables referencing foreign node tables live in the main catalog and
-// unqualified names must keep resolving there. Unknown (e.g. detached) names are not
-// LBUG databases rather than an error: stale shadow entries can outlive their database
-// (DETACH leaves shadows behind), and binding must keep resolving around them.
-static bool isLbugDatabase(main::DatabaseManager* dbManager, const std::string& dbName) {
+// Returns true for attached databases that own their own graph catalog (native LBUG
+// attachments and writable/DuckDB-style storage extensions where ownsCatalog() is true).
+// Legacy foreign attached databases (sqlite/duckdb/postgres/...) inject shadow entries
+// into the main catalog and must not participate in default-database or rel-context
+// resolution. Unknown (e.g. detached) names return false rather than throwing.
+static bool isCatalogOwningDatabase(main::DatabaseManager* dbManager, const std::string& dbName) {
     auto* attached = [&]() -> main::AttachedDatabase* {
         try {
             return dbManager->getAttachedDatabase(dbName);
@@ -48,7 +48,8 @@ static bool isLbugDatabase(main::DatabaseManager* dbManager, const std::string& 
             return nullptr;
         }
     }();
-    return attached != nullptr && attached->getDBType() == ATTACHED_LBUG_DB_TYPE;
+    return attached != nullptr &&
+           (attached->getDBType() == ATTACHED_LBUG_DB_TYPE || attached->ownsCatalog());
 }
 
 // A graph pattern contains node/rel and a set of key-value pairs associated with the variable. We
@@ -88,6 +89,9 @@ QueryGraph Binder::bindPatternElement(const PatternElement& patternElement, bool
     }
     if (patternElement.hasPathName()) {
         auto pathName = patternElement.getPathName();
+        if (scope.contains(pathName)) {
+            throw BinderException(std::format("Variable {} already exists.", pathName));
+        }
         auto pathExpression = createPath(pathName, nodeAndRels);
         if (isOptionalMatch) {
             pathExpression->setOptional();
@@ -241,7 +245,7 @@ std::shared_ptr<RelExpression> Binder::bindQueryRel(const RelPattern& relPattern
     for (auto* node : {leftNode.get(), rightNode.get()}) {
         for (auto* entry : node->getEntries()) {
             auto dbName = node->getDbName(entry);
-            if (dbName.empty() || !isLbugDatabase(dbManager, dbName)) {
+            if (dbName.empty() || !isCatalogOwningDatabase(dbManager, dbName)) {
                 invalidContext = true;
             } else if (contextDbName.empty()) {
                 contextDbName = dbName;
@@ -818,45 +822,13 @@ static std::vector<TableCatalogEntry*> sortEntries(const table_catalog_entry_set
 namespace {
 
 // Scan-substitute entries (local child clones carrying a wrapper scan function) must outlive
-// the bound statement that references them. Cache them per PartitionRef so repeated binds of
-// the same remote partition reuse one stable entry. Note: a wrapper that swaps its scan
-// function for an already-bound partition within one process lifetime will keep serving the
-// function captured at first bind.
-std::mutex& scanEntryMutex() {
-    static std::mutex mtx;
-    return mtx;
-}
-
-struct ScanEntryKey {
-    const void* database;
-    const void* scanFunction;
-    bool operator==(const ScanEntryKey& other) const {
-        return database == other.database && scanFunction == other.scanFunction;
-    }
-};
-
-struct ScanEntryKeyHasher {
-    uint64_t operator()(const ScanEntryKey& key) const {
-        return std::hash<const void*>{}(key.database) * 31 +
-               std::hash<const void*>{}(key.scanFunction);
-    }
-};
-
-std::unordered_map<ScanEntryKey, std::unique_ptr<TableCatalogEntry>, ScanEntryKeyHasher>&
-scanEntryCache() {
-    static std::unordered_map<ScanEntryKey, std::unique_ptr<TableCatalogEntry>, ScanEntryKeyHasher>
-        cache;
-    return cache;
-}
-
-// Entries are cached per (database, wrapper scan function) so repeated binds reuse one stable
-// substitute without leaking state across databases.
+// the bound statement that references them. Retain them on Database (invalidated when
+// globalCatalogPlanVersion advances) so repeated binds reuse one stable entry without leaking
+// process-global state across Database lifetimes or ALTER TABLE.
 TableCatalogEntry* retainPartitionedScanEntry(std::unique_ptr<TableCatalogEntry> entry,
     main::ClientContext* clientContext, const void* scanFunctionIdentity) {
-    ScanEntryKey key{clientContext->getDatabase(), scanFunctionIdentity};
-    std::lock_guard lck{scanEntryMutex()};
-    auto [it, inserted] = scanEntryCache().emplace(key, std::move(entry));
-    return it->second.get();
+    return clientContext->getDatabase()->retainPartitionedScanEntry(std::move(entry),
+        scanFunctionIdentity);
 }
 
 } // namespace
@@ -967,7 +939,7 @@ Binder::bindNodeTableEntries(const std::vector<std::string>& tableNames) const {
         defaultGraphCatalog != nullptr) {
         catalog = defaultGraphCatalog;
     } else if (dbManager->hasDefaultDatabase() &&
-               isLbugDatabase(dbManager, dbManager->getDefaultDatabase())) {
+               isCatalogOwningDatabase(dbManager, dbManager->getDefaultDatabase())) {
         activeDbName = dbManager->getDefaultDatabase();
         catalog = dbManager->getAttachedDatabase(activeDbName)->getCatalog();
     } else {
@@ -1048,7 +1020,7 @@ std::pair<TableCatalogEntry*, std::string> Binder::bindNodeTableEntry(
             defaultGraphCatalog != nullptr) {
             catalog = defaultGraphCatalog;
         } else if (dbManager->hasDefaultDatabase() &&
-                   isLbugDatabase(dbManager, dbManager->getDefaultDatabase())) {
+                   isCatalogOwningDatabase(dbManager, dbManager->getDefaultDatabase())) {
             resolvedDbName = dbManager->getDefaultDatabase();
             catalog = dbManager->getAttachedDatabase(resolvedDbName)->getCatalog();
         } else {
@@ -1088,7 +1060,7 @@ Binder::bindRelGroupEntries(const std::vector<std::string>& tableNames,
                defaultGraphCatalog != nullptr) {
         catalog = defaultGraphCatalog;
     } else if (dbManager->hasDefaultDatabase() &&
-               isLbugDatabase(dbManager, dbManager->getDefaultDatabase())) {
+               isCatalogOwningDatabase(dbManager, dbManager->getDefaultDatabase())) {
         activeDbName = dbManager->getDefaultDatabase();
     } else {
         catalog = Catalog::Get(*clientContext);

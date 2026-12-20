@@ -17,9 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pydantic_ai import Agent
+from pydantic_ai import Agent, UserPromptNode
 from pydantic_ai import Agent as _Agent
-from pydantic_ai._agent_graph import End, UserPromptNode
 from pydantic_ai.messages import (
     FinalResultEvent,
     FunctionToolCallEvent,
@@ -31,6 +30,7 @@ from pydantic_ai.messages import (
     ThinkingPartDelta,
 )
 from pydantic_ai.workspaces import WorkspaceError
+from pydantic_graph import End
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
@@ -72,8 +72,9 @@ from apps.cli.widgets.queued_panel import QueuedWidget
 from apps.cli.widgets.status_bar import StatusBar
 from apps.cli.widgets.subagents_panel import SubagentsWidget
 from apps.cli.widgets.todos_panel import TodosWidget
-from pydantic_deep.deps import DEFAULT_USAGE_LIMITS
+from pydantic_deep.deps import DEFAULT_USAGE_LIMITS, DeepAgentDeps
 from pydantic_deep.features.forking.types import PendingApprovalRequest
+from pydantic_deep.types import Todo
 
 _FORK_POLL_INTERVAL_S: float = 0.5
 
@@ -285,6 +286,7 @@ class ChatScreen(Screen):
         # fire before on_mount (or after a screen swap), so the attribute must
         # exist for the whole screen lifetime (C6).
         super().__init__(*args, **kwargs)
+        self._posted_todos: list[Todo] = []
         self._pending_images = []
         self._attachment_labels = []
         #: True once the >=90% context warning has fired; reset below 85% so the
@@ -316,6 +318,7 @@ class ChatScreen(Screen):
         """Show welcome banner, init session, focus input."""
         self._init_session()
         self._init_subagents()
+        self._post_todos(self.app.deps)
         self.call_later(self._show_welcome)
         self.query_one(InputArea).focus_input()
 
@@ -1016,6 +1019,7 @@ class ChatScreen(Screen):
                                             app.push_screen(_overlay)
 
                                 elif isinstance(event, FunctionToolResultEvent):
+                                    self._post_todos(deps)
                                     tool_name = getattr(event.part, "tool_name", "unknown")
                                     call_id = getattr(event.part, "tool_call_id", tool_name)
                                     raw = str(getattr(event.part, "content", event.content))
@@ -1195,6 +1199,7 @@ class ChatScreen(Screen):
                                                 )
                                                 msg_list.scroll_end(animate=False)
                                         elif isinstance(event, FunctionToolResultEvent):
+                                            self._post_todos(deps)
                                             tool_name = getattr(event.part, "tool_name", "unknown")
                                             call_id = getattr(event.part, "tool_call_id", tool_name)
                                             raw = str(getattr(event.part, "content", event.content))
@@ -1722,11 +1727,20 @@ class ChatScreen(Screen):
         elif event.pct < 0.85:
             self._context_warned = False
 
+    def _post_todos(self, deps: object) -> None:
+        """Publish changes from the current run, including tools that delegate to subagents."""
+        if not isinstance(deps, DeepAgentDeps) or deps is not self.app.deps:
+            return
+        if deps.todos != self._posted_todos:
+            # The next tool can mutate a todo before Textual processes this message.
+            self._posted_todos = [todo.model_copy(deep=True) for todo in deps.todos]
+            self.post_message(TodosUpdated(self._posted_todos))
+
     def on_todos_updated(self, event: TodosUpdated) -> None:
         status = self.query_one(StatusBar)
         todos = event.todos
         status.total_todos = len(todos)
-        status.active_todos = sum(1 for t in todos if getattr(t, "status", "") == "completed")
+        status.active_todos = sum(1 for t in todos if t.status == "completed")
         self.query_one(TodosWidget).todos = todos
         self._sync_activity_dock()
 

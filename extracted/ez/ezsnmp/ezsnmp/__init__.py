@@ -33,10 +33,15 @@ from .exceptions import (
 from .netsnmp import (
     snmpbulkget,
     snmpbulkwalk,
+    snmpdf,
     snmpget,
     snmpgetnext,
     snmpset,
+    snmpstatus,
+    snmptable,
+    snmptranslate,
     snmptrap,
+    snmpusm,
     snmpwalk,
 )
 from .session import Session

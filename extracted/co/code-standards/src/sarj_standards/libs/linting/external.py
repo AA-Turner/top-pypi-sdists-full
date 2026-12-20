@@ -460,6 +460,18 @@ def analyze_external(
     except (OSError, TypeError, ValueError) as exc:
         issue = ExecutionIssue("external", "invalid-input", str(exc))
         return (ToolReport("external", Completion.FAILED, issues=(issue,)),)
+    typescript_enabled = typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)
+    typescript_reports = _typescript_reports(
+        routed.typescript,
+        contained,
+        root=root,
+        runner=execute,
+        local_tools=local_tools,
+        trust=normalized_trust,
+        enabled=typescript_enabled,
+        request=_oxlint_request(rule_ids, upstream_rules),
+        pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
+    )
     reports: list[ToolReport] = []
     reports.extend(
         _security_reports(
@@ -544,20 +556,7 @@ def analyze_external(
         from .devops_schema import analyze_source_schemas  # ruff: ignore[import-outside-top-level] -- schema validation is a selected local runtime adapter.
 
         reports.extend(analyze_source_schemas(root=root, paths=tuple(routed.text)))
-    typescript_enabled = typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)
-    reports.extend(
-        _typescript_reports(
-            routed.typescript,
-            contained,
-            root=root,
-            runner=execute,
-            local_tools=local_tools,
-            trust=normalized_trust,
-            enabled=typescript_enabled,
-            request=_oxlint_request(rule_ids, upstream_rules),
-            pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
-        )
-    )
+    reports.extend(typescript_reports)
     reports.extend(
         _stylesheet_reports(
             routed.css,
@@ -2126,12 +2125,21 @@ def _group_python_projects(files: Sequence[str], root: Path) -> tuple[tuple[Path
     )
 
 
+def _pyproject_has_tool(path: Path, names: Sequence[str]) -> bool:
+    try:
+        parsed: object = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError, tomllib.TOMLDecodeError:
+        return False
+    tool = manifest.as_table(manifest.as_table(parsed).get("tool"))
+    return any(isinstance(tool.get(name), dict) for name in names)
+
+
 def _nearest_analyzer_project(
     start: Path,
     root: Path,
     *,
     fallback: Path | None = None,
-    has_tool: Callable[[Path, Sequence[str]], bool] | None = None,
+    has_tool: Callable[[Path, Sequence[str]], bool] = _pyproject_has_tool,
 ) -> Path:
     configured = _nearest_configured_python_project(start, root, names=("pyright", "basedpyright"), has_tool=has_tool)
     if configured is not None:
@@ -2215,9 +2223,8 @@ def _has_deptry_dependency_specification(project: Path) -> bool:
 
 
 def _nearest_ruff_config(
-    start: Path, root: Path, *, has_tool: Callable[[Path, Sequence[str]], bool] | None = None
+    start: Path, root: Path, *, has_tool: Callable[[Path, Sequence[str]], bool] = _pyproject_has_tool
 ) -> Path | None:
-    probe = _pyproject_has_tool if has_tool is None else has_tool
     current = start
     while current.is_relative_to(root):
         for name in (".ruff.toml", "ruff.toml"):
@@ -2225,7 +2232,7 @@ def _nearest_ruff_config(
             if candidate.is_file():
                 return candidate
         pyproject = current / "pyproject.toml"
-        if pyproject.is_file() and probe(pyproject, ("ruff",)):
+        if pyproject.is_file() and has_tool(pyproject, ("ruff",)):
             return pyproject
         if current == root:
             break
@@ -2254,30 +2261,19 @@ def _nearest_configured_python_project(
     root: Path,
     *,
     names: Sequence[str],
-    has_tool: Callable[[Path, Sequence[str]], bool] | None = None,
+    has_tool: Callable[[Path, Sequence[str]], bool] = _pyproject_has_tool,
 ) -> Path | None:
-    probe = _pyproject_has_tool if has_tool is None else has_tool
     current = start
     while current.is_relative_to(root):
         if (current / "pyrightconfig.json").is_file() or (current / "pyrightconfig.jsonc").is_file():
             return current
         pyproject = current / "pyproject.toml"
-        if pyproject.is_file() and probe(pyproject, names):
+        if pyproject.is_file() and has_tool(pyproject, names):
             return current
         if current == root:
             break
         current = current.parent
     return None
-
-
-def _pyproject_has_tool(path: Path, names: Sequence[str]) -> bool:
-    try:
-        parsed: object = tomllib.loads(path.read_text(encoding="utf-8"))
-    except OSError, tomllib.TOMLDecodeError:
-        return False
-    document = manifest.as_table(parsed)
-    tool = manifest.as_table(document.get("tool"))
-    return any(isinstance(tool.get(name), dict) for name in names)
 
 
 def _nearest_project(start: Path, root: Path, markers: Sequence[str]) -> Path:

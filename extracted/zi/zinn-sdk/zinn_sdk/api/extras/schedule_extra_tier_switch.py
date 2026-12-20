@@ -18,6 +18,7 @@ def _get_kwargs(
     *,
     body: ScheduleExtraTierSwitchBody | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
@@ -27,6 +28,11 @@ def _get_kwargs(
     if not isinstance(site_id, Unset):
         json_site_id = str(site_id)
     params["site_id"] = json_site_id
+
+    json_mailbox_id: str | Unset = UNSET
+    if not isinstance(mailbox_id, Unset):
+        json_mailbox_id = str(mailbox_id)
+    params["mailbox_id"] = json_mailbox_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -98,6 +104,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ScheduleExtraTierSwitchBody | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Response[Error | ExtraTierChangeEnvelope]:
     """Choose this smaller SEO tool tier for the next renewal.
 
@@ -113,6 +120,7 @@ def sync_detailed(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
         body (ScheduleExtraTierSwitchBody | Unset):
 
     Raises:
@@ -127,6 +135,7 @@ def sync_detailed(
         code=code,
         body=body,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     )
 
     response = client.get_httpx_client().request(
@@ -142,6 +151,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ScheduleExtraTierSwitchBody | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Error | ExtraTierChangeEnvelope | None:
     """Choose this smaller SEO tool tier for the next renewal.
 
@@ -157,6 +167,7 @@ def sync(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
         body (ScheduleExtraTierSwitchBody | Unset):
 
     Raises:
@@ -172,6 +183,7 @@ def sync(
         client=client,
         body=body,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     ).parsed
 
 
@@ -181,6 +193,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ScheduleExtraTierSwitchBody | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Response[Error | ExtraTierChangeEnvelope]:
     """Choose this smaller SEO tool tier for the next renewal.
 
@@ -196,6 +209,7 @@ async def asyncio_detailed(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
         body (ScheduleExtraTierSwitchBody | Unset):
 
     Raises:
@@ -210,6 +224,7 @@ async def asyncio_detailed(
         code=code,
         body=body,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -223,6 +238,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ScheduleExtraTierSwitchBody | Unset = UNSET,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Error | ExtraTierChangeEnvelope | None:
     """Choose this smaller SEO tool tier for the next renewal.
 
@@ -238,6 +254,7 @@ async def asyncio(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
         body (ScheduleExtraTierSwitchBody | Unset):
 
     Raises:
@@ -254,5 +271,6 @@ async def asyncio(
             client=client,
             body=body,
             site_id=site_id,
+            mailbox_id=mailbox_id,
         )
     ).parsed

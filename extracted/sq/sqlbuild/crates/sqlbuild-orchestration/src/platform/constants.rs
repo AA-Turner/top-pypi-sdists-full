@@ -28,6 +28,8 @@ pub(crate) const HEARTBEAT_PAGE: usize = 1000;
 
 /// A plan document larger than this is refused by the server and replaced by an error on the location.
 pub const PLAN_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+/// The most rows one preview a person requests reads.
+pub(crate) const MAX_PREVIEW_ROWS: u32 = 1_000;
 /// The most diff text a plan may store apart from its document, as JSON.
 pub const PLAN_DIFF_BYTES: usize = 56 * 1024 * 1024;
 /// Plan diffs stored per insert statement.
@@ -78,7 +80,8 @@ pub(crate) const PLAN_PROGRESS_SILENCE_SECONDS: i64 = 30;
 /// A claimed republish fails once its location has reported no progress on it for this long.
 pub(crate) const REPUBLISH_PROGRESS_SILENCE_SECONDS: i64 = 60;
 /// How often a location reports progress on a claimed plan or republish.
-pub const WORK_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+pub const WORK_PROGRESS_INTERVAL: std::time::Duration =
+    dagnet_store::store::constants::LONG_WRITER_HOLD;
 /// The longest a single progress report may take before the location sends the next one.
 pub(crate) const WORK_PROGRESS_REQUEST_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(4);

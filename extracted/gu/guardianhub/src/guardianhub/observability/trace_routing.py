@@ -3,7 +3,11 @@
     service ──OTLP──▶ otel-collector (yantram-obs) ──▶ Tempo          all spans: the request path across services
             └─OTLP──▶ Langfuse (per tenant project)                    LLM / agent spans: prompts, cost, evaluations
 
-Langfuse gets everything except the HTTP plumbing (FastAPI / ASGI server spans and outgoing httpx, requests,
+Langfuse gets the spans of mission runs only (MISSION_SPANS_ONLY, default true; plan
+dna-governance-and-one-trace-2026-12-20, B3): a span carrying the run (baggage gh_mission, or a Langfuse session) or
+in a trace this process knows as a mission's. Sentinel schedules, ledger writes and model calls outside a mission
+still go to the collector, not to Langfuse (on 20 Dec they were ~20,000 root traces a day there, none findable).
+Within those, Langfuse gets everything except the HTTP plumbing (FastAPI / ASGI server spans and outgoing httpx, requests,
 urllib calls): those are infrastructure, useful in Tempo and noise in Langfuse. The same list is given to the
 Langfuse client (blocked_instrumentation_scopes), because its own span processor exports every span on the
 tracer provider unless told otherwise (langfuse 3.x).
@@ -39,6 +43,29 @@ def is_infrastructure_span(span) -> bool:
     return bool(scope is not None and scope.name in INFRASTRUCTURE_SCOPES)
 
 
+def mission_spans_only() -> bool:
+    return os.getenv("MISSION_SPANS_ONLY", "true").strip().lower() not in ("false", "0", "no", "off")
+
+
+def is_mission_span(span) -> bool:
+    attrs = getattr(span, "attributes", None) or {}
+    if attrs.get("ctx.gh_mission") or attrs.get("langfuse.session.id"):
+        return True
+    ctx = getattr(span, "context", None)
+    trace_id = getattr(ctx, "trace_id", None)
+    if not trace_id:
+        return False
+    try:
+        from guardianhub.agents.observability import is_mission_trace
+        return is_mission_trace(f"{trace_id:032x}")
+    except Exception:
+        return False
+
+
+def for_langfuse(span) -> bool:
+    return not is_infrastructure_span(span) and (not mission_spans_only() or is_mission_span(span))
+
+
 def collector_traces_endpoint(configured: Optional[str]) -> Optional[str]:
     """The collector's OTLP/HTTP traces URL from OTEL_EXPORTER_OTLP_ENDPOINT, or None (no collector export).
 
@@ -68,13 +95,13 @@ try:
     from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
     class LlmSpanExporter(SpanExporter):
-        """Wraps the Langfuse exporter: passes every span except the HTTP plumbing (INFRASTRUCTURE_SCOPES)."""
+        """Wraps the Langfuse exporter: mission spans only, without the HTTP plumbing (for_langfuse)."""
 
         def __init__(self, wrapped: SpanExporter):
             self._wrapped = wrapped
 
         def export(self, spans: Sequence) -> "SpanExportResult":
-            keep = [s for s in spans if not is_infrastructure_span(s)]
+            keep = [s for s in spans if for_langfuse(s)]
             return self._wrapped.export(keep) if keep else SpanExportResult.SUCCESS
 
         def shutdown(self) -> None:

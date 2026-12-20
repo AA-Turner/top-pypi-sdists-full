@@ -46,13 +46,24 @@ class HookState:
     request_id: str | None = None  # a linked server's id of the request it waits on
     interrupted: bool = False  # idle because the owner stopped the turn (a linked server said so): no "finished"
 
+    main_thread: str | None = None
+    multiple_threads: bool = False
+    launch: str | None = None
+    pending_start: tuple[str, str] | None = None  # a verified launch's /new whose first record was not complete
+    conflict: str | None = None  # `LiveSession.conflict`, kept for the same launch
+
     def dump(self) -> str:
         """JSON for storage; the monotonic time is stored as an age so it survives a restart."""
         age = time.monotonic() - self.at
+        data: dict[str, object]
         data = {"state": self.state.value, "age": age, "tool_name": self.tool_name, "detail": self.detail,
                 "last_message": self.last_message, "questions": [q.model_dump() for q in self.questions],
                 "interrupted": self.interrupted, "options": [o.model_dump() for o in self.options],
                 "request_id": self.request_id}  # fmt: skip
+        if self.launch:
+            data.update(launch=self.launch, main_thread=self.main_thread, multiple_threads=self.multiple_threads,
+                        pending_start=list(self.pending_start) if self.pending_start else None,
+                        conflict=self.conflict)  # fmt: skip
         return json.dumps(data, ensure_ascii=False)
 
     @classmethod
@@ -68,7 +79,18 @@ class HookState:
             interrupted=bool(data.get("interrupted")),
             options=[Option.model_validate(o) for o in data.get("options") or []],
             request_id=data.get("request_id"),
+            launch=data.get("launch"),
+            main_thread=data.get("main_thread"),
+            multiple_threads=data.get("multiple_threads", False),
+            pending_start=_pair(data.get("pending_start")),
+            conflict=data["conflict"] if isinstance(data.get("conflict"), str) else None,
         )
+
+
+def _pair(value: object) -> tuple[str, str] | None:
+    if isinstance(value, list) and len(value) == 2 and all(isinstance(v, str) for v in value):
+        return value[0], value[1]
+    return None
 
 
 @dataclass
@@ -114,6 +136,19 @@ class LiveSession:
     queue: Queue = Queue.NONE  # whether a message waits in its queue, as its screen shows it (`queued.py`)
     trust_note: str | None = None  # why team trust left its trust dialog to the owner (`teamtrust/`)
     updated_at: datetime | None = None
+    main_thread: str | None = None
+    multiple_threads: bool = False
+    adopted_guard: str | None = None  # checked against the current server, pane and pid before use
+    pending_start: tuple[str, str] | None = None  # id and path awaiting a complete first record
+    revision: int = 0  # changes of main, pending start or a SessionStart: a check made outside the lock names one
+    evidence: int = 0  # a conflict set, seen again or resolved: a pane read names the one current before it
+    conflict: str | None = None  # a novel verified root open beside the main: unknown until identity is verified
+    attached_id: str | None = None  # pre-upgrade binding to discard on reconciliation
+
+    @property
+    def shared(self) -> bool:
+        """The screen, its dialogs and the main's reports may belong to another thread: answer in Terminal."""
+        return self.multiple_threads or self.conflict is not None
 
     def advance(self, at: datetime) -> None:
         if self.updated_at is None or at > self.updated_at:

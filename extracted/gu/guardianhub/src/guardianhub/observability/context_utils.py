@@ -1,7 +1,9 @@
 import hashlib
 import os
+import re
+from collections import OrderedDict
 from contextlib import contextmanager
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 
 from opentelemetry import baggage, context, trace
 from opentelemetry.trace import SpanContext, TraceFlags
@@ -14,9 +16,105 @@ from opentelemetry.trace import SpanContext, TraceFlags
 # The parent is a fixed span id per session that nobody writes: the spans hang under the mission trace, and a span with
 # a parent is never read as the trace's root, so the trace keeps its name (mission:<agent>).
 
+# --- One tree per run (plan dna-governance-and-one-trace-2026-12-20, part B) ---------------------------------------
+# Sutram sends every gate and dispatch with metadata.trace_session (the run: the root's session) and
+# metadata.trace_parent (the hex id of its gate or dispatch span). An agent binds its own session to them: its trace
+# is then the run's (Dhruv's dna_resolution_<mission> no longer starts a trace of its own), and its spans hang under
+# one "agent <service>" span (agent_anchor) recorded under that parent. A session bound to nothing traces as before.
+_BINDINGS: "OrderedDict[str, Tuple[str, Optional[str]]]" = OrderedDict()
+_MAX_BINDINGS = 20000
+MISSION_BAGGAGE = "gh_mission"      # the run, carried to every service the run calls (Langfuse export keeps these)
+_RUN_SUFFIX = re.compile(r"-R\d+$")
+
+
+def _service() -> str:
+    for key in ("GH_SERVICE__NAME", "OTEL_SERVICE_NAME", "SERVICE_NAME"):
+        try:
+            value = (os.environ.get(key) or "").strip()
+        except Exception:
+            value = ""
+        if value:
+            return value
+    return "agent"
+
+
+def bind(session_id: Optional[str], metadata: Any) -> bool:
+    """Record that session_id belongs to the run metadata.trace_session, under the span metadata.trace_parent."""
+    if not session_id or not isinstance(metadata, dict):
+        return False
+    root = str(metadata.get("trace_session") or "").strip()
+    parent = str(metadata.get("trace_parent") or "").strip().lower() or None
+    if parent and not re.fullmatch(r"[0-9a-f]{16}", parent):
+        parent = None
+    if not root and not parent:
+        return False
+    sid = str(session_id)
+    _BINDINGS[sid] = (root or sid, parent)
+    _BINDINGS.move_to_end(sid)
+    while len(_BINDINGS) > _MAX_BINDINGS:
+        _BINDINGS.popitem(last=False)
+    return True
+
+
+def bind_from(obj: Any) -> Optional[str]:
+    """bind() from a MissionRequest, a mission payload or a step payload; returns the session it found."""
+    if obj is None:
+        return None
+    get = (lambda k: obj.get(k)) if isinstance(obj, dict) else (lambda k: getattr(obj, k, None))
+    sid = get("session_id")
+    meta = get("metadata")
+    if not isinstance(meta, dict):
+        board = get("mission_board")
+        if isinstance(board, dict):
+            sid = sid or board.get("session_id")
+            meta = board.get("metadata")
+    if sid and isinstance(meta, dict):
+        bind(str(sid), meta)
+    return str(sid) if sid else None
+
+
+def is_bound(session_id: Optional[str]) -> bool:
+    return bool(session_id) and str(session_id) in _BINDINGS
+
+
+def trace_root(session_id: Optional[str]) -> Optional[str]:
+    """The run a session's spans belong to: its bound trace_session, else the session itself."""
+    if not session_id:
+        return None
+    b = _BINDINGS.get(str(session_id))
+    return b[0] if b else str(session_id)
+
+
+def trace_parent(session_id: Optional[str]) -> Optional[str]:
+    b = _BINDINGS.get(str(session_id)) if session_id else None
+    return b[1] if b else None
+
+
+def run_session(root: Optional[str]) -> Optional[str]:
+    """The Langfuse session of a run: the mission key (a rerun's -R<n> removed), so a mission's runs sit together."""
+    return _RUN_SUFFIX.sub("", str(root)) if root else None
+
+
+def root_anchor_span_id(root: str) -> int:
+    """The run's root span (Sutram records it): fixed by the run, never 0."""
+    return int(hashlib.sha256(f"{root}:workflows".encode()).hexdigest()[:16], 16) or 1
+
+
+def agent_anchor_span_id(session_id: str, service: Optional[str] = None) -> int:
+    root = trace_root(session_id) or session_id
+    return int(hashlib.sha256(f"{root}:{service or _service()}:{session_id}:agent".encode()).hexdigest()[:16], 16) or 1
+
+
 def anchor_span_id(session_id: str) -> int:
-    """The parent span id under which a mission's other spans hang: fixed by the session, never 0."""
-    return int(hashlib.sha256(f"{session_id}:workflows".encode()).hexdigest()[:16], 16) or 1
+    """The parent span id under which this process's spans for the session hang: its agent span when the session is
+    bound to a run (agent_anchor_span_id), else the session's own root (as before part B)."""
+    if is_bound(session_id):
+        return agent_anchor_span_id(str(session_id))
+    return root_anchor_span_id(str(session_id))
+
+
+def span_hex(span_id: int) -> str:
+    return f"{span_id:016x}"
 
 
 def _mission_trace_int(session_id: Optional[str]) -> Optional[int]:
@@ -24,7 +122,7 @@ def _mission_trace_int(session_id: Optional[str]) -> Optional[int]:
         return None
     try:
         from guardianhub.agents.observability import mission_trace_id
-        hex_id = mission_trace_id(str(session_id))
+        hex_id = mission_trace_id(str(session_id))      # the run's (trace_root), there
         return int(hex_id, 16) if hex_id else None
     except Exception:
         return None
@@ -41,7 +139,10 @@ def mission_context(session_id: Optional[str], base_ctx: Optional[context.Contex
         return None
     parent = SpanContext(trace_id=trace_id, span_id=anchor_span_id(str(session_id)), is_remote=True,
                          trace_flags=TraceFlags(TraceFlags.SAMPLED))
-    return trace.set_span_in_context(trace.NonRecordingSpan(parent), context=base_ctx)
+    ctx = trace.set_span_in_context(trace.NonRecordingSpan(parent), context=base_ctx)
+    # The run travels as baggage, so the services it calls (aura-llm, ashtadhyayi, MCP tools) mark their spans as
+    # part of a mission and the Langfuse export keeps them (trace_routing.MissionSpanExporter)
+    return baggage.set_baggage(MISSION_BAGGAGE, trace_root(str(session_id)), context=ctx)
 
 
 @contextmanager

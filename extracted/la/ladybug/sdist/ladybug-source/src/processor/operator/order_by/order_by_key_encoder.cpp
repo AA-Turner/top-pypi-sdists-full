@@ -5,6 +5,7 @@
 
 #include "common/exception/runtime.h"
 #include "common/utils.h"
+#include "function/comparison/comparison_functions.h"
 #include "storage/storage_utils.h"
 #include <format>
 
@@ -98,17 +99,21 @@ void OrderByKeyEncoder::flipBytesIfNecessary(uint32_t keyColIdx, uint8_t* tupleP
     }
 }
 
-void OrderByKeyEncoder::encodeFlatVector(ValueVector* vector, uint8_t* tuplePtr,
-    uint32_t keyColIdx) {
-    auto pos = vector->state->getSelVector()[0];
-    if (vector->isNull(pos)) {
-        for (auto j = 0u; j < getEncodingSize(vector->dataType); j++) {
-            *(tuplePtr + j) = UINT8_MAX;
+void OrderByKeyEncoder::encodeFlatValue(const ValueVector& vector,
+    const encode_function_t& encodeFunction, bool isAscOrder, bool swapBytes, uint8_t* resultPtr) {
+    auto pos = vector.state->getSelVector()[0];
+    if (vector.isNull(pos)) {
+        // All bits set, flipped in descending order.
+        memset(resultPtr, isAscOrder ? UINT8_MAX : 0, getEncodingSize(vector.dataType));
+        return;
+    }
+    *resultPtr = 0;
+    encodeFunction(vector.getData() + pos * vector.getNumBytesPerValue(), resultPtr + 1, swapBytes);
+    if (!isAscOrder) {
+        auto encodingSize = getEncodingSize(vector.dataType);
+        for (auto byte = 0u; byte < encodingSize; ++byte) {
+            resultPtr[byte] = ~resultPtr[byte];
         }
-    } else {
-        *tuplePtr = 0;
-        encodeFunctions[keyColIdx](vector->getData() + pos * vector->getNumBytesPerValue(),
-            tuplePtr + 1, swapBytes);
     }
 }
 
@@ -169,11 +174,12 @@ void OrderByKeyEncoder::encodeUnflatVector(ValueVector* vector, uint8_t* tuplePt
 void OrderByKeyEncoder::encodeVector(ValueVector* vector, uint8_t* tuplePtr, uint32_t encodedTuples,
     uint32_t numEntriesToEncode, uint32_t keyColIdx) {
     if (vector->state->isFlat()) {
-        encodeFlatVector(vector, tuplePtr, keyColIdx);
+        encodeFlatValue(*vector, encodeFunctions[keyColIdx], isAscOrder[keyColIdx], swapBytes,
+            tuplePtr);
     } else {
         encodeUnflatVector(vector, tuplePtr, encodedTuples, numEntriesToEncode, keyColIdx);
+        flipBytesIfNecessary(keyColIdx, tuplePtr, numEntriesToEncode, vector->dataType);
     }
-    flipBytesIfNecessary(keyColIdx, tuplePtr, numEntriesToEncode, vector->dataType);
 }
 
 void OrderByKeyEncoder::encodeFTIdx(uint32_t numEntriesToEncode, uint8_t* tupleInfoPtr) {
@@ -356,6 +362,9 @@ template<>
 void OrderByKeyEncoder::encodeData(double data, uint8_t* resultPtr, bool swapBytes) {
     // resultPtr points into a packed key buffer with no alignment guarantee, so all
     // multi-byte access goes through memcpy / byte-wise ops (UBSan).
+    // Equal values must encode alike: both zeros as +0.0, every NaN as the quiet NaN, which sorts
+    // above +inf.
+    data = function::canonicalFloat(data);
     memcpy(resultPtr, &data, sizeof(data));
     if (swapBytes) {
         uint64_t dataBytes;
@@ -382,15 +391,12 @@ void OrderByKeyEncoder::encodeData(timestamp_t data, uint8_t* resultPtr, bool sw
     encodeData(data.value, resultPtr, swapBytes);
 }
 
+// The key is the total length in micros (30-day months, as in normalizeIntervalEntries), so it
+// orders and ties like interval_t's comparison operators.
 template<>
 void OrderByKeyEncoder::encodeData(interval_t data, uint8_t* resultPtr, bool swapBytes) {
-    int64_t months = 0, days = 0, micros = 0;
-    Interval::normalizeIntervalEntries(data, months, days, micros);
-    encodeData((int32_t)months, resultPtr, swapBytes);
-    resultPtr += sizeof(data.months);
-    encodeData((int32_t)days, resultPtr, swapBytes);
-    resultPtr += sizeof(data.days);
-    encodeData(micros, resultPtr, swapBytes);
+    static_assert(sizeof(int128_t) == sizeof(interval_t));
+    encodeData(Interval::totalMicros(data), resultPtr, swapBytes);
 }
 
 template<>
@@ -407,7 +413,8 @@ void OrderByKeyEncoder::encodeData(string_t data, uint8_t* resultPtr, bool /*swa
 
 template<>
 void OrderByKeyEncoder::encodeData(float data, uint8_t* resultPtr, bool swapBytes) {
-    // See above: resultPtr may be misaligned.
+    // See above: resultPtr may be misaligned, and equal values must encode alike.
+    data = function::canonicalFloat(data);
     memcpy(resultPtr, &data, sizeof(data));
     if (swapBytes) {
         uint32_t dataBytes;

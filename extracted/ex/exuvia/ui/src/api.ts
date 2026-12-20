@@ -471,6 +471,21 @@ export type EnvVar = {
 /** A request to set a secret, from the agent or an MCP client (`request_secret`): its name and why, never a value. */
 export type EnvRequest = { name: string; reason: string; origin: string; at: number };
 
+/** A proposed new value for a plain variable, from the agent or an MCP client (`request_env`),
+ * waiting for a person to approve it: nothing changes until they do. */
+export type EnvChange = {
+  name: string;
+  /** The proposed value. */
+  value: string;
+  /** Its value now; null when it is not set. */
+  current: string | null;
+  /** Where the value now comes from, when not the project's own: approving sets the project's, which replaces it. */
+  source?: "group" | "hub";
+  reason: string;
+  origin: string;
+  at: number;
+};
+
 /** A variable a hub project gets from its group or from the hub itself (exuvia/groups.py), read-only here. */
 export type InheritedVar = EnvVar &
   (
@@ -489,6 +504,8 @@ export type GroupRef = { id: string; name: string };
 export type EnvState = {
   variables: EnvVar[];
   requests: EnvRequest[];
+  /** Proposed changes to plain variables waiting for approval (a project's only). */
+  changes?: EnvChange[];
   group?: GroupRef | null;
   inherited?: InheritedVar[];
 };
@@ -1137,6 +1154,11 @@ export const api = {
   removeEnv: (name: string) => req<EnvState>("DELETE", `/api/env/${encodeURIComponent(name)}`),
   /** Turn down a request to set a secret (the agent's request_secret). */
   dismissEnvRequest: (name: string) => req<EnvState>("DELETE", `/api/env/requests/${encodeURIComponent(name)}`),
+  /** Approve a proposed change (the agent's request_env); `value` is the one shown, so a proposal changed since is refused. */
+  approveEnvChange: (name: string, value: string) =>
+    req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
+  /** Turn down a proposed change (the agent's request_env). */
+  declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
 };
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
@@ -1176,10 +1198,11 @@ export interface HostLink {
   };
 }
 
-/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
+/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
 export interface HostInfo {
   home: HostLink | null;
   actions: HostLink[];
+  account_links?: HostLink[];
   /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
   project_ids: "chosen" | "generated";
 }
@@ -1694,9 +1717,26 @@ export interface AdminIntegration {
   env_var: string;
   config: Record<string, unknown>;
   has_client_secret: boolean;
+  has_spec?: boolean;
+  managed?: boolean;
   callback_url: string;
   connected_projects: number;
   connections: { project: string; account: string | null; expires_at: number | null; connected_at: number; connected_by: string | null }[];
+}
+export interface IntegrationPlugin {
+  schema_version: number;
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  supports_dcr: boolean;
+  needs_client_id: boolean;
+  source?: string;
+  installed?: boolean;
+  managed?: boolean;
+  callback_url: string;
 }
 export interface ProjectIntegration {
   id: string;
@@ -1704,6 +1744,7 @@ export interface ProjectIntegration {
   description: string;
   mode: IntegrationMode;
   env_var: string;
+  env?: Record<string, string>;
   callback_url: string;
   connected: boolean;
   account: string | null;
@@ -1726,6 +1767,22 @@ interface IntegrationSaveBody {
   client_secret?: string;
   clear_client_secret?: boolean;
 }
+interface IntegrationPreviewBody {
+  plugin?: string;
+  url?: string;
+  manifest?: Record<string, unknown>;
+}
+interface IntegrationInstallBody extends IntegrationPreviewBody {
+  id?: string;
+  scopes?: string;
+  client_id?: string;
+  client_secret?: string;
+  auto_register?: boolean;
+}
+interface IntegrationInstallResult {
+  installed: { id: string; name: string; registered: boolean; callback_url: string };
+  integrations: AdminIntegration[];
+}
 interface IntegrationStartResult {
   mode: IntegrationMode;
   state: string;
@@ -1736,6 +1793,10 @@ const adminIntegrations = "/api/admin/integrations";
 const projectIntegrations = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/integrations`;
 export const integrationApi = {
   admin: () => json<AdminIntegration[]>(sendTo("GET", adminIntegrations)),
+  plugins: () => json<IntegrationPlugin[]>(sendTo("GET", `${adminIntegrations}/plugins`)),
+  preview: (body: IntegrationPreviewBody) => json<IntegrationPlugin>(sendTo("POST", `${adminIntegrations}/preview`, body)),
+  install: (body: IntegrationInstallBody) => json<IntegrationInstallResult>(sendTo("POST", `${adminIntegrations}/install`, body)),
+  manifest: (id: string) => json<Record<string, unknown>>(sendTo("GET", `${adminIntegrations}/${encodeURIComponent(id)}/manifest`)),
   save: (id: string | undefined, body: IntegrationSaveBody) =>
     json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
   remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),

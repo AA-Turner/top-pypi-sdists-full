@@ -37,6 +37,10 @@ def session_of(input: Any) -> Optional[str]:
         first = args[0]
         sid = first.get("session_id") if isinstance(first, dict) else getattr(first, "session_id", None)
         if sid:
+            # A gate's or a dispatch's session joins its run (metadata.trace_session / trace_parent from Sutram)
+            from guardianhub.observability.context_utils import bind
+            meta = first.get("metadata") if isinstance(first, dict) else getattr(first, "metadata", None)
+            bind(str(sid), meta)
             return str(sid)
     wid = str(getattr(input, "id", "") or "")
     if wid.startswith(WORKFLOW_ID_PREFIX):
@@ -69,7 +73,9 @@ def mission_carrier(session_id: Optional[str]) -> Optional[dict]:
     trace_id = _mission_trace_int(session_id)
     if not trace_id:
         return None
-    return {"traceparent": f"00-{trace_id:032x}-{anchor_span_id(str(session_id)):016x}-01"}
+    from guardianhub.observability.context_utils import MISSION_BAGGAGE, trace_root
+    return {"traceparent": f"00-{trace_id:032x}-{anchor_span_id(str(session_id)):016x}-01",
+            "baggage": f"{MISSION_BAGGAGE}={trace_root(str(session_id))}"}
 
 
 def _trace_of(carrier: Optional[dict]) -> Optional[str]:

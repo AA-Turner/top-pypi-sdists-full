@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from itertools import chain
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- fixed read-only git argv.
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from pydantic import JsonValue
@@ -31,7 +33,7 @@ _GIT_SHA1_HEX_CHARS = 40
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    from .models import Diagnostic
+    from .models import Diagnostic, Region
 
 
 SCHEMA_VERSION = 2
@@ -49,8 +51,9 @@ _MAX_DIFF_PATH_BYTES = 64 * 1024
 class KnownChangedLines:
     failed: ClassVar[Literal[False]] = False
     paths: frozenset[str]
-    lines: dict[str, frozenset[int]]
+    lines: Mapping[str, frozenset[int]]
     identical_renames: frozenset[str] = frozenset()
+    cuts: Mapping[str, frozenset[int]] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,15 +85,15 @@ class Provenance:
 
 @dataclass(frozen=True, slots=True)
 class Budget:
-    counts: dict[str, int]
+    counts: Mapping[str, int]
     provenance: Provenance | None
 
 
 @dataclass(frozen=True, slots=True)
 class _LoadedBaseline:
     text: str
-    entries: list[JsonValue]
-    fingerprints: dict[str, int]
+    entries: Sequence[JsonValue]
+    fingerprints: Mapping[str, int]
     provenance: Provenance | None
 
 
@@ -176,10 +179,8 @@ def _read_changed_scope(
     except ValueError:
         return UnavailableChangedLines()
     affected = changes.paths & frozenset(selected) if selected else changes.paths
-    return KnownChangedLines(
-        affected,
-        _changed_lines_from_patch(patch.stdout.decode("utf-8", errors="surrogateescape")),
-        changes.identical_renames,
+    return _changed_lines_from_patch(
+        patch.stdout.decode("utf-8", errors="surrogateescape"), affected, changes.identical_renames
     )
 
 
@@ -204,8 +205,12 @@ def _changed_paths(payload: bytes) -> _ChangedPaths:
     return _ChangedPaths(frozenset(paths), renamed, frozenset(identical_renames))
 
 
-def _changed_lines_from_patch(patch: str) -> dict[str, frozenset[int]]:
+def _changed_lines_from_patch(
+    patch: str, paths: frozenset[str], identical_renames: frozenset[str]
+) -> KnownChangedLines:
     parsed: dict[str, set[int]] = {}
+    cuts: dict[str, set[int]] = {}
+    bodies: defaultdict[str, list[str]] = defaultdict(list)
     current = ""
     expect_header = False
     for line in patch.split("\n"):
@@ -219,14 +224,47 @@ def _changed_lines_from_patch(patch: str) -> dict[str, frozenset[int]]:
             if current:
                 parsed.setdefault(current, set())
             continue
+        bodies[current].append(line)
         match = _HUNK.match(line)
         if not current or match is None:
             continue
         start = int(match.group(1))
         count = 1 if match.group(2) is None else int(match.group(2))
-        affected = range(start, start + count) if count else (max(1, start), start + 1)
-        parsed[current].update(affected)
-    return {path: frozenset(lines) for path, lines in parsed.items()}
+        if count:
+            parsed[current].update(range(start, start + count))
+        else:
+            cuts.setdefault(current, set()).add(start)
+    return KnownChangedLines(
+        paths,
+        {path: _unmoved(lines, bodies[path], cut=path in cuts) for path, lines in parsed.items()},
+        identical_renames,
+        {path: frozenset(lines) for path, lines in cuts.items()},
+    )
+
+
+def _unmoved(changed: set[int], body: Sequence[str], *, cut: bool) -> frozenset[int]:
+    remaining = changed - _moved_comments(body)
+    return frozenset(remaining if remaining or cut else changed)
+
+
+def _moved_comments(body: Sequence[str]) -> set[int]:
+    removed = Counter(text for line in body if line.startswith("-") and (text := _comment_text(line[1:])))
+    moved: set[int] = set()
+    number = 0
+    for line in body:
+        if (match := _HUNK.match(line)) is not None:
+            number = int(match.group(1))
+        elif line.startswith("+"):
+            text = _comment_text(line[1:])
+            if text and removed[text] > 0:
+                removed[text] -= 1
+                moved.add(number)
+            number += 1
+    return moved
+
+
+def _comment_text(line: str) -> str:
+    return " ".join(line.split()) if line.lstrip().startswith("#") else ""
 
 
 def _patch_path(value: str) -> str:
@@ -253,23 +291,30 @@ def touches_changed_lines(diagnostic: Diagnostic, scope: ChangedLineScope | None
         return False
     if diagnostic.source == "shfmt" and diagnostic.rule_id == "format" and diagnostic.location.region is None:
         return True
-    changed = scope.lines.get(path)
+    changed = scope.lines.get(path, frozenset())
+    cuts = scope.cuts.get(path, frozenset())
     if path in scope.identical_renames and not changed:
         return diagnostic.location.region is None and diagnostic.location.position is None
-    if not changed:
+    if not changed and not cuts:
         return True
     location = diagnostic.location
     if location.region is not None:
-        start = location.region.start.line + 1
-        end = location.region.end.line + 1
-        if location.region.end.character == 0 and end > start:
-            end -= 1
-        if end - start + 1 <= len(changed):
-            return not changed.isdisjoint(range(start, end + 1))
-        return any(start <= line <= end for line in changed)
+        return _region_touches(location.region, changed, cuts)
     if location.position is not None:
         return location.position.line + 1 in changed
     return True
+
+
+def _region_touches(region: Region, changed: frozenset[int], cuts: frozenset[int]) -> bool:
+    start = region.start.line + 1
+    end = region.end.line + 1
+    if region.end.character == 0 and end > start:
+        end -= 1
+    if any(start <= cut < end for cut in cuts):
+        return True
+    if end - start + 1 <= len(changed):
+        return not changed.isdisjoint(range(start, end + 1))
+    return any(start <= line <= end for line in changed)
 
 
 def base_sources(root: Path, paths: Iterable[str], *, staged: bool) -> dict[str, bytes]:
@@ -347,7 +392,7 @@ def load(
     require_v2: bool = False,
     expected_bundle_version: str | None = None,
     expected_catalog_digest: str | None = None,
-) -> dict[str, int]:
+) -> Mapping[str, int]:
     return _load_document(
         path,
         require_v2=require_v2,
@@ -482,7 +527,7 @@ def within_budget(
     *,
     alternates: Callable[[Diagnostic], Iterable[str]] | None = None,
 ) -> tuple[Diagnostic, ...]:
-    remaining = budget.counts.copy()
+    remaining = dict(budget.counts)
     retained: list[Diagnostic] = []
     for item in diagnostics:
         candidates = chain((item.fingerprint,), () if alternates is None else alternates(item))
@@ -681,7 +726,7 @@ def provenance_only_change(before: bytes, after: bytes) -> bool:
     return _without_provenance(old) == _without_provenance(new)
 
 
-def _without_provenance(document: dict[str, JsonValue]) -> str:
+def _without_provenance(document: Mapping[str, JsonValue]) -> str:
     return json.dumps({key: value for key, value in document.items() if key != "provenance"}, sort_keys=True)
 
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-Authlib
-Version: 1.9.12.20261218
+Version: 1.9.12.20261220
 Summary: Typing stubs for Authlib
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -57,10 +57,10 @@ This package was tested with the following type checkers:
 * [mypy](https://www.mypy-lang.org/) 2.4.1
 * [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 1.3.0
+* [ty](https://docs.astral.sh/ty/) 1.4.0
 
 It was generated from typeshed commit
-[`85cb6b9e18516360d8a1acb2feaa34667b5cb4df`](https://github.com/python/typeshed/commit/85cb6b9e18516360d8a1acb2feaa34667b5cb4df).
+[`d121a9d399c51811ddff03efb3bdeba119191ad6`](https://github.com/python/typeshed/commit/d121a9d399c51811ddff03efb3bdeba119191ad6).
 
 ## Optional dependencies
 

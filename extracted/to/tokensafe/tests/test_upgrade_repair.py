@@ -122,6 +122,14 @@ class WiringStateTest(unittest.TestCase):
             res = installer.AgentInstaller.maybe_self_heal()
         self.assertEqual(res["action"], "deferred")
 
+    def test_self_heal_runs_index_maintenance_without_a_version_change(self):
+        with patch.object(installer.AgentInstaller, "self_heal_needed", return_value=False), \
+             patch("tokensafe.context_index.ContextIndex.maintenance_needed", return_value=True), \
+             patch("tokensafe.context_index.ContextIndex.maintain_all", return_value={"maintained": 1}) as maint:
+            res = installer.AgentInstaller.maybe_self_heal()
+        self.assertEqual(res["action"], "up-to-date")
+        maint.assert_called_once_with()
+
 
 class IdempotentConfigWriteTest(unittest.TestCase):
     def test_identical_json_is_not_rewritten(self):
@@ -287,7 +295,7 @@ class StaleMcpDoctorTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("Use tokensafe:scoped_search.\n`TokenSafe Turn Savings: +1 tokens | Cumulative Total: 1 ($0.01)`\n")
         issues = EnvironmentAuditor.audit_stale_rules(tmp)
-        self.assertTrue(any(i["type"] == "STALE_TOKENSafe_RULES" and i["path"] == path for i in issues))
+        self.assertTrue(any(i["type"] == "STALE_TOKENSAFE_RULES" and i["path"] == path for i in issues))
 
 
 if __name__ == "__main__":

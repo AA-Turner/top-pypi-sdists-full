@@ -11,14 +11,13 @@ use selectors::{
     context::{QuirksMode, SelectorCaches},
     matching, OpaqueElement,
 };
-use std::cmp::Ordering;
 
 /// A reference to an element node in a document.
 /// This structure is necessary for accessing and iterating over other nodes in the tree.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Element<'a> {
     /// Reference to the original document.
-    pub(crate) document: &'a Document,
+    pub(crate) document: &'a Document<'a>,
     /// The unique identifier of the node in the document.
     pub(crate) node_id: NodeId,
     /// The specific data associated with the element.
@@ -27,7 +26,7 @@ pub(crate) struct Element<'a> {
 
 impl<'a> Element<'a> {
     pub(crate) fn new(
-        document: &'a Document,
+        document: &'a Document<'a>,
         node_id: NodeId,
         data: &'a ElementData,
     ) -> Element<'a> {
@@ -252,16 +251,9 @@ impl selectors::Element for Element<'_> {
         let name = name.as_bytes();
 
         !name.is_empty()
-            && if let Some(class_attr) = &self.attributes().class {
-                let class = class_attr.value.as_bytes();
-                match class.len().cmp(&name.len()) {
-                    Ordering::Less => false,
-                    Ordering::Equal => case_sensitivity.eq(class, name),
-                    Ordering::Greater => class_attr.has_class(name, case_sensitivity),
-                }
-            } else {
-                false
-            }
+            && self.attributes().class.as_ref().is_some_and(|class_attr| {
+                class_attr.value.len() >= name.len() && class_attr.has_class(name, case_sensitivity)
+            })
     }
 
     #[inline]
@@ -279,7 +271,7 @@ impl selectors::Element for Element<'_> {
         self.document
             .children(self.node_id)
             .all(|child| match &self.document[child].data {
-                NodeData::Element { .. } => false,
+                NodeData::Element { .. } | NodeData::Template { .. } => false,
                 NodeData::Text { text } => text.is_empty(),
                 _ => true,
             })

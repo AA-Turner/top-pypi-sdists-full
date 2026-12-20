@@ -22,6 +22,7 @@ from shipmill.errors import ReleaseError
 from shipmill.item_cache import Cache
 from shipmill.model import BaseHead, GateRecord, ItemRef, Rollup, StoredRefusal, StoredVerdict, VerdictKey
 
+from . import source_tree
 from . import test_pr_gate as pg
 from .conftest import Repo
 from .test_app import REPO as APP_REPO
@@ -654,14 +655,14 @@ def test_s159_11_json_gives_the_verdict_or_null() -> None:
 
 
 def test_s159_9_items_show_answer_carries_the_stored_verdict_whose_key_matches(tmp_path: Path) -> None:
-    """S-159-9, S-159-10, S-161-5: spec 161's answer, which `items show N` prints, carries the
-    matching stored verdict as `verdict`, and with none matching `verdict` null and
-    `verdict_error` naming the head"""
+    """S-159-9, S-159-10, S-161-5 amended by spec 162 (D-213): the graph `items show N` prints
+    carries the matching stored verdict as its detail's `verdict`, and with none matching
+    `verdict` null and `verdict_error` naming the head"""
     forge = Forge()
     forge.put(pull(9))
     cache = Cache(tmp_path / "shipmill", forge, Clock(NOW), listed_mounts=LOCAL)
 
-    def answered(store: model.VerdictStore) -> model.ItemAnswer:
+    def answered(store: model.VerdictStore) -> model.Detail:
         return items_show.answer(
             cache,
             PULL_REF,
@@ -674,7 +675,7 @@ def test_s159_9_items_show_answer_carries_the_stored_verdict_whose_key_matches(t
             later=item_cache.ANSWER_AGE,
             open_age=dt.timedelta(days=1),
             verdicts=inputs(store),
-        )
+        ).detail
 
     try:
         cache.put(PULL_REF, pull_key(), stored_ready())
@@ -729,8 +730,8 @@ def test_s159_11_items_show_starts_no_pr_gate_and_writes_no_verdict(
         now=NOW,
         item_graphql=no_graphql,
     )
-    found = json.loads(capsys.readouterr().out)
-    assert code == 0 and found["verdict"] is None  # spec 161's answer: why none is in verdict_error
+    found = json.loads(capsys.readouterr().out)["detail"]  # spec 162: the root's detail
+    assert code == 0 and found["verdict"] is None  # why none is in verdict_error
     assert found["verdict_error"].startswith("not judged at ")
     db = sqlite3.connect(folder / item_cache.NAME)
     rows = db.execute("SELECT pull FROM verdicts").fetchall()
@@ -807,7 +808,7 @@ def test_s159_13_the_list_read_reads_the_default_branch_head_in_its_own_query() 
 
 def test_s159_14_landing_reads_a_stored_verdict_through_items_show_json() -> None:
     text = (ROOT / "skills" / "github-pr-triage" / "references" / "landing.md").read_text(encoding="utf-8")
-    assert "items show <n> --json" in text and "never with SQL" in text
+    assert "items show <n> --fresh --json" in text and "never with SQL" in text
     assert "The merge always judges fresh" in text
 
 
@@ -862,10 +863,10 @@ def test_s159_16_every_column_is_verdict_rows_and_a_verdict_round_trips(cache: C
         verdict_row.decode({**row, "word": "MAYBE"})
     with pytest.raises(ReleaseError):
         verdict_row.decode({**row, "judged_at": "yesterday"})
-    for path in sorted(SRC.rglob("*.py")):
+    for path in source_tree.files():
         if path.name in ("verdict_row.py", "item_cache.py"):
             continue
-        assert "INTO verdicts" not in path.read_text(encoding="utf-8"), path.name
+        assert "INTO verdicts" not in source_tree.source(path), path.name
 
 
 def test_s159_17_model_queued_is_the_one_window_rule() -> None:
@@ -876,10 +877,10 @@ def test_s159_17_model_queued_is_the_one_window_rule() -> None:
     )
     calls = {ast.unparse(c.func) for c in ast.walk(method) if isinstance(c, ast.Call)}
     assert "model.queued" in calls
-    for path in sorted(SRC.rglob("*.py")):  # the queued: line is built in model.py alone
+    for path in source_tree.files():  # the queued: line is built in model.py alone
         built = [
             n
-            for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            for n in source_tree.nodes(path)
             if isinstance(n, ast.JoinedStr) and "held by the land window (" in ast.unparse(n)
         ]
         assert bool(built) == (path.name == "model.py"), path.name

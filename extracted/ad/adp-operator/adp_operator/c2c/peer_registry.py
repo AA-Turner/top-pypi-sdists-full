@@ -17,11 +17,9 @@ from adp_operator.c2c.capabilities import (
 
 class PeerRegistry:
     DIRECTORY_TTL = 30
-    LIVENESS_EVIDENCE_TTL = 30
     def __init__(self, ttl: float, state=None):
         self._remote_catalogs = {}
         self._directory_seen = {}
-        self._liveness_seen = {}
         self._display_topologies = {}
         self._virtual_nodes = {}
         self._directory_revision = 0
@@ -85,17 +83,10 @@ class PeerRegistry:
                 logging.exception("[节点] 状态观察者处理失败: %s", peer_id)
 
     def active(self) -> dict[str, dict[str, Any]]:
-        now = time.time()
         with self._lock:
-            parent_instance_id = getattr(self.state, "parent_instance_id", None)
             active_ids = {
                 peer_id for peer_id, peer in self._peers.items()
                 if peer.get("via") is None
-                and (
-                    (parent_instance_id is not None
-                     and peer.get("instance_id") == parent_instance_id)
-                    or now - peer["last_seen"] <= self.ttl
-                )
             }
             while True:
                 reachable = {
@@ -196,8 +187,6 @@ class PeerRegistry:
     ) -> bool:
         notification = None
         with self._lock:
-            if refresh and self.maintains_full_topology():
-                self._liveness_seen[instance_id] = time.monotonic()
             peer_id = next((
                 stored_id for stored_id, peer in self._peers.items()
                 if peer.get("instance_id") == instance_id
@@ -1001,7 +990,6 @@ class PeerRegistry:
         display_updates = []
         changed = False
         with self._lock:
-            self._liveness_seen.pop(instance_id, None)
             peer_ids = [
                 stored_id
                 for stored_id, peer in self._peers.items()
@@ -1095,7 +1083,6 @@ class PeerRegistry:
             ), None)
             if storage_id is None:
                 return False
-            self._liveness_seen.pop(instance_id, None)
             removed = self._remove_with_dependents(storage_id)
         for removed_id, removed_peer in removed:
             self._notify(
@@ -1109,46 +1096,18 @@ class PeerRegistry:
         return True
 
     def expire(self) -> list[str]:
-        now = time.time()
         with self._lock:
-            monotonic_now = time.monotonic()
-            parent_instance_id = getattr(self.state, "parent_instance_id", None)
-            self._liveness_seen = {
-                instance_id: seen
-                for instance_id, seen in self._liveness_seen.items()
-                if monotonic_now - seen <= self.LIVENESS_EVIDENCE_TTL
-            }
             stale_directories = [key for key, seen in self._directory_seen.items()
                                  if time.monotonic() - seen > self.DIRECTORY_TTL]
             directory_peers = {key: dict(self._peers.get(key, {})) for key in stale_directories}
             for key in stale_directories:
                 self._remote_catalogs.pop(key, None)
                 self._directory_seen.pop(key, None)
-            expired = [
-                peer_id
-                for peer_id, peer in self._peers.items()
-                if peer.get("via") is None
-                and (
-                    parent_instance_id is None
-                    or peer.get("instance_id") != parent_instance_id
-                )
-                and now - peer["last_seen"] > self.ttl
-                and not (
-                    self.maintains_full_topology()
-                    and isinstance(peer.get("instance_id"), str)
-                    and peer["instance_id"] in self._liveness_seen
-                )
-            ]
-            removed = []
-            for peer_id in expired:
-                removed.extend(self._remove_with_dependents(peer_id))
-        for removed_id, peer in removed:
-            self._notify(removed_id, {}, peer, "directory_expired")
         for key, peer in directory_peers.items():
             self.update_display_topology(key, {}, reason="directory_expired")
             if peer:
                 self._notify(key, peer, peer, "directory_expired")
-        return [peer_id for peer_id, _ in removed]
+        return []
 
     def leave_targets(self) -> list[tuple[str, int]]:
         with self._lock:

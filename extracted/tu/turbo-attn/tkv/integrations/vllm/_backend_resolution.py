@@ -6,10 +6,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from tkv.integrations.vllm.constants import BYPASS_CACHE_DTYPE, CODEC_CACHE_DTYPE
+from tkv.integrations.vllm.constants import BYPASS_CACHE_DTYPES, CODEC_CACHE_DTYPE
 
 #: The ``--kv-cache-dtype`` values only TURBO_ATTN serves.
-TKV_CACHE_DTYPES = (CODEC_CACHE_DTYPE, BYPASS_CACHE_DTYPE)
+TKV_CACHE_DTYPES = (CODEC_CACHE_DTYPE, *BYPASS_CACHE_DTYPES)
 
 
 def implies_turbo_attn(vllm_config: Any) -> bool:

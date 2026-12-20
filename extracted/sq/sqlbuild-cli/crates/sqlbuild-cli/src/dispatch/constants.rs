@@ -1,7 +1,7 @@
 //! Every `sqb` command's handler, implementation and arguments.
 
 use crate::dispatch::_helpers::routes::{attr, class, dbt_route, field, request, routed, same};
-use crate::dispatch::models::{CallShape, ClassRef, DiffSide, Field, Route, Source};
+use dagnet_cli::dispatch::models::{CallShape, ClassRef, DiffSide, Field, Route, Source};
 
 /// Commands that create a project instead of reading one.
 pub(crate) const PROJECT_CREATING_COMMANDS: [&str; 2] = ["init", "playground"];
@@ -12,8 +12,6 @@ pub(crate) const DBT_INIT_SUBCOMMAND: &str = "init";
 pub(crate) const DIFF_COMMAND_NAME: &str = "diff";
 /// `sqb recall` reads history and is never recorded itself.
 pub(crate) const RECALL_COMMAND_NAME: &str = "recall";
-/// A `--select-file` line starting with this is a comment.
-pub(crate) const SELECTOR_COMMENT_PREFIX: &str = "#";
 
 const PROJECT_DIR: Field = field("project_dir", Source::ProjectDir);
 const SELECT: Field = field("select", Source::Select);
@@ -444,6 +442,23 @@ const QUERY_ARGUMENTS: [Field; 6] = [
     attr("output_format", "query_format"),
     field("limit", Source::QueryLimit),
 ];
+const PREVIEW_ARGUMENTS: [Field; 6] = [
+    PROJECT_DIR,
+    attr("model", "preview_model"),
+    SELECTED_TARGET,
+    attr("limit", "preview_limit"),
+    attr("defer_to", "defer_to"),
+    JSON_OUTPUT,
+];
+pub(crate) const PREVIEW_ROUTE: Route = routed(
+    "run_preview",
+    "run_preview_command",
+    &PREVIEW_ARGUMENTS,
+    CallShape {
+        slot_positional: 0,
+        implementation_keywords: true,
+    },
+);
 pub(crate) const QUERY_ROUTE: Route = routed(
     "run_query",
     "run_query_command",
@@ -807,3 +822,33 @@ pub(crate) const SCENARIO_TEST_ROUTE: Route = routed(
 
 /// The setting a user raises when lifecycle event export runs out of time at exit.
 pub(crate) const SHUTDOWN_TIMEOUT_SETTING: &str = "event_sinks.lifecycle.shutdown_timeout";
+
+/// Commands that need neither subcommand resolution nor argument checks before dispatch.
+pub(crate) const COMMAND_ROUTES: &[(&str, &Route)] = &[
+    ("rename", &REFACTOR_ROUTE),
+    ("compile", &COMPILE_ROUTE),
+    ("scope", &SCOPE_ROUTE),
+    ("dag", &DAG_ROUTE),
+    ("plan", &PLAN_ROUTE),
+    ("freshness", &FRESHNESS_ROUTE),
+    ("test", &TEST_ROUTE),
+    ("check", &CHECK_ROUTE),
+    ("audit", &AUDIT_ROUTE),
+    ("load", &LOAD_ROUTE),
+    ("seed", &SEED_ROUTE),
+    ("lineage", &LINEAGE_ROUTE),
+    ("diff", &DIFF_ROUTE),
+    ("review", &REVIEW_ROUTE),
+    ("query", &QUERY_ROUTE),
+    ("preview", &PREVIEW_ROUTE),
+    (RECALL_COMMAND_NAME, &RECALL_ROUTE),
+    ("cost", &COST_ROUTE),
+    ("debug", &DEBUG_ROUTE),
+    ("location", &LOCATION_ROUTE),
+    ("janitor", &JANITOR_ROUTE),
+    ("init", &INIT_ROUTE),
+    ("playground", &PLAYGROUND_ROUTE),
+    ("skills", &SKILLS_ROUTE),
+    ("rules", &RULES_ROUTE),
+    ("mv", &REFACTOR_ROUTE),
+];

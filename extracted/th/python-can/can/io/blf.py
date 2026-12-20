@@ -19,7 +19,7 @@ import time
 import zlib
 from collections.abc import Generator, Iterator
 from decimal import Decimal
-from typing import Any, BinaryIO, Optional, Union, cast
+from typing import Any, BinaryIO, cast
 
 from ..message import Message
 from ..typechecking import StringPathLike
@@ -74,6 +74,13 @@ CAN_FD_MSG_64_STRUCT = struct.Struct("<BBBBLLLLLLLHBBL")
 # channel, length, flags, ecc, position, dlc, frame length, id, flags ext, data
 CAN_ERROR_EXT_STRUCT = struct.Struct("<HHLBBBxLLH2x8s")
 
+# channel, dlc, valid payload length of data, ecc, flags, flags ext, FD flags,
+# offset if extDataOffset is used, arbitration id, frame length,
+# bit rate used in arbitration phase, bit rate used in data phase,
+# time offset of brs field, time offset of crc delimiter field, crc,
+# error position
+CAN_FD_ERROR_64_STRUCT = struct.Struct("<BBBBHHHBxLLLLLLLH2x")
+
 # commented event type, foreground color, background color, relocatable,
 # group name length, marker name length, description length
 GLOBAL_MARKER_STRUCT = struct.Struct("<LLL3xBLLL12x")
@@ -86,6 +93,7 @@ CAN_MESSAGE2 = 86
 GLOBAL_MARKER = 96
 CAN_FD_MESSAGE = 100
 CAN_FD_MESSAGE_64 = 101
+CAN_FD_ERROR_64 = 104
 
 NO_COMPRESSION = 0
 ZLIB_DEFLATE = 2
@@ -104,11 +112,11 @@ TIME_TEN_MICS_FACTOR = Decimal("1e-5")
 TIME_ONE_NANS_FACTOR = Decimal("1e-9")
 
 
-def timestamp_to_systemtime(timestamp: Optional[float]) -> TSystemTime:
+def timestamp_to_systemtime(timestamp: float | None) -> TSystemTime:
     if timestamp is None or timestamp < 631152000:
         # Probably not a Unix timestamp
         return 0, 0, 0, 0, 0, 0, 0, 0
-    t = datetime.datetime.fromtimestamp(round(timestamp, 3), tz=datetime.timezone.utc)
+    t = datetime.datetime.fromtimestamp(round(timestamp, 3), tz=datetime.UTC)
     return (
         t.year,
         t.month,
@@ -131,7 +139,7 @@ def systemtime_to_timestamp(systemtime: TSystemTime) -> float:
             systemtime[5],
             systemtime[6],
             systemtime[7] * 1000,
-            tzinfo=datetime.timezone.utc,
+            tzinfo=datetime.UTC,
         )
         return t.timestamp()
     except ValueError:
@@ -148,7 +156,7 @@ class BLFReader(BinaryIOMessageReader):
 
     def __init__(
         self,
-        file: Union[StringPathLike, BinaryIO],
+        file: StringPathLike | BinaryIO,
         **kwargs: Any,
     ) -> None:
         """
@@ -229,6 +237,16 @@ class BLFReader(BinaryIOMessageReader):
         unpack_can_fd_64_msg = CAN_FD_MSG_64_STRUCT.unpack_from
         can_fd_64_msg_size = CAN_FD_MSG_64_STRUCT.size
         unpack_can_error_ext = CAN_ERROR_EXT_STRUCT.unpack_from
+        unpack_can_fd_error_64 = CAN_FD_ERROR_64_STRUCT.unpack_from
+        can_fd_error_64_size = CAN_FD_ERROR_64_STRUCT.size
+        payload_sizes = {
+            CAN_MESSAGE: CAN_MSG_STRUCT.size,
+            CAN_MESSAGE2: CAN_MSG_STRUCT.size,
+            CAN_ERROR_EXT: CAN_ERROR_EXT_STRUCT.size,
+            CAN_FD_MESSAGE: CAN_FD_MSG_STRUCT.size,
+            CAN_FD_MESSAGE_64: can_fd_64_msg_size,
+            CAN_FD_ERROR_64: can_fd_error_64_size,
+        }
 
         start_timestamp = self.start_timestamp
         max_pos = len(data)
@@ -250,6 +268,8 @@ class BLFReader(BinaryIOMessageReader):
             signature, header_size, header_version, obj_size, obj_type = header
             if signature != b"LOBJ":
                 raise BLFParseError()
+            if obj_size < obj_header_base_size:
+                raise BLFParseError(f"Invalid object size {obj_size}")
 
             # Calculate position of next object
             next_pos = pos + obj_size
@@ -257,6 +277,22 @@ class BLFReader(BinaryIOMessageReader):
                 # This object continues in the next container
                 return
             pos += obj_header_base_size
+
+            if header_version in (1, 2):
+                minimum_size = (
+                    obj_header_base_size
+                    + (
+                        obj_header_v1_size
+                        if header_version == 1
+                        else obj_header_v2_size
+                    )
+                    + payload_sizes.get(obj_type, 0)
+                )
+                if obj_size < minimum_size:
+                    raise BLFParseError(
+                        f"Invalid object size {obj_size} for type {obj_type} "
+                        f"(minimum {minimum_size})"
+                    )
 
             # Read rest of header
             if header_version == 1:
@@ -369,6 +405,32 @@ class BLFReader(BinaryIOMessageReader):
                     data=msg_data,
                     channel=channel - 1,
                 )
+            elif obj_type == CAN_FD_ERROR_64:
+                members = unpack_can_fd_error_64(data, pos)
+                channel, dlc, valid_bytes = members[:3]
+                fd_flags, ext_data_offset, can_id = members[6:9]
+
+                data_field_length = min(
+                    valid_bytes,
+                    (ext_data_offset or obj_size) - header_size - can_fd_error_64_size,
+                )
+                msg_data_offset = pos + can_fd_error_64_size
+                msg_data = data[msg_data_offset : msg_data_offset + data_field_length]
+                msg_data = msg_data.ljust(valid_bytes, b"\x00")
+                is_fd = bool(fd_flags & EDL) or valid_bytes > 8
+
+                yield Message(
+                    timestamp=timestamp,
+                    is_error_frame=True,
+                    arbitration_id=can_id & 0x1FFFFFFF,
+                    is_extended_id=bool(can_id & CAN_MSG_EXT),
+                    is_fd=is_fd,
+                    bitrate_switch=is_fd and bool(fd_flags & BRS),
+                    error_state_indicator=is_fd and bool(fd_flags & ESI),
+                    dlc=dlc2len(dlc) if is_fd else min(dlc, 8),
+                    data=msg_data,
+                    channel=channel - 1,
+                )
 
             pos = next_pos
 
@@ -386,7 +448,7 @@ class BLFWriter(BinaryIOMessageWriter):
 
     def __init__(
         self,
-        file: Union[StringPathLike, BinaryIO],
+        file: StringPathLike | BinaryIO,
         append: bool = False,
         channel: int = 1,
         compression_level: int = -1,
@@ -430,10 +492,10 @@ class BLFWriter(BinaryIOMessageWriter):
                 raise BLFParseError("Unexpected file format")
             self.uncompressed_size = header[11]
             self.object_count = header[12]
-            self.start_timestamp: Optional[float] = systemtime_to_timestamp(
+            self.start_timestamp: float | None = systemtime_to_timestamp(
                 cast("TSystemTime", header[14:22])
             )
-            self.stop_timestamp: Optional[float] = systemtime_to_timestamp(
+            self.stop_timestamp: float | None = systemtime_to_timestamp(
                 cast("TSystemTime", header[22:30])
             )
             # Jump to the end of the file
@@ -508,7 +570,7 @@ class BLFWriter(BinaryIOMessageWriter):
             data = CAN_MSG_STRUCT.pack(channel, flags, msg.dlc, arb_id, can_data)
             self._add_object(CAN_MESSAGE, data, msg.timestamp)
 
-    def log_event(self, text: str, timestamp: Optional[float] = None) -> None:
+    def log_event(self, text: str, timestamp: float | None = None) -> None:
         """Add an arbitrary message to the log file as a global marker.
 
         :param str text:
@@ -530,7 +592,7 @@ class BLFWriter(BinaryIOMessageWriter):
         self._add_object(GLOBAL_MARKER, data + encoded + marker + comment, timestamp)
 
     def _add_object(
-        self, obj_type: int, data: bytes, timestamp: Optional[float] = None
+        self, obj_type: int, data: bytes, timestamp: float | None = None
     ) -> None:
         if timestamp is None:
             timestamp = self.stop_timestamp or time.time()
@@ -574,7 +636,7 @@ class BLFWriter(BinaryIOMessageWriter):
         self._buffer = [tail]
         self._buffer_size = len(tail)
         if not self.compression_level:
-            data: "Union[bytes, memoryview[int]]" = uncompressed_data  # noqa: UP037
+            data: "bytes | memoryview[int]" = uncompressed_data  # noqa: UP037
             method = NO_COMPRESSION
         else:
             data = zlib.compress(uncompressed_data, self.compression_level)

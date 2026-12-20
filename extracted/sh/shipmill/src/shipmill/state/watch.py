@@ -773,9 +773,45 @@ from types import ModuleType
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from shipmill import config_marks, model, release_marks, script_commands, thread_output
+from shipmill import config_marks, item_rules, model, release_marks, script_commands, thread_output
 from shipmill import gh_call as gh_call_bridge
 from shipmill.bundle import skills_dir
+
+# the config reader, moved to shipmill.config (#3115), re-exported for this module and its callers
+from shipmill.config import AGENT_DEFAULTS as AGENT_DEFAULTS
+from shipmill.config import AGENT_STAGES as AGENT_STAGES
+from shipmill.config import AUTONOMY as AUTONOMY
+from shipmill.config import INCIDENT_LABEL as INCIDENT_LABEL
+from shipmill.config import LANDS as LANDS
+from shipmill.config import PRODUCT_KEYS as PRODUCT_KEYS
+from shipmill.config import AgentLevel as AgentLevel
+from shipmill.config import Config as Config
+from shipmill.config import Environment as Environment
+from shipmill.config import Refused as Refused
+from shipmill.config import agent_level as agent_level
+from shipmill.config import agent_levels as agent_levels
+from shipmill.config import agent_levels_toml as agent_levels_toml
+from shipmill.config import agents_table as agents_table
+from shipmill.config import agents_table_toml as agents_table_toml
+from shipmill.config import autonomy_level as autonomy_level
+from shipmill.config import checked_home as checked_home
+from shipmill.config import checked_repos as checked_repos
+from shipmill.config import config as config
+from shipmill.config import deploy_autonomy_toml as deploy_autonomy_toml
+from shipmill.config import environments_toml as environments_toml
+from shipmill.config import held_land as held_land
+from shipmill.config import held_level as held_level
+from shipmill.config import incident_label_toml as incident_label_toml
+from shipmill.config import land_autonomy_toml as land_autonomy_toml
+from shipmill.config import product_home as product_home
+from shipmill.config import product_home_toml as product_home_toml
+from shipmill.config import product_repos as product_repos
+from shipmill.config import revert_autonomy_toml as revert_autonomy_toml
+from shipmill.config import revert_level as revert_level
+from shipmill.config import standalone_toml as standalone_toml
+from shipmill.config import triage_home as triage_home
+from shipmill.config import upgrade_autonomy_toml as upgrade_autonomy_toml
+from shipmill.config import upgrade_level as upgrade_level
 from shipmill.scripts import precheck
 from shipmill.state import triage
 
@@ -931,9 +967,9 @@ TRIAGE = triage
 # the issue states a walk tier hands, which make it exit 1; BY_PULL_REQUEST: the action states
 # this script hands by a row other than ISSUES (VETOED its own, and AGENT_DRAFT the pull
 # request's own row, D-67, #914, the issue listed in ISSUES_OPEN)
-ISSUE_ROW: str = TRIAGE.ISSUES_ROW
-TRIAGE_ACTION = frozenset(r.name for r in TRIAGE.STATES if r.tier is not None)
-BY_PULL_REQUEST = frozenset(r.name for r in TRIAGE.STATES if r.tier is not None and r.row != ISSUE_ROW)
+ISSUE_ROW: str = item_rules.ISSUES_ROW
+TRIAGE_ACTION = frozenset(r.name for r in item_rules.STATES if r.tier is not None)
+BY_PULL_REQUEST = frozenset(r.name for r in item_rules.STATES if r.tier is not None and r.row != ISSUE_ROW)
 # S-130-11: the open issues no row hands; tier 6 prints its BLOCKED candidates in one, no action
 HELD_ISSUES = "ISSUES_OPEN"
 # S-130-9: tier 6's row of the agents' issues in progress under [agents] wip, `#N ...`, no action
@@ -1058,10 +1094,8 @@ ACTIVE = set(UNFINISHED)
 WORK_BRANCH = re.compile(r"^refs/heads/(shipmill/v\d+\.\d+\S*)$")
 HOLD_LABEL = "shipmill-hold"  # shipmill's autonomy.HOLD_LABEL
 READY_LABEL = "shipmill-ready"  # shipmill's status.READY_LABEL: a pull request a person may merge
-INCIDENT_LABEL = "incident"  # the default of [operate] incident_label
 HEALTH_PREFIX = "shipmill health"  # starts the description of every status shipmill operate writes
 OPERATE_SILENT = dt.timedelta(hours=1)  # a scheduled operate runs every 10 minutes
-AUTONOMY = ("observe", "propose", "act")
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?(?:\.dev(\d+))?")  # shipmill's version.PATTERN
 PRE_RANK = {"a": 1, "b": 2, "rc": 3}
 POSTMORTEMS = "docs/postmortems"  # one file per incident, named in an "Incident: owner/repo#N" line
@@ -1090,7 +1124,7 @@ NO_VERSION = re.compile(
 PINNED = re.compile(r"shipmill==(\d+\.\d+\.\d+)")  # the second word of the pinned uvx form, whole
 # a config upgrade's issue (spec 014): triage_state.py's label and upgrade pair, one definition
 # for the watch and for the trust filter that lets the release workflow's in (D-30)
-UPGRADE_LABEL: str = TRIAGE.UPGRADE_LABEL
+UPGRADE_LABEL: str = item_rules.UPGRADE_LABEL
 UPGRADE_LATER_LABEL = "shipmill-upgrade-later"  # shipmill's github.UPGRADE_LATER_LABEL: answered "not now"
 UPGRADE_BRANCH = "shipmill/upgrade-"  # an upgrade pull request's head: this and the upgrade's id
 # shipmill's question for a missing direction (spec 034): triage_state.py's label and rule
@@ -1105,17 +1139,6 @@ OPERATE_USES = re.compile(
     r"^\s*(?:-\s*)?uses:\s*[\"']?(?:[\w.-]+/[\w.-]+/\.github/workflows/operate\.ya?ml@|\./\.github/workflows/operate\.ya?ml)",
     re.MULTILINE,
 )
-
-
-class Refused(SystemExit):
-    """Bad input: the message goes to stderr, and the watch exits 2"""
-
-    def __init__(self, message: str) -> None:
-        super().__init__(2)
-        self.message = message
-
-    def __str__(self) -> str:
-        return self.message
 
 
 @dataclass(frozen=True)
@@ -1595,12 +1618,6 @@ def releases_off(repo_dir: Path, policy: Path) -> bool:
         raise Refused(f"error: {policy}: {exc}") from None
 
 
-def release_mode_310(text: str) -> str | None:
-    """mode on Python 3.10: the plain string before the first table, so never [agents]' mode;
-    None without one, which reads as releases on"""
-    return toml_string(toml_tables(text).get("", ""), "mode")
-
-
 @dataclass(frozen=True)
 class Due:
     """A release the shipmill planner would cut now: its reason and the lane it names"""
@@ -1772,31 +1789,6 @@ def milestone_lanes(text: str, policy: Path) -> bool:
         if not isinstance(value, bool):
             raise Refused(f"error: {policy}: lanes.{name} is not a table with a boolean milestone")
         found = found or value
-    return found
-
-
-def milestone_lanes_310(text: str, policy: Path) -> bool:
-    """milestone_lanes on Python 3.10: plain [lanes.<name>] tables, each with milestone = true
-    or false; any other form of [lanes] is refused rather than misread"""
-    unreadable = Refused(
-        f"error: {policy}: can't read [lanes] on Python 3.10: use 3.11+ or plain [lanes.<name>] tables"
-    )
-    tables = toml_tables(text)
-    if not blank(tables.get("lanes", "")) or re.search(
-        r"^\s*[\"']?lanes[\"']?\s*[.=]", tables.get("", ""), re.MULTILINE
-    ):
-        raise unreadable
-    found = False
-    for name, body in tables.items():
-        if name.split(".")[0] != "lanes" or len(name.split(".")) != 2:
-            continue
-        for line in body.splitlines():
-            if not re.match(r"^\s*[\"']?milestone[\"']?\s*=", line):
-                continue
-            value = re.match(r"^\s*[\"']?milestone[\"']?\s*=\s*(true|false)\s*(?:#.*)?$", line)
-            if value is None:
-                raise unreadable
-            found = found or value.group(1) == "true"
     return found
 
 
@@ -1984,14 +1976,6 @@ def fetch_tag_runs(repo: str, tag: str) -> list[Run]:
 
 
 @dataclass(frozen=True)
-class Environment:
-    name: str
-    source: str | None  # `from`: promoted from this environment
-    bake_minutes: int
-    deploy: str = "act"  # [autonomy] deploy.<name>: observe, propose, or act (the default, D-7)
-
-
-@dataclass(frozen=True)
 class Deployment:
     id: int
     ref: str  # a release tag, as shipmill dispatches deploys on the tag
@@ -2032,17 +2016,6 @@ class Issue:
     state_reason: str | None = None  # a closed issue's: COMPLETED, NOT_PLANNED, or DUPLICATE
 
 
-@dataclass(frozen=True)
-class Config:
-    """What the watch reads from the shipmill config"""
-
-    environments: list[Environment]
-    incident_label: str
-    upgrade: str = "propose"  # [autonomy] upgrade: observe, propose (the default), or act (spec 014)
-    land: str = "propose"  # [autonomy] land, with the legacy reading of [agents] prompt (spec 040)
-    revert: str = "observe"  # [autonomy] revert: observe (the default), propose, or act (spec 079)
-
-
 def ago(span: dt.timedelta) -> str:
     minutes = int(span.total_seconds() // 60)
     if minutes < 120:
@@ -2050,36 +2023,6 @@ def ago(span: dt.timedelta) -> str:
     if minutes < 48 * 60:
         return f"{minutes // 60} h"
     return f"{minutes // (24 * 60)} d"
-
-
-def config(text: str, policy: Path, incident_label: str | None = None) -> Config:
-    """The environments, the incident label, and the upgrade, land, and revert autonomy of the
-    config, read as shipmill reads it, with tomllib. A given incident_label (the --incident-label
-    flag) takes the place of the config's, which is still checked"""
-    try:
-        raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise Refused(f"error: {policy}: {exc}") from None
-    envs, levels = environments_toml(raw, policy), deploy_autonomy_toml(raw, policy)
-    label, upgrade = incident_label_toml(raw, policy), upgrade_autonomy_toml(raw, policy)
-    land = land_autonomy_toml(raw, policy)
-    revert = revert_autonomy_toml(raw, policy)
-    deployed = [replace(e, deploy=levels.get(e.name, "act")) for e in envs]
-    return Config(deployed, incident_label or label, upgrade, land, revert)
-
-
-def revert_level(value: object, policy: Path) -> str:
-    if not isinstance(value, str) or value not in AUTONOMY:
-        raise Refused(f"error: {policy}: [autonomy] revert must be one of {list(AUTONOMY)}, got {value!r}")
-    return value
-
-
-def revert_autonomy_toml(raw: dict[str, object], policy: Path) -> str:
-    """[autonomy] revert of the parsed config, or its default, observe (spec 079, D-63)"""
-    table = raw.get("autonomy", {})
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: autonomy is not a table")
-    return revert_level(table.get("revert", "observe"), policy)
 
 
 # -- requires (spec 031): the oldest shipmill the config is written for, checked against the
@@ -2186,18 +2129,6 @@ def fetch_landing(repo_dir: Path, branch: str, fetched: str | None = None) -> No
     run(["git", "fetch", "-q", "--force", "--tags", "origin", refspec], cwd=repo_dir)
 
 
-def landing_branch_310(text: str, policy: Path) -> str | None:
-    """branch on Python 3.10: one plain string line before the first table, or refused"""
-    top = toml_tables(text).get("", "")
-    lines = [line for line in top.splitlines() if re.match(r"^\s*[\"']?branch[\"']?\s*=", line)]
-    if not lines:
-        return None
-    found = re.match(r"^\s*branch\s*=\s*(?:\"([^\"]*)\"|'([^']*)')\s*(?:#.*)?$", lines[0])
-    if found is None or len(lines) > 1:
-        raise Refused(f'error: {policy}: can\'t read branch on Python 3.10: write it as branch = "<name>"')
-    return found.group(1) if found.group(1) is not None else found.group(2)
-
-
 def check_requires(text: str, policy: Path, version: Callable[[], str] = plugin_version) -> None:
     """Refuse a malformed requires, and one the plugin's version doesn't meet, with shipmill's
     words; the version is read only when the config sets one"""
@@ -2214,26 +2145,6 @@ def check_requires(text: str, policy: Path, version: Callable[[], str] = plugin_
     parts = [int(n) for n in bound.groups() if n is not None]
     if tuple(int(n) for n in found.groups()) < tuple(parts + [0] * (3 - len(parts))):
         raise Refused(requires_unmet(">=" + ".".join(str(n) for n in parts), have))
-
-
-def autonomy_level(value: object, name: str, policy: Path) -> str:
-    if not isinstance(value, str) or value not in AUTONOMY:
-        raise Refused(f"error: {policy}: [autonomy] deploy.{name} must be one of {list(AUTONOMY)}, got {value!r}")
-    return value
-
-
-def upgrade_level(value: object, policy: Path) -> str:
-    if not isinstance(value, str) or value not in AUTONOMY:
-        raise Refused(f"error: {policy}: [autonomy] upgrade must be one of {list(AUTONOMY)}, got {value!r}")
-    return value
-
-
-def upgrade_autonomy_toml(raw: dict[str, object], policy: Path) -> str:
-    """[autonomy] upgrade of the parsed config, or its default, propose"""
-    table = raw.get("autonomy", {})
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: autonomy is not a table")
-    return upgrade_level(table.get("upgrade", "propose"), policy)
 
 
 def upgrade_autonomy_310(text: str, policy: Path) -> str:
@@ -2259,74 +2170,6 @@ def autonomy_string_310(text: str, policy: Path, name: str) -> str | None:
     return found
 
 
-# -- [autonomy] triage, fix, and land (spec 040): how far the gate's sessions go, read as
-# shipmill's AutonomyPolicy reads them, since a script can't import shipmill
-
-AGENT_STAGES = ("triage", "fix", "land")  # shipmill's autonomy.AGENT_STAGES
-# shipmill's AutonomyPolicy defaults (D-51): a pull request waits for a person to merge it
-AGENT_DEFAULTS = {"triage": "act", "fix": "act", "land": "propose"}
-# the legacy reading's words (S-040-6): shipmill's autonomy._LANDS
-LANDS = re.compile(r"\b(?:merge\s+when\s+green|land)\b", re.IGNORECASE)
-
-
-@dataclass(frozen=True)
-class AgentLevel:
-    """One agent stage's row of `shipmill autonomy`: its configured level and where that
-    comes from, config, default, or prompt (the legacy reading); the hold is applied on read"""
-
-    stage: str
-    configured: str
-    source: str
-
-    def effective(self, held: bool) -> str:
-        return held_level(self.configured, held)
-
-    def record(self, held: bool) -> dict[str, str]:
-        """The row as `shipmill autonomy --json` prints it: a stage the hold lowers reads hold"""
-        effective = self.effective(held)
-        source = "hold" if effective != self.configured else self.source
-        return {"stage": self.stage, "configured": self.configured, "effective": effective, "source": source}
-
-    def text(self, held: bool) -> str:
-        """`land propose (hold)`: the effective level and its source"""
-        row = self.record(held)
-        return f"{self.stage} {row['effective']} ({row['source']})"
-
-
-def agent_level(value: object, stage: str, policy: Path) -> str:
-    if not isinstance(value, str) or value not in AUTONOMY:
-        raise Refused(f"error: {policy}: [autonomy] {stage} must be one of {list(AUTONOMY)}, got {value!r}")
-    return value
-
-
-def agent_levels(found: dict[str, object], sets_stage: bool, prompt: object, policy: Path) -> tuple[AgentLevel, ...]:
-    """The agent stages' levels from the keys [autonomy] sets (found), each checked, the rest at
-    their default; and S-040-6, with no end date (D-63): a config that sets none of triage, fix,
-    and land reads land as act from an [agents] prompt holding "merge when green" or "land" as a
-    word"""
-    levels = {
-        stage: AgentLevel(stage, agent_level(found[stage], stage, policy), "config")
-        if stage in found
-        else AgentLevel(stage, AGENT_DEFAULTS[stage], "default")
-        for stage in AGENT_STAGES
-    }
-    if not sets_stage and isinstance(prompt, str) and LANDS.search(prompt) is not None:
-        levels["land"] = AgentLevel("land", "act", "prompt")
-    return tuple(levels[stage] for stage in AGENT_STAGES)
-
-
-def agent_levels_toml(raw: dict[str, object], policy: Path) -> tuple[AgentLevel, ...]:
-    """[autonomy] triage, fix, and land of the parsed config, with the legacy reading of
-    [agents] prompt (S-040-6)"""
-    table = raw.get("autonomy", {})
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: autonomy is not a table")
-    found = {stage: table[stage] for stage in AGENT_STAGES if stage in table}
-    agents = raw.get("agents")
-    prompt = agents.get("prompt") if isinstance(agents, dict) else None
-    return agent_levels(found, bool(found), prompt, policy)
-
-
 def agent_levels_310(text: str, policy: Path) -> tuple[AgentLevel, ...]:
     """[autonomy] triage, fix, and land, each a plain string key of a plain [autonomy] table,
     with the legacy reading of [agents] prompt (S-040-6): a triage, fix, or land key in any
@@ -2345,60 +2188,9 @@ def agent_levels_310(text: str, policy: Path) -> tuple[AgentLevel, ...]:
     return agent_levels(found, sets_stage, said, policy)
 
 
-def land_autonomy_toml(raw: dict[str, object], policy: Path) -> str:
-    """[autonomy] land of the parsed config, or its default, propose, with the legacy reading
-    of [agents] prompt (S-040-6)"""
-    return agent_levels_toml(raw, policy)[-1].configured
-
-
 def land_autonomy_310(text: str, policy: Path) -> str:
     """[autonomy] land on Python 3.10, as agent_levels_310 reads it"""
     return agent_levels_310(text, policy)[-1].configured
-
-
-def held_level(level: str, held: bool) -> str:
-    """The effective level: an open shipmill-hold issue turns act into propose (D-8)"""
-    return "propose" if level == "act" and held else level
-
-
-def held_land(level: str, held: bool) -> str:
-    """The effective land level, under the hold as every stage's is"""
-    return held_level(level, held)
-
-
-def deploy_autonomy_toml(raw: dict[str, object], policy: Path) -> dict[str, str]:
-    """[autonomy] deploy.<name> of the parsed config, per environment that sets it"""
-    table = raw.get("autonomy", {})
-    deploy = table.get("deploy", {}) if isinstance(table, dict) else None
-    if not isinstance(deploy, dict):
-        raise Refused(f"error: {policy}: [autonomy] deploy is a table of environments")
-    return {name: autonomy_level(value, name, policy) for name, value in deploy.items()}
-
-
-def environments_toml(raw: dict[str, object], policy: Path) -> list[Environment]:
-    """The [environments] tables of the parsed config, in the order the config declares them"""
-    tables = raw.get("environments", {})
-    if not isinstance(tables, dict):
-        raise Refused(f"error: {policy}: environments is not a table")
-    found = []
-    for name, table in tables.items():
-        if not isinstance(table, dict):
-            raise Refused(f"error: {policy}: environments.{name} is not a table")
-        source = table.get("from")
-        bake = table.get("bake_minutes", 0)
-        if not (source is None or isinstance(source, str)) or isinstance(bake, bool) or not isinstance(bake, int):
-            raise Refused(f"error: {policy}: environments.{name} has a malformed from or bake_minutes")
-        found.append(Environment(name, source or None, bake))
-    return found
-
-
-def incident_label_toml(raw: dict[str, object], policy: Path) -> str:
-    """[operate] incident_label of the parsed config, or the default"""
-    table = raw.get("operate", {})
-    label = table.get("incident_label", INCIDENT_LABEL) if isinstance(table, dict) else None
-    if not isinstance(label, str) or not label:
-        raise Refused(f"error: {policy}: [operate] incident_label must be a non-empty string")
-    return label
 
 
 # -- the Python 3.10 fallback: no tomllib, so the plain forms are read with regexes, and any
@@ -2462,37 +2254,6 @@ def environments_310(text: str, policy: Path) -> list[Environment]:
             raise unreadable
         found.append(Environment(parts[1], toml_string(body, "from") or None, int(bake.group(1)) if bake else 0))
     return found
-
-
-def deploy_autonomy_310(text: str, policy: Path) -> dict[str, str]:
-    """[autonomy] deploy.<name>, written as dotted keys in a plain [autonomy] table or as keys
-    of a plain [autonomy.deploy] table"""
-    unreadable = Refused(
-        f"error: {policy}: can't read [autonomy] deploy on Python 3.10: use 3.11+, deploy.<name> keys in a plain"
-        " [autonomy] table, or a plain [autonomy.deploy] table"
-    )
-    tables = toml_tables(text)
-    if re.search(r"^\s*[\"']?autonomy[\"']?\s*[.=]", tables.get("", ""), re.MULTILINE):
-        raise unreadable
-    if any(name.startswith("autonomy.") and name != "autonomy.deploy" for name in tables):
-        raise unreadable
-    level = r"\s*=\s*(?:\"(?P<level>[^\"]*)\"|'(?P<plain>[^']*)')\s*(?:#.*)?$"
-    found: list[tuple[str, str]] = []
-    for line in tables.get("autonomy", "").splitlines():
-        if not re.match(r"^\s*[\"']?deploy\b", line):
-            continue
-        key = re.match(rf"^\s*deploy\s*\.\s*[\"']?(?P<name>[A-Za-z0-9][A-Za-z0-9_.-]*?)[\"']?{level}", line)
-        if key is None:
-            raise unreadable
-        found.append((key["name"], key["level"] if key["level"] is not None else key["plain"]))
-    for line in tables.get("autonomy.deploy", "").splitlines():
-        if blank(line):
-            continue
-        key = re.match(rf"^\s*[\"']?(?P<name>[A-Za-z0-9][A-Za-z0-9_.-]*?)[\"']?{level}", line)
-        if key is None:
-            raise unreadable
-        found.append((key["name"], key["level"] if key["level"] is not None else key["plain"]))
-    return {name: autonomy_level(value, name, policy) for name, value in found}
 
 
 def incident_label_310(text: str, policy: Path) -> str:
@@ -3167,17 +2928,17 @@ def operations_rows(
 # -- intake --------------------------------------------------------------------------------
 
 
-# A comment as the decision rules read it (triage.Comment): its author, text, the reading bound to
+# A comment as the decision rules read it (item_rules.Comment): its author, text, the reading bound to
 # it (spec 160 section 3) and when it was posted, from the same read, so the PRS_OPEN row orders
 # the answered pull requests by their reply's time (S-122-4) with no read of its own
-Comment = triage.Comment
+Comment = item_rules.Comment
 Comments = list[Comment]  # oldest first
 
 
 def pr_comments(repo: str, number: int, bot_login: str | None, read: Callable[[list[str]], str] = run) -> Comments:
     """A pull request's conversation comments, every page, through the REST API (a Bot's
     login carries "[bot]" there, as --bot-login does), each with its time and the reading bound
-    to it (triage.comment_tuples)"""
+    to it (item_rules.comment_tuples)"""
     out = read(["gh", "api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", triage.REST_COMMENT])
     try:
         return triage.rest_comments(out, bot_login)
@@ -3189,7 +2950,7 @@ def reply_time(comments: Comments, bot_login: str | None) -> dt.datetime | None:
     """S-122-4: the time of the first trusted reply (a person's, as triage_state.py's replies
     reads one) to a needs-decision item's newest question, from the comments NEEDS_DECISION
     already read; None when it has no such reply or its read gave no time"""
-    asked = TRIAGE.question(comments, bot_login)
+    asked = item_rules.question(comments, bot_login)
     if asked is None:
         return None
     for comment in comments[asked + 1 :]:
@@ -3227,11 +2988,11 @@ def relay_pending(comments: Comments, bot_login: str | None) -> str | None:
     App after its question (triage_state.py's relayed): ANSWERED, or for one out of the relay
     grammar (D-93, triage_state.py's relay_refused) "relay not counted: <reason>; ask again"
     (#1302); None without such a relay"""
-    relay = TRIAGE.relayed(comments, bot_login)
+    relay = item_rules.relayed(comments, bot_login)
     if relay is None:
         return None
-    refused: str | None = TRIAGE.relay_refused(comments, bot_login, relay[0])
-    return ANSWERED if refused is None else f"{TRIAGE.RELAY_NOT_COUNTED.format(reason=refused)}; ask again"
+    refused: str | None = item_rules.relay_refused(comments, bot_login, relay[0])
+    return ANSWERED if refused is None else f"{item_rules.RELAY_NOT_COUNTED.format(reason=refused)}; ask again"
 
 
 def upgrade_open(issue: Issue, level: str) -> bool:
@@ -3274,7 +3035,7 @@ def upgrade_rows(
         owned.add(issue.number)
         if not upgrade_open(issue, level):
             continue
-        asked = TRIAGE.DECISION_LABEL in issue.labels
+        asked = item_rules.DECISION_LABEL in issue.labels
         if asked and TRIAGE.waits_on_decision(comments_of(issue.number), bot_login):
             waiting.append(issue.number)
             continue
@@ -3467,7 +3228,7 @@ def direction_rows(
             [Row("DIRECTION_MISSING", subject, detail, f"review and merge https://github.com/{repo}/pull/{pr}")]
         )
     answer = f"answer the direction question: https://github.com/{repo}/issues/{number}"
-    asked = TRIAGE.DECISION_LABEL in {label["name"] for label in question["labels"]}
+    asked = item_rules.DECISION_LABEL in {label["name"] for label in question["labels"]}
     if asked and TRIAGE.waits_on_decision(comments_of(number), bot_login):
         detail = f"{absent}; the direction question #{number} waits on the maintainer"
         return Direction([Row("DIRECTION_MISSING", subject, detail, answer)])
@@ -3892,11 +3653,13 @@ def intake(
         mine = own_draft(pr, bot_login)
         if trusted_only and pr["isCrossRepository"]:
             untrusted.append(number)
-        elif TRIAGE.DECISION_LABEL in labels and TRIAGE.waits_on_decision(asked_in := comments_of(number), bot_login):
+        elif item_rules.DECISION_LABEL in labels and TRIAGE.waits_on_decision(
+            asked_in := comments_of(number), bot_login
+        ):
             waiting.append(number)
             if mine:
                 held.append((number, "question"))
-        elif TRIAGE.DECIDED_LABEL in labels and TRIAGE.vetoed(comments_of(number), bot_login) is not None:
+        elif item_rules.DECIDED_LABEL in labels and item_rules.vetoed(comments_of(number), bot_login) is not None:
             vetoed.append(number)
         elif mine:
             hold = (
@@ -3920,13 +3683,13 @@ def intake(
             to_merge.append(number)  # S-061-11: reviewed and labelled, it waits on a person's merge
         else:
             ready.append((number, head_sha(pr)))
-            if TRIAGE.DECISION_LABEL in labels:  # S-122-4: its question has a trusted reply, so it is not waiting
+            if item_rules.DECISION_LABEL in labels:  # S-122-4: its question has a trusted reply, so it is not waiting
                 answers[number] = reply_time(asked_in, bot_login)
     for pr in closed_prs:
         number = int(pr["number"])
         if trusted_only and pr["isCrossRepository"]:
             continue  # a fork's closed pull request starts no unattended session (D-16)
-        if TRIAGE.vetoed(comments_of(number), bot_login) is not None:
+        if item_rules.vetoed(comments_of(number), bot_login) is not None:
             vetoed.append(number)
     if queue is not None and queued:
         rows += land_rows(queue, queued, repo)
@@ -3977,7 +3740,7 @@ def pr_people(pr: dict[str, Any]) -> list[str]:
     case-insensitively); empty for one without the label, or with it and no assignee yet, which
     stays a session's to assign. Its assignees are read only then, as gh pr list prints them,
     objects with a login; anything else is refused"""
-    if not TRIAGE.item_roles({"labels": {"nodes": pr["labels"]}}):
+    if not item_rules.item_roles({"labels": {"nodes": pr["labels"]}}):
         return []
     found = pr.get("assignees")
     logins = isinstance(found, list) and all(
@@ -3990,7 +3753,7 @@ def pr_people(pr: dict[str, Any]) -> list[str]:
 
 Ref = tuple[str, str, int]  # owner, name, number
 HoldStates = Callable[[set[Ref]], dict[Ref, str]]  # each held-on item's state, as triage_state.py's ref_state reads it
-HOLD_CLOSED = frozenset({*TRIAGE.CLOSED_STATES, "CLOSED_UNMERGED"})  # a hold on one of these holds nothing
+HOLD_CLOSED = frozenset({*item_rules.CLOSED_STATES, "CLOSED_UNMERGED"})  # a hold on one of these holds nothing
 
 
 def pr_author(pr: dict[str, Any]) -> str:
@@ -4061,7 +3824,7 @@ def open_hold(
     from resuming. One whose state can't be read holds, so a failed read never resumes a draft"""
     owner, _, name = repo.partition("/")
     nodes = [{"body": c.body} for c in comments if TRIAGE.trusted(c.login, c.association, bot_login)]
-    refs = set(TRIAGE.hold_refs({"number": number, "comments": {"nodes": nodes}}, (owner, name)))
+    refs = set(item_rules.hold_refs({"number": number, "comments": {"nodes": nodes}}, (owner, name)))
     if not refs:
         return None
     states = (hold_states or (lambda wanted: TRIAGE.upstream_states(wanted)[0]))(refs)
@@ -4281,7 +4044,7 @@ def decided_prs_command(repo: str, now: dt.datetime) -> list[str]:
     triage_state.py's veto window (a veto comment updates one): gh's closed state lists merged
     ones too"""
     since = (now - TRIAGE.VETO_WINDOW).astimezone(TRIAGE.UTC).strftime("%Y-%m-%d")
-    cmd = ["gh", "pr", "list", "-R", repo, "--state", "closed", "--label", TRIAGE.DECIDED_LABEL]
+    cmd = ["gh", "pr", "list", "-R", repo, "--state", "closed", "--label", item_rules.DECIDED_LABEL]
     return [*cmd, "--search", f"updated:>={since}", "--json", "number,isCrossRepository", "-L", str(ISSUE_LIMIT)]
 
 
@@ -4289,7 +4052,7 @@ def decided_prs(repo: str, now: dt.datetime, read: Callable[[list[str]], str] = 
     """The pull requests decided_prs_command lists; as many as its limit is refused"""
     found: list[dict[str, Any]] = json.loads(read(decided_prs_command(repo, now)))
     if len(found) >= ISSUE_LIMIT:
-        raise Refused(f"error: {repo} has {ISSUE_LIMIT}+ closed pull requests labelled {TRIAGE.DECIDED_LABEL}")
+        raise Refused(f"error: {repo} has {ISSUE_LIMIT}+ closed pull requests labelled {item_rules.DECIDED_LABEL}")
     return found
 
 
@@ -5422,24 +5185,6 @@ def gate_app_rows(table: dict[str, str] | None) -> list[Row]:
     return [Row("GATE_NO_APP", "[agents]", f"no app connected: sessions write as the host's gh login; {fix}", fix)]
 
 
-def agents_table(text: str, policy: Path) -> dict[str, str] | None:
-    """[agents] of the config, each value as TOML writes it; None without the table"""
-    try:
-        raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise Refused(f"error: {policy}: {exc}") from None
-    return agents_table_toml(raw, policy)
-
-
-def agents_table_toml(raw: dict[str, object], policy: Path) -> dict[str, str] | None:
-    table = raw.get("agents")
-    if table is None:
-        return None
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: agents is not a table")
-    return {k: json.dumps(v) if isinstance(v, (str, bool)) else str(v) for k, v in table.items()}
-
-
 def agents_table_310(text: str, policy: Path) -> dict[str, str] | None:
     """[agents] as a plain table of one-line keys; any other form is refused, a broken
     header such as "[agents" too, which tomllib refuses and the table reader would skip"""
@@ -5469,66 +5214,6 @@ def agents_table_310(text: str, policy: Path) -> dict[str, str] | None:
 PRODUCT_HEADER = re.compile(r"^\s*\[+\s*[\"']?product\b")  # a line that opens a [product] header, well formed or not
 PRODUCT_HOME = re.compile(r"^\s*[\"']?home[\"']?\s*[.=]")  # a home key's line in [product], dotted or not
 PRODUCT_HOME_VALUE = re.compile(r"^\s*[\"']?home[\"']?\s*=\s*(?:\"([^\"\\]*)\"|'([^']*)')\s*(?:#.*)?$")
-
-
-def product_home(text: str, policy: Path) -> str | None:
-    """[product] home of the config, the product's home repo as owner/name (spec 038); None
-    without the table or the key, or for `standalone = true` (spec 043). The other key, repos,
-    is the home repo's own and not read here. A home that isn't owner/name by triage_state.py's
-    rule is refused, and so is standalone set to anything but true or beside another key"""
-    try:
-        raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise Refused(f"error: {policy}: {exc}") from None
-    return product_home_toml(raw, policy)
-
-
-def triage_home(text: str, policy: Path, repo: str) -> str | None:
-    """The --home triage_state.py reads with: the config's [product] home in a component, the
-    repo itself in the home repo (its config has [product] repos), whose coordinator routes
-    its own upstream reports (upstream_state.py's ROUTE_DUE, #1487), else None. triage_state.py
-    reads no product holds and adds no hold note with --home naming the repo itself"""
-    home = product_home(text, policy)
-    if home is None and product_repos(text, policy) is not None:
-        return repo
-    return home
-
-
-def checked_home(home: object, policy: Path) -> str | None:
-    """A [product] home as read, refused unless it is owner/name by triage_state.py's rule"""
-    if home is None:
-        return None
-    if isinstance(home, str) and TRIAGE.home_repo(home):
-        return home
-    raise Refused(f"error: {policy}: [product] home must be owner/name, such as acme/product; got {home!r}")
-
-
-def product_home_toml(raw: dict[str, object], policy: Path) -> str | None:
-    table = raw.get("product")
-    if table is None:
-        return None
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: product is not a table")
-    if standalone_toml(table, policy):
-        return None
-    return checked_home(table.get("home"), policy)
-
-
-def standalone_toml(table: dict[str, object], policy: Path) -> bool:
-    """True for a [product] table that is `standalone = true` alone, a repo that stands alone
-    (spec 043), which reads as no table; False without the key. standalone with any other
-    value, or beside another key, is refused naming the key, as shipmill's ProductConfig does"""
-    if "standalone" not in table:
-        return False
-    others = sorted(set(table) - {"standalone"})
-    if others:
-        raise Refused(
-            f"error: {policy}: [product] standalone can't be set beside {others[0]}; a repo that stands alone"
-            " sets standalone = true alone, a product's repo sets home or repos instead"
-        )
-    if table["standalone"] is not True:
-        raise Refused(f"error: {policy}: [product] standalone takes only true; got {table['standalone']!r}")
-    return True
 
 
 PRODUCT_KEY = re.compile(r"^\s*[\"']?([A-Za-z0-9_-]+)[\"']?\s*[.=]")  # a key's line in [product], dotted or not
@@ -5593,59 +5278,8 @@ def product_home_310(text: str, policy: Path) -> str | None:
     return checked_home(home, policy)
 
 
-PRODUCT_KEYS = ("home", "repos", "standalone")
 PRODUCT_REPOS_VALUE = re.compile(r"^\s*[\"']?repos[\"']?\s*=\s*\[(.*)\]\s*(?:#.*)?$")
 PRODUCT_LIST_ITEM = re.compile(r"\s*(?:\"([^\"\\]*)\"|'([^']*)')\s*")
-
-
-def product_repos(text: str, policy: Path) -> tuple[str, ...] | None:
-    """[product] repos of the config, the home repo's component repos (spec 038); None without
-    the table, in a component's (home set), or for `standalone = true` (spec 043). Checked as
-    shipmill's ProductConfig checks them: only home, repos, or standalone in the table, one of
-    them and never two, and repos a non-empty list of owner/name with no repo twice (case
-    ignored); anything else is refused naming the key.
-    That repos needs [agents] app_id is the caller's to check, as it is the writer's"""
-    try:
-        raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        raise Refused(f"error: {policy}: {exc}") from None
-    table = raw.get("product")
-    if table is None:
-        return None
-    if not isinstance(table, dict):
-        raise Refused(f"error: {policy}: product is not a table")
-    unknown = sorted(set(table) - set(PRODUCT_KEYS))
-    if unknown:
-        raise Refused(
-            f"error: {policy}: [product] has an unknown key {unknown[0]!r}; it holds home, repos, or standalone"
-        )
-    if standalone_toml(table, policy):
-        return None
-    repos = table.get("repos")
-    if repos is not None and not (isinstance(repos, list) and all(isinstance(r, str) for r in repos)):
-        raise Refused(f"error: {policy}: [product] repos must be a list of owner/name strings; got {repos!r}")
-    return checked_repos("home" in table, repos, policy)
-
-
-def checked_repos(has_home: bool, repos: list[str] | None, policy: Path) -> tuple[str, ...] | None:
-    """[product] repos as read, refused unless it is a non-empty list of owner/name by
-    triage_state.py's rule with no repo twice, in a table without home"""
-    if repos is None:
-        if not has_home:
-            raise Refused(f"error: {policy}: [product] sets neither home (in a component) nor repos (in the home repo)")
-        return None
-    if has_home:
-        raise Refused(f"error: {policy}: [product] home and repos can't both be set; a repo is the home or a component")
-    if not repos:
-        raise Refused(f"error: {policy}: [product] repos must list at least one repo")
-    seen: set[str] = set()
-    for repo in repos:
-        if not TRIAGE.home_repo(repo):
-            raise Refused(f"error: {policy}: [product] repos holds {repo!r}; each repo is owner/name")
-        if repo.lower() in seen:
-            raise Refused(f"error: {policy}: [product] repos lists {repo} twice")
-        seen.add(repo.lower())
-    return tuple(repos)
 
 
 def product_repos_310(text: str, policy: Path) -> tuple[str, ...] | None:
@@ -7346,8 +6980,11 @@ SWEPT_READS: dict[str, str] = {
 }
 # S-127-3: triage_state.py's states tier 4's ISSUES row hands, from STATES (VETOED has its own
 # row); tier 6's ISSUES row hands every other one it lists
-DECIDED_STATES = frozenset(r.name for r in TRIAGE.STATES if r.tier == 4 and r.row == ISSUE_ROW)
-ASKED = (TRIAGE.DECISION_LABEL, TRIAGE.DECIDED_LABEL)  # tier 4's items; tier 3 reads these pull requests' comments
+DECIDED_STATES = frozenset(r.name for r in item_rules.STATES if r.tier == 4 and r.row == ISSUE_ROW)
+ASKED = (
+    item_rules.DECISION_LABEL,
+    item_rules.DECIDED_LABEL,
+)  # tier 4's items; tier 3 reads these pull requests' comments
 COMMENTS_LAST = 100  # comments a batched read takes of each item; one with more is read whole
 COMMENTS_CHUNK = 50  # items one batched comment query reads, so a long list never asks too much of one query
 # the open pull requests' fields gh pr list reads; assignees: whom a person's one waits on (#853); author:
@@ -7517,7 +7154,7 @@ def comments_chunk(
             found[n] = pr_comments(repo, n, bot_login, read)
             continue
         read_nodes = [{**c, "body": c["body"] or ""} for c in comments["nodes"]]
-        found[n] = triage.comment_tuples({"comments": {"nodes": read_nodes}}, bot_login)
+        found[n] = item_rules.comment_tuples({"comments": {"nodes": read_nodes}}, bot_login)
     return found
 
 
@@ -7713,7 +7350,7 @@ def asked_upgrades(upgrades: list[Issue], level: str) -> list[int]:
     return [
         i.number
         for i in upgrades
-        if TRIAGE.DECISION_LABEL in i.labels and upgrade_open(i, level) and upgrade_id(i) is not None
+        if item_rules.DECISION_LABEL in i.labels and upgrade_open(i, level) and upgrade_id(i) is not None
     ]
 
 
@@ -7785,7 +7422,7 @@ def relayed_numbers(triage: str) -> frozenset[str]:
     found = set()
     for line in triage.splitlines():
         row = json.loads(line)
-        if row["state"] == "DECIDED" and str(row.get("note", "")).endswith(f", {TRIAGE.RELAYED}"):
+        if row["state"] == "DECIDED" and str(row.get("note", "")).endswith(f", {item_rules.RELAYED}"):
             found.add(f"#{row['number']}")
     return frozenset(found)
 
@@ -7864,8 +7501,8 @@ def start_of(value: object, number: int) -> Start:
     shown = f"error: triage_state.py's #{number} has start {str(value)[:200]}"
     if not isinstance(value, dict) or set(value) != {"unheld", "holds"} or not isinstance(value["holds"], list):
         raise Refused(f"{shown}, not {{unheld, holds}}")
-    if value["unheld"] not in TRIAGE.CANDIDATES:
-        raise Refused(f"{shown}: unheld must be one of {', '.join(TRIAGE.CANDIDATES)}")
+    if value["unheld"] not in item_rules.CANDIDATES:
+        raise Refused(f"{shown}: unheld must be one of {', '.join(item_rules.CANDIDATES)}")
     holds = []
     for hold in value["holds"]:
         if not isinstance(hold, dict) or set(hold) != {"kind", "on", "state", "until", "vetoed", "pr"}:
@@ -8829,9 +8466,11 @@ def item_labels(repo: str, number: int, read: Callable[[list[str]], str] = run) 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """watch_state.py's command line: argv the words after the program, None for sys.argv's. A
-    Refused writes its message to stderr before the watch exits 2, as the script's run did"""
+    Refused writes its message to stderr before the watch exits 2, as the script's run did; so
+    does input the item rules refuse, as the triage read's fail (#3114)"""
     try:
-        return watch_report(argv)
+        with triage.failing():
+            return watch_report(argv)
     except Refused as refused:
         sys.stderr.write(f"{refused}\n")
         raise
@@ -8922,7 +8561,10 @@ def gate_read(
             now = dt.datetime.now(dt.UTC) if args.now is None else args.now
             checked_config(args, repo_dir)
             given = None if known is None else known_of(dict(known), "the change check's read")
-            rows = swept_rows(args, repo_dir, now) if args.sweep else tier_rows(args.tier, args, repo_dir, given, now)
+            with triage.failing():  # #3114: input the item rules refuse exits 2, as the triage read's fail
+                rows = (
+                    swept_rows(args, repo_dir, now) if args.sweep else tier_rows(args.tier, args, repo_dir, given, now)
+                )
         except SystemExit as exc:  # a Refused, or a failed read's exit 2, its message on stderr
             if isinstance(exc, Refused):
                 sys.stderr.write(f"{exc}\n")

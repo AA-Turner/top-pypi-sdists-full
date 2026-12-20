@@ -48,6 +48,7 @@
 //! characters for a given input so tests catch them before production does.
 //! See [`audit::audit_unmapped`].
 
+pub mod math;
 pub mod num2vi;
 pub mod num2en;
 pub mod resources;
@@ -340,6 +341,21 @@ static RE_MONEY_TR: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"\b(\d{1,4})tr(\d)?
 // letter ("5 - 2i", "1 - 2sin²x"). That is subtraction inside a formula, not a
 // range, so the match is left to RE_MATH_MINUS_COEF.
 static RE_RANGE: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<!\d)(?<!\d[,.])(?<![a-zA-Z])(\d{1,15}(?:[,.]\d{1,15})?)(\s*)[\u2013\-\u2014](\s*)(\d{1,15}(?:[,.]\d{1,15})?)(?!\d)(?![.,]\d)(?![a-zA-Z])").unwrap());
+// Preserve unary minus before the unit or decimal passes consume the number.
+// Skip hyphens attached to identifiers or earlier numeric components.
+static RE_NEG_COMMA_DECIMAL: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(?<![\w.,/–—-])-(?=[0-9]+(?:\.[0-9]{3})*,[0-9]+(?![0-9]|[.,][0-9]))").unwrap()
+});
+// The same for a whole or dotted number ("-5 kg", "-2.5 kg", "-10 USD"): the unit
+// and currency passes consume the number without its sign. A number right before
+// the dash ("5 -10 kg") is left alone, since that is as likely a loose range.
+static RE_NEG_NUMBER: Lazy<FRegex> = Lazy::new(|| {
+    FRegex::new(r"(?<![\w.,/^–—-])(?<!\d\s)-(?=[0-9]+(?:\.[0-9]+)*(?![0-9]|[.,/-][0-9]))").unwrap()
+});
+// U+2212 with a space on both sides is a subtraction; anywhere else it is a sign
+// or a range and folds to the ASCII hyphen.
+static RE_MINUS_SIGN: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<!\s)\u{2212}|\u{2212}(?!\s)").unwrap());
+static RE_SPACED_MINUS: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<=\S)\s+\u{2212}\s+(?=\S)").unwrap());
 static RE_DASH_TO_COMMA: Lazy<FRegex> = Lazy::new(|| FRegex::new(r"(?<=\s)[\u2013\-\u2014](?=\s)").unwrap());
 // Minus inside a FORMULA: " - " becomes " trừ " when the left side ends in an
 // exponent (b² - 4ac) or the right side is a number-letter coefficient
@@ -813,6 +829,10 @@ fn stage_ranges_signs(text: &str) -> String {
         }
     }).into_owned();
 
+    out = RE_SPACED_MINUS.replace_all(&out, " trừ ").into_owned();
+    out = RE_NEG_COMMA_DECIMAL.replace_all(&out, " âm ").into_owned();
+    out = RE_NEG_NUMBER.replace_all(&out, " âm ").into_owned();
+
     out = RE_RANGE.replace_all(&out, |caps: &FCaps| {
         let n1_raw = caps.get(1).unwrap().as_str();
         let space_before = caps.get(2).unwrap().as_str();
@@ -1102,6 +1122,9 @@ impl Normalizer {
         // as "...". Any later and an earlier pass would have swallowed "…" as a
         // separator.
         let mut current_text = RE_ELLIPSIS.replace_all(&nfc_text, ".").into_owned();
+        if current_text.contains('\u{2212}') {
+            current_text = RE_MINUS_SIGN.replace_all(&current_text, "-").into_owned();
+        }
 
         // "ln" is the natural logarithm, but nothing downstream knows that: it
         // is a vowel-less pair of Latin letters, so the G2P stage spelled it as
@@ -1155,6 +1178,23 @@ impl Normalizer {
         }
     }
 
+    /// Opt-in strict math reading before ordinary normalization or Markdown.
+    pub fn normalize_with_math(&self, text: &str, punc_norm: bool) -> Result<String, math::MathTextError> {
+        if self.lang != "vi" {
+            return Err(math::MathTextError("math_mode is supported only for Vietnamese".into()));
+        }
+        Ok(self.normalize(&math::normalize_math_text(text)?, punc_norm))
+    }
+
+    /// Read marked formulas and normalize a complete batch, or return an error.
+    pub fn normalize_all_with_math(&self, texts: Vec<String>, punc_norm: bool) -> Result<Vec<String>, math::MathTextError> {
+        if self.lang != "vi" {
+            return Err(math::MathTextError("math_mode is supported only for Vietnamese".into()));
+        }
+        use rayon::prelude::*;
+        texts.par_iter().map(|t| self.normalize_with_math(t, punc_norm)).collect()
+    }
+
     /// Many texts at once, in parallel.
     pub fn normalize_all(&self, texts: Vec<String>, punc_norm: bool) -> Vec<String> {
         use rayon::prelude::*;
@@ -1173,9 +1213,11 @@ impl Normalizer {
         Self::new(lang, dict_path)
     }
 
-    #[pyo3(name = "normalize", signature = (text, punc_norm=false))]
-    fn py_normalize(&self, text: &str, punc_norm: bool) -> String {
-        self.normalize(text, punc_norm)
+    #[pyo3(name = "normalize", signature = (text, punc_norm=false, *, math_mode=false))]
+    fn py_normalize(&self, text: &str, punc_norm: bool, math_mode: bool) -> PyResult<String> {
+        if math_mode {
+            self.normalize_with_math(text, punc_norm).map_err(|e| crate::MathTextError::new_err(e.to_string()))
+        } else { Ok(self.normalize(text, punc_norm)) }
     }
 
     #[pyo3(name = "audit")]
@@ -1183,8 +1225,13 @@ impl Normalizer {
         self.audit(text)
     }
 
-    #[pyo3(name = "normalize_batch", signature = (texts, punc_norm=false))]
-    fn py_normalize_batch(&self, py: Python<'_>, texts: Vec<String>, punc_norm: bool) -> PyResult<Vec<String>> {
-        Ok(py.allow_threads(|| self.normalize_all(texts, punc_norm)))
+    #[pyo3(name = "normalize_batch", signature = (texts, punc_norm=false, *, math_mode=false))]
+    fn py_normalize_batch(&self, py: Python<'_>, texts: Vec<String>, punc_norm: bool, math_mode: bool) -> PyResult<Vec<String>> {
+        py.allow_threads(|| {
+            if math_mode {
+                self.normalize_all_with_math(texts, punc_norm)
+                    .map_err(|e| crate::MathTextError::new_err(e.to_string()))
+            } else { Ok(self.normalize_all(texts, punc_norm)) }
+        })
     }
 }

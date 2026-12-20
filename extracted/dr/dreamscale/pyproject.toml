@@ -1,6 +1,6 @@
 [project]
 name = "dreamscale"
-version = "0.1.0a409"
+version = "0.1.0a412"
 description = "Cloud robot policy inference — one function call."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -21,8 +21,8 @@ classifiers = [
 ]
 keywords = ["robotics", "physical-ai", "inference", "vla"]
 dependencies = [
-  "dreamscale-core==0.1.0a43",
-  "dreamscale-transport==0.1.1a179",
+  "dreamscale-core==0.1.0a45",
+  "dreamscale-transport==0.1.1a181",
   # Transport 4.1 live link native extension on platforms with published abi3 wheels;
   # other platforms fall back cleanly to v2 punched QUIC.
   "dreamscale-livelink==0.1.0a1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')",

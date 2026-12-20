@@ -3,24 +3,19 @@ Contains the ABC bus implementation and its documentation.
 """
 
 import contextlib
+import inspect
 import logging
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from enum import Enum, auto
 from time import time
 from types import TracebackType
-from typing import (
-    Callable,
-    Optional,
-    Union,
-    cast,
-)
-
-from typing_extensions import Self
+from typing import Any, Self, cast
 
 import can.typechecking
 from can.broadcastmanager import CyclicSendTaskABC, ThreadBasedCyclicSendTask
+from can.exceptions import CanInterfaceNotImplementedError
 from can.message import Message
 
 LOG = logging.getLogger(__name__)
@@ -63,12 +58,23 @@ class BusABC(ABC):
     #: Assume that no cleanup is needed until something was initialized
     _is_shutdown: bool = True
     _can_protocol: CanProtocol = CanProtocol.CAN_20
+    _listen_only: bool = False
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        # reject listen-only mode before the subclass opens any driver or device
+        if kwargs.get("listen_only") and not _accepts_listen_only(cls):
+            raise CanInterfaceNotImplementedError(
+                f"{cls.__name__} does not support listen-only mode"
+            )
+        return super().__new__(cls)
 
     @abstractmethod
     def __init__(
         self,
         channel: can.typechecking.Channel,
-        can_filters: Optional[can.typechecking.CanFilters] = None,
+        can_filters: can.typechecking.CanFilters | None = None,
+        *,
+        listen_only: bool | None = None,
         **kwargs: object,
     ):
         """Construct and open a CAN bus instance of the specified type.
@@ -82,12 +88,24 @@ class BusABC(ABC):
         :param can_filters:
             See :meth:`~can.BusABC.set_filters` for details.
 
+        :param listen_only:
+            If ``True``, open the bus in :ref:`listen-only mode <listen_only>`.
+            If ``False``, open the bus in normal mode. ``None`` (the default)
+            means that listen-only mode was not requested.
+            :class:`~can.exceptions.CanInterfaceNotImplementedError` is raised
+            if the interface does not support listen-only mode, and
+            :class:`~can.exceptions.CanInitializationError` if it cannot be
+            applied. :class:`~can.BusABC` does not apply the mode: a subclass that
+            supports listen-only mode must declare ``listen_only`` in its own
+            constructor and apply it.
+
         :param dict kwargs:
             Any backend dependent configurations are passed in this dictionary
 
         :raises ValueError: If parameters are out of range
         :raises ~can.exceptions.CanInterfaceNotImplementedError:
-            If the driver cannot be accessed
+            If the driver cannot be accessed, or if ``listen_only`` is ``True``
+            and the interface does not support listen-only mode
         :raises ~can.exceptions.CanInitializationError:
             If the bus cannot be initialized
         """
@@ -101,7 +119,7 @@ class BusABC(ABC):
     def __str__(self) -> str:
         return self.channel_info
 
-    def recv(self, timeout: Optional[float] = None) -> Optional[Message]:
+    def recv(self, timeout: float | None = None) -> Message | None:
         """Block waiting for a message from the Bus.
 
         :param timeout:
@@ -139,9 +157,7 @@ class BusABC(ABC):
 
                 return None
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         """
         Read a message from the bus and tell whether it was filtered.
         This methods may be called by :meth:`~can.BusABC.recv`
@@ -184,7 +200,7 @@ class BusABC(ABC):
         raise NotImplementedError("Trying to read from a write only bus?")
 
     @abstractmethod
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         """Transmit a message to the CAN bus.
 
         Override this method to enable the transmit path.
@@ -199,18 +215,19 @@ class BusABC(ABC):
             None blocks indefinitely.
 
         :raises ~can.exceptions.CanOperationError:
-            If an error occurred while sending
+            If an error occurred while sending, or if the bus was opened
+            in :ref:`listen-only mode <listen_only>` without local loopback
         """
         raise NotImplementedError("Trying to write to a readonly bus?")
 
     def send_periodic(
         self,
-        msgs: Union[Message, Sequence[Message]],
+        msgs: Message | Sequence[Message],
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         store_task: bool = True,
         autostart: bool = True,
-        modifier_callback: Optional[Callable[[Message], None]] = None,
+        modifier_callback: Callable[[Message], None] | None = None,
     ) -> can.broadcastmanager.CyclicSendTaskABC:
         """Start sending messages at a given period on this bus.
 
@@ -244,6 +261,8 @@ class BusABC(ABC):
             A started task instance. Note the task can be stopped (and depending on
             the backend modified) by calling the task's
             :meth:`~can.broadcastmanager.CyclicTask.stop` method.
+        :raises TypeError: If `msgs` is neither a message nor a sequence of messages
+        :raises ValueError: If `msgs` is an empty sequence
 
         .. note::
 
@@ -262,11 +281,10 @@ class BusABC(ABC):
         if isinstance(msgs, Message):
             msgs = [msgs]
         elif isinstance(msgs, Sequence):
-            # A Sequence does not necessarily provide __bool__ we need to use len()
             if len(msgs) == 0:
-                raise ValueError("Must be a sequence at least of length 1")
+                raise ValueError("Must be a sequence of length at least 1")
         else:
-            raise ValueError("Must be either a message or a sequence of messages")
+            raise TypeError("Must be either a message or a sequence of messages")
 
         # Create a backend specific task; will be patched to a _SelfRemovingCyclicTask later
         task = cast(
@@ -297,11 +315,11 @@ class BusABC(ABC):
 
     def _send_periodic_internal(
         self,
-        msgs: Union[Sequence[Message], Message],
+        msgs: Sequence[Message] | Message,
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         autostart: bool = True,
-        modifier_callback: Optional[Callable[[Message], None]] = None,
+        modifier_callback: Callable[[Message], None] | None = None,
     ) -> can.broadcastmanager.CyclicSendTaskABC:
         """Default implementation of periodic message sending using threading.
 
@@ -378,7 +396,7 @@ class BusABC(ABC):
                 yield msg
 
     @property
-    def filters(self) -> Optional[can.typechecking.CanFilters]:
+    def filters(self) -> can.typechecking.CanFilters | None:
         """
         Modify the filters of this bus. See :meth:`~can.BusABC.set_filters`
         for details.
@@ -386,12 +404,10 @@ class BusABC(ABC):
         return self._filters
 
     @filters.setter
-    def filters(self, filters: Optional[can.typechecking.CanFilters]) -> None:
+    def filters(self, filters: can.typechecking.CanFilters | None) -> None:
         self.set_filters(filters)
 
-    def set_filters(
-        self, filters: Optional[can.typechecking.CanFilters] = None
-    ) -> None:
+    def set_filters(self, filters: can.typechecking.CanFilters | None = None) -> None:
         """Apply filtering to all messages received by this Bus.
 
         All messages that match at least one filter are returned.
@@ -417,7 +433,7 @@ class BusABC(ABC):
         with contextlib.suppress(NotImplementedError):
             self._apply_filters(self._filters)
 
-    def _apply_filters(self, filters: Optional[can.typechecking.CanFilters]) -> None:
+    def _apply_filters(self, filters: can.typechecking.CanFilters | None) -> None:
         """
         Hook for applying the filters to the underlying kernel or
         hardware if supported/implemented by the interface.
@@ -445,9 +461,8 @@ class BusABC(ABC):
 
         for _filter in self._filters:
             # check if this filter even applies to the message
-            if "extended" in _filter:
-                if _filter["extended"] != msg.is_extended_id:
-                    continue
+            if "extended" in _filter and _filter["extended"] != msg.is_extended_id:
+                continue
 
             # then check for the mask and id
             can_id = _filter["can_id"]
@@ -484,9 +499,9 @@ class BusABC(ABC):
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_value: Optional[BaseException],
-        traceback: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
     ) -> None:
         self.shutdown()
 
@@ -521,6 +536,28 @@ class BusABC(ABC):
         """
         return self._can_protocol
 
+    @property
+    def listen_only(self) -> bool:
+        """Whether this bus instance is in :ref:`listen-only mode <listen_only>`.
+
+        Interfaces that do not support listen-only mode return ``False``. If the
+        bus was created with ``listen_only=None``, this property reports ``False``,
+        meaning that listen-only mode was not requested; the mode of the channel
+        is not read back from the driver.
+
+        Interfaces that can switch the mode at runtime allow setting this
+        property to ``True`` or ``False``.
+
+        :raises NotImplementedError:
+            When set, if the interface cannot switch listen-only mode at runtime.
+        """
+        return self._listen_only
+
+    @listen_only.setter
+    def listen_only(self, value: bool) -> None:
+        """Switch :ref:`listen-only mode <listen_only>` on or off at runtime."""
+        raise NotImplementedError("Property is not implemented.")
+
     @staticmethod
     def _detect_available_configs() -> Sequence[can.typechecking.AutoDetectedConfig]:
         """Detect all configurations/channels that this interface could
@@ -547,3 +584,38 @@ class _SelfRemovingCyclicTask(CyclicSendTaskABC, ABC):
 
     def stop(self, remove_task: bool = True) -> None:
         raise NotImplementedError()
+
+
+def _accepts_listen_only(bus_class: type["BusABC"]) -> bool:
+    """Check whether a constructor of ``bus_class`` declares ``listen_only``.
+
+    The constructors in the MRO are checked from the most derived one up to,
+    but excluding, :meth:`BusABC.__init__`. The first one that declares
+    ``listen_only`` explicitly means support. A constructor that takes
+    ``**kwargs`` may forward ``listen_only`` to its base class, so the search
+    continues there. A constructor that takes neither cannot receive
+    ``listen_only``. If a signature cannot be inspected, ``True`` is returned.
+    """
+    for klass in bus_class.__mro__:
+        if klass is BusABC:
+            return False
+        init = klass.__dict__.get("__init__")
+        if init is None:
+            continue
+        try:
+            parameters = inspect.signature(init).parameters
+        except (TypeError, ValueError):
+            return True
+        parameter = parameters.get("listen_only")
+        if parameter is not None and parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+        # without **kwargs, this constructor can neither receive nor forward
+        # listen_only, so base class constructors do not matter
+        if not any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+        ):
+            return False
+    return False

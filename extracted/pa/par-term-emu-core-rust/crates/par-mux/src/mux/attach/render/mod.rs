@@ -35,6 +35,7 @@ mod entry;
 mod frame;
 mod geometry;
 mod glyphs;
+mod hyperlinks;
 mod input_route;
 mod kitty;
 mod modal;
@@ -64,6 +65,7 @@ mod sink;
 mod status_inflight;
 mod status_patch;
 mod toast;
+mod tooltip;
 mod trace;
 
 use cell_borders::CellBorder;
@@ -75,6 +77,7 @@ pub(crate) use entry::run_render_session;
 #[cfg(test)]
 use entry::{screen_guard_drops, RenderScreenGuard};
 pub use glyphs::Glyphs;
+use hyperlinks::CellLink;
 use selection::{normalize_span, DragState, Selection, TextDrag};
 use sidebar_state::SidebarState;
 use status_inflight::{SnapshotFlight, StatusInflight};
@@ -194,6 +197,9 @@ pub struct PaneRenderer {
     overlay_anchor: Option<OverlayAnchor>,
     /// The in-app notification card (notify-delivery `inside`).
     toast: Option<toast::Toast>,
+    /// The truncated-tab hover tooltip while it shows (the pointer
+    /// resting on a tab whose label the strip truncated).
+    tab_tooltip: Option<tooltip::TabTooltip>,
     /// The popup command window painted over the panes (above the
     /// side panel, under the toast and modal overlays).
     pub(super) popup: Option<popup::PopupView>,
@@ -300,8 +306,14 @@ pub struct PaneRenderer {
 pub(crate) trait FlushSink {
     /// Write one frame's diff. `borders` lists the bordered cells by
     /// index into `diff` (empty for the chrome rows); a sink that cannot
-    /// draw them ignores the list.
-    fn flush(&mut self, diff: &[(u16, u16, RtCell)], borders: &[(u32, CellBorder)]);
+    /// draw them ignores the list. `links` lists the OSC 8 linked cells
+    /// the same way (empty for the chrome rows).
+    fn flush(
+        &mut self,
+        diff: &[(u16, u16, RtCell)],
+        borders: &[(u32, CellBorder)],
+        links: &[(u32, CellLink)],
+    );
     /// Bracket a full repaint (first frame, resize re-fit): the real sink
     /// clears the screen and hides the cursor here.
     fn repaint_all(&mut self);

@@ -8,10 +8,14 @@
 #include "common/exception/catalog.h"
 #include "common/exception/runtime.h"
 #include "common/string_utils.h"
+#include "main/attached_database.h"
+#include "main/database_manager.h"
 #include "processor/execution_context.h"
 #include "storage/storage_manager.h"
 #include "storage/table/table.h"
+#include "storage/unique_constraint_checker.h"
 #include "transaction/transaction.h"
+#include "transaction/transaction_context.h"
 #include "transaction/transaction_manager.h"
 #include <format>
 
@@ -36,8 +40,22 @@ void Alter::initLocalStateInternal(ResultSet* resultSet, ExecutionContext* conte
 
 void Alter::executeInternal(ExecutionContext* context) {
     auto clientContext = context->clientContext;
-    auto catalog = Catalog::Get(*clientContext);
     auto transaction = Transaction::Get(*clientContext);
+    if (!info.dbName.empty()) {
+        auto* attachedDB =
+            main::DatabaseManager::Get(*clientContext)->getAttachedDatabase(info.dbName);
+        auto* attachedCatalog = attachedDB->getCatalog();
+        if (!attachedCatalog->containsTable(transaction, info.tableName)) {
+            throw BinderException("Table " + info.tableName + " does not exist.");
+        }
+        auto& extTx =
+            TransactionContext::Get(*clientContext)->getOrBeginAttachedTransaction(*attachedDB);
+        attachedCatalog->alterTable(*clientContext, extTx, info);
+        appendMessage(std::format("Table {} has been altered.", info.tableName),
+            storage::MemoryManager::Get(*clientContext));
+        return;
+    }
+    auto catalog = Catalog::Get(*clientContext);
     if (catalog->containsTable(transaction, info.tableName)) {
         auto entry = catalog->getTableCatalogEntry(transaction, info.tableName);
         alterTable(clientContext, *entry, info);
@@ -437,6 +455,11 @@ void Alter::alterTable(main::ClientContext* clientContext, const TableCatalogEnt
         auto relEntryInfo =
             relGroupEntry->getRelEntryInfo(connectionInfo->fromTableID, connectionInfo->toTableID);
         storageManager->addRelTable(relGroupEntry, *relEntryInfo, clientContext);
+    } break;
+    case AlterType::DROP_FROM_TO_CONNECTION: {
+        auto* relGroupEntry = catalog->getTableCatalogEntry(transaction, alterInfo.tableName);
+        storage::UniqueConstraintChecker::rebuildTableConstraintIndexes(clientContext,
+            relGroupEntry, true /* registerUndo */);
     } break;
     default:
         break;

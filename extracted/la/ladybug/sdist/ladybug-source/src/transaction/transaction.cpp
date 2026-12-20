@@ -7,9 +7,11 @@
 #include "main/database.h"
 #include "main/database_manager.h"
 #include "main/db_config.h"
+#include "storage/index/in_mem_pk_hash_index.h"
 #include "storage/local_storage/local_node_table.h"
 #include "storage/local_storage/local_storage.h"
 #include "storage/storage_manager.h"
+#include "storage/table/rel_row_lookup_cache.h"
 #include "storage/undo_buffer.h"
 #include "storage/wal/local_wal.h"
 #include "transaction/transaction_context.h"
@@ -33,7 +35,7 @@ bool LocalCacheManager::put(std::unique_ptr<LocalCacheObject> object) {
 Transaction::Transaction(main::ClientContext& clientContext, TransactionType transactionType,
     common::transaction_t transactionID, common::transaction_t startTS)
     : type{transactionType}, ID{transactionID}, startTS{startTS},
-      catalogPlanVersion{clientContext.getDatabase()->getCatalog()->getPlanVersion()},
+      catalogPlanVersion{clientContext.getDatabase()->getGlobalCatalogPlanVersion()},
       commitTS{common::INVALID_TRANSACTION}, forceCheckpoint{false} {
     this->clientContext = &clientContext;
     localStorage = std::make_unique<storage::LocalStorage>(clientContext);
@@ -52,8 +54,12 @@ Transaction::Transaction(TransactionType transactionType) noexcept
 
 Transaction::Transaction(TransactionType transactionType, common::transaction_t ID,
     common::transaction_t startTS) noexcept
+    : Transaction(transactionType, ID, startTS, nullptr) {}
+
+Transaction::Transaction(TransactionType transactionType, common::transaction_t ID,
+    common::transaction_t startTS, main::ClientContext* clientContext) noexcept
     : type{transactionType}, ID{ID}, startTS{startTS}, commitTS{common::INVALID_TRANSACTION},
-      clientContext{nullptr}, undoBuffer{nullptr}, forceCheckpoint{false} {
+      clientContext{clientContext}, undoBuffer{nullptr}, forceCheckpoint{false} {
     currentTS = common::Timestamp::getCurrentTimestamp().value;
 }
 
@@ -78,6 +84,7 @@ void Transaction::writeCommitToWAL(storage::WAL* wal, uint64_t& walCommitSequenc
 }
 
 void Transaction::publishCommit() {
+    clearPrivateInMemPKIndexes();
     if (commitTS == common::INVALID_TRANSACTION) {
         throw common::RuntimeException{"Cannot publish commit with an invalid commit timestamp."};
     }
@@ -117,14 +124,11 @@ void Transaction::publishCommit() {
             dbManager->bumpGraphCatalogVersions(graphCatalogsToBump);
         }
     }
-    for (auto& callback : commitCallbacks) {
-        callback(*this);
-    }
-    commitCallbacks.clear();
-    rollbackCallbacks.clear();
+    runCallbacks(true /* committed */);
 }
 
 void Transaction::rollback(storage::WAL*) {
+    clearPrivateInMemPKIndexes();
     // Rolling back the local storage will free + evict all optimistically-allocated pages
     // Since the undo buffer may do some scanning (e.g. to delete inserted keys from the hash index)
     // this must be rolled back first
@@ -134,45 +138,58 @@ void Transaction::rollback(storage::WAL*) {
         std::lock_guard lck{changedCatalogsMutex};
         changedCatalogs.clear();
     }
-    for (auto& callback : rollbackCallbacks) {
-        callback(*this);
-    }
-    commitCallbacks.clear();
-    rollbackCallbacks.clear();
+    runCallbacks(false /* committed */);
 }
 
 void Transaction::pushCommitCallback(std::function<void(Transaction&)> callback) {
+    std::lock_guard lck{callbacksMutex};
     commitCallbacks.push_back(std::move(callback));
 }
 
 void Transaction::pushRollbackCallback(std::function<void(Transaction&)> callback) {
+    std::lock_guard lck{callbacksMutex};
     rollbackCallbacks.push_back(std::move(callback));
 }
 
-bool Transaction::isUnCommitted(const storage::Table& table, common::offset_t nodeOffset) const {
-    return localStorage && localStorage->getLocalTable(table) &&
-           nodeOffset >= getMinUncommittedNodeOffset(table);
+// The callbacks run outside the lock: they may take locks held while callbacks are pushed.
+void Transaction::runCallbacks(bool committed) {
+    std::vector<std::function<void(Transaction&)>> callbacks;
+    {
+        std::lock_guard lck{callbacksMutex};
+        callbacks.swap(committed ? commitCallbacks : rollbackCallbacks);
+    }
+    if (committed) {
+        for (auto& callback : callbacks) {
+            callback(*this);
+        }
+    } else {
+        for (auto it = callbacks.rbegin(); it != callbacks.rend(); ++it) {
+            (*it)(*this);
+        }
+    }
+    std::lock_guard lck{callbacksMutex};
+    commitCallbacks.clear();
+    rollbackCallbacks.clear();
 }
 
-bool Transaction::isUnCommitted(common::table_id_t tableID, common::offset_t nodeOffset) const {
-    return localStorage && localStorage->getLocalTable(tableID) &&
-           nodeOffset >= getMinUncommittedNodeOffset(tableID);
+bool Transaction::isUnCommitted(const storage::Table&, common::offset_t nodeOffset) const {
+    return nodeOffset != common::INVALID_OFFSET &&
+           nodeOffset >= common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
+}
+
+bool Transaction::isUnCommitted(common::table_id_t, common::offset_t nodeOffset) const {
+    return nodeOffset != common::INVALID_OFFSET &&
+           nodeOffset >= common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
 }
 
 std::optional<common::row_idx_t> Transaction::tryGetLocalRowIdx(const storage::Table& table,
     common::offset_t nodeOffset) const {
-    if (!localStorage) {
+    if (nodeOffset == common::INVALID_OFFSET ||
+        nodeOffset < common::StorageConstants::MAX_NUM_ROWS_IN_TABLE || !localStorage ||
+        !localStorage->getLocalTable(table)) {
         return std::nullopt;
     }
-    auto* localTable = localStorage->getLocalTable(table);
-    if (!localTable) {
-        return std::nullopt;
-    }
-    const auto startOffset = localTable->cast<storage::LocalNodeTable>().getStartOffset();
-    if (nodeOffset < startOffset) {
-        return std::nullopt;
-    }
-    return nodeOffset - startOffset;
+    return nodeOffset - common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
 }
 
 void Transaction::pushCreateDropCatalogEntry(CatalogSet& catalogSet, CatalogEntry& catalogEntry,
@@ -294,26 +311,30 @@ void Transaction::pushDeleteInfo(common::node_group_idx_t nodeGroupIdx, common::
 
 void Transaction::pushVectorUpdateInfo(storage::UpdateInfo& updateInfo,
     const common::idx_t vectorIdx, storage::VectorUpdateInfo& vectorUpdateInfo,
-    common::transaction_t version) const {
-    undoBuffer->createVectorUpdateInfo(&updateInfo, vectorIdx, &vectorUpdateInfo, version);
+    common::transaction_t version,
+    const storage::VersionRecordHandler* versionRecordHandler) const {
+    undoBuffer->createVectorUpdateInfo(&updateInfo, vectorIdx, &vectorUpdateInfo, version,
+        versionRecordHandler);
 }
 
 Transaction::~Transaction() = default;
 
-common::offset_t Transaction::getMinUncommittedNodeOffset(const storage::Table& table) const {
-    if (localStorage && localStorage->getLocalTable(table)) {
-        return localStorage->getLocalTable(table)->cast<storage::LocalNodeTable>().getStartOffset();
+storage::RelRowLookupCache* Transaction::getRelRowLookupCache() {
+    if (!isWriteTransaction() && !isRecovery()) {
+        return nullptr;
     }
-    return 0;
+    if (!relRowLookupCache) {
+        relRowLookupCache = std::make_unique<storage::RelRowLookupCache>();
+    }
+    return relRowLookupCache.get();
 }
 
-common::offset_t Transaction::getMinUncommittedNodeOffset(common::table_id_t tableID) const {
-    if (localStorage) {
-        if (auto* localTable = localStorage->getLocalTable(tableID)) {
-            return localTable->cast<storage::LocalNodeTable>().getStartOffset();
-        }
-    }
-    return 0;
+common::offset_t Transaction::getMinUncommittedNodeOffset(const storage::Table&) const {
+    return common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
+}
+
+common::offset_t Transaction::getMinUncommittedNodeOffset(common::table_id_t) const {
+    return common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
 }
 
 void Transaction::recordCatalogChange(catalog::Catalog* catalog) {
@@ -331,6 +352,73 @@ Transaction* Transaction::Get(const main::ClientContext& context) {
 bool Transaction::hasCatalogChanges() const {
     std::lock_guard lck{changedCatalogsMutex};
     return !changedCatalogs.empty();
+}
+
+void Transaction::markUncommittedNodeCopy(const storage::NodeTable* table) const {
+    if (table == nullptr || isDummy()) {
+        return;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    uncommittedCopyNodeTables.insert(table);
+    privateInMemPKIndexes.erase(table);
+    failedInMemPKBuildTables.erase(table);
+}
+
+bool Transaction::hasUncommittedNodeCopy(const storage::NodeTable* table) const {
+    if (table == nullptr || isDummy()) {
+        return false;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    return uncommittedCopyNodeTables.contains(table);
+}
+
+void Transaction::markInMemPKBuildFailed(const storage::NodeTable* table) const {
+    if (table == nullptr || isDummy()) {
+        return;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    failedInMemPKBuildTables.insert(table);
+}
+
+bool Transaction::hasInMemPKBuildFailed(const storage::NodeTable* table) const {
+    if (table == nullptr || isDummy()) {
+        return false;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    return failedInMemPKBuildTables.contains(table);
+}
+
+std::shared_ptr<storage::InMemPKHashIndex> Transaction::getPrivateInMemPKIndex(
+    const storage::NodeTable* table) const {
+    if (table == nullptr || isDummy()) {
+        return nullptr;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    const auto it = privateInMemPKIndexes.find(table);
+    if (it != privateInMemPKIndexes.end()) {
+        return it->second;
+    }
+    return nullptr;
+}
+
+void Transaction::setPrivateInMemPKIndex(const storage::NodeTable* table,
+    std::shared_ptr<storage::InMemPKHashIndex> index) const {
+    if (table == nullptr || isDummy()) {
+        return;
+    }
+    std::lock_guard lck{inMemPKCacheMtx};
+    if (index == nullptr) {
+        privateInMemPKIndexes.erase(table);
+    } else {
+        privateInMemPKIndexes[table] = std::move(index);
+    }
+}
+
+void Transaction::clearPrivateInMemPKIndexes() const {
+    std::lock_guard lck{inMemPKCacheMtx};
+    privateInMemPKIndexes.clear();
+    uncommittedCopyNodeTables.clear();
+    failedInMemPKBuildTables.clear();
 }
 
 Transaction DUMMY_TRANSACTION = Transaction(TransactionType::DUMMY);

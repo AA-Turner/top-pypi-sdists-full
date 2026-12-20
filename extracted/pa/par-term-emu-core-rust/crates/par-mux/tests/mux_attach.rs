@@ -30,15 +30,24 @@ mod render_latency;
 #[path = "mux_attach/render_layout.rs"]
 mod render_layout;
 #[cfg(unix)]
+#[path = "mux_attach/render_layout_wave.rs"]
+mod render_layout_wave;
+#[cfg(unix)]
 #[path = "mux_attach/render_reflow.rs"]
 mod render_reflow;
 // Every test in this suite is unix-only.
+#[cfg(unix)]
+#[path = "mux_attach/render_compaction_wave.rs"]
+mod render_compaction_wave;
 #[cfg(unix)]
 #[path = "mux_attach/render_sessions.rs"]
 mod render_sessions;
 #[cfg(unix)]
 #[path = "mux_attach/render_switch_hole.rs"]
 mod render_switch_hole;
+#[cfg(unix)]
+#[path = "mux_attach/render_wave.rs"]
+mod render_wave;
 
 use common::{wait_listening, MuxFixture};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};

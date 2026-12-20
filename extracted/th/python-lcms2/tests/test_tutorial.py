@@ -7,7 +7,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import runpy
+import shutil
 import sys
 from pathlib import Path
 
@@ -48,6 +50,8 @@ def test_tutorial_scripts_exist():
 @pytest.mark.filterwarnings("ignore:.*non-interactive.*:UserWarning")
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda path: path.parent.name)
 def test_example_runs(script, tmp_path):
+    if (script.parent / "assets").is_dir():
+        shutil.copytree(script.parent / "assets", tmp_path / "assets")
     assert _run(script, tmp_path).strip()
 
 
@@ -65,8 +69,24 @@ def test_tutorial_pages_render():
         {path.parent for path in SCRIPTS} | {path.parent.parent for path in SCRIPTS} | {ROOT / "tutorial"}
     )
     for folder in folders:
-        prose = [line for line in tutorial_pages.page(folder).splitlines() if not line.startswith(" ")]
-        assert not [line for line in prose if "](" in line or "<img" in line], folder
+        text = tutorial_pages.page(folder)
+        assert "<img" not in text, folder
+        assert not re.findall(r"\]\([^)\s]*(?:/|README\.md)\)", text), folder
+
+
+def test_lesson_page_has_title_files_and_next():
+    folder = ROOT / "tutorial" / "01_basics" / "01_conversions"
+    lines = tutorial_pages.page(folder).splitlines()
+    assert lines[0].startswith("# 1.1 ")
+    assert any(line.startswith("**Files:** [`conversions.py`](https://github.com/") for line in lines)
+    assert "](../02_profiles/index.md)" in "\n".join(lines)
+
+
+def test_chapters_have_toctrees_and_overview_does_not():
+    overview = tutorial_pages.page(ROOT / "tutorial")
+    assert overview.startswith("# Course overview\n")
+    assert "{toctree}" not in overview
+    assert "01_conversions/index" in tutorial_pages.page(ROOT / "tutorial" / "01_basics")
 
 
 def test_tutorial_pages_are_stable(tmp_path):
@@ -77,3 +97,23 @@ def test_tutorial_pages_are_stable(tmp_path):
     assert all(
         path.read_bytes() == first[path] and path.stat().st_mtime_ns == stamps[path] for path in second
     )
+
+
+def test_next_links_follow_lesson_order():
+    for script, following in zip(SCRIPTS[:-1], SCRIPTS[1:], strict=True):
+        found = re.findall(r"Next: \[[^\]]*\]\(([^)]+)\)", script.read_text(encoding="utf-8"))
+        assert [(script.parent / link).resolve() for link in found] == [following.resolve()], script
+
+
+def test_course_table_lists_every_chapter():
+    table = (ROOT / "docs" / "start" / "tutorial.rst").read_text(encoding="utf-8")
+    listed = re.findall(r":doc:`\.\./tutorial/(\d\d_[a-z_]+)/index`", table)
+    chapters = sorted(path.name for path in (ROOT / "tutorial").glob("[0-9][0-9]_*") if path.is_dir())
+    assert listed == chapters
+
+
+def test_readme_images_exist():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    paths = re.findall(r"raw\.githubusercontent\.com/wzjoriv/python-lcms2/main/([^)\s]+\.(?:png|jpg))", readme)
+    assert paths
+    assert [path for path in paths if not (ROOT / path).is_file()] == []

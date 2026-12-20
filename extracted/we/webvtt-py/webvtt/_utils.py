@@ -1,5 +1,8 @@
 """Utils module."""
 
+# an internal module, see the package reference
+__all__ = []
+
 import locale
 import os
 import re
@@ -7,9 +10,6 @@ import codecs
 import pathlib
 import stat
 import tempfile
-import types
-import typing
-import warnings
 from collections.abc import Generator, Iterable
 from contextlib import ExitStack, suppress
 
@@ -28,7 +28,7 @@ _BOM_WRITING_CODECS = ('utf-8-sig', 'utf-16', 'utf-32')
 _LINE_TERMINATOR = re.compile(r'\r\n|\r|\n')
 
 # a path to a file or a folder, as a string or a path object such as
-# pathlib.Path
+# pathlib.Path, which public signatures write out in full
 _Path = str | os.PathLike[str]
 
 # the line number where a block of text starts, from 1, and its lines
@@ -64,82 +64,6 @@ def _check_errors(errors: str | None) -> None:
     """
     if errors is not None:
         codecs.lookup_error(errors)
-
-
-class FileWrapper:
-    """File handling functionality with built-in support for Byte OrderMark."""
-
-    def __init__(
-            self,
-            file_path: _Path,
-            mode: str | None = None,
-            encoding: str | None = None,
-            errors: str | None = None
-            ):
-        """
-        Initialize.
-
-        :param file_path: path to the file
-        :param mode: mode in which the file is opened
-        :param encoding: name of the encoding used to decode the file
-        :param errors: how decoding errors are handled, as in open()
-
-        :raises LookupError: if the error handler is not known
-        """
-        _check_errors(errors)
-        self.file_path = file_path
-        self.mode = mode or 'r'
-        self.errors = errors
-        self.bom_encoding = self.detect_bom_encoding(file_path)
-        self.encoding = (self.bom_encoding or
-                         encoding or
-                         'utf-8'
-                         )
-
-    @classmethod
-    def open(
-            cls,
-            file_path: _Path,
-            mode: str | None = None,
-            encoding: str | None = None,
-            errors: str | None = None
-            ) -> 'FileWrapper':
-        """
-        Open a file.
-
-        :param file_path: path to the file
-        :param mode: mode in which the file is opened
-        :param encoding: name of the encoding used to decode the file
-        :param errors: how decoding errors are handled, as in open()
-        """
-        return cls(file_path, mode, encoding, errors)
-
-    def __enter__(self) -> 'FileWrapper':
-        """Enter context."""
-        self.file = open(
-            file=self.file_path,
-            mode=self.mode,
-            encoding=self.encoding,
-            errors=self.errors
-            )
-        if self.bom_encoding:
-            self.file.seek(len(CODEC_BOMS[self.bom_encoding]))
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        """Exit context."""
-        self.file.close()
-
-    @staticmethod
-    def detect_bom_encoding(file_path: _Path) -> str | None:
-        """
-        Detect the encoding of a file based on the presence of the BOM.
-
-        :param file_path: path to the file
-        :returns: the encoding if BOM is found or None.
-        """
-        with open(file_path, mode='rb') as f:
-            return _bom_encoding(f.read(4))
 
 
 def _bom_encoding(data: bytes) -> str | None:
@@ -254,25 +178,17 @@ def _write_files(files: Iterable[tuple[_Path, bytes]]) -> None:
             target.write_bytes(data)
 
 
-def iter_blocks_of_lines(
-        lines: Iterable[str]
-        ) -> Generator[list[str], None, None]:
-    """
-    Iterate blocks of text.
-
-    :param lines: lines of text.
-    """
-    for _, block in _iter_numbered_blocks(lines):
-        yield block
-
-
-def _iter_numbered_blocks(
+def _iter_blocks_between_blank_lines(
         lines: Iterable[str],
         *,
-        whitespace: str | None = None
+        whitespace: str | None
         ) -> Generator[_NumberedBlock, None, None]:
     """
     Iterate blocks of text with the line number where each one starts.
+
+    A blank line, empty or with only whitespace, ends a block, as in SRT
+    and SBV. WebVTT blocks only end at an empty line, see
+    `_vtt._iter_blocks_between_empty_lines`.
 
     :param lines: lines of text.
     :param whitespace: characters that make a blank line, or None for
@@ -291,41 +207,3 @@ def _iter_numbered_blocks(
 
     if current_text_block:
         yield number + 1 - len(current_text_block), current_text_block
-
-
-def _deprecated_name(
-        module: str,
-        internal: types.ModuleType,
-        name: str
-        ) -> typing.Any:
-    """
-    Return a name of an internal module through the old name of the module.
-
-    ``webvtt.vtt``, ``webvtt.srt``, ``webvtt.sbv`` and ``webvtt.utils`` are
-    the names before 0.9.0 of the internal modules ``webvtt._vtt`` and so
-    on. Their names work through them until 1.0, which removes them, with a
-    ``DeprecationWarning``.
-
-    :param module: the old name of the module, as in ``webvtt.vtt``
-    :param internal: the internal module
-    :param name: the name looked up
-    :returns: the object of the internal module
-
-    :raises AttributeError: if the internal module has no such name, or the
-        name is a special one, as ``__wrapped__``, which tools look up
-    """
-    if name.startswith('__') and name.endswith('__'):
-        raise AttributeError(f'module {module!r} has no attribute {name!r}')
-    try:
-        value = getattr(internal, name)
-    except AttributeError:
-        raise AttributeError(
-            f'module {module!r} has no attribute {name!r}'
-            ) from None
-    warnings.warn(
-        f'{module} is deprecated and is removed in 1.0, as it is internal: '
-        f'use the public API of the webvtt package instead of {module}.{name}',
-        DeprecationWarning,
-        stacklevel=3
-        )
-    return value

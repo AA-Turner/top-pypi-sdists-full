@@ -85,64 +85,28 @@ inline std::pair<int, int64_t> cache_page_addr(const CsMeta& m, const torch::Ten
     return {(int)kv_cache.size(1), kv_cache.stride(0) * esz};
 }
 
-inline void fused_compress_store(
-    const Variant& v, const torch::Tensor& key, const torch::Tensor& value,
-    const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
-    const torch::Tensor& k_boundaries, const torch::Tensor& v_boundaries,
-    const torch::Tensor& k_centroids, const torch::Tensor& v_centroids,
-    const torch::Tensor& k_scale_inv, const torch::Tensor& v_scale_inv, int64_t slot_stride,
-    const c10::optional<torch::Tensor>& k_rot_out, const c10::optional<torch::Tensor>& v_rot_out,
-    const c10::optional<torch::Tensor>& vq_k_centroids,
-    const c10::optional<torch::Tensor>& vq_v_centroids, const c10::optional<torch::Tensor>& ring_q,
-    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst,
-    const c10::optional<torch::Tensor>& pre_k_raw, const c10::optional<torch::Tensor>& pre_v_raw,
-    const c10::optional<torch::Tensor>& pre_q_raw, const c10::optional<torch::Tensor>& pre_q_out,
-    const c10::optional<torch::Tensor>& pre_q_norm_w,
-    const c10::optional<torch::Tensor>& pre_k_norm_w, int64_t pre_norm_mode, double pre_eps,
-    const c10::optional<torch::Tensor>& pre_positions, const c10::optional<torch::Tensor>& pre_cos,
-    const c10::optional<torch::Tensor>& pre_sin, int64_t pre_rot_dim,
-    const c10::optional<torch::Tensor>& pre_q_rot_scale, bool split_sides)
+// The prologue's inputs (CompressPrologue) as every entry takes them.
+#define CS_PRE_PARAMS                                                                         \
+    const c10::optional<torch::Tensor>& pre_k_raw, const c10::optional<torch::Tensor>& pre_v_raw, \
+        const c10::optional<torch::Tensor>& pre_q_raw,                                        \
+        const c10::optional<torch::Tensor>& pre_q_out,                                        \
+        const c10::optional<torch::Tensor>& pre_q_norm_w,                                     \
+        const c10::optional<torch::Tensor>& pre_k_norm_w, int64_t pre_norm_mode,              \
+        double pre_eps, const c10::optional<torch::Tensor>& pre_positions,                    \
+        const c10::optional<torch::Tensor>& pre_cos,                                          \
+        const c10::optional<torch::Tensor>& pre_sin, int64_t pre_rot_dim,                     \
+        const c10::optional<torch::Tensor>& pre_q_rot_scale
+#define CS_PRE_ARGS                                                                         \
+    pre_k_raw, pre_v_raw, pre_q_raw, pre_q_out, pre_q_norm_w, pre_k_norm_w, pre_norm_mode, \
+        pre_eps, pre_positions, pre_cos, pre_sin, pre_rot_dim, pre_q_rot_scale
+
+// The pre-transform prologue's launch arguments (TkvPreArgs) over `N`
+// compressed rows; ``key`` and ``value`` are the bf16 rows it writes.
+// k_raw stays null without a prologue.
+inline CsHostPreArgs pre_args(const CsMeta& m, const torch::Tensor& key,
+                              const torch::Tensor& value, int N, CS_PRE_PARAMS)
 {
-    const CsMeta& m = v.m;
-    const int HD = m.head_dim, H = m.num_kv_heads, W = m.warps_per_block;
-    int N = pre_k_raw.has_value() ? (int)slot_mapping.size(0) : (int)key.size(0);
-    TORCH_CHECK(!(pre_k_raw.has_value() && split_sides),
-                "the pre-transform prologue runs without split sides");
-    int total_warps = N * H * (split_sides ? 2 : 1);
-    // Round grid up so the trailing block can have idle warps (n>=N early-out).
-    int grid_size = (total_warps + W - 1) / W;
-    const dim3 block_dim(32, W, 1);
-
-    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-
-    void* k_rot_ptr = k_rot_out.has_value() ? k_rot_out->data_ptr() : nullptr;
-    void* v_rot_ptr = v_rot_out.has_value() ? v_rot_out->data_ptr() : nullptr;
-    const float* vq_k_cent_ptr =
-        vq_k_centroids.has_value() ? vq_k_centroids->data_ptr<float>() : nullptr;
-    const float* vq_v_cent_ptr =
-        vq_v_centroids.has_value() ? vq_v_centroids->data_ptr<float>() : nullptr;
-    TORCH_CHECK(ring_q.has_value() == ring_s.has_value() && ring_q.has_value() == ring_dst.has_value(),
-                "s8 ring: pass ring_q, ring_s and ring_dst together");
-    int8_t* ring_q_ptr = nullptr;
-    float* ring_s_ptr = nullptr;
-    const int64_t* ring_dst_ptr = nullptr;
-    int64_t ring_rows = 0;
-    if (ring_q.has_value()) {
-        TORCH_CHECK(ring_q->scalar_type() == torch::kInt8 && ring_q->is_contiguous()
-                        && ring_q->dim() == 4 && ring_q->size(0) == 2 && ring_q->size(2) == H
-                        && ring_q->size(3) == HD,
-                    "ring_q must be (2, rows, H, D) int8");
-        ring_rows = ring_q->size(1);
-        TORCH_CHECK(ring_s->scalar_type() == torch::kFloat32 && ring_s->is_contiguous()
-                        && ring_s->numel() == 2 * ring_rows * H,
-                    "ring_s must be (2, rows, H) float32");
-        TORCH_CHECK(ring_dst->scalar_type() == torch::kInt64 && ring_dst->numel() >= N,
-                    "ring_dst must be int64 with one entry per token");
-        ring_q_ptr = ring_q->data_ptr<int8_t>();
-        ring_s_ptr = ring_s->data_ptr<float>();
-        ring_dst_ptr = ring_dst->data_ptr<int64_t>();
-    }
-
+    const int HD = m.head_dim, H = m.num_kv_heads;
     CsHostPreArgs pre{};
     if (pre_k_raw.has_value()) {
         const torch::Tensor& kr = *pre_k_raw;
@@ -234,7 +198,65 @@ inline void fused_compress_store(
             pre.cs_stride = c.stride(0);
             pre.rot_dim = (int)pre_rot_dim;
         }
-        total_warps = rows * (H + pre.num_q_heads);
+    }
+    return pre;
+}
+
+inline void fused_compress_store(
+    const Variant& v, const torch::Tensor& key, const torch::Tensor& value,
+    const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
+    const torch::Tensor& k_boundaries, const torch::Tensor& v_boundaries,
+    const torch::Tensor& k_centroids, const torch::Tensor& v_centroids,
+    const torch::Tensor& k_scale_inv, const torch::Tensor& v_scale_inv, int64_t slot_stride,
+    const c10::optional<torch::Tensor>& k_rot_out, const c10::optional<torch::Tensor>& v_rot_out,
+    const c10::optional<torch::Tensor>& vq_k_centroids,
+    const c10::optional<torch::Tensor>& vq_v_centroids, const c10::optional<torch::Tensor>& ring_q,
+    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst,
+    CS_PRE_PARAMS, bool split_sides)
+{
+    const CsMeta& m = v.m;
+    const int HD = m.head_dim, H = m.num_kv_heads, W = m.warps_per_block;
+    int N = pre_k_raw.has_value() ? (int)slot_mapping.size(0) : (int)key.size(0);
+    TORCH_CHECK(!(pre_k_raw.has_value() && split_sides),
+                "the pre-transform prologue runs without split sides");
+    int total_warps = N * H * (split_sides ? 2 : 1);
+    // Round grid up so the trailing block can have idle warps (n>=N early-out).
+    int grid_size = (total_warps + W - 1) / W;
+    const dim3 block_dim(32, W, 1);
+
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+
+    void* k_rot_ptr = k_rot_out.has_value() ? k_rot_out->data_ptr() : nullptr;
+    void* v_rot_ptr = v_rot_out.has_value() ? v_rot_out->data_ptr() : nullptr;
+    const float* vq_k_cent_ptr =
+        vq_k_centroids.has_value() ? vq_k_centroids->data_ptr<float>() : nullptr;
+    const float* vq_v_cent_ptr =
+        vq_v_centroids.has_value() ? vq_v_centroids->data_ptr<float>() : nullptr;
+    TORCH_CHECK(ring_q.has_value() == ring_s.has_value() && ring_q.has_value() == ring_dst.has_value(),
+                "s8 ring: pass ring_q, ring_s and ring_dst together");
+    int8_t* ring_q_ptr = nullptr;
+    float* ring_s_ptr = nullptr;
+    const int64_t* ring_dst_ptr = nullptr;
+    int64_t ring_rows = 0;
+    if (ring_q.has_value()) {
+        TORCH_CHECK(ring_q->scalar_type() == torch::kInt8 && ring_q->is_contiguous()
+                        && ring_q->dim() == 4 && ring_q->size(0) == 2 && ring_q->size(2) == H
+                        && ring_q->size(3) == HD,
+                    "ring_q must be (2, rows, H, D) int8");
+        ring_rows = ring_q->size(1);
+        TORCH_CHECK(ring_s->scalar_type() == torch::kFloat32 && ring_s->is_contiguous()
+                        && ring_s->numel() == 2 * ring_rows * H,
+                    "ring_s must be (2, rows, H) float32");
+        TORCH_CHECK(ring_dst->scalar_type() == torch::kInt64 && ring_dst->numel() >= N,
+                    "ring_dst must be int64 with one entry per token");
+        ring_q_ptr = ring_q->data_ptr<int8_t>();
+        ring_s_ptr = ring_s->data_ptr<float>();
+        ring_dst_ptr = ring_dst->data_ptr<int64_t>();
+    }
+
+    const CsHostPreArgs pre = pre_args(m, key, value, N, CS_PRE_ARGS);
+    if (pre.k_raw != nullptr) {
+        total_warps = pre.rows * (H + pre.num_q_heads);
         grid_size = (total_warps + W - 1) / W;
     }
     if (total_warps == 0) return;
@@ -319,12 +341,27 @@ inline CsHostOscarProblems oscar_problems(
                     && x.dim() == 3 && x.size(0) == N && x.size(2) == HD && x.stride(2) == 1
                     && y.sizes() == x.sizes() && y.stride(2) == 1,
                     "OSCAR Q rows must be (N, Hq, D) bf16 with unit last-dim stride");
+        // A KV head's query heads are one problem's rows (row n * g + j is
+        // query head h * g + j of token n), so each matrix slab is read once.
+        const int g = hq / hm;
         ps.p[ps.count++] = CsHostOscarProblem{
-            x.data_ptr(), CsHostOscarRowAddr{1, (int)x.stride(0), 0, (int)x.stride(1)},
-            mt.data_ptr(), y.data_ptr(), CsHostOscarRowAddr{1, (int)y.stride(0), 0, (int)y.stride(1)},
-            hq, HD, HD, hq / hm};
+            x.data_ptr(), CsHostOscarRowAddr{g, (int)x.stride(0), (int)x.stride(1), g * (int)x.stride(1)},
+            mt.data_ptr(), y.data_ptr(),
+            CsHostOscarRowAddr{g, (int)y.stride(0), (int)y.stride(1), g * (int)y.stride(1)},
+            hm, HD, HD, 1, g};
     }
     return ps;
+}
+
+// The most rows any problem of `ps` rotates over `n_outer` launch rows.
+inline int oscar_max_rows(const CsHostOscarProblems& ps, int n_outer)
+{
+    int rows = 0;
+    for (int i = 0; i < ps.count; ++i) {
+        const int r = n_outer * ps.p[i].row_mult;
+        rows = r > rows ? r : rows;
+    }
+    return rows;
 }
 
 // tq_launch_oscar_rotate: false (and nothing launched) when a matrix is not
@@ -338,16 +375,17 @@ inline bool oscar_rotate(const Variant& v, const CsHostOscarProblems& ps, int n_
         if ((reinterpret_cast<uintptr_t>(ps.p[i].mats) % 16) != 0) return false;
         heads += ps.p[i].num_heads;
     }
-    if (n_outer <= 0 || heads == 0) return true;
+    const int rows = oscar_max_rows(ps, n_outer);
+    if (rows <= 0 || heads == 0) return true;
     const int D = m.head_dim;
-    if (D <= 256 && oscar_use_wide(m, heads, n_outer)) {
-        const int row_tiles = (n_outer + m.oscar_wide_tile_r - 1) / m.oscar_wide_tile_r;
+    if (D <= 256 && oscar_use_wide(m, heads, rows)) {
+        const int row_tiles = (rows + m.oscar_wide_tile_r - 1) / m.oscar_wide_tile_r;
         launch(v, kCsOscarWide, dim3(D / m.oscar_wide_tile_c, heads, row_tiles),
                dim3(32, m.oscar_wide_threads / 32), 0, stream, ps, n_outer);
         return true;
     }
     launch(v, kCsOscarRows,
-           dim3(D / m.oscar_tile_c, heads, (n_outer + m.oscar_rows - 1) / m.oscar_rows),
+           dim3(D / m.oscar_tile_c, heads, (rows + m.oscar_rows - 1) / m.oscar_rows),
            dim3(m.oscar_tile_c, m.oscar_rows), 0, stream, ps, n_outer);
     return true;
 }
@@ -366,38 +404,18 @@ inline void oscar_pretransform_kv(
                 "OSCAR pre-transform matrices must be 16-byte aligned");
 }
 
-// Rotate-then-compress in ONE launch (tkv_rotate_compress_kernel).
-inline void oscar_rotate_compress(
-    const Variant& v, const torch::Tensor& key, const torch::Tensor& value,
-    const torch::Tensor& k_out, const torch::Tensor& v_out, const torch::Tensor& k_mats,
-    const torch::Tensor& v_mats, const c10::optional<torch::Tensor>& q,
-    const c10::optional<torch::Tensor>& q_mats, const c10::optional<torch::Tensor>& q_out,
-    const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
+// The codec, cache and ring arguments of an OSCAR rotate+compress launch
+// over N compressed rows (TkvRcArgs, counters and prologue unset).
+inline CsHostRcArgs rc_args(
+    const CsMeta& m, const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
     const torch::Tensor& k_boundaries, const torch::Tensor& v_boundaries,
     const torch::Tensor& k_centroids, const torch::Tensor& v_centroids,
     const torch::Tensor& k_scale_inv, const torch::Tensor& v_scale_inv, int64_t slot_stride,
     const c10::optional<torch::Tensor>& vq_k_centroids,
     const c10::optional<torch::Tensor>& vq_v_centroids, const c10::optional<torch::Tensor>& ring_q,
-    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst,
-    const torch::Tensor& counters)
+    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst, int N)
 {
-    const CsMeta& m = v.m;
     const int H = m.num_kv_heads, HD = m.head_dim;
-    TORCH_CHECK(m.rc_vq <= 256, "rotate+compress: the vq2 codebook must fit its SMEM stage");
-    TORCH_CHECK(HD <= 256, "rotate+compress: head_dim must be <= 256");
-    const int N = (int)key.size(0);
-    TORCH_CHECK((int)slot_mapping.size(0) == N && slot_mapping.scalar_type() == torch::kInt64
-                    && slot_mapping.is_contiguous(), "rotate+compress: one int64 slot per row");
-    const c10::optional<torch::Tensor> km = k_mats, vm = v_mats;
-    const CsHostOscarProblems ps =
-        oscar_problems(m, key, value, k_out, v_out, km, vm, q, q_mats, q_out);
-    int heads = 0;
-    for (int i = 0; i < ps.count; ++i) {
-        TORCH_CHECK((reinterpret_cast<uintptr_t>(ps.p[i].mats) % 16) == 0,
-                    "OSCAR pre-transform matrices must be 16-byte aligned");
-        heads += ps.p[i].num_heads;
-    }
-    if (N == 0) return;
     CsHostRcArgs a{};
     a.kv_cache = kv_cache.data_ptr<uint8_t>();
     a.slot_mapping = slot_mapping.data_ptr<int64_t>();
@@ -409,8 +427,8 @@ inline void oscar_rotate_compress(
     a.v_scale_inv = v_scale_inv.data_ptr<float>();
     a.vq_k = vq_k_centroids.has_value() ? vq_k_centroids->data_ptr<float>() : nullptr;
     a.vq_v = vq_v_centroids.has_value() ? vq_v_centroids->data_ptr<float>() : nullptr;
-    TORCH_CHECK(!m.vq_mode_k || a.vq_k != nullptr, "rotate+compress: vq_mode_k needs its codebook");
-    TORCH_CHECK(!m.vq_mode_v || a.vq_v != nullptr, "rotate+compress: vq_mode_v needs its codebook");
+    TORCH_CHECK(!m.vq_mode_k || a.vq_k != nullptr, "OSCAR compress: vq_mode_k needs its codebook");
+    TORCH_CHECK(!m.vq_mode_v || a.vq_v != nullptr, "OSCAR compress: vq_mode_v needs its codebook");
     if (ring_q.has_value()) {
         TORCH_CHECK(ring_s.has_value() && ring_dst.has_value(), "ring_q needs ring_s and ring_dst");
         TORCH_CHECK(ring_q->scalar_type() == torch::kInt8 && ring_q->is_contiguous()
@@ -430,13 +448,65 @@ inline void oscar_rotate_compress(
     a.slot_stride = (int)slot_stride;
     std::tie(a.page_size, a.page_stride) = cache_page_addr(m, kv_cache, slot_stride);
     a.n_rows = N;
+    return a;
+}
+
+// Rotate-then-compress in ONE launch (tkv_rotate_compress_kernel).
+inline void oscar_rotate_compress(
+    const Variant& v, const torch::Tensor& key, const torch::Tensor& value,
+    const torch::Tensor& k_out, const torch::Tensor& v_out, const torch::Tensor& k_mats,
+    const torch::Tensor& v_mats, const c10::optional<torch::Tensor>& q,
+    const c10::optional<torch::Tensor>& q_mats, const c10::optional<torch::Tensor>& q_out,
+    const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
+    const torch::Tensor& k_boundaries, const torch::Tensor& v_boundaries,
+    const torch::Tensor& k_centroids, const torch::Tensor& v_centroids,
+    const torch::Tensor& k_scale_inv, const torch::Tensor& v_scale_inv, int64_t slot_stride,
+    const c10::optional<torch::Tensor>& vq_k_centroids,
+    const c10::optional<torch::Tensor>& vq_v_centroids, const c10::optional<torch::Tensor>& ring_q,
+    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst,
+    const torch::Tensor& counters, CS_PRE_PARAMS)
+{
+    const CsMeta& m = v.m;
+    const int H = m.num_kv_heads, HD = m.head_dim;
+    TORCH_CHECK(m.rc_vq <= 256, "rotate+compress: the vq2 codebook must fit its SMEM stage");
+    TORCH_CHECK(HD <= 256, "rotate+compress: head_dim must be <= 256");
+    const int N = (int)key.size(0);
+    TORCH_CHECK((int)slot_mapping.size(0) == N && slot_mapping.scalar_type() == torch::kInt64
+                    && slot_mapping.is_contiguous(), "rotate+compress: one int64 slot per row");
+    const c10::optional<torch::Tensor> km = k_mats, vm = v_mats;
+    const CsHostOscarProblems ps =
+        oscar_problems(m, key, value, k_out, v_out, km, vm, q, q_mats, q_out);
+    int heads = 0;
+    for (int i = 0; i < ps.count; ++i) {
+        TORCH_CHECK((reinterpret_cast<uintptr_t>(ps.p[i].mats) % 16) == 0,
+                    "OSCAR pre-transform matrices must be 16-byte aligned");
+        heads += ps.p[i].num_heads;
+    }
+    if (N == 0) return;
+    CsHostRcArgs a = rc_args(m, kv_cache, slot_mapping, k_boundaries, v_boundaries, k_centroids,
+                             v_centroids, k_scale_inv, v_scale_inv, slot_stride, vq_k_centroids,
+                             vq_v_centroids, ring_q, ring_s, ring_dst, N);
     a.counters = counters.data_ptr<int>();
+    a.pre = pre_args(m, key, value, N, CS_PRE_ARGS);
+    if (a.pre.k_raw != nullptr) {
+        // The rotation's rows are the prologue's: the query rides the launch
+        // exactly when the prologue writes one, rotated in the codec basis
+        // of OSCAR rather than the WHT one, and every row written is a row
+        // compressed.
+        TORCH_CHECK(a.pre.rows == N, "rotate+compress: the prologue's rows must be the compressed rows");
+        TORCH_CHECK((a.pre.q_raw != nullptr) == q.has_value() && a.pre.q_rot_scale == nullptr,
+                    "rotate+compress: the prologue's query rides the launch, unscaled");
+        TORCH_CHECK(!q.has_value() || q->data_ptr() == a.pre.q_out,
+                    "rotate+compress: the query rows are the prologue's q_out");
+    }
     TORCH_CHECK(HD == m.d_pad, oscar_pad_refusal());
-    const bool wide = oscar_use_wide(m, heads, N);
+    const int rows = oscar_max_rows(ps, N);
+    const bool wide = oscar_use_wide(m, heads, rows);
     const int rows_per_tile = wide ? m.oscar_wide_tile_r : m.oscar_rows;
-    const int row_tiles = (N + rows_per_tile - 1) / rows_per_tile;
+    const int row_tiles = (rows + rows_per_tile - 1) / rows_per_tile;
+    const int kv_row_tiles = (N + rows_per_tile - 1) / rows_per_tile;
     TORCH_CHECK(counters.scalar_type() == torch::kInt32 && counters.is_contiguous()
-                    && counters.numel() >= 2 * H * row_tiles,
+                    && counters.numel() >= 2 * H * kv_row_tiles,
                 "rotate+compress: counters must be int32, (2, H, row tiles) or more");
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
     if (wide) {
@@ -446,6 +516,92 @@ inline void oscar_rotate_compress(
     }
     launch(v, kCsRcRows, dim3(HD / m.oscar_tile_c, heads, row_tiles),
            dim3(m.oscar_tile_c, m.oscar_rows), 0, stream, ps, N, a);
+}
+
+// The prefill rotate+compress (tkv_prefill_rotate_compress_kernel): both sides'
+// rows times their packed matrices (oscar_prefill_pack), compressed, and with
+// the prologue on, the prologue's K, V and query rows written on the way.
+// ``key``/``value`` are the prologue's output rows when it is on, else the
+// rows to rotate.
+inline void oscar_prefill_compress(
+    const Variant& v, const torch::Tensor& key, const torch::Tensor& value,
+    const c10::optional<torch::Tensor>& k_mats, const c10::optional<torch::Tensor>& v_mats,
+    const torch::Tensor& kv_cache, const torch::Tensor& slot_mapping,
+    const torch::Tensor& k_boundaries, const torch::Tensor& v_boundaries,
+    const torch::Tensor& k_centroids, const torch::Tensor& v_centroids,
+    const torch::Tensor& k_scale_inv, const torch::Tensor& v_scale_inv, int64_t slot_stride,
+    const c10::optional<torch::Tensor>& k_rot_out, const c10::optional<torch::Tensor>& v_rot_out,
+    const c10::optional<torch::Tensor>& vq_k_centroids,
+    const c10::optional<torch::Tensor>& vq_v_centroids, const c10::optional<torch::Tensor>& ring_q,
+    const c10::optional<torch::Tensor>& ring_s, const c10::optional<torch::Tensor>& ring_dst,
+    CS_PRE_PARAMS)
+{
+    const CsMeta& m = v.m;
+    const int H = m.num_kv_heads, HD = m.head_dim;
+    TORCH_CHECK(HD == m.d_pad, oscar_pad_refusal());
+    TORCH_CHECK(HD >= 64 && HD <= 256, "prefill rotate+compress: head_dim must be in [64, 256]");
+    TORCH_CHECK(m.rc_vq <= 256, "prefill rotate+compress: the vq2 codebook must fit its SMEM stage");
+    TORCH_CHECK(slot_mapping.scalar_type() == torch::kInt64 && slot_mapping.is_contiguous()
+                    && slot_mapping.dim() == 1,
+                "prefill rotate+compress: one int64 slot per compressed row");
+    const int N = (int)slot_mapping.size(0);
+    CsHostPrcArgs a{};
+    a.rc = rc_args(m, kv_cache, slot_mapping, k_boundaries, v_boundaries, k_centroids,
+                   v_centroids, k_scale_inv, v_scale_inv, slot_stride, vq_k_centroids,
+                   vq_v_centroids, ring_q, ring_s, ring_dst, N);
+    a.rc.pre = pre_args(m, key, value, N, CS_PRE_ARGS);
+    const c10::optional<torch::Tensor>* mt_opt[2] = {&k_mats, &v_mats};
+    const void** mt_ptr[2] = {&a.mats_k, &a.mats_v};
+    for (int side = 0; side < 2; ++side) {
+        if (!mt_opt[side]->has_value()) continue;
+        const torch::Tensor& mt = mt_opt[side]->value();
+        TORCH_CHECK(mt.scalar_type() == torch::kBFloat16 && mt.is_contiguous()
+                        && mt.numel() == (int64_t)H * HD * HD
+                        && (reinterpret_cast<uintptr_t>(mt.data_ptr()) % 16) == 0,
+                    "prefill rotate+compress: packed matrices must be (H * D * D) bf16, "
+                    "contiguous and 16-byte aligned");
+        *mt_ptr[side] = mt.data_ptr();
+    }
+    if (a.rc.pre.k_raw != nullptr) {
+        a.rows = a.rc.pre.rows;
+    } else {
+        a.rows = N;
+        for (const torch::Tensor* t : {&key, &value}) {
+            TORCH_CHECK(t->scalar_type() == torch::kBFloat16 && t->dim() == 3 && t->size(0) >= N
+                            && t->size(1) == H && t->size(2) == HD && t->stride(2) == 1
+                            && t->stride(1) == HD && (t->stride(0) % 8) == 0
+                            && (reinterpret_cast<uintptr_t>(t->data_ptr()) % 16) == 0,
+                        "prefill rotate+compress: rows must be (N, H, D) bf16, heads packed, "
+                        "16-byte aligned");
+        }
+        a.key = key.data_ptr();
+        a.value = value.data_ptr();
+        a.key_tok_stride = key.stride(0);
+        a.value_tok_stride = value.stride(0);
+    }
+    void** rot[2] = {&a.k_rot_out, &a.v_rot_out};
+    const c10::optional<torch::Tensor>* rot_t[2] = {&k_rot_out, &v_rot_out};
+    for (int side = 0; side < 2; ++side) {
+        if (!rot_t[side]->has_value()) continue;
+        const torch::Tensor& t = rot_t[side]->value();
+        TORCH_CHECK(t.scalar_type() == torch::kBFloat16 && t.is_contiguous()
+                        && t.numel() >= (int64_t)N * H * HD,
+                    "prefill rotate+compress: rotated-chunk outputs must be contiguous "
+                    "(N, H, D) bf16");
+        *rot[side] = t.data_ptr();
+    }
+    const int tiles = (a.rows + kCsPrcRows - 1) / kCsPrcRows;
+    a.kv_ctas = tiles * 2 * H;
+    long long q_ctas = 0;
+    if (a.rc.pre.q_raw != nullptr) {
+        const int groups = (a.rc.pre.num_q_heads + kCsPrcQHeads - 1) / kCsPrcQHeads;
+        q_ctas = ((long long)a.rows * groups + kCsPrcWarps - 1) / kCsPrcWarps;
+    }
+    const long long ctas = a.kv_ctas + q_ctas;
+    TORCH_CHECK(ctas < (1LL << 31), "prefill rotate+compress: too many rows for one launch");
+    if (ctas == 0) return;
+    cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
+    launch(v, kCsPrc, dim3((unsigned)ctas), dim3(32 * kCsPrcWarps), 0, stream, a);
 }
 
 }  // namespace cs_host

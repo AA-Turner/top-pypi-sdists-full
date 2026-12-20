@@ -59,6 +59,11 @@ public:
             "Cannot update " + getColumnarFormatName() + "-backed node table");
     }
 
+    bool tryUpdate(transaction::Transaction* transaction, TableUpdateState& updateState) final {
+        update(transaction, updateState);
+        return false;
+    }
+
     bool delete_([[maybe_unused]] transaction::Transaction* transaction,
         [[maybe_unused]] TableDeleteState& deleteState) final {
         throw common::RuntimeException(
@@ -67,6 +72,10 @@ public:
     }
 
     common::row_idx_t getNumTotalRows(const transaction::Transaction* transaction) override;
+
+    // The rows live outside the native node groups, so only the cardinality is known; column
+    // statistics stay empty.
+    TableStats getStats(const transaction::Transaction* transaction) const override;
 
 protected:
     const catalog::NodeTableCatalogEntry* nodeTableCatalogEntry;

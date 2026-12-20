@@ -88,6 +88,9 @@ else:
             "nonecheck": False,
             "boundscheck": False,
             "wraparound": False,
+            # Declares that the module is safe without the GIL, so importing it on a
+            # free-threaded build does not switch the GIL back on for the whole process.
+            "freethreading_compatible": True,
         },
     )
     cmdclass = {"build_ext": BuildExt}
@@ -96,7 +99,7 @@ else:
 setup(
     name="cchecksum",
     packages=find_packages(),
-    version="0.5.1",
+    version="0.5.2",
     description="A ~30-40x faster drop-in replacement for eth_utils.to_checksum_address. Raises the exact same Exceptions. Implemented in C.",
     long_description=long_description,
     long_description_content_type="text/markdown",

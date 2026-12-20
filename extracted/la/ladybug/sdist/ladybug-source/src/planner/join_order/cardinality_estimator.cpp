@@ -1,8 +1,8 @@
 #include "planner/join_order/cardinality_estimator.h"
 
 #include <cmath>
-#include <string_view>
 
+#include "binder/expression/expression_util.h"
 #include "binder/expression/literal_expression.h"
 #include "binder/expression/property_expression.h"
 #include "binder/expression/scalar_function_expression.h"
@@ -12,7 +12,6 @@
 #include "catalog/catalog_entry/table_catalog_entry.h"
 #include "common/enums/extend_direction_util.h"
 #include "common/types/interval_t.h"
-#include "function/cast/cast_function_bind_data.h"
 #include "function/list/vector_list_functions.h"
 #include "main/client_context.h"
 #include "main/database_manager.h"
@@ -45,17 +44,26 @@ static PlannerTableStats getPlannerStats(main::ClientContext* context,
                       storageManager.getTable(tableID) :
                       // Partition children resolve through their own StorageManager.
                       storage::PartitionStorageRegistry::resolveNodeTableByID(context, tableID);
+    auto* transaction = transaction::Transaction::Get(*context);
+    const auto committedEpoch = table->getCommittedChangeEpoch();
+    const auto catalogPlanVersion = catalog.getPlanVersion();
     if (auto cachedStats = storageManager.getCachedPlannerTableStats(tableID);
-        cachedStats.has_value() && cachedStats->tableChangeEpoch == table->getChangeEpoch()) {
+        cachedStats.has_value() && cachedStats->tableChangeEpoch == committedEpoch &&
+        cachedStats->catalogPlanVersion == catalogPlanVersion) {
+        storage::applyLocalPlannerTableStats(cachedStats.value(), storageManager, catalog,
+            transaction, tableEntry, physicalTableID);
         return std::move(cachedStats.value());
     }
-    // No fresh cache entry: build full ANALYZE stats (real CSR degree distributions for
-    // rel tables) so one-hop extend fan-out estimation sees true degrees instead of
-    // schema-only row counts, and cache them for subsequent plannings on this epoch.
-    auto stats = storage::buildPlannerTableStats(storageManager, catalog,
-        transaction::Transaction::Get(*context), tableEntry, physicalTableID,
-        storage::PlannerStatsMode::ANALYZE);
-    storageManager.setCachedPlannerTableStats(stats.copy());
+    // No fresh cache entry: build full ANALYZE stats strictly from committed state so
+    // uncommitted/rolled-back rows or indexes never leak into the global cache, then overlay
+    // per-writer local adjustments on the returned copy.
+    auto stats = storage::buildCommittedPlannerTableStats(storageManager, catalog, context,
+        tableEntry, physicalTableID, storage::PlannerStatsMode::ANALYZE);
+    if (tableEntry.getTimestamp() < transaction::Transaction::START_TRANSACTION_ID) {
+        storageManager.setCachedPlannerTableStats(stats.copy());
+    }
+    storage::applyLocalPlannerTableStats(stats, storageManager, catalog, transaction, tableEntry,
+        physicalTableID);
     return stats;
 }
 
@@ -174,9 +182,15 @@ uint64_t CardinalityEstimator::estimateScanNode(const LogicalOperator& op) const
     switch (scan.getScanType()) {
     case LogicalScanNodeTableType::PRIMARY_KEY_SCAN: {
         auto& primaryKeyScanInfo = scan.getExtraInfo()->constCast<PrimaryKeyScanInfo>();
-        return primaryKeyScanInfo.isRange ?
-                   atLeastOne(getNodeIDDom(scan.getNodeID()->getUniqueName())) :
-                   1;
+        if (primaryKeyScanInfo.isSingleKey()) {
+            return 1;
+        }
+        auto dom = atLeastOne(getNodeIDDom(scan.getNodeID()->getUniqueName()));
+        auto& keyList = primaryKeyScanInfo.keyList;
+        if (keyList != nullptr) {
+            return atLeastOne(std::min(ExpressionUtil::getNumKeys(*keyList), dom));
+        }
+        return dom;
     }
     case LogicalScanNodeTableType::SECONDARY_INDEX_SCAN:
         return atLeastOne(getNodeIDDom(scan.getNodeID()->getUniqueName()));
@@ -324,7 +338,14 @@ static std::optional<cardinality_t> getPropertyNumDistinct(main::ClientContext* 
         auto columnID = entry->getColumnID(prop.getPropertyName());
         if (columnID != INVALID_COLUMN_ID && columnID != ROW_IDX_COLUMN_ID) {
             auto& stats = tableStats.at(tableID).storageStats.value();
-            return atLeastOne(stats.getNumDistinctValues(columnID));
+            const auto numDistinct = stats.getNumDistinctValues(columnID);
+            // Zero means the column keeps no statistics (nested types, columnar tables); nulls
+            // count as a value. Treating it as one distinct value would make every equality
+            // filter keep all rows, so let the caller use its default instead.
+            if (numDistinct == 0) {
+                return {};
+            }
+            return numDistinct;
         }
     }
     return {};
@@ -337,9 +358,17 @@ static std::optional<cardinality_t> getTableStatsIfPossible(main::ClientContext*
     return getPropertyNumDistinct(context, *predicate.getChild(0), tableStats);
 }
 
-// Observed [min, max] of a single-label property's column, for range-selectivity
-// estimation. Empty when stats are unavailable or the type is not min/max-tracked.
-static std::optional<std::pair<double, double>> getPropertyMinMax(main::ClientContext* context,
+struct PropertyRangeStats {
+    double minValue;
+    double maxValue;
+    cardinality_t numDistinct;
+    cardinality_t tableCard;
+};
+
+// Observed [min, max], HLL distinct count, and table cardinality of a single-label property's
+// column, for range-selectivity estimation. Empty when stats are unavailable or the type is not
+// min/max-tracked.
+static std::optional<PropertyRangeStats> getPropertyRangeStats(main::ClientContext* context,
     const Expression& propertyExpr,
     const std::unordered_map<common::table_id_t, PlannerTableStats>& tableStats) {
     if (!isSingleLabelledProperty(propertyExpr)) {
@@ -361,7 +390,13 @@ static std::optional<std::pair<double, double>> getPropertyMinMax(main::ClientCo
     if (columnID == INVALID_COLUMN_ID || columnID == ROW_IDX_COLUMN_ID) {
         return {};
     }
-    return tableStats.at(tableID).storageStats.value().getColumnMinMax(columnID);
+    const auto& storageStats = tableStats.at(tableID).storageStats.value();
+    const auto minMax = storageStats.getColumnMinMax(columnID);
+    if (!minMax.has_value()) {
+        return {};
+    }
+    return PropertyRangeStats{minMax->first, minMax->second,
+        storageStats.getNumDistinctValues(columnID), storageStats.getTableCard()};
 }
 
 // Converts a folded literal to double in its type's physical domain (integers, DATE days,
@@ -452,6 +487,11 @@ static const Expression* unwrapCast(const Expression* expr) {
 
 namespace {
 
+struct SplitPoint {
+    double value;
+    bool includesSplit;
+};
+
 // The grid a cast snaps values to, in the comparison unit: a cast to DATE truncates to the start
 // of the day, a cast to an integer type rounds to the nearest integer (ties to even, as FLOAT and
 // DOUBLE casts do).
@@ -463,17 +503,38 @@ struct CastGrid {
         return (rounds ? std::nearbyint(x / step) : std::floor(x / step)) * step;
     }
 
-    // The x at which `snap(x) OP c` flips: >= and < split the grid at the first point at or above
-    // c, > and <= at the first point above it, and rounding reaches a point from half a step below.
-    double split(double c, ExpressionType op) const {
+    // The x at which `snap(x) OP c` flips, and whether x == split itself satisfies the predicate:
+    // >= and < split the grid at the first point at or above c, > and <= at the first point above
+    // it, and rounding reaches a point from half a step below (with ties going to the even point).
+    SplitPoint split(double c, ExpressionType op) const {
+        const auto keepsUpper =
+            op == ExpressionType::GREATER_THAN || op == ExpressionType::GREATER_THAN_EQUALS;
         const auto cells = c / step;
         const auto point =
             op == ExpressionType::GREATER_THAN || op == ExpressionType::LESS_THAN_EQUALS ?
                 std::floor(cells) + 1 :
                 std::ceil(cells);
-        return (rounds ? point - 0.5 : point) * step;
+        const auto value = (rounds ? point - 0.5 : point) * step;
+        const auto pointIsEven = std::fmod(point, 2.0) == 0.0;
+        const auto includesSplit = rounds ? (keepsUpper == pointIsEven) : keepsUpper;
+        return {value, includesSplit};
     }
 };
+
+bool evalOrderedComparison(double lhs, double rhs, ExpressionType op) {
+    switch (op) {
+    case ExpressionType::GREATER_THAN:
+        return lhs > rhs;
+    case ExpressionType::GREATER_THAN_EQUALS:
+        return lhs >= rhs;
+    case ExpressionType::LESS_THAN:
+        return lhs < rhs;
+    case ExpressionType::LESS_THAN_EQUALS:
+        return lhs <= rhs;
+    default:
+        UNREACHABLE_CODE;
+    }
+}
 
 } // namespace
 
@@ -490,16 +551,6 @@ static std::optional<CastGrid> getTypeGrid(const LogicalType& type, double unitN
     return {};
 }
 
-// A cast to a built-in type. A user function named CAST_*, or any CAST() to a CREATE TYPE type
-// (which may call a user CAST_TO_<name>), may do anything to the values.
-static bool isBuiltInCast(const Expression& cast) {
-    static constexpr std::string_view prefix = "CAST_TO_";
-    const auto& funcExpr = cast.constCast<ScalarFunctionExpression>();
-    const auto& name = funcExpr.getFunction().name;
-    return dynamic_cast<const function::CastFunctionBindData*>(funcExpr.getBindData()) != nullptr &&
-           name.starts_with(prefix) && LogicalType::isBuiltInType(name.substr(prefix.size()));
-}
-
 // The coarsest grid among the casts above the property. Empty when the property's own values
 // already lie on it (no cast, widening, integer narrowing), or when the chain holds a cast that is
 // not built in. A DECIMAL cast below an integer cast rounds first, which the grid ignores: a value
@@ -507,7 +558,7 @@ static bool isBuiltInCast(const Expression& cast) {
 static std::optional<CastGrid> getCastGrid(const Expression* expr, double unitNanos) {
     std::optional<CastGrid> grid;
     for (; isCast(*expr); expr = expr->getChild(0).get()) {
-        if (!isBuiltInCast(*expr)) {
+        if (!expr->constCast<ScalarFunctionExpression>().isBuiltInCast()) {
             return {};
         }
         const auto castGrid = getTypeGrid(expr->getDataType(), unitNanos);
@@ -522,12 +573,14 @@ static std::optional<CastGrid> getCastGrid(const Expression* expr, double unitNa
     return grid;
 }
 
-// Selectivity of `property OP constant` for ordered comparisons, as the fraction of the
-// observed [min, max] range satisfying OP under uniformity, clamped to [0, 1]. A filter
-// keeping every row (e.g. `c.length >= 0` when min is 0) estimates 1.0 instead of the
-// fixed 0.1 below, so the DP comparison sees true cardinalities; a filter outside the
-// range estimates 0 (exactly one row via atLeastOne at the call site). Anything else
-// (parameters, unresolvable columns, non-literal sides) stays empty for the fallback.
+// Selectivity of `property OP constant` for ordered comparisons, as the share of the observed
+// [min, max] range satisfying OP with the column's HLL distinct values spread evenly over it,
+// clamped to [0, 1]. Each distinct value holds share 1/ndv (matching the equality estimator), so
+// inclusive boundaries such as `x >= max` keep 1/ndv instead of 0 for any min/max-tracked type. A
+// filter keeping every row (e.g. `c.length >= 0` when min is 0) estimates 1.0 instead of the
+// fixed 0.1 below, so the DP comparison sees true cardinalities; a filter outside the range
+// estimates 0 (exactly one row via atLeastOne at the call site). Anything else (parameters,
+// unresolvable columns, non-literal sides) stays empty for the fallback.
 static std::optional<double> getRangeSelectivity(main::ClientContext* context,
     const Expression& predicate,
     const std::unordered_map<common::table_id_t, PlannerTableStats>& tableStats) {
@@ -569,8 +622,8 @@ static std::optional<double> getRangeSelectivity(main::ClientContext* context,
         return {};
     }
     const auto constant = literalToDouble(*constSide);
-    const auto minMax = getPropertyMinMax(context, *propSide, tableStats);
-    if (!constant.has_value() || !minMax.has_value()) {
+    const auto rangeStats = getPropertyRangeStats(context, *propSide, tableStats);
+    if (!constant.has_value() || !rangeStats.has_value()) {
         return {};
     }
     // Stripping a cast between temporal types leaves the range and the constant in different
@@ -586,38 +639,45 @@ static std::optional<double> getRangeSelectivity(main::ClientContext* context,
     const auto unitNanos = std::min(propNanos.value_or(1), constNanos.value_or(1));
     const auto propScale = propNanos.value_or(1) / unitNanos;
     const auto constScale = constNanos.value_or(1) / unitNanos;
-    const auto minValue = minMax->first * propScale;
-    const auto maxValue = minMax->second * propScale;
+    const auto minValue = rangeStats->minValue * propScale;
+    const auto maxValue = rangeStats->maxValue * propScale;
     const auto c = *constant * constScale;
     const auto grid = getCastGrid(propWithCasts, unitNanos);
     double selectivity;
     if (minValue >= maxValue) {
         // Single-valued column: the predicate is decided on the value after the cast.
         const auto value = grid.has_value() ? grid->snap(minValue) : minValue;
-        bool keeps = false;
-        switch (effectiveOp) {
-        case ExpressionType::GREATER_THAN:
-            keeps = value > c;
-            break;
-        case ExpressionType::GREATER_THAN_EQUALS:
-            keeps = value >= c;
-            break;
-        case ExpressionType::LESS_THAN:
-            keeps = value < c;
-            break;
-        default:
-            keeps = value <= c;
-            break;
-        }
-        selectivity = keeps ? 1.0 : 0.0;
+        selectivity = evalOrderedComparison(value, c, effectiveOp) ? 1.0 : 0.0;
     } else {
+        const auto range = maxValue - minValue;
+        if (!std::isfinite(range)) {
+            return {};
+        }
+        const auto keepsUpper = effectiveOp == ExpressionType::GREATER_THAN ||
+                                effectiveOp == ExpressionType::GREATER_THAN_EQUALS;
         // A cast that snaps the values moves the split from c to where the cast reaches it.
-        const auto split = grid.has_value() ? grid->split(c, effectiveOp) : c;
-        if (effectiveOp == ExpressionType::GREATER_THAN ||
-            effectiveOp == ExpressionType::GREATER_THAN_EQUALS) {
-            selectivity = (maxValue - split) / (maxValue - minValue);
+        const auto [split, includesSplit] =
+            grid.has_value() ? grid->split(c, effectiveOp) :
+                               SplitPoint{c, effectiveOp == ExpressionType::GREATER_THAN_EQUALS ||
+                                                 effectiveOp == ExpressionType::LESS_THAN_EQUALS};
+        if (split < minValue) {
+            selectivity = keepsUpper ? 1.0 : 0.0;
+        } else if (split > maxValue) {
+            selectivity = keepsUpper ? 0.0 : 1.0;
         } else {
-            selectivity = (split - minValue) / (maxValue - minValue);
+            // Model the column as `ndv` distinct values spread evenly over [min, max], including
+            // the observed endpoints. Each distinct value holds share 1/ndv; the remaining
+            // (1 - 1/ndv) is proportional to the range fraction. When HLL stats are absent
+            // (numDistinct == 0), pointMass = 0 recovers the continuous length ratio.
+            double pointMass = 0.0;
+            if (rangeStats->numDistinct > 0) {
+                const auto maxNdv = std::max<cardinality_t>(rangeStats->tableCard, 2);
+                const auto effectiveNdv =
+                    std::max<cardinality_t>(2, std::min(rangeStats->numDistinct, maxNdv));
+                pointMass = 1.0 / static_cast<double>(effectiveNdv);
+            }
+            const auto fraction = (keepsUpper ? maxValue - split : split - minValue) / range;
+            selectivity = (includesSplit ? pointMass : 0.0) + (1.0 - pointMass) * fraction;
         }
     }
     return std::min(1.0, std::max(0.0, selectivity));
@@ -690,17 +750,23 @@ uint64_t CardinalityEstimator::getNumNodes(const Transaction*,
     return atLeastOne(numNodes);
 }
 
-static storage::Table* getTableFromAnyStorageManager(main::ClientContext* context,
+static storage::Table* tryGetTableFromAnyStorageManager(main::ClientContext* context,
     common::table_id_t tableID) {
-    auto [cat, sm] = main::DatabaseManager::resolveTableStorage(*context, tableID);
-    return sm->getTable(tableID);
+    try {
+        auto [cat, sm] = main::DatabaseManager::resolveTableStorage(*context, tableID);
+        return sm->containsTable(tableID) ? sm->getTable(tableID) : nullptr;
+    } catch (const common::Exception&) {
+        return nullptr;
+    }
 }
 
 uint64_t CardinalityEstimator::getNumRels(const Transaction* transaction,
     const std::vector<table_id_t>& tableIDs) const {
     cardinality_t numRels = 0u;
     for (auto tableID : tableIDs) {
-        numRels += getTableFromAnyStorageManager(context, tableID)->getNumTotalRows(transaction);
+        if (auto* table = tryGetTableFromAnyStorageManager(context, tableID)) {
+            numRels += table->getNumTotalRows(transaction);
+        }
     }
     return atLeastOne(numRels);
 }

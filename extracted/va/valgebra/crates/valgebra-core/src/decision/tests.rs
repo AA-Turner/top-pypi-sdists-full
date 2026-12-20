@@ -63,6 +63,262 @@ fn every_set_is_below_the_universe_however_it_is_spelled() {
     }
 }
 
+/// A pair every other reading declines holds where `is_empty` reads its
+/// supertype's complement empty: `0 | ¬(0 ∧ len ≤ 6 ∧ p)` is the universe, as
+/// the refinement is below the literal it refines, and the relation reads the
+/// predicate beside it as no set and declines. The two procedures answer the
+/// one question one way. Where the predicate itself is what the union is the
+/// universe by, `p | ¬p`, neither reads it so: a predicate answering two calls
+/// apart does not obey excluded middle.
+#[test]
+fn a_supertype_read_as_the_universe_holds_every_subject() {
+    let zero = Schema::Literal(ConstIx::new(0));
+    let refined = |base: Schema, constraints: Vec<Constraint>| Schema::Refine {
+        base: Arc::new(base),
+        constraints: constraints.into(),
+    };
+    let tested = refined(
+        zero.clone(),
+        vec![Constraint::MaxLen(6), Constraint::Predicate(PredIx::new(2))],
+    );
+    let universe = Schema::Union(vec![zero, Schema::Complement(Arc::new(tested))].into());
+    assert!(Schema::Complement(Arc::new(universe.clone())).is_empty_under(&[]));
+    for subject in [
+        Schema::Int,
+        Schema::Str,
+        Schema::Coll {
+            container: CollKind::FrozenSet,
+            element: Arc::new(Schema::Literal(ConstIx::new(1))),
+        },
+    ] {
+        assert_eq!(
+            subject.subtype_relation_under(&universe, &NoLeafRelations, &[]),
+            Relation::Holds,
+            "{subject:?} below {universe:?}"
+        );
+    }
+    let p = refined(
+        Schema::ANYTHING,
+        vec![Constraint::Predicate(PredIx::new(0))],
+    );
+    let either = Schema::Union(vec![p.clone(), Schema::Complement(Arc::new(p))].into());
+    assert!(!Schema::Complement(Arc::new(either.clone())).is_empty_under(&[]));
+    assert_eq!(
+        Schema::Int.subtype_relation_under(&either, &NoLeafRelations, &[]),
+        Relation::Unknown
+    );
+}
+
+/// The universe holds objects of no kind, so a set that keeps to the kinds is
+/// not it, and the universe reading is not asked below one: the eleven kinds'
+/// union is not read universal, and each part of a union, a meet or a
+/// refinement counts as the reading states.
+#[test]
+fn only_a_set_reaching_past_the_kinds_may_be_the_universe() {
+    let every = Arc::new(Schema::ANYTHING);
+    let any_of = |kind| Schema::Coll {
+        container: kind,
+        element: Arc::clone(&every),
+    };
+    let kinds = Schema::Union(
+        vec![
+            Schema::NoneType,
+            Schema::Bool,
+            Schema::Int,
+            Schema::Float,
+            Schema::Str,
+            Schema::Bytes,
+            Schema::list(SeqShape::homogeneous(Schema::ANYTHING)),
+            Schema::tuple(SeqShape::homogeneous(Schema::ANYTHING)),
+            any_of(CollKind::Set),
+            any_of(CollKind::FrozenSet),
+            Schema::keyed_map(
+                Vec::new(),
+                vec![MapClause {
+                    key: Schema::ANYTHING,
+                    value: Schema::ANYTHING,
+                }],
+            ),
+            Schema::Literal(ConstIx::new(0)),
+        ]
+        .into(),
+    );
+    assert!(!may_hold_an_object_of_no_kind(&kinds));
+    assert!(!Schema::Complement(Arc::new(kinds.clone())).is_empty_under(&[]));
+    let class = Schema::Instance(ClassIx::new(0));
+    let opaque = Schema::Refine {
+        base: Arc::new(Schema::ANYTHING),
+        constraints: vec![Constraint::Predicate(PredIx::new(0))].into(),
+    };
+    let text = Schema::Refine {
+        base: Arc::new(Schema::Str),
+        constraints: vec![Constraint::MaxLen(1)].into(),
+    };
+    for (schema, may) in [
+        (
+            Schema::Union(vec![kinds.clone(), class.clone()].into()),
+            true,
+        ),
+        (
+            Schema::Intersection(vec![Schema::Int, class.clone()].into()),
+            false,
+        ),
+        (
+            Schema::Intersection(vec![opaque.clone(), class].into()),
+            true,
+        ),
+        (opaque, true),
+        (text, false),
+        (Schema::Complement(Arc::new(Schema::Int)), true),
+        (Schema::Ref(DefIx::new(0)), true),
+    ] {
+        assert_eq!(may_hold_an_object_of_no_kind(&schema), may, "{schema:?}");
+    }
+}
+
+/// The readings `is_empty` asks of a set after its own, each asked of itself: a
+/// meet below the set it complements, a complement of the universe, and a union
+/// whose every member is one of these or read empty. The readings past them in
+/// `emptiness_on` answer the same sets, so a reading that went wrong would be
+/// covered there and not seen.
+#[test]
+fn a_set_is_read_empty_as_the_relation_below_nothing_reads_it() {
+    let budget = Budget::new(DECISION_BUDGET);
+    let mut cx = Cx::new(&NoLeafRelations, &[], &budget);
+    let none = Schema::Intersection(
+        vec![
+            Schema::tuple(SeqShape::fixed([Schema::Int])),
+            Schema::tuple(SeqShape::fixed([Schema::Str])),
+        ]
+        .into(),
+    );
+    let universe = |at: usize| {
+        Schema::Union(vec![Schema::Literal(ConstIx::new(at)), none.clone().complement()].into())
+    };
+    let outside = universe(1).complement();
+    let below = Schema::Intersection(
+        vec![
+            Schema::Int,
+            Schema::Complement(Arc::new(Schema::union([Schema::Int, Schema::Str]))),
+        ]
+        .into(),
+    );
+    assert!(outside.read_as_a_relation_empty(&mut cx));
+    assert!(below.read_as_a_relation_empty(&mut cx));
+    let each = Schema::Union(vec![Schema::Nothing, outside, below].into());
+    assert!(each.read_as_a_relation_empty(&mut cx));
+    assert!(
+        !Schema::Union(vec![Schema::Nothing, Schema::Int].into()).read_as_a_relation_empty(&mut cx)
+    );
+    assert!(!Schema::Int.read_as_a_relation_empty(&mut cx));
+    let both = Schema::Union(vec![universe(1).complement(), universe(2).complement()].into());
+    assert_eq!(both.emptiness_as_spelled(&mut cx), Verdict::Empty);
+}
+
+/// A subject is read below the branches of a union it shares a value with, and
+/// below no other: `int` below `int ∪ str` is `int` below `int`, which holds,
+/// and a union each branch of which it meets is left to the readings of the
+/// whole.
+#[test]
+fn a_subject_is_read_below_the_branches_it_meets() {
+    let budget = Budget::new(DECISION_BUDGET);
+    let mut cx = Cx::new(&NoLeafRelations, &[], &budget);
+    let union = Schema::Union(vec![Schema::Int, Schema::Str].into());
+    assert_eq!(
+        Schema::Int.below_the_branches_it_meets(&union, &mut cx),
+        Relation::Holds
+    );
+    let met = Schema::Union(vec![Schema::Int, Schema::ANYTHING].into());
+    assert_eq!(
+        Schema::Int.below_the_branches_it_meets(&met, &mut cx),
+        Relation::Unknown
+    );
+}
+
+/// At the root of a query the members of a meet supertype the rules place the
+/// subject below are kept, a bit at each one's place, and the parts reading
+/// reads them back there: `int` below `int` at the second place and, as the
+/// rules read it, not below a predicate at the first. A member read so is not
+/// asked again, which a class, that the set representation holds no part of,
+/// shows: kept at both places, the meet of two is proved by the record alone.
+#[test]
+fn the_members_placed_at_the_root_are_kept_at_their_places() {
+    let budget = Budget::new(DECISION_BUDGET);
+    let mut cx = Cx::new(&NoLeafRelations, &[], &budget);
+    let tested = Schema::Refine {
+        base: Arc::new(Schema::Int),
+        constraints: vec![Constraint::Predicate(PredIx::new(0))].into(),
+    };
+    let members: Members = vec![tested, Schema::Int].into();
+    assert_eq!(
+        Schema::Int.below_each_member_at_the_root(&members, &mut cx),
+        Relation::Unknown
+    );
+    assert_eq!(cx.held_below(&Schema::Int, &members), Some(0b10));
+    let class = Schema::Instance(ClassIx::new(0));
+    let classes: Members = vec![class.clone(), class.clone()].into();
+    HELD.set(Some((
+        cx.query(),
+        class.clone(),
+        Arc::clone(&classes),
+        0b11,
+        0,
+    )));
+    assert_eq!(
+        class.decided_by_parts(&Schema::Intersection(classes), &mut cx, false),
+        Relation::Holds
+    );
+}
+
+/// The pair asked a clause at a time where the subject is a meet holding a
+/// union: `(int ∪ str) ∧ ¬str` below `int` is each clause below it.
+#[test]
+fn a_meet_holding_a_union_is_asked_a_clause_at_a_time() {
+    let subject = Schema::Intersection(
+        vec![
+            Schema::Union(vec![Schema::Int, Schema::Str].into()),
+            Schema::Complement(Arc::new(Schema::Str)),
+        ]
+        .into(),
+    );
+    assert_eq!(
+        subject.asked_by_its_clauses(&Schema::Int, &NoLeafRelations, &[]),
+        Relation::Holds
+    );
+}
+
+/// The respelled reading proves a meet below the set it complements, and a
+/// complement of the universe, below any supertype: neither holds a value.
+#[test]
+fn a_set_with_no_value_is_respelled_below_every_supertype() {
+    let budget = Budget::new(DECISION_BUDGET);
+    let cx = Cx::new(&NoLeafRelations, &[], &budget);
+    let below = Schema::Intersection(
+        vec![
+            Schema::Int,
+            Schema::Complement(Arc::new(Schema::union([Schema::Int, Schema::Str]))),
+        ]
+        .into(),
+    );
+    assert_eq!(
+        below.decided_as_respelled(&Schema::Bytes, &cx),
+        Relation::Holds
+    );
+    let none = Schema::Intersection(
+        vec![
+            Schema::tuple(SeqShape::fixed([Schema::Int])),
+            Schema::tuple(SeqShape::fixed([Schema::Str])),
+        ]
+        .into(),
+    );
+    let outside = Schema::Union(vec![Schema::Literal(ConstIx::new(1)), none.complement()].into())
+        .complement();
+    assert_eq!(
+        outside.decided_as_respelled(&Schema::Bytes, &cx),
+        Relation::Holds
+    );
+}
+
 /// A reference no definition resolves is below a reference to the universe.
 ///
 /// The unresolved reference names a set this query cannot read, so the rule
@@ -11758,6 +12014,65 @@ fn a_question_declined_at_a_bound_is_asked_again_with_more() {
     assert_eq!(respelling(), RESPELLING);
 }
 
+// THEORY: the-decision-is-fuel
+/// A reading beside the rules is asked where they decline, once, and before the
+/// readings past them; a pair they decide asks it nothing.
+///
+/// `str` is below a union of two lengths that between them hold every text, which the
+/// rules decline, as a text is below neither length alone, and the lengths read as
+/// sets prove. The reading handed in answers `Fails` against that proof, so its
+/// answer standing shows it was asked first: an answer is read off the first reading
+/// that gives one.
+#[test]
+fn a_reading_beside_the_rules_is_asked_only_where_they_decline() {
+    let lengths = Schema::union([
+        Schema::refine(Schema::Str, vec![Constraint::MinLen(3)]),
+        Schema::refine(Schema::Str, vec![Constraint::MaxLen(5)]),
+    ]);
+    let budget = Budget::new(DECISION_BUDGET);
+    let rules = Schema::Str.is_subtype_rec(&lengths, &mut Cx::new(&NoLeafRelations, &[], &budget));
+    assert_eq!(rules, Relation::Unknown, "the rules decline the pair");
+    let asked = core::cell::Cell::new(0);
+    let beside = |answer| {
+        let asked = &asked;
+        move || {
+            asked.set(asked.get() + 1);
+            answer
+        }
+    };
+    let relation = |sub: &Schema, sup: &Schema, answer| {
+        sub.subtype_relation_beside(sup, &NoLeafRelations, &[], beside(answer))
+    };
+    assert_eq!(
+        relation(&Schema::Str, &lengths, Relation::Unknown),
+        Relation::Holds
+    );
+    assert_eq!(
+        asked.replace(0),
+        1,
+        "a pair the rules decline asks the reading once"
+    );
+    assert_eq!(
+        relation(&Schema::Str, &lengths, Relation::Fails),
+        Relation::Fails
+    );
+    assert_eq!(asked.replace(0), 1, "its answer is read before the sets'");
+    let int = Schema::Int;
+    let either = Schema::union([Schema::Int, Schema::Str]);
+    assert_eq!(relation(&int, &either, Relation::Fails), Relation::Holds);
+    assert_eq!(relation(&either, &int, Relation::Holds), Relation::Fails);
+    assert_eq!(
+        asked.get(),
+        0,
+        "a pair the rules decide asks the reading nothing"
+    );
+    assert_eq!(
+        Schema::Str.subtype_relation_under(&lengths, &NoLeafRelations, &[]),
+        Relation::Holds,
+        "the relation with no reading beside the rules is the one asked so",
+    );
+}
+
 /// Each root asks a question again where its first asking ends undecided at a
 /// bound, and only there: an oracle that answers whether class 0 is below
 /// class 1 (or below its double complement) only under the second allowance,
@@ -19439,7 +19754,7 @@ proptest! {
 proptest! {
     // THEORY: a-long-word-passes-a-state-twice
     /// What a pattern's table says of a word between two lengths agrees with the words over
-    /// `{a, b}` of those lengths: one is there where it names one, and none where it says so.
+    /// `{a, b}` of those lengths: one is there or none is, and it always says which.
     #[test]
     fn a_word_between_two_lengths_is_one_the_pattern_matches(
         pattern in a_pattern_over_two_letters(),
@@ -19463,7 +19778,7 @@ proptest! {
             match words.a_word_of_length(least, Some(most), Alphabet::Text) {
                 Verdict::Inhabited => prop_assert!(matched),
                 Verdict::Empty => prop_assert!(!matched),
-                Verdict::Unknown => {}
+                Verdict::Unknown => prop_assert!(false, "{pattern} at {least} to {most}"),
             }
         }
     }
@@ -19506,7 +19821,7 @@ fn a_patterns_lengths_entail_and_break_bounds_at_their_edges() {
         constraints::constraint_entailed(&wide, &Schema::Str, narrow, &NoLeafRelations)
     };
     let breaks = |narrow: &[Constraint], wide: Constraint| {
-        constraints::a_word_breaks_a_constraint(&Schema::Str, narrow, &[wide])
+        constraints::words_keep_to(&Schema::Str, narrow, &[wide]) == Relation::Fails
     };
     for (bound, kept) in [(23, false), (24, true), (25, true)] {
         assert_eq!(
@@ -19543,11 +19858,9 @@ fn a_patterns_lengths_entail_and_break_bounds_at_their_edges() {
         &NoLeafRelations
     ));
     let beside = [hex[0].clone(), Constraint::Predicate(PredIx::new(0))];
-    assert!(!constraints::a_word_breaks_a_constraint(
-        &Schema::Str,
-        &beside,
-        &[Constraint::MaxLen(5)]
-    ));
+    let wide = [Constraint::MaxLen(5)];
+    let read = constraints::words_keep_to(&Schema::Str, &beside, &wide);
+    assert_eq!(read, Relation::Unknown);
     // A pattern holding a word witnesses a refutation on it; one holding none does not.
     let refined =
         |pattern: &str| Schema::refine(Schema::Str, vec![Constraint::Regex(pattern.into())]);
@@ -19560,10 +19873,11 @@ fn a_patterns_lengths_entail_and_break_bounds_at_their_edges() {
 
 // THEORY: a-long-word-passes-a-state-twice
 /// A word of a length from `least` to `most` is found on the shortest word, on the
-/// longest, and past them where the bounds admit as many lengths as the table has states;
-/// none is where the bounds leave every length out. `(?:aaa)+` has words of three, six,
-/// nine letters, and so on: four states and the dead one, so five lengths hold one of
-/// them, which any three do.
+/// longest, past them where the bounds admit as many lengths as the table has states, and
+/// otherwise on the states each length reaches; none is where every length is left out.
+/// `(?:aaa)+` has words of three, six, nine letters, and so on, so 4,000 and 4,001 hold
+/// none and 4,002 does. Those states repeat with the period of the pattern's lengths, so a
+/// length no walk could count to is answered as a short one is.
 #[test]
 fn a_word_of_a_length_is_found_by_the_states_of_its_table() {
     let read = |pattern: &str, least, most| {
@@ -19574,16 +19888,55 @@ fn a_word_of_a_length_is_found_by_the_states_of_its_table() {
     for (pattern, least, most, verdict) in [
         ("a{2,4}", 0, Some(1), Verdict::Empty),
         ("a{2,4}", 0, Some(2), Verdict::Inhabited),
-        ("a{2,4}", 3, Some(3), Verdict::Unknown),
+        ("a{2,4}", 3, Some(3), Verdict::Inhabited),
+        ("a{2}|a{4}", 3, Some(3), Verdict::Empty),
         ("a{2,4}", 4, None, Verdict::Inhabited),
         ("a{2,4}", 5, None, Verdict::Empty),
         ("a{2,4}", 4, Some(3), Verdict::Empty),
         ("a*", 4000, Some(3999), Verdict::Empty),
         ("a*", 1, None, Verdict::Inhabited),
         ("(?:aaa)+", 4000, Some(4004), Verdict::Inhabited),
-        ("(?:aaa)+", 4000, Some(4003), Verdict::Unknown),
+        ("(?:aaa)+", 4000, Some(4003), Verdict::Inhabited),
+        ("(?:aaa)+", 4000, Some(4001), Verdict::Empty),
+        (
+            "(?:aaa)+",
+            usize::MAX - 2,
+            Some(usize::MAX - 1),
+            Verdict::Empty,
+        ),
+        (
+            "(?:aaa)+",
+            usize::MAX - 2,
+            Some(usize::MAX),
+            Verdict::Inhabited,
+        ),
+        ("b?(?:aa)*", 1 << 40, Some(1 << 40), Verdict::Inhabited),
+        ("b(?:aa)*", 1 << 40, Some(1 << 40), Verdict::Empty),
+        ("(?:é{7}|a{5})*c", 24, Some(24), Verdict::Empty),
+        ("(?:é{7}|a{5})*c", 25, Some(25), Verdict::Inhabited),
         ("(?:aaa)+", 0, Some(usize::MAX), Verdict::Inhabited),
         ("[a&&b]", 0, None, Verdict::Empty),
+        // `b` and cycles of 7, 11 and 13 letters, whose lengths repeat after 1,001, and of 17
+        // and 19 beside them, after 323,323: the second is past `LENGTH_STEPS` before it
+        // repeats.
+        (
+            "b(?:a{7})*|c(?:a{11})*|d(?:a{13})*",
+            (1 << 40) + 1,
+            Some((1 << 40) + 1),
+            Verdict::Empty,
+        ),
+        (
+            "b(?:a{7})*|c(?:a{11})*|d(?:a{13})*",
+            1 << 40,
+            Some(1 << 40),
+            Verdict::Inhabited,
+        ),
+        (
+            "b(?:a{7})*|c(?:a{11})*|d(?:a{13})*|e(?:a{17})*|f(?:a{19})*",
+            (1 << 40) + 1,
+            Some((1 << 40) + 1),
+            Verdict::Unknown,
+        ),
     ] {
         assert_eq!(
             read(pattern, least, most),
@@ -19599,7 +19952,7 @@ fn a_word_of_a_length_is_found_by_the_states_of_its_table() {
 #[test]
 fn a_word_under_lengths_breaks_a_constraint_at_any_length() {
     let breaks = |narrow: &[Constraint], wide: Constraint| {
-        constraints::a_word_breaks_a_constraint(&Schema::Str, narrow, &[wide])
+        constraints::words_keep_to(&Schema::Str, narrow, &[wide]) == Relation::Fails
     };
     let regex = |pattern: &str| Constraint::Regex(pattern.into());
     let (least, most) = (Constraint::MinLen, Constraint::MaxLen);
@@ -19637,13 +19990,61 @@ fn a_word_under_lengths_breaks_a_constraint_at_any_length() {
     assert_eq!(word_of(&[regex("a{0,2}"), least(3)]), Verdict::Empty);
     assert_eq!(word_of(&both), Verdict::Inhabited);
     assert_eq!(word_of(&[most(4000)]), Verdict::Unknown);
-    // With no pattern the lengths are the rules' to read, and another kind is no word.
+    // With no pattern the lengths are the rules' to read against a length, and are every word
+    // of those lengths against a pattern. Another kind is no word.
     assert!(!breaks(&[most(4000)], most(1500)));
-    assert!(!constraints::a_word_breaks_a_constraint(
-        &Schema::Bytes,
-        &words,
-        &[most(1500)]
-    ));
+    assert!(breaks(&[most(4000)], regex("[a-z]*")) && !breaks(&[most(0)], regex("a*")));
+    // No pattern matches a lone surrogate, which is a word of each length.
+    assert!(breaks(&[most(4000)], regex("(?s).*")));
+    assert!(breaks(&[least(3), most(3)], regex("(?s)..")));
+    let read = constraints::words_keep_to(&Schema::Bytes, &words, &[most(1500)]);
+    assert_eq!(read, Relation::Unknown);
+}
+
+// THEORY: a-long-word-passes-a-state-twice
+/// A `str` narrowed by patterns and lengths is inside another where every word of it keeps
+/// to each constraint of the other: no word breaks one, and one that is no length and no
+/// pattern leaves the pair open.
+#[test]
+fn words_under_lengths_keep_to_a_constraint_at_any_length() {
+    let keeps = |narrow: &[Constraint], wide: &[Constraint]| {
+        constraints::words_keep_to(&Schema::Str, narrow, wide)
+    };
+    let regex = |pattern: &str| Constraint::Regex(pattern.into());
+    let (least, most) = (Constraint::MinLen, Constraint::MaxLen);
+    let threes = [regex("(?:aaa)+"), most(4000)];
+    assert_eq!(keeps(&threes, &[most(3999), least(3)]), Relation::Holds);
+    assert_eq!(keeps(&threes, &[most(3999), least(4)]), Relation::Fails);
+    assert_eq!(
+        keeps(&threes, &[most(usize::MAX), least(0)]),
+        Relation::Holds
+    );
+    assert_eq!(keeps(&threes, &[regex("a{3}(?:aaa)*")]), Relation::Holds);
+    assert_eq!(
+        keeps(&[regex("a+"), most(3)], &[regex("a{1,3}")]),
+        Relation::Holds
+    );
+    let hidden = Constraint::Predicate(PredIx::new(0));
+    for wide in [[hidden.clone(), most(3999)], [most(3999), hidden.clone()]] {
+        assert_eq!(keeps(&threes, &wide), Relation::Unknown);
+    }
+    assert_eq!(keeps(&threes, &[hidden, most(5)]), Relation::Fails);
+    // The base is the rules' to ask of: the words are strings, and no bytes.
+    let ask = |sup: &Schema| {
+        Schema::refine(Schema::Str, threes.to_vec()).subtype_relation_under(
+            sup,
+            &NoLeafRelations,
+            &[],
+        )
+    };
+    assert_eq!(
+        ask(&Schema::refine(Schema::Str, vec![most(3999)])),
+        Relation::Holds
+    );
+    assert_ne!(
+        ask(&Schema::refine(Schema::Bytes, vec![most(3999)])),
+        Relation::Holds
+    );
 }
 
 /// A pattern is outside another on the word it writes, with no table of the two built, which
@@ -19653,8 +20054,9 @@ fn a_word_under_lengths_breaks_a_constraint_at_any_length() {
 fn a_written_word_tells_two_patterns_apart_with_no_table_of_the_two() {
     let regex = |pattern: &str| Constraint::Regex(pattern.into());
     let breaks = |narrow: &[Constraint], pattern: &str| {
-        let ask =
-            || constraints::a_word_breaks_a_constraint(&Schema::Str, narrow, &[regex(pattern)]);
+        let ask = || {
+            constraints::words_keep_to(&Schema::Str, narrow, &[regex(pattern)]) == Relation::Fails
+        };
         (crate::descr::budget::under(0, ask), ask())
     };
     assert_eq!(breaks(&[regex(r"a\w*")], r"b\w*"), (true, true));
@@ -19702,10 +20104,7 @@ fn a_pattern_beside_a_length_past_the_sets_is_related() {
     for word in [&one, &meet] {
         assert_eq!(ask(word, &Schema::Nothing), Relation::Fails);
         assert_eq!(ask(word, &over(Constraint::MaxLen(1500))), Relation::Fails);
-        assert_eq!(
-            ask(word, &over(Constraint::MaxLen(3999))),
-            Relation::Unknown
-        );
+        assert_eq!(ask(word, &over(Constraint::MaxLen(3999))), Relation::Fails);
         assert_eq!(ask(word, &over(regex("[a-y]+"))), Relation::Fails);
         assert_eq!(ask(word, &over(bound.clone())), Relation::Holds);
         let record = |beside: Schema| {
@@ -19892,10 +20291,10 @@ fn a_meet_whose_union_s_branches_hold_a_union_is_read_empty_by_its_clauses() {
     assert!(!DISTRIBUTING.with(Cell::get));
 }
 
-/// The further asking is a meet's alone, as the relation's is of a meet subject: a
-/// union of two such meets, read a member at a time, is asked none by `is_empty`,
-/// below `nothing` or as the complement the universe is asked below, so its cost
-/// falls on a meet's question, and the three still answer alike.
+/// The further asking is a meet's alone, as the relation's is of a meet subject, so its
+/// cost falls on a meet's question. A union of two such meets is asked none, and is read
+/// empty a member at a time once its complements are read against each other, by
+/// `is_empty`, below `nothing` and as the complement the universe is asked below.
 #[test]
 fn a_union_of_such_meets_is_asked_no_further_asking() {
     let union = Schema::union([
@@ -19906,15 +20305,77 @@ fn a_union_of_such_meets_is_asked_no_further_asking() {
         ]),
     ]);
     assert!(matches!(&union, Schema::Union(_)));
-    assert!(!union.is_empty_with(&NoLeafRelations, &[]));
-    assert_eq!(
-        union.subtype_relation_under(&Schema::Nothing, &NoLeafRelations, &[]),
-        Relation::Unknown
+    assert!(!union.empty_asked_further(&NoLeafRelations, &[]));
+    assert!(union.is_empty_with(&NoLeafRelations, &[]));
+    let outside = union.clone().complement();
+    for (sub, sup) in [(&union, &Schema::Nothing), (&Schema::ANYTHING, &outside)] {
+        let relation = sub.subtype_relation_under(sup, &NoLeafRelations, &[]);
+        assert_eq!(relation, Relation::Holds, "{sub:?} below {sup:?}");
+    }
+}
+
+// THEORY: lattice-theory
+/// A set met with a complement of complements is the union of its meets with what they
+/// complement, the complement of a meet of unions the union of their complements', and
+/// that of a conditional the conditional of the complements, for a recursive set and a
+/// class, which the set representation holds no part of: the relation proves each both
+/// ways, and `is_empty` reads each difference empty.
+#[test]
+fn complements_of_meets_and_of_complements_are_their_unions() {
+    let record = |name: &str, schema: Schema| {
+        Schema::record(vec![field(name, schema, true)], Openness::Closed)
+    };
+    let defs = [Schema::union([
+        Schema::NoneType,
+        record("next", Schema::Ref(DefIx::new(0))),
+    ])];
+    let (one, two, three) = (
+        record("k", Schema::Int),
+        Schema::Ref(DefIx::new(0)),
+        Schema::Instance(ClassIx::new(0)),
     );
-    assert_eq!(
-        Schema::ANYTHING.subtype_relation_under(&union.clone().complement(), &NoLeafRelations, &[]),
-        Relation::Unknown
-    );
+    let not = |schema: &Schema| schema.clone().complement();
+    let neither = Schema::meet([not(&two), not(&three)]);
+    let apart = Schema::meet([
+        Schema::union([Schema::NoneType, not(&one)]),
+        Schema::union([not(&two), one.clone()]),
+    ]);
+    let (some, outside) = (not(&Schema::NoneType), not(&one));
+    let when = |x: &Schema, y: &Schema, z: &Schema| {
+        let (held, missed) = ([x.clone(), y.clone()], [not(x), z.clone()]);
+        Schema::union([Schema::meet(held), Schema::meet(missed)])
+    };
+    let numbers = Schema::list(SeqShape::homogeneous(Schema::Int));
+    let pairs = [
+        (
+            when(&numbers, &three, &two).complement(),
+            when(&numbers, &not(&three), &not(&two)),
+        ),
+        (
+            when(&Schema::NoneType, &numbers, &two).complement(),
+            when(&Schema::NoneType, &not(&numbers), &not(&two)),
+        ),
+        (
+            Schema::meet([one.clone(), neither.complement()]),
+            Schema::union([
+                Schema::meet([one.clone(), two.clone()]),
+                Schema::meet([one.clone(), three]),
+            ]),
+        ),
+        (
+            apart.complement(),
+            Schema::union([Schema::meet([some, one]), Schema::meet([two, outside])]),
+        ),
+    ];
+    for (sub, sup) in pairs.iter().flat_map(|(a, b)| [(a, b), (b, a)]) {
+        let relation = sub.subtype_relation_under(sup, &ReadApartPlainClasses, &defs);
+        assert_eq!(relation, Relation::Holds, "{sub:?} below {sup:?}");
+        let difference = Schema::meet([sub.clone(), sup.clone().complement()]);
+        assert!(
+            difference.is_empty_with(&ReadApartPlainClasses, &defs),
+            "{difference:?}"
+        );
+    }
 }
 
 /// A meet the emptiness reads empty by its clauses is below `nothing` too: the
@@ -20520,13 +20981,10 @@ mod the_asking_by_leaves {
         let one = Schema::Literal(ConstIx::new(3));
         let outside = Schema::meet([value.clone(), one.clone().complement()]);
         let either = Schema::union([one, outside]);
-        let words = |pattern: &str| {
-            list_of(Schema::refine(
-                Schema::Str,
-                vec![Constraint::Regex(pattern.into())],
-            ))
-        };
-        let (few, many) = (words("(a|b)+"), words("[ab]*"));
+        let words =
+            |pattern: &str| Schema::refine(Schema::Str, vec![Constraint::Regex(pattern.into())]);
+        let few = list_of(words("a|b"));
+        let many = list_of(Schema::union([words("a"), words("b")]));
         assert_eq!(
             few.descriptor_contained_in(&many, &Words, &defs),
             Relation::Holds

@@ -31,7 +31,7 @@ class MergeConvergingAdjacentGuards(Rule):
     id = "merge-converging-adjacent-guards"
     code = "SARJ615"
     documentation: ClassVar[RuleDocumentation | None] = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Adjacent if statements end in the same exit.",
         rationale="Back-to-back guards that run the same exiting body are one decision split across branches; each copy must be kept in sync without changing behavior.",
         remediation="Join the conditions with `or` in their original order under one guard.",
@@ -40,7 +40,7 @@ class MergeConvergingAdjacentGuards(Rule):
         limitations=(
             "Only sibling if statements without else branches whose bodies are AST-identical and end in return, raise, continue or break are compared; elif chains belong to Ruff SIM114.",
             "Guards with comments anywhere in the run and generated sources are excluded.",
-            "The safe fix joins one-line conditions when the joined header fits 100 columns, parenthesizing each `and` operand. It leaves a lone boolean return, which Ruff would then flag as SIM103 or SIM110, and assignment, conditional, lambda and yield expressions.",
+            "The safe fix joins one-line conditions, parenthesizing each `and` operand and wrapping long headers when both operands fit separate 100-column lines, contain at most five Boolean terms combined, and the first guard has no immediately preceding comment. It leaves a lone boolean return, which Ruff would then flag as SIM103 or SIM110, and assignment, conditional, lambda and yield expressions.",
         ),
         examples={
             "repeated-guard-exit": RuleExample(
@@ -79,7 +79,7 @@ class MergeConvergingAdjacentGuards(Rule):
                         line=guard.lineno,
                         col=guard.col_offset + 1,
                         code=self.code,
-                        severity=Severity.WARNING,
+                        severity=Severity.ERROR,
                         message="Adjacent if statements run the same exit; join their conditions with `or` under one guard.",
                     )
                     for guard in _run_starts(statements, commented)

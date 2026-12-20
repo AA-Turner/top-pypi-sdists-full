@@ -17,9 +17,6 @@ from sarj_python_lint.rules._paths import clear_path_caches
 from sarj_python_lint.rules._project_index import ProjectIndexSet
 
 
-_BUFFERED_ITEMS_PER_WORKER = 4
-
-
 if TYPE_CHECKING:
     from sarj_python_lint._prepared_sources import PreparedSourceSnapshot
     from sarj_python_lint.rules._literal_domains import LiteralDomainIndex
@@ -50,12 +47,13 @@ class _FileResult:
 _state: _WorkerState | None = None
 
 
-def _initialize(
+def _initialize(  # ruff: ignore[too-many-positional-parameters] -- worker initializer carries serializable session state.
     rule_types: Sequence[type[Rule]],
     snapshot: ProjectSourceSnapshot | None,
     source_snapshot: PreparedSourceSnapshot | None = None,
     frozen: FrozenResolutions | None = None,
     literal_dependencies: dict[Path, LiteralDomainIndex | None] | None = None,
+    judged_rule_codes: frozenset[str] = frozenset(),
 ) -> None:
     global _state  # ruff: ignore[global-statement] -- each spawned process owns one initialized session.
     rules = [rule_type() for rule_type in rule_types]
@@ -65,6 +63,7 @@ def _initialize(
         else PreparedSourceInputs.from_source_snapshot(source_snapshot, resolves_unrecorded=frozen is not None)
     )
     session = AnalysisSession() if source_inputs is None else AnalysisSession(source_inputs=source_inputs)
+    session.judged_rule_codes = judged_rule_codes
     if literal_dependencies is not None:
         session.nominal_project.restore_literal_dependencies(literal_dependencies)
     if frozen is not None:
@@ -89,11 +88,7 @@ def _prepare_worker(
     clear_path_caches()
     project = None
     if snapshot is not None:
-        project = (
-            ProjectIndexSet.from_source_snapshot(snapshot)
-            if source_inputs is None
-            else ProjectIndexSet.from_source_snapshot(snapshot, sealed=True)
-        )
+        project = ProjectIndexSet.from_source_snapshot(snapshot, sealed=source_inputs is not None)
     state.session.project = project
     for rule in state.rules:
         if isinstance(rule, ProjectRule) and project is not None:
@@ -160,6 +155,7 @@ def check_parallel(
             source_snapshot,
             frozen,
             literal_dependencies,
+            session.judged_rule_codes if session is not None else frozenset(),
         ),
     )
     diagnostics: list[Diagnostic] = []
@@ -176,7 +172,7 @@ def check_parallel(
             )
             for path, source in loaded.items()
         )
-        for result in pool.map(_check_file, items, chunksize=1, buffersize=workers * _BUFFERED_ITEMS_PER_WORKER):
+        for result in pool.map(_check_file, items, chunksize=1):
             if needs_serial:
                 continue
             if result.needs_serial:

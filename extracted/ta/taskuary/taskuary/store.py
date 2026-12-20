@@ -765,6 +765,13 @@ CREATE TABLE IF NOT EXISTS route (RouteId INTEGER PRIMARY KEY, MessageId INTEGER
   RawOutput TEXT, ParseError TEXT, VerdictJson TEXT);
 CREATE TABLE IF NOT EXISTS comment (CommentId INTEGER PRIMARY KEY, TaskId INTEGER, Actor TEXT,
   ActorType TEXT, Body TEXT, CreatedAt TEXT, LineId TEXT, Files TEXT);
+CREATE TABLE IF NOT EXISTS system_life(TaskId INTEGER PRIMARY KEY, Life TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS system_current(Life TEXT, Scope TEXT, Decision TEXT, ReviewId INTEGER, PRIMARY KEY(Life,Scope));
+CREATE TRIGGER IF NOT EXISTS system_close AFTER UPDATE OF Status ON task WHEN NEW.Status IN ('done','dropped')
+BEGIN DELETE FROM system_life WHERE TaskId=NEW.TaskId; END;
+CREATE TRIGGER IF NOT EXISTS system_delete AFTER DELETE ON task
+BEGIN DELETE FROM system_life WHERE TaskId=OLD.TaskId; END;
+CREATE TABLE IF NOT EXISTS skill_work (TaskId INTEGER PRIMARY KEY, Actions TEXT NOT NULL, CloseId INTEGER, Claimed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS audit (Id INTEGER PRIMARY KEY, EntityType TEXT, EntityId INTEGER,
   Action TEXT, Actor TEXT, ActorType TEXT, RunId INTEGER, Detail TEXT, PrevHash TEXT, RowHash TEXT, CreatedAt TEXT);
 CREATE TABLE IF NOT EXISTS agent (AgentId INTEGER PRIMARY KEY, Name TEXT UNIQUE, Kind TEXT,
@@ -1638,6 +1645,9 @@ class SQLiteStore:
             self._files_out()
             if 'Host' not in {r[1] for r in self.cx.execute('PRAGMA table_info(shown)')}: self.cx.execute('ALTER TABLE shown ADD COLUMN Host TEXT')
             rvcols ={r[1] for r in self.cx.execute('PRAGMA table_info(review)')}
+            for field in ('GrantId', 'GrantReview', 'SystemLife', 'OriginCall', 'CallPosition', 'PlanHash', 'AttemptId', 'ProcessKey', 'RunState', 'AccessError'):
+                if field not in rvcols: self.cx.execute(f'ALTER TABLE review ADD COLUMN {field} TEXT')
+            self.cx.execute('CREATE UNIQUE INDEX IF NOT EXISTS system_call ON review(SystemLife,OriginCall,CallPosition)')
             if 'DraftError' not in rvcols:
                 self.cx.execute('ALTER TABLE review ADD COLUMN DraftError TEXT')
             # ...and why the writer would not draft it at all (responder.NotDrafted - its own NEEDS): work for an agent, not a failure
@@ -2976,7 +2986,10 @@ class SQLiteStore:
                 facts['who'] = was_row['Assignee'][7:].lower(); facts['due'] = was_row.get('DueAt')
                 try: facts['late_days'] = max(0, (datetime.now().date() - datetime.strptime(str(was_row.get('DueAt') or '')[:10], '%Y-%m-%d').date()).days)
                 except ValueError: pass
-            outcomes.record(self, 'task.closed', 'task', task_id, actor, facts=facts)
+            close_id = outcomes.record(self, 'task.closed', 'task', task_id, actor, facts=facts)
+            if close_id and fields['Status'] == 'done':
+                from . import skill_learn
+                skill_learn.closed(self, task_id, close_id)
         self._bump_snapshots()
         # Timeline rows carry task/review state too, so a task transition changes both views.
         self._poke('feed-changed', 'task-changed', task_id=task_id)
@@ -6260,6 +6273,8 @@ class SQLiteStore:
             if r['RowHash'] != chain_hash(r['PrevHash'] or GENESIS, payload): altered.append(r['Id'])
             elif r['PrevHash'] != prev: forked.append(r['Id'])
             prev = r['RowHash'] or chain_hash(prev, payload)
+        if altered or forked:
+            self._exec('DELETE FROM system_life')
         return {'rows': len(self._rows('SELECT Id FROM audit')), 'ok': not (altered or forked),
                 'altered_ids': altered, 'forked_ids': forked,
                 # kept so anything reading the old shape still sees every id that failed
@@ -6379,7 +6394,17 @@ class SQLiteStore:
             self._poke(*kinds, review_id=review.get('ReviewId'),
                        message_id=review.get('MessageId'), task_id=review.get('TaskId'))
     def _review_changed(self, rid): self._poke_review(self.get_review(rid))
-    def add_review(self, fields):
+    def add_automatic(self, tid, batch, attempt, pos, call, fingerprint, p, grant):
+        """Agent activity, never a pending card. Caller holds one_write for the full batch."""
+        fields = dict(TaskId=tid, Batch=batch, AttemptId=attempt, OriginCall=call, CallPosition=pos,
+                      PlanHash=fingerprint, SystemLife=grant['life'], GrantId=grant['id'], GrantReview=grant['review'],
+                      DraftText=json.dumps(p), FinalText=json.dumps({**p, 'result': {'execution': 'queued'}}),
+                      Kind='action', Status='approved', Origin='system_access', DecidedBy='agent',
+                      DecidedAt=_now(), RunState='running' if not pos else None)
+        return self.add_review(fields, activity=True)
+
+    def add_review(self, fields, activity=False):
+        # `activity`: a command run under his yes for a system (add_automatic) - a row of what was done, never a card: no chat row, nobody held
         # A review that NEEDS a task says so, by naming it. Three callers file one that nothing
         # else owns - a setting proposed in chat, a Zoho invoice, an outbound report - and once
         # the task page is gone those have no page to be answered on, so they ask for a task here.
@@ -6397,7 +6422,8 @@ class SQLiteStore:
         # agent's call raised holds that call (agenttools.held; a CLI's own, by the token on it): its turn is opened and its row written by that
         # call - it waits at it from now on
         with self.one_write():
-            rid = self._insert('review', fields, REVIEW_COLS, {'CreatedAt': _now(), 'After': self._one('SELECT IFNULL(MAX(CommentId), 0) AS c FROM comment')['c']})
+            rid = self._insert('review', fields, tuple(fields) if activity else REVIEW_COLS, {'CreatedAt': _now(), 'After': self._one('SELECT IFNULL(MAX(CommentId), 0) AS c FROM comment')['c']})
+            if activity: return rid
             if (tid := fields.get('TaskId')):
                 if (held := bool(presswait.raised(rid) or '"wait"' in str(fields.get('DraftText') or ''))): turnend.raising(self, tid)
                 chatlog.raise_card(self, tid, rid, held=held)
@@ -6883,7 +6909,9 @@ class SQLiteStore:
     def review_execution(self, row, result, error=None) -> bool:
         """Only the executor holding this exact approval receipt may advance it."""
         receipt = json.loads(row['FinalText'])
-        if (receipt.get('result') or {}).get('execution') not in ('released', 'running'): return False
+        old = receipt.get('result') or {}
+        if old.get('execution') not in ('released', 'running', 'queued') and not (
+                old.get('execution') == 'unknown' and old.get('run') and old['run'] == result.get('run')): return False
         receipt['result'] = result
         with self.lock:
             cur = self.cx.execute("UPDATE review SET FinalText=?,Status=?,ActError=?,DecideNote=? "
@@ -7232,10 +7260,14 @@ class SQLiteStore:
             if old and old != fields['Secret']: vault.forget(old)
         cid = fields.get('ConnectorId')
         if fields.get('ConfigJson'): fields = {**fields, 'ConfigJson': self._cfg_sealed(cid, fields['ConfigJson'], fields.get('Type'))}
+        # ...a new door of a system he already set up comes in at that system's Authority, never at the default above it
+        if not cid and fields.get('Scope') is None and (kin := self.system_scope(fields.get('Type'))): fields = {**fields, 'Scope': kin}
         cols = [c for c in ('Type', 'Name', 'ConfigJson', 'Secret', 'Active', 'Roles', 'Scope') if c in fields and fields[c] is not None]
         if cid:
             # nothing to change is not "UPDATE connector SET  WHERE" - a syntax error that failed the chat's Create (2026-10-06)
             if cols: self._exec(f"UPDATE connector SET {','.join(f'{c}=?' for c in cols)} WHERE ConnectorId=?", [fields[c] for c in cols] + [cid])
+            if 'Scope' in cols: self._exec(f"UPDATE connector SET Scope=? WHERE ConnectorId IN ({','.join('?' * len(k))})", [fields['Scope'], *k]) \
+                if (k := self._kin(cid)) else None
             return cid
         # A NEW CARD NEVER TAKES A REMOVED ONE'S ID: SQLite gives the highest id again once its row is deleted, and a card added after a
         # Remove got the removed card's id - its sources still named it, and Undo wrote the removed card's sign-in over the new one. The id
@@ -7249,8 +7281,40 @@ class SQLiteStore:
         """'Remove connection': wipe creds/config/test state, deactivate it and its sources."""
         vault.forget((self._one('SELECT Secret FROM connector WHERE ConnectorId=?', (cid,)) or {}).get('Secret'))
         self._cfg_sealed(cid, '{}')                     # ...and the keychain entries of its sealed config keys
-        self._exec('UPDATE connector SET Secret=NULL, ConfigJson=NULL, Active=0, LastSyncAt=NULL, LastError=NULL, Scope=NULL WHERE ConnectorId=?', (cid,))
+        # ...one door removed keeps its system's Authority: set up again, it is that system's (system_scope)
+        kin = self.system_scope((self._one('SELECT Type FROM connector WHERE ConnectorId=?', (cid,)) or {}).get('Type'), but=cid)
+        self._exec('UPDATE connector SET Secret=NULL, ConfigJson=NULL, Active=0, LastSyncAt=NULL, LastError=NULL, Scope=? WHERE ConnectorId=?', (kin, cid))
         self._exec('UPDATE source SET Active=0 WHERE ConnectorId=?', (cid,))
+    # ONE AUTHORITY PER SYSTEM (the owner, 2026-12-19, of a merge trusted through one door and a card through another: "one connector you can
+    # connect in multiple ways"): every door of a system - its accounts, its MCP server, its CLI, which runs on its card - is ruled by the one
+    # setting. Kept equal where it is written (save_connector), so every reader of a row's Scope reads the system's
+    def _system_rows(self, ctype) -> list:
+        from .connectorcatalog import system_of
+        if not (sys_ := system_of(ctype)): return []
+        return [r for r in self._rows('SELECT ConnectorId, Type, Scope FROM connector') if system_of(r['Type']) == sys_]
+    def _kin(self, cid) -> list:
+        t = (self._one('SELECT Type FROM connector WHERE ConnectorId=?', (cid,)) or {}).get('Type')
+        return [r['ConnectorId'] for r in self._system_rows(t) if r['ConnectorId'] != cid] if t else []
+    def system_scope(self, ctype, but=None) -> str | None:
+        "The Authority his system's doors stand at - the strictest set where they differ; None where no door of it is set."
+        from .scopes import rank
+        got = [r['Scope'] for r in self._system_rows(ctype) if r['ConnectorId'] != but and r['Scope']]
+        return min(got, key=rank) if got else None
+    def align_system_scopes(self) -> list:
+        "[(system, Authority)] of each system whose doors disagreed, now all at the strictest of them - startup, once per store."
+        from .connectorcatalog import system_of
+        out, seen = [], set()
+        for r in self._rows('SELECT ConnectorId, Type, Scope FROM connector'):
+            if (sys_ := system_of(r['Type'])) in seen: continue
+            seen.add(sys_)
+            rows = self._system_rows(r['Type'])
+            if len({x['Scope'] or None for x in rows}) < 2: continue
+            to = self.system_scope(r['Type'])
+            self._exec(f"UPDATE connector SET Scope=? WHERE ConnectorId IN ({','.join('?' * len(rows))})", [to, *(x['ConnectorId'] for x in rows)])
+            self.audit('connector', rows[0]['ConnectorId'], 'authority_aligned', 'taskuary', 'system', {'system': sys_, 'authority': to,
+                       'was': {str(x['ConnectorId']): x['Scope'] for x in rows}})
+            out.append((sys_, to))
+        return out
     def set_connector_config(self, cid, cfg: dict):
         """Just the config JSON - how the pollers keep their watermark (Telegram's update
         offset, the WhatsApp bridge's sequence) without touching secrets or roles."""

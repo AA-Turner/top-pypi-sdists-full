@@ -3,6 +3,9 @@ Build the native libraries bundled into pylibsrtp wheels.
 
 OpenSSL and libsrtp are built as static libraries and installed into PREFIX,
 which the wheel build then compiles and links against.
+
+This runs before each wheel is built, so if PREFIX already holds the result of
+an identical build it is left as it is.
 """
 
 import argparse
@@ -16,12 +19,12 @@ import sys
 import sysconfig
 import tarfile
 
-OPENSSL_VERSION = "3.5.9"
+OPENSSL_VERSION = "3.5.10"
 OPENSSL_URL = (
     "https://github.com/openssl/openssl/releases/download/"
     f"openssl-{OPENSSL_VERSION}/openssl-{OPENSSL_VERSION}.tar.gz"
 )
-OPENSSL_SHA256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+OPENSSL_SHA256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
 
 # libcrypto is linked statically, and its default provider pulls in every
 # algorithm it registers, so disable everything libsrtp does not use. libsrtp
@@ -101,11 +104,11 @@ OPENSSL_OPTIONS = [
     "no-ui-console",
 ]
 
-LIBSRTP_VERSION = "2.8.2"
+LIBSRTP_VERSION = "2.8.3"
 LIBSRTP_URL = (
     f"https://github.com/cisco/libsrtp/archive/refs/tags/v{LIBSRTP_VERSION}.tar.gz"
 )
-LIBSRTP_SHA256 = "02e8326e12381e27a205ded888a803c6ff55ec7be170cd5e5506251f731fee92"
+LIBSRTP_SHA256 = "dd658603493bfca0c66acee174c9655083a267f56f69d92a9d931300eb21b059"
 
 BUILD_DIR = pathlib.Path("vendor.build").absolute()
 TARBALL_DIR = pathlib.Path("vendor.tarballs").absolute()
@@ -153,6 +156,20 @@ def fetch(name, url, sha256):
         else:
             tar.extractall(BUILD_DIR)
     return BUILD_DIR / name
+
+
+def build_key():
+    """
+    Identify what the libraries are built from, and what they are built for.
+    """
+    return "\n".join(
+        [
+            sha256sum(__file__),
+            sysconfig.get_platform(),
+            os.environ.get("ARCHFLAGS", ""),
+            os.environ.get("MACOSX_DEPLOYMENT_TARGET", ""),
+        ]
+    )
 
 
 def install_system_packages():
@@ -308,6 +325,12 @@ def main():
     args = parser.parse_args()
     prefix = pathlib.Path(args.prefix).absolute()
 
+    key = build_key()
+    key_file = prefix / "build-key.txt"
+    if key_file.exists() and key_file.read_text() == key:
+        print(f"- Reusing the libraries in {prefix}", flush=True)
+        return
+
     for d in [BUILD_DIR, prefix]:
         if d.exists():
             shutil.rmtree(d)
@@ -320,6 +343,7 @@ def main():
 
     build_openssl(prefix)
     build_libsrtp(prefix)
+    key_file.write_text(key)
 
 
 if __name__ == "__main__":

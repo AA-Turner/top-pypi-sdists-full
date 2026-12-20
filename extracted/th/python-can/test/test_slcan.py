@@ -3,6 +3,7 @@
 import unittest.mock
 from typing import cast, Optional
 
+import pytest
 from serial.serialutil import SerialBase
 
 import can.interfaces.slcan
@@ -463,6 +464,59 @@ class slcanTestCase(unittest.TestCase):
         msg = self.bus.recv(TIMEOUT)
         self.assertIsNotNone(msg)
 
+    def test_recv_malformed_frame_is_dropped(self):
+        valid = b"t4563112233\r"
+        for malformed in (
+            b"t1238112233445566778\r",  # 15 of 16 data digits
+            b"t12381\r",  # 1 of 16 data digits
+            b"t1238112233\r",  # 3 of 8 data bytes
+            b"T12ABCDEF8AABB\r",  # 2 of 8 data bytes
+            b"d123F1122334455\r",  # 5 of 64 data bytes
+            b"t12G2AA55\r",  # invalid identifier
+            b"t123X\r",  # invalid DLC
+            b"t123\r",  # no DLC
+            b"R12\r",  # cut short inside the identifier
+            b"t2320102\r",  # t12320102 with a digit of the identifier lost
+            b"t1231AAt4561BB\r",  # two frames joined by a lost terminator
+            b"t1233010203040506\r",  # more data than the DLC says
+            b"t8000\r",  # standard identifier above 0x7FF
+            b"T200000000\r",  # extended identifier above 0x1FFFFFFF
+            b"t1232AABB12G4\r",  # a timestamp that is not hex
+            b"t1232AABB+1A2\r",  # a timestamp with a sign
+            b"t1232AABB 1A2\r",  # a timestamp with a space
+            b"t1232AABB1_A2\r",  # a timestamp with an underscore
+        ):
+            with self.subTest(malformed=malformed):
+                self.serial.set_input_buffer(malformed + valid)
+                with self.assertLogs("can.interfaces.slcan", "WARNING"):
+                    msg = self.bus.recv(1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.arbitration_id, 0x456)
+                self.assertEqual(msg.dlc, 3)
+                self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
+    def test_recv_non_utf8_bytes_are_dropped(self):
+        valid = b"t4563112233\r"
+        for noise in (
+            b"\xff\r",  # on its own
+            b"\xfft1231AA\r",  # in front of a frame
+            b"t123\xff1AA\r",  # inside a frame
+        ):
+            with self.subTest(noise=noise):
+                self.serial.set_input_buffer(noise + valid)
+                msg = self.bus.recv(1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.arbitration_id, 0x456)
+                self.assertSequenceEqual(msg.data, [0x11, 0x22, 0x33])
+
+    def test_recv_frame_with_timestamp(self):
+        self.serial.set_input_buffer(b"t1232AABB1A2B\r")
+        msg = self.bus.recv(TIMEOUT)
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.arbitration_id, 0x123)
+        self.assertEqual(msg.dlc, 2)
+        self.assertSequenceEqual(msg.data, [0xAA, 0xBB])
+
     def test_version(self):
         hw_ver, sw_ver = self.bus.get_version(0)
         self.assertEqual(b"V\r", self.serial.get_output_buffer())
@@ -473,6 +527,37 @@ class slcanTestCase(unittest.TestCase):
         sn = self.bus.get_serial_number(0)
         self.assertEqual(b"N\r", self.serial.get_output_buffer())
         self.assertEqual(sn, "A123")
+
+
+@unittest.mock.patch("serial.serial_for_url", SerialMock.serial_for_url)
+def test_listen_only() -> None:
+    """
+    Test Scope:
+        Listen-only mode of the slcan interface.
+    Preconditions:
+        A mocked serial port.
+    Events:
+        Create a listen-only bus and try to send a message.
+    Evaluate:
+        The channel is opened with the L command, send raises
+        CanOperationError and nothing more is written.
+    """
+    bus = can.Bus(
+        "loop://",
+        interface="slcan",
+        sleep_after_open=0,
+        timeout=TIMEOUT,
+        bitrate=500000,
+        listen_only=True,
+    )
+    serial = cast("SerialMock", bus.serialPortOrig)
+    assert serial.get_output_buffer() == b"L\r"
+
+    with pytest.raises(can.CanOperationError):
+        bus.send(can.Message(arbitration_id=0x123, data=[0xAA]))
+    assert serial.get_output_buffer() == b"L\r"
+
+    bus.shutdown()
 
 
 if __name__ == "__main__":

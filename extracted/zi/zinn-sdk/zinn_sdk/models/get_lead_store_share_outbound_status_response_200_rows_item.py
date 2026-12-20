@@ -24,8 +24,11 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
         reason (str):
         not_before (datetime.datetime | None):
         message_id (str):
-        at (datetime.datetime):
+        at (datetime.datetime): When the row last CHANGED (a cancel or reply moves it); never the send time.
+        sent_at (datetime.datetime | None | Unset): When the first step was sent; null before it.
         step (int | Unset): `zh_market` only, once sent: the last step sent (1-based).
+        step_at (datetime.datetime | Unset): Once sent: when the last step (`step`) was sent. Absent on rows sent before
+            2026-12-19.
         mailbox (str | Unset): `zh_market` only: the box that sent the last step.
         step_message_id (str | Unset): `zh_market` only: the Message-ID of the last step sent.
         reply_subject (str | Unset): Present once a reply is heard: the reply's subject.
@@ -48,7 +51,9 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
     not_before: datetime.datetime | None
     message_id: str
     at: datetime.datetime
+    sent_at: datetime.datetime | None | Unset = UNSET
     step: int | Unset = UNSET
+    step_at: datetime.datetime | Unset = UNSET
     mailbox: str | Unset = UNSET
     step_message_id: str | Unset = UNSET
     reply_subject: str | Unset = UNSET
@@ -78,7 +83,19 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         at = self.at.isoformat()
 
+        sent_at: None | str | Unset
+        if isinstance(self.sent_at, Unset):
+            sent_at = UNSET
+        elif isinstance(self.sent_at, datetime.datetime):
+            sent_at = self.sent_at.isoformat()
+        else:
+            sent_at = self.sent_at
+
         step = self.step
+
+        step_at: str | Unset = UNSET
+        if not isinstance(self.step_at, Unset):
+            step_at = self.step_at.isoformat()
 
         mailbox = self.mailbox
 
@@ -114,8 +131,12 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
                 "at": at,
             }
         )
+        if sent_at is not UNSET:
+            field_dict["sent_at"] = sent_at
         if step is not UNSET:
             field_dict["step"] = step
+        if step_at is not UNSET:
+            field_dict["step_at"] = step_at
         if mailbox is not UNSET:
             field_dict["mailbox"] = mailbox
         if step_message_id is not UNSET:
@@ -167,7 +188,31 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         at = datetime.datetime.fromisoformat(d.pop("at"))
 
+        def _parse_sent_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                sent_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return sent_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        sent_at = _parse_sent_at(d.pop("sent_at", UNSET))
+
         step = d.pop("step", UNSET)
+
+        _step_at = d.pop("step_at", UNSET)
+        step_at: datetime.datetime | Unset
+        if isinstance(_step_at, Unset):
+            step_at = UNSET
+        else:
+            step_at = datetime.datetime.fromisoformat(_step_at)
 
         mailbox = d.pop("mailbox", UNSET)
 
@@ -201,7 +246,9 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             not_before=not_before,
             message_id=message_id,
             at=at,
+            sent_at=sent_at,
             step=step,
+            step_at=step_at,
             mailbox=mailbox,
             step_message_id=step_message_id,
             reply_subject=reply_subject,

@@ -1,12 +1,8 @@
-"""A running sandbox: run commands and move files in and out.
+"""A running sandbox: run commands, access files, and save or fork state.
 
-Data moves through the session API between the calling task and the sandbox;
-the sandbox itself has no access to the run's object storage. Moving
-``flyte.io.File``/``Dir`` in and out, staged by the platform rather than
-through the task, is not supported yet.
-
-Paths in the sandbox may be absolute or relative; relative ones are under
-:data:`WORK_DIR` (``/work``), where commands also start.
+Paths in the sandbox may be absolute or relative; relative paths resolve under
+:data:`WORK_DIR` (``/work``), which is also the default working directory for
+commands.
 """
 
 from __future__ import annotations
@@ -22,7 +18,7 @@ import signal
 import time
 import types
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import (
     Any,
@@ -89,6 +85,12 @@ KEPT_END_SECONDS = 21 * 60.0
 #: A duration: seconds, or a ``timedelta``.
 Duration = Union[int, float, timedelta]
 
+#: How long a suspended sandbox stays paused by default (``suspend``, ``connect``).
+DEFAULT_KEEP = timedelta(minutes=10)
+
+#: How a :class:`Sandbox` was left (:attr:`Sandbox.left`).
+Left = Literal["closed", "cancelled", "suspended", "suspend_failed", "detached"]
+
 FileType = Literal["file", "directory", "symlink", "other"]
 _FILE_TYPES: dict[int, FileType] = {1: "file", 2: "directory", 3: "symlink", 4: "other"}
 
@@ -97,17 +99,21 @@ def seconds(value: Duration, what: str) -> float:
     """``value`` in seconds; a ``ValueError`` naming ``what`` unless it is positive."""
     s = value.total_seconds() if isinstance(value, timedelta) else float(value)
     if s <= 0:
-        raise ValueError(f"{what} must be positive, got {value!r}")
+        raise SandboxUsageError(f"{what} must be positive, got {value!r}")
     return s
 
 
+#: The longest a suspended sandbox stays paused (``keep``), in seconds.
+MAX_KEEP_S = 3600
+
+
 def keep_seconds(value: Duration) -> float:
-    """A suspend's ``keep`` in seconds: 0 or more (0 keeps the paused VM not at
-    all: the session ends as soon as its snapshot is committed). A
-    ``ValueError`` if it is negative."""
+    """A suspend's ``keep`` in seconds: 0 to :data:`MAX_KEEP_S` (0 keeps the
+    paused VM not at all: the session ends as soon as its snapshot is
+    committed). A :class:`SandboxUsageError` otherwise."""
     s = value.total_seconds() if isinstance(value, timedelta) else float(value)
-    if not s >= 0:
-        raise ValueError(f"keep must be 0 or more seconds, got {value!r}")
+    if not 0 <= s <= MAX_KEEP_S:
+        raise SandboxUsageError(f"keep must be between 0 seconds and 1 hour, got {value!r}")
     return s
 
 
@@ -115,23 +121,30 @@ def _path(path: str | os.PathLike) -> str:
     """``path`` in the sandbox, absolute: relative paths are under ``/work``."""
     p = os.fspath(path)
     if not isinstance(p, str) or not p:
-        raise ValueError(f"a sandbox path must be a non-empty string, got {path!r}")
+        raise SandboxUsageError(f"a sandbox path must be a non-empty string, got {path!r}")
     return posixpath.normpath(p if p.startswith("/") else posixpath.join(WORK_DIR, p))
 
 
 @dataclass(frozen=True)
 class FileEntry:
-    """One entry from :meth:`FileSystem.ls` or :meth:`FileSystem.stat`."""
+    """Metadata for a single entry returned by :meth:`FileSystem.ls` or :meth:`FileSystem.stat`."""
 
+    #: Entry basename.
     name: str
+    #: Normalized absolute path in the sandbox.
     path: str
+    #: One of ``"file"``, ``"directory"``, ``"symlink"``, or ``"other"``.
     type: FileType
+    #: Size in bytes.
     size: int
+    #: Unix file mode bits.
     mode: int
-    modified_unix_ms: int
+    #: Last modification time, in UTC.
+    modified_at: datetime
 
     @property
     def is_dir(self) -> bool:
+        """``True`` if this entry is a directory."""
         return self.type == "directory"
 
     @classmethod
@@ -142,8 +155,21 @@ class FileEntry:
             type=_FILE_TYPES.get(int(info.type), "other"),
             size=int(info.size),
             mode=int(info.mode),
-            modified_unix_ms=int(info.modified_unix_ms),
+            modified_at=datetime.fromtimestamp(int(info.modified_unix_ms) / 1000, tz=timezone.utc),
         )
+
+
+def _fs_error(e: ConnectError, path: str) -> Exception:
+    """A file call the sandbox refused, as the ``OSError`` a local one would
+    raise; one that didn't reach it as a :class:`SandboxSessionError`."""
+    message = f"{path}: {e.message}" if path else e.message
+    if e.code == Code.PERMISSION_DENIED:
+        return PermissionError(message)
+    if e.code == Code.ALREADY_EXISTS:
+        return FileExistsError(message)
+    if e.code in (Code.INVALID_ARGUMENT, Code.FAILED_PRECONDITION, Code.OUT_OF_RANGE, Code.RESOURCE_EXHAUSTED):
+        return OSError(message)
+    return SandboxSessionError(f"sandbox file call failed: {message}")
 
 
 def _not_found(e: BaseException) -> bool:
@@ -160,7 +186,13 @@ def _entry_name(name: str) -> str:
 
 
 class FileSystem:
-    """File access inside a sandbox (``sb.fs``). Relative paths are under ``/work``."""
+    """File operations inside a sandbox (``sb.fs``).
+
+    Relative paths resolve under ``/work``. Refused calls raise standard Python
+    file errors (``FileNotFoundError``, ``PermissionError``,
+    ``FileExistsError``, or ``OSError``). Failures to reach the sandbox raise
+    :class:`SandboxSessionError` or :class:`SandboxSessionEnded`.
+    """
 
     def __init__(
         self,
@@ -182,48 +214,52 @@ class FileSystem:
                 raise asyncio.CancelledError from e
             if _not_found(e):
                 raise FileNotFoundError(path or str(e)) from e
-            if not unreached(e):
+            if not isinstance(e, ConnectError):
                 raise
-            explained = await self._explain(e)
-            if explained is e:
-                raise
-            raise explained from e
+            if unreached(e):
+                explained = await self._explain(e)
+                if explained is not e:
+                    raise explained from e
+            raise _fs_error(e, path) from e
 
     # --- bytes and text -------------------------------------------------
 
     async def write_bytes(self, path: str, data: bytes, *, mode: int = 0o644) -> None:
-        """Writes ``data`` to ``path``, replacing it, and creating its parent
-        directories. At most :data:`~flyteplugins.union.sandbox._client.MAX_TRANSFER_BYTES`
-        (512 MiB) in one file: a larger one raises ``ValueError`` before it is sent."""
+        """Write ``data`` to ``path``, overwriting any existing file and creating missing parent directories.
+
+        At most 512 MiB per file; larger payloads raise :class:`SandboxUsageError`
+        (also a ``ValueError``) before anything is sent.
+        """
         target = _path(path)
         await self._do(lambda c: c.put_bytes(target, data, mode=mode, overwrite=True), target)
 
     async def read_bytes(self, path: str) -> bytes:
-        """Raises ``FileNotFoundError`` if ``path`` doesn't exist."""
+        """Read and return the bytes at ``path``. Raises ``FileNotFoundError`` if missing."""
         target = _path(path)
         return await self._do(lambda c: c.get_bytes(target), target)
 
-    async def write_text(self, path: str, text: str) -> None:
-        """Writes ``text`` (UTF-8) to ``path``, replacing it, and creating its parent directories."""
-        await self.write_bytes(path, text.encode())
+    async def write_text(self, path: str, text: str, *, mode: int = 0o644) -> None:
+        """Write UTF-8 ``text`` to ``path``, overwriting any existing file and creating missing parent directories."""
+        await self.write_bytes(path, text.encode(), mode=mode)
 
     async def read_text(self, path: str) -> str:
-        """``path`` decoded as UTF-8. Raises ``FileNotFoundError`` if it doesn't exist."""
+        """Read ``path`` as UTF-8 text. Raises ``FileNotFoundError`` if missing."""
         return (await self.read_bytes(path)).decode()
 
     # --- directories and metadata ---------------------------------------
 
     async def ls(self, path: str = ".") -> list[FileEntry]:
-        """Entries of one directory (default ``/work``), sorted by name; not recursive."""
+        """List entries in ``path`` (default ``/work``), sorted by name; non-recursive."""
         target = _path(path)
         return [FileEntry._from_proto(e) for e in await self._do(lambda c: c.list_dir(target), target)]
 
     async def stat(self, path: str) -> FileEntry:
-        """Raises ``FileNotFoundError`` if ``path`` doesn't exist."""
+        """Return a :class:`FileEntry` for ``path``. Raises ``FileNotFoundError`` if missing."""
         target = _path(path)
         return FileEntry._from_proto(await self._do(lambda c: c.stat(target), target))
 
     async def exists(self, path: str) -> bool:
+        """Return ``True`` if ``path`` exists in the sandbox, ``False`` otherwise."""
         try:
             await self.stat(path)
             return True
@@ -231,8 +267,11 @@ class FileSystem:
             return False
 
     async def mkdir(self, path: str, *, mode: int = 0o755) -> None:
-        """Creates the directory ``path`` and any missing parents; nothing if it
-        exists (``mkdir -p``): an existing directory keeps its mode."""
+        """Create directory ``path`` and any missing parents (like ``mkdir -p``).
+
+        Does nothing if ``path`` is already a directory; an existing directory
+        keeps its mode.
+        """
         target = _path(path)
         try:
             if (await self.stat(target)).is_dir:
@@ -241,34 +280,47 @@ class FileSystem:
             pass
         await self._do(lambda c: c.make_dir(target, parents=True, mode=mode), target)
 
-    async def rm(self, path: str, *, recursive: bool = False) -> None:
-        """Removes a file, symlink or empty directory; ``recursive=True`` for a directory and its contents."""
+    async def rm(self, path: str, *, recursive: bool = False, missing_ok: bool = False) -> None:
+        """Remove a file, symlink, or empty directory.
+
+        Pass ``recursive=True`` to remove a directory and its contents. Pass
+        ``missing_ok=True`` to ignore a missing ``path``.
+        """
         target = _path(path)
-        await self._do(lambda c: c.remove(target, recursive=recursive), target)
+        try:
+            await self._do(lambda c: c.remove(target, recursive=recursive), target)
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
 
     # --- local files ----------------------------------------------------
 
     async def upload(self, src: str | os.PathLike, dst: str) -> None:
-        """Copies the local file ``src`` to ``dst`` in the sandbox. A file over
-        512 MiB raises ``ValueError`` before it is read."""
+        """Copy local file ``src`` to ``dst`` in the sandbox.
+
+        Files larger than 512 MiB raise :class:`SandboxUsageError` (also a
+        ``ValueError``) before being read.
+        """
         local = Path(src)
         size = (await asyncio.to_thread(local.stat)).st_size
         if size > MAX_TRANSFER_BYTES:
-            raise ValueError(f"{local}: {size} bytes is more than one file moves ({MAX_TRANSFER_BYTES} bytes)")
+            raise SandboxUsageError(f"{local}: {size} bytes is more than one file moves ({MAX_TRANSFER_BYTES} bytes)")
         await self.write_bytes(dst, await asyncio.to_thread(local.read_bytes))
 
     async def download(self, src: str, dst: str | os.PathLike) -> Path:
-        """Copies ``src`` from the sandbox to the local path ``dst``; returns ``dst``."""
+        """Copy sandbox file ``src`` to local path ``dst`` (creating local parents) and return ``Path(dst)``."""
         out = Path(dst)
         data = await self.read_bytes(src)
         await asyncio.to_thread(_write_local, out, data)
         return out
 
     async def upload_dir(self, src: str | os.PathLike, dst: str) -> None:
-        """Copies the local directory ``src`` to ``dst`` in the sandbox (its
-        contents go under ``dst``), several files at once. Each file is a call
-        of its own: for a tree of thousands, upload an archive and unpack it
-        with :meth:`Sandbox.run` instead."""
+        """Copy local directory ``src`` under ``dst`` in the sandbox, uploading files concurrently.
+
+        Raises ``FileNotFoundError`` or ``NotADirectoryError`` if ``src`` is
+        missing or not a directory. For trees with thousands of files, upload an
+        archive and unpack it with :meth:`Sandbox.run` instead.
+        """
         root, base = Path(src), _path(dst)
         if not await asyncio.to_thread(root.is_dir):
             exists = await asyncio.to_thread(root.exists)
@@ -296,9 +348,10 @@ class FileSystem:
         )
 
     async def download_dir(self, src: str, dst: str | os.PathLike) -> Path:
-        """Copies the tree under ``src`` in the sandbox to the local directory
-        ``dst``, several files at once; returns ``dst``. Only plain names from
-        the sandbox are written, all under ``dst``."""
+        """Copy sandbox directory ``src`` to local directory ``dst`` concurrently and return ``Path(dst)``.
+
+        Only plain file names inside ``dst`` are written.
+        """
         out = Path(dst)
         gate = asyncio.Semaphore(DIR_COPY_CONCURRENCY)
         await self._copy_tree(_path(src), out, await asyncio.to_thread(_real, out), gate)
@@ -361,39 +414,42 @@ def _command_line(command: str | Sequence[str]) -> str:
     interpreted by the shell."""
     if isinstance(command, str):
         if not command.strip():
-            raise ValueError("a sandbox command must not be empty")
+            raise SandboxUsageError("a sandbox command must not be empty")
         return command
     args = list(command)
     if not args or not all(isinstance(a, str) for a in args):
-        raise ValueError(f"a sandbox command is a string, or a non-empty list of strings; got {command!r}")
+        raise SandboxUsageError(f"a sandbox command is a string, or a non-empty list of strings; got {command!r}")
     return shlex.join(args)
 
 
 class SnapshotFuture:
-    """A snapshot taken, from ``await sb.snapshot(wait=False)``: what it holds
-    is fixed and its session runs on. ``await fut.wait()`` returns it as a
-    :class:`SandboxSnapshot` once committed, which is when it can be restored
-    anywhere; ``env.session(name, snapshot=fut)`` waits for it too, unless it
-    is a suspend's to resume in place: that resume goes ahead as soon as the
-    node lets it (once what the snapshot holds is fixed), the commit going on
-    behind. The node commits it whether or not anyone waits."""
+    """Handle for an in-progress snapshot from ``sb.snapshot(wait=False)`` or ``sb.suspend(wait=False)``.
+
+    The captured state is already fixed when this object is returned. Call
+    ``await fut.wait()`` to get the committed :class:`SandboxSnapshot`. You can
+    also pass ``fut`` directly to ``env.session(name, snapshot=fut)``: for a
+    suspended sandbox resumed in place on the same ``SandboxEnvironment``, this
+    resumes without waiting for the commit to finish.
+    """
 
     def __init__(self, session: str, paused_ms: int, generation: int, committed: Awaitable[SandboxSnapshot]):
-        #: The session it was taken of.
+        #: Name of the sandbox the snapshot was taken from.
         self.session = session
-        #: How long its VM was paused, in ms.
+        #: Duration the sandbox was paused during capture, in milliseconds.
         self.paused_ms = int(paused_ms)
-        #: Its generation in its volume's lineage.
+        #: Snapshot generation number.
         self.generation = int(generation)
         self._committed = committed
 
     async def wait(self) -> SandboxSnapshot:
-        """The snapshot, once committed. Raises if its commit failed (the
-        session runs on, with no snapshot). Waiting again returns the same."""
+        """Wait for the snapshot commit to finish and return the :class:`SandboxSnapshot`.
+
+        Raises if the commit failed. Safe to await more than once.
+        """
         return await asyncio.shield(self._committed)
 
     def done(self) -> bool:
-        """Whether it is committed (or its commit failed)."""
+        """Return ``True`` if the snapshot commit has finished (succeeded or failed)."""
         d = getattr(self._committed, "done", None)
         return bool(d and d())
 
@@ -402,38 +458,34 @@ class SnapshotFuture:
 
 
 class MountedVolume:
-    """A block volume a session mounts (``sb.volumes["/ckpt"]``): a private
-    copy of :attr:`volume`, at :attr:`path`, read-only or read-write.
+    """A block volume mounted in a running sandbox (``sb.mounts[path]``).
 
-    What the session writes to it is kept only by :meth:`commit`: a session
-    that closes, is cancelled or fails drops what it wrote since. A volume
-    committed from a sandbox holds an ext4 filesystem its code wrote, which
-    the kernel of whatever mounts it next reads: for code you don't trust,
-    mount volumes read-only, or none."""
+    Each mount is a private copy of :attr:`volume` at :attr:`path`. Writes to a
+    read-write mount are discarded when the sandbox closes, is cancelled, or
+    fails unless you call :meth:`commit`. For untrusted code, mount volumes
+    read-only.
+    """
 
     def __init__(self, sb: "Sandbox", path: str, volume: ROBlockVolume, mode: MountMode):
         self._sb = sb
-        #: Where the session sees it.
+        #: Mount path inside the sandbox.
         self.path = path
-        #: ``"ro"`` or ``"rw"``.
+        #: Mount mode: ``"ro"`` or ``"rw"``.
         self.mode: MountMode = mode
-        #: The version the session's copy was made from; :meth:`commit` leaves it as it is.
+        #: Source volume version this mount started from (unchanged by :meth:`commit`).
         self.volume: ROBlockVolume = volume
 
     async def commit(self) -> ROBlockVolume:
-        """Commits the session's copy of the volume as it is now, and
-        returns it as a new :class:`ROBlockVolume`: a task input or output,
-        and what another session mounts. The session runs on; its writes to
-        the volume wait while it is frozen for the commit. The session's own
-        disk is not committed (that is :meth:`Sandbox.commit`).
+        """Commit this mount's current state and return it as a new :class:`ROBlockVolume`.
 
-        It is the only way to keep what the session wrote to the volume:
-        whatever is not committed when the session ends is dropped. A
-        read-only volume can't be committed (``SandboxUsageError``).
+        The sandbox keeps running; writes to this mount pause briefly during the
+        commit. The sandbox's own disk is not committed (use
+        :meth:`Sandbox.commit`).
 
-        What it returns holds a filesystem the session's code wrote: mounting
-        it in a task pod, or a gVisor session, has that node's kernel read
-        it."""
+        Raises :class:`SandboxUsageError` if the volume is mounted read-only.
+        A committed volume holds a filesystem written by code in the sandbox; do
+        not mount volumes written by untrusted code in trusted environments.
+        """
         if self.mode != "rw":
             raise SandboxUsageError(
                 f"the volume at {self.path} is mounted read-only in sandbox session {self._sb.name}: it can't be "
@@ -454,8 +506,7 @@ class MountedVolume:
 
 
 async def _node_mounts(client: SandboxClient) -> Dict[str, tuple[ROBlockVolume, MountMode]]:
-    """The volumes a session mounts, as its node lists them: none from a
-    node older than mounts (UNIMPLEMENTED)."""
+    """Query the active mounts for this sandbox."""
     try:
         r = await client.list_mounts()
     except ConnectError as e:
@@ -480,13 +531,7 @@ _REQUIRED_VOLUME_FIELDS = ("name", "bucket", "block_size", "index")
 
 
 def _committed_volume(volume_json: str, path: str) -> ROBlockVolume:
-    """The version a commit made, from the node's JSON of it. Read
-    tolerantly, as the node has committed and published it already: a
-    ``kind`` this SDK doesn't know (a newer node's) is read as its own, and
-    fields it doesn't know are dropped. What isn't a volume at all (not a
-    JSON object, or one without a name, bucket, block size and index) is a
-    SandboxSessionError carrying the node's answer whole, so the version is
-    not lost."""
+    """Parse a committed :class:`ROBlockVolume` from its JSON payload."""
     lost = SandboxSessionError(
         f"the volume at {path} was committed, but its node's answer does not read as one; the version as the "
         f"node gave it: {volume_json}"
@@ -513,17 +558,18 @@ def _committed_volume(volume_json: str, path: str) -> ROBlockVolume:
 
 
 def _auth(ready: Ready) -> Dict[str, Any]:
-    """``SandboxClient``'s ``auth=``: the caller's sign-in, for a session
-    reached through the data proxy; nothing for one in the cluster."""
+    """Client auth kwargs when connecting from outside the cluster."""
     return {"auth": ready.route.client_kwargs()} if ready.route is not None else {}
 
 
 class Sandbox:
-    """A running sandbox session, from ``async with env.session("build") as sb``.
+    """A running sandbox, opened via ``env.session(name)`` or ``env.connect(name)``.
 
-    It is ready to use when the block starts, and closed when it exits: its
-    commands are stopped (SIGTERM, then SIGKILL after a grace period), its disk
-    synced, and the session succeeds. :meth:`cancel` aborts it instead.
+    Use :meth:`run` and :meth:`start` to execute commands, :attr:`fs` to access
+    files, and :meth:`commit`, :meth:`snapshot`, :meth:`suspend`, or
+    :meth:`fork` to save or copy state. Leaving an ``env.session`` block closes
+    the sandbox gracefully (:meth:`close`); leaving an ``env.connect`` block
+    applies its ``on_exit`` policy.
     """
 
     def __init__(
@@ -537,40 +583,43 @@ class Sandbox:
         scratch: bool = False,
         mounts: Optional[Mapping[str, tuple[ROBlockVolume, MountMode]]] = None,
     ):
-        # Built only by SandboxEnvironment.session(); not meant to be constructed directly.
-        #: The session's name: in a task, its action's name, a child of the
-        #: task that started it; outside one, the sandbox's name, which
-        #: ``env.connect`` takes.
+        # Built only by SandboxEnvironment.session() / connect(); not meant to be constructed directly.
+        #: Sandbox name: the action name inside a task, or the standalone
+        #: sandbox name (accepted by ``env.connect``) outside a task.
         self.name = ready.name
-        #: The URL the session serves the sandbox API on: its in-cluster
-        #: address, or, for a caller outside the cluster, the data proxy's
-        #: route to it.
-        self.endpoint = ready.endpoint
-        #: Where the session is served: its ``flyte.extend.SessionAddress`` (url, pod, cluster).
+        # Internal API endpoint URL for this sandbox connection.
+        self._endpoint = ready.endpoint
+        #: Address information for the running sandbox.
         self.address = ready.address
-        #: How long each step of starting it took.
+        #: Timing breakdown of starting and connecting to this sandbox (:class:`SessionStartup`).
         self.startup = startup
-        #: From ``env.connect``: how the sandbox was found (``created``,
-        #: ``attached``, ``resumed`` or ``restored``); None for any other session.
+        #: For ``env.connect``: how the sandbox was obtained (``"created"``,
+        #: ``"attached"``, ``"resumed"``, or ``"restored"``); ``None`` for ``env.session``.
         self.connected: Optional[str] = ready.connected or None
-        #: From ``env.connect``: which of the sandbox's runs this is, 0 for
-        #: the first (a sandbox started again after its run ended is on its next).
+        #: For ``env.connect``: run generation number, starting at ``0`` and
+        #: incrementing each time the sandbox is restored after a run ends.
         self.generation = ready.generation
+        #: Base disk recorded when this sandbox was created (a
+        #: :class:`~flyteplugins.union.remote.SandboxBaseDisk` with ``uri``,
+        #: ``artifact``, ``artifact_version``, and ``describe()``), or ``None``
+        #: for a fresh disk or an in-task ``env.session``.
+        self.base_disk = ready.base_disk
+        #: File system interface (:class:`FileSystem`) for reading, writing, and copying files.
         self.fs = FileSystem(self._connected, self._explain)
         self._ready = ready
         self._client: Optional[SandboxClient] = client
         self._hint = hint
         self._closed = False
-        #: What leaving an ``env.connect`` block did to it: "closed", "suspended",
-        #: "suspend_failed" (left running) or "detached"; None until then.
-        self.left: Optional[str] = None
+        #: How this sandbox handle was left: ``"closed"``, ``"cancelled"``,
+        #: ``"suspended"``, ``"suspend_failed"``, or ``"detached"``; ``None`` while open.
+        self.left: Optional[Left] = None
         # The SandboxEnvironment that started it, for fork(); and whether its
         # disk is a scratch one, which can't be committed.
         self._env = env
         self._scratch = scratch
         # The watch for its end after a close (`close`), in the background.
         self._closing: Optional[asyncio.Task] = None
-        # Suspended (`suspend`): closed here, its VM paused on the node.
+        # Suspended (`suspend`): closed here, its VM paused.
         self._suspended = False
         self._volumes: Dict[str, MountedVolume] = {
             path: MountedVolume(self, path, volume, mode) for path, (volume, mode) in (mounts or {}).items()
@@ -581,12 +630,12 @@ class Sandbox:
         return {path: v.mode for path, v in self._volumes.items()}
 
     @property
-    def volumes(self) -> Mapping[str, MountedVolume]:
-        """The block volumes the session mounts, by path: each a private copy
-        of the version named, which ``sb.volumes[path].commit()`` commits. As
-        its node says (``ListMounts``), on every connection: a session this
-        process started, one ``env.connect`` found or resumed, one restored
-        from a snapshot. Read-only."""
+    def mounts(self) -> Mapping[str, MountedVolume]:
+        """Read-only mapping from mount path to :class:`MountedVolume`.
+
+        Call ``await sb.mounts[path].commit()`` on a read-write mount to save
+        changes as a new :class:`ROBlockVolume`.
+        """
         return types.MappingProxyType(self._volumes)
 
     @classmethod
@@ -629,7 +678,11 @@ class Sandbox:
         if isinstance(mounts, BaseException):
             await client.close()
             raise mounts
-        startup = SessionStartup(submit=ready.startup.submit, ready=ready.startup.ready, connect=time.monotonic() - t)
+        startup = SessionStartup(
+            submit=ready.startup.submit,
+            ready=ready.startup.ready,
+            connect=ready.startup.connect + (time.monotonic() - t),
+        )
         return cls(ready, client, startup, hint, env=env, scratch=scratch, mounts=mounts)
 
     async def _connected(self) -> SandboxClient:
@@ -667,65 +720,51 @@ class Sandbox:
         tty: Optional[Tty] = None,
         id: Optional[str] = None,
     ) -> Process:
-        """Starts ``command`` and returns at once, to stream its output.
+        """Start ``command`` and return its :class:`Process` immediately.
 
-        Takes the same arguments as :meth:`run`. ``async for line in p.stdout``
-        streams it; ``await p.wait()`` returns its :class:`CommandResult` (and
-        raises if it failed) once it exits.
+        ``command`` may be a shell string or a sequence of arguments (which are
+        shell-quoted so each argument is passed literally without shell
+        expansion). Stream output with ``async for line in p.stdout`` and await
+        completion with ``await p.wait()``.
 
-        The sandbox keeps it running if the stream breaks, and it is attached
-        to again: a snapshot or suspend (which reset the sandbox's
-        connections) doesn't stop it. Its ``Process`` ends with the session's
-        connection, though: after a suspend and a resume, the command runs on,
-        unobserved.
+        A started command keeps running if the connection drops or across a
+        snapshot or suspend. After a suspend and resume, the old ``Process``
+        handle is closed, but the command keeps running and can be reattached
+        via :meth:`process` using its :attr:`Process.id`.
 
-        ``stdin=True`` gives it a stdin to write to. Leaving the block ends
-        its input, so it reads end of file::
-
-            async with p.stdin as stdin:
-                await stdin.write("print(6 * 7)\\n")
-
-        Without ``stdin``, its stdin is empty.
-
-        ``tty=sandbox.Tty(rows, cols)`` runs it on a terminal, as it would run
-        in a terminal window: a shell prompts and does job control, programs
-        use colour and redraw the screen. What it prints is one stream, to be
-        read as it comes (``async for chunk in p.stdout.chunks()``), and what
-        is written to it is what would be typed: ``p.stdin.write(b"ls\\n")``,
-        ``p.stdin.write(b"\\x03")`` for Ctrl-C. ``await p.resize(rows, cols)``
-        when the window showing it changes size.
-
-        Either way ``await p.signal(signal.SIGTERM)`` signals it.
-
-        ``id`` names it in the sandbox (:attr:`Process.id`; by default a new
-        random one), so a client that knows the name finds it again with
-        :meth:`process`: a terminal's shell, reattached to after a reconnect.
-        If the sandbox still has a command of that name (running, or ended
-        within the last ten minutes) it is that command which is returned,
-        and ``command`` is not started: use :meth:`process` to tell first.
+        - ``stdin=True`` enables writing to ``p.stdin``. Leaving
+          ``async with p.stdin as stdin:`` closes stdin (EOF). Without
+          ``stdin`` or ``tty``, stdin is empty.
+        - ``tty=sandbox.Tty(rows, cols)`` attaches a terminal. Output is merged
+          on ``p.stdout`` (read with ``async for chunk in p.stdout.chunks()``),
+          input is written to ``p.stdin`` (``b"\\x03"`` sends Ctrl-C), and
+          ``await p.resize(rows, cols)`` updates the terminal size.
+        - ``await p.signal(signal.SIGTERM)`` sends a signal to the command.
+        - ``id`` assigns an identifier (:attr:`Process.id`; random by default)
+          so callers can reattach with :meth:`process`. If the sandbox already
+          has a command with that ``id`` (running, or ended within the last 10
+          minutes), that existing command is returned and ``command`` is **not**
+          started. Call :meth:`process` first if you only want to check for an
+          existing command.
         """
         return await self._start(
             command, env=env, cwd=cwd, timeout=timeout, attach=True, stdin=stdin, tty=tty, execution_id=id
         )
 
     def port_url(self, port: int, *, scheme: str = "http") -> str:
-        """The URL of what listens on ``port`` in the sandbox (on its
-        loopback): requests under it reach ``127.0.0.1:<port>`` there, and a
-        WebSocket passes through (``scheme="ws"``).
+        """Return a URL for a server listening on ``127.0.0.1:<port>`` inside the sandbox.
 
-        So a server started in the sandbox is used as it is, from where the
-        session is used::
+        Pass ``scheme="ws"`` for WebSocket connections::
 
             await sb.start("chromium --headless=new --remote-debugging-port=9222 ...")
             version = httpx.get(sb.port_url(9222) + "/json/version").json()
             path = urlparse(version["webSocketDebuggerUrl"]).path
             browser = await playwright.chromium.connect_over_cdp(sb.port_url(9222, scheme="ws") + path)
 
-        The URL holds the session's token: whoever has it can call into the
-        sandbox. Hand it to a client of yours, not to a page. It is the
-        session's in-cluster address, as ``sb.endpoint`` is, and changes when
-        a suspended session is restored. A node from before ports were
-        forwarded answers 404 under it.
+        Inside the cluster, the returned URL works as is (treat it as sensitive
+        and do not expose it to untrusted clients). From outside the cluster,
+        requests to this URL must include your Union credentials. The URL
+        changes if the sandbox is restored on a new run.
         """
         if not 1 <= port <= 65535:
             raise SandboxUsageError(f"port {port}: a port is between 1 and 65535")
@@ -735,26 +774,21 @@ class Sandbox:
             # Outside the cluster: the data proxy's route, which takes the
             # caller's Union credentials (not the session's token).
             return self._ready.route.port(port, scheme)
-        base = self.endpoint.rstrip("/")
+        base = self._endpoint.rstrip("/")
         if scheme == "ws":
             base = "ws" + base[len("http") :] if base.startswith("http") else base
         return f"{base}/port/{port}"
 
     async def process(self, id: str) -> Process:
-        """The :class:`Process` of a command started earlier with
-        :meth:`start`, by its :attr:`Process.id`: for a client that did not
-        start it, or has lost its ``Process`` (a page reloaded, an app's
-        other replica, a session attached to again or resumed).
+        """Attach to a command started earlier with :meth:`start`, by its :attr:`Process.id`.
 
-        Its output comes from the earliest the sandbox still keeps (the last
-        4 MiB of each stream), and what is written to it goes on from where
-        its stdin is. Raises :class:`ProcessError` if the sandbox has no such
-        command: it ended more than ten minutes ago, or the sandbox was
-        started again without it.
+        Replays up to the last 4 MiB of each output stream and continues stdin
+        from its current offset. Raises :class:`SandboxProcessError` if no
+        command with that ``id`` exists (for example, it ended more than 10
+        minutes ago or the sandbox restarted without it).
 
-        One command may be read by several clients at once, each getting all
-        of its output. Only one should write to it: writes from two are
-        refused or interleaved, never applied twice.
+        Multiple clients may read output concurrently, but only one should write
+        to stdin at a time.
         """
         client = await self._connected()
         return await client.attach(id, explain=self._explain)
@@ -789,8 +823,7 @@ class Sandbox:
         )
         proc._explain = self._explain
         if stdin or tty is not None:
-            # Known at once (the sandbox's first answer): a node from before
-            # commands had these raises ProcessUnsupported here.
+            # Verify the sandbox accepted the command's stdin or terminal options.
             await proc._until_started("starting a command")
         return proc
 
@@ -804,26 +837,25 @@ class Sandbox:
         check: bool = True,
         input: Optional[Union[bytes, str]] = None,
     ) -> CommandResult:
-        """Runs ``command`` to the end and returns its :class:`CommandResult`.
+        """Run ``command`` to completion and return its :class:`CommandResult`.
 
-        ``command`` is a shell command line (``"pip install -r req.txt && pytest"``)
-        or a list of arguments, which run without a shell interpreting them
-        (``["python", "main.py", user_input]``). It starts in ``cwd`` (relative
-        paths are under ``/work``), with ``env`` added to its environment, and is
-        stopped after ``timeout`` (seconds or a ``timedelta``).
+        ``command`` may be a shell string (``"pip install -r req.txt && pytest"``)
+        or a sequence of arguments (``["python", "main.py", user_input]``),
+        which is shell-quoted so each argument is passed literally without shell
+        expansion. Starts in ``cwd`` (relative paths resolve under ``/work``),
+        merges ``env`` into the environment, and stops the command after
+        ``timeout`` (seconds or a ``timedelta``).
 
-        A nonzero exit raises :class:`SandboxCommandFailed`, with its output;
-        ``check=False`` returns the result instead. Running past ``timeout``
-        raises :class:`SandboxCommandTimedOut`.
+        A nonzero exit raises :class:`SandboxCommandFailed` (carrying the
+        result) unless ``check=False``. Exceeding ``timeout`` raises
+        :class:`SandboxCommandTimedOut`.
 
-        The command lives as long as the call: cancelling it (a timeout around
-        it, a task group failing) kills it, and so does a snapshot or suspend
-        taken while it runs, which reset the sandbox's connections. Use
-        :meth:`start` for a command that must outlive those.
+        Cancelling the call kills the command; a concurrent snapshot or suspend
+        also stops in-flight :meth:`run` calls. Use :meth:`start` for commands
+        that should outlive those.
 
-        ``input`` is what the command reads on its stdin, to its end
-        (``sb.run("python3", input="print(6 * 7)")``); without it, its stdin
-        is empty.
+        Pass ``input`` (``str`` as UTF-8, or ``bytes``) to feed stdin; without
+        it, stdin is empty.
         """
         proc = await self._start(command, env=env, cwd=cwd, timeout=timeout, attach=False, stdin=input is not None)
         try:
@@ -853,30 +885,28 @@ class Sandbox:
     async def close(self, *, grace: Duration = 10, wait: bool = False, commit: Literal[True]) -> SandboxVolume: ...
 
     async def close(self, *, grace: Duration = 10, wait: bool = False, commit: bool = False) -> Optional[SandboxVolume]:
-        """Ends the session gracefully, and it succeeds: its commands get
-        SIGTERM, and SIGKILL if still running after ``grace`` (seconds or a
-        ``timedelta``; the sandbox allows at most 60); its disk is synced; then
-        its sandbox is removed. Leaving the ``async with`` block does this;
-        calling it again does nothing more.
+        """Close the sandbox gracefully.
 
-        It returns once the sandbox has closed (at once when no command runs),
-        and watches for the session's end in the background; ``wait=True``
-        returns once the session has ended. A session that can't be closed
-        (its sandbox doesn't answer, or its end doesn't come) is cancelled
-        instead.
+        Running commands receive SIGTERM, then SIGKILL after ``grace`` (seconds
+        or ``timedelta``, at most 60 seconds), and the disk is synced. Leaving
+        an ``env.session`` block calls this automatically; calling it again is a
+        no-op.
 
-        ``commit=True`` keeps its disk: it returns the disk as a
-        :class:`SandboxVolume`, committed once its commands have stopped, so
-        as they left it, and returns once the session has ended (whatever
-        ``wait`` says). Leaving the ``async with`` block then does nothing
-        more. It raises :class:`SandboxUsageError` for a session that is
-        closed already, or on a ScratchVolume. To keep its memory and
-        processes instead, :meth:`suspend` it.
+        Returns once the sandbox has closed; pass ``wait=True`` to also wait for
+        the sandbox run to finish. If graceful close fails, the sandbox is
+        cancelled instead.
+
+        ``commit=True`` commits the disk after commands exit, waits for the run
+        to finish, and returns the :class:`SandboxVolume`. Raises
+        :class:`SandboxUsageError` if already closed or started with
+        ``disk="scratch"``. To save memory and running processes instead, use
+        :meth:`suspend`.
         """
         if commit:
             return await self._close_committed(grace)
         if not self._closed:
             grace_s = seconds(grace, "grace")
+            self.left = "closed"
             client = self._detach()
             why = ""
             try:
@@ -909,6 +939,7 @@ class Sandbox:
         grace_s = seconds(grace, "grace")
         r = await self._session_call("commit and close", lambda c: c.close_and_fork(grace_s))
         volume = _sandbox_volume(r.volume)
+        self.left = "closed"
         await _drop(self._detach())
         await self._end_or_stop("closed with commit=True")
         return volume
@@ -916,11 +947,21 @@ class Sandbox:
     # --- teardown, shared by close, suspend and cancel ----------
 
     async def detach(self) -> None:
-        """Disconnects from the session and leaves it running: every later
-        call on this object is refused, and the session goes on until it is
-        closed or reaches its ``max_duration``. What leaving an
-        ``env.connect(...)`` block does by default. Does nothing once closed."""
+        """Disconnect from an ``env.connect`` sandbox and leave it running.
+
+        Subsequent calls on this handle raise :class:`SandboxUsageError`; the
+        sandbox continues running until closed, suspended, or ``max_duration``.
+        Only valid for sandboxes opened with :meth:`SandboxEnvironment.connect`
+        (raises :class:`SandboxUsageError` on :meth:`SandboxEnvironment.session`
+        sandboxes). No-op if already closed.
+        """
+        if self.connected is None:
+            raise SandboxUsageError(
+                f"sandbox session {self.name} was started with env.session(), which nothing can reach again once "
+                f"detached: close it, or start it with env.connect(name) to leave it running"
+            )
         if not self._closed:
+            self.left = "detached"
             await _drop(self._detach())
 
     def _detach(self) -> Optional[SandboxClient]:
@@ -973,8 +1014,8 @@ class Sandbox:
     def _committable(self, what: str) -> None:
         if self._scratch:
             raise SandboxUsageError(
-                f"sandbox session {self.name} is on a ScratchVolume, whose disk stays on the node: it can't "
-                f"{what}. Start it with the default (a new SandboxVolume) or a SandboxVolume to {what} it."
+                f"sandbox session {self.name} is on a scratch disk, which stays on the node: it can't "
+                f"{what}. Leave disk= out, or pass a SandboxVolume, to {what} it."
             )
 
     async def _session_call(self, what: str, call: Callable[[SandboxClient], Awaitable[T]]) -> T:
@@ -1000,13 +1041,15 @@ class Sandbox:
         return SandboxSessionError(f"sandbox session {self.name} could not {what}: {e.message}")
 
     async def commit(self) -> SandboxVolume:
-        """Commits the session's disk as it is now, and returns it as a
-        :class:`SandboxVolume`: a task input or output, and what
-        ``env.session(name, volume=...)`` starts a session on a copy of, on
-        any node. The session runs on; its writes wait while the disk is
-        frozen for the commit. :meth:`snapshot` takes its memory and processes
-        too. A ScratchVolume session can't be committed
-        (``SandboxUsageError``)."""
+        """Commit the sandbox's disk and return it as an immutable :class:`SandboxVolume`.
+
+        The sandbox keeps running (disk writes pause briefly during the commit).
+        Pass the returned volume to ``env.session(name, disk=...)``,
+        ``env.connect(name, disk=...)``, or ``SandboxEnvironment(base_disk=...)``.
+        Does not commit mounted volumes (use ``sb.mounts[path].commit()``).
+        Raises :class:`SandboxUsageError` for a sandbox started with
+        ``disk="scratch"``.
+        """
         self._committable("commit")
         r = await self._session_call("commit", lambda c: c.commit_session())
         return _sandbox_volume(r.volume)
@@ -1018,25 +1061,18 @@ class Sandbox:
     async def snapshot(self, *, wait: Literal[False]) -> SnapshotFuture: ...
 
     async def snapshot(self, *, wait: bool = True) -> Union[SandboxSnapshot, SnapshotFuture]:
-        """Takes the session's disk, memory and processes at one instant and
-        returns them as a :class:`SandboxSnapshot`, once it is committed:
-        ``env.session(name, snapshot=it)`` starts a new session from it, its
-        processes running on from that instant. The session runs on.
+        """Capture the sandbox's disk, memory, processes, and mounts as a :class:`SandboxSnapshot`.
 
-        Its VM is paused while its memory is written on the node (about half
-        a second for a 1 GiB VM, less for later snapshots, which write only
-        what changed), then runs on; committing takes about as long again.
-        ``wait=False`` returns as soon as the VM runs on, with a
-        :class:`SnapshotFuture`: what the snapshot holds is fixed, and
-        ``await fut.wait()`` returns it once committed. Until then its disk
-        stays frozen, so the guest's writes to it wait (about 1.8 s in all
-        for a 1 GiB VM); its CPU, memory and reads don't.
+        The sandbox pauses briefly during capture and then keeps running. Pass
+        ``wait=False`` to return a :class:`SnapshotFuture` as soon as the
+        sandbox resumes running while the commit finishes in the background
+        (``await fut.wait()`` yields the :class:`SandboxSnapshot`).
 
-        Writing a snapshot resets the sandbox's connections: a :meth:`run`
-        in flight is cut (its command stopped), and the guest's network
-        connections close; commands from :meth:`start` run on.
-
-        A ScratchVolume session can't be snapshotted (``SandboxUsageError``)."""
+        Taking a snapshot resets connections: open network connections inside
+        the sandbox close and in-flight :meth:`run` calls are cut; commands
+        started with :meth:`start` continue running. Raises
+        :class:`SandboxUsageError` for a sandbox started with ``disk="scratch"``.
+        """
         self._committable("snapshot")
         client = await self._connected()
         events = client.snapshot_session().__aiter__()
@@ -1104,39 +1140,33 @@ class Sandbox:
         return _sandbox_snapshot(r.snapshot, self.name)
 
     @contextlib.asynccontextmanager
-    async def fork(self, name: str, *, memory: bool = False, volumes: SessionMounts = None) -> AsyncIterator[Sandbox]:
-        """A new session on a copy of this one, now, on this session's
-        environment. Both run on, apart.
+    async def fork(self, name: str, *, memory: bool = False, mounts: SessionMounts = None) -> AsyncIterator[Sandbox]:
+        """Start a new ephemeral sandbox on a copy of this one, using the same :class:`SandboxEnvironment`.
 
-        It copies the disk and every volume the session mounts
-        (:attr:`volumes`), each in its mode, as they all are at one instant:
-        the node freezes the disk and the volumes together, takes them, and
-        records the volumes' copies in the disk, which the child starts on.
-        Those copies are the platform's own, never handed to you: nothing is
-        committed as a version of any volume. The child boots fresh (not its
-        memory or processes), with every file the parent had.
+        Both sandboxes continue running independently. The child is closed when
+        the ``async with`` block exits::
 
-        ``volumes=`` mounts others instead: the child starts on the disk
-        alone (:meth:`commit`, then ``env.session(name, volume=it,
-        volumes=...)``), and ``volumes={}`` mounts none.
+            async with sb.fork("try-fix-1") as child:
+                ...
 
-        ``memory=True`` copies its memory and processes too:
-        :meth:`snapshot`, then ``env.session(name, snapshot=it)``, its volumes
-        as the snapshot took them. The child runs on from where the parent
-        was, its processes and all; it shares whatever they held (secrets,
-        random state already drawn, locks taken), and its network connections
-        are gone. It is restored with the parent's volumes or not at all, so
-        it takes no ``volumes=``.
+        By default (``memory=False``), the child boots fresh on a copy of this
+        sandbox's disk and mounted volumes (:attr:`mounts`) as they are at that
+        instant (without committing new versions of any mounted volume). Pass
+        ``mounts=...`` to mount different volumes instead (``mounts={}`` mounts
+        none).
 
-        ``name`` names the child's session, as ``env.session(name)`` does.
-        ``async with sb.fork("try-fix-1") as child: ...``; the child is closed
-        when the block exits."""
+        With ``memory=True``, the child is restored from a snapshot with the
+        same memory, running processes, and mounts as the parent. Open network
+        connections are closed, and copied processes share existing state such
+        as secrets or RNG state. Cannot be combined with ``mounts``.
+        """
         if self._env is None:
-            raise SandboxUsageError("fork() needs a session from SandboxEnvironment.session()")
+            raise SandboxUsageError("fork() needs a sandbox opened with env.session() or env.connect()")
+        volumes = mounts
         if memory and volumes is not None:
             raise SandboxUsageError(
                 "fork(memory=True) restores the child as the parent is, with the volumes it mounts: it takes no "
-                "volumes= (fork without memory to mount others)"
+                "mounts= (fork without memory to mount others)"
             )
         if memory:
             # The snapshot records each mount as it is at its pause: the
@@ -1147,7 +1177,7 @@ class Sandbox:
         if volumes is not None:
             # Checked before the commit: a bad volumes= freezes and commits nothing.
             mounts_of(volumes)
-            async with self._env.session(name, volume=await self.commit(), volumes=volumes) as child:
+            async with self._env.session(name, disk=await self.commit(), mounts=volumes) as child:
                 yield child
             return
         self._committable("fork")
@@ -1162,7 +1192,7 @@ class Sandbox:
             if self._volumes:
                 raise SandboxSessionError(
                     f"sandbox session {self.name}'s node can't fork a session with its volumes (it is older than "
-                    f"that): fork it with volumes= to name the child's"
+                    f"that): fork it with mounts= to name the child's"
                 ) from e
             r = None
         if r is None:
@@ -1175,50 +1205,41 @@ class Sandbox:
             yield child
 
     @overload
-    async def suspend(
-        self, *, keep: Duration = timedelta(minutes=5), wait: Literal[True] = True
-    ) -> SandboxSnapshot: ...
+    async def suspend(self, *, keep: Duration = DEFAULT_KEEP, wait: Literal[True] = True) -> SandboxSnapshot: ...
 
     @overload
-    async def suspend(self, *, keep: Duration = timedelta(minutes=5), wait: Literal[False]) -> SnapshotFuture: ...
+    async def suspend(self, *, keep: Duration = DEFAULT_KEEP, wait: Literal[False]) -> SnapshotFuture: ...
 
     async def suspend(
-        self, *, keep: Duration = timedelta(minutes=5), wait: bool = True
+        self, *, keep: Duration = DEFAULT_KEEP, wait: bool = True
     ) -> Union[SandboxSnapshot, SnapshotFuture]:
-        """Pauses the session where it is and returns its :class:`SandboxSnapshot`:
-        its disk, memory and processes, taken at one instant.
+        """Pause the sandbox and return its :class:`SandboxSnapshot` (disk, memory, processes, and mounts).
 
-        Its VM stays paused on its node for ``keep`` (seconds or a
-        ``timedelta``, at most an hour), and no longer than the session's
-        ``max_duration``, which keeps running while it is paused. ``keep=0``
-        keeps it not at all: the session ends as soon as the snapshot is
-        committed, freeing its node, and ``env.session(name, snapshot=s)`` restores
-        it on a new session (a node older than this refuses 0). The
-        ``env.session(name, snapshot=s)`` of the same ``SandboxEnvironment`` object,
-        in this task, resumes it there, in milliseconds, its processes as they
-        were. Not resumed by then, the session ends (it succeeds); its
-        snapshot outlives it, and ``env.session(name, snapshot=s)`` restores it on a
-        new session, here or in another task. Leaving the ``async with`` block
-        does nothing more; :meth:`cancel` discards it.
+        The sandbox stays paused for up to ``keep`` (seconds or ``timedelta``,
+        default 10 minutes, at most 1 hour), bounded by ``max_duration``.
+        Passing ``keep=0`` ends the sandbox as soon as its snapshot is
+        committed. Leaving the ``async with`` block afterward does nothing more;
+        :meth:`cancel` discards a paused sandbox that has not yet been resumed.
 
-        It returns once the snapshot is committed, which takes most of a
-        suspend's time (about 2 s for a 1 GiB VM, its VM paused within the
-        first few hundred ms). ``wait=False`` returns as soon as the VM is
-        paused, with a :class:`SnapshotFuture`: the session is suspended, and
-        ``env.session(name, snapshot=fut)`` resumes it as above without waiting
-        for the commit: the node runs its VM on as soon as what the snapshot
-        holds is fixed (within a second or two of the pause; a node older
-        than that, once committed), the commit going on behind. That is the
-        fast way to suspend and resume in place. ``await fut.wait()`` returns
-        the snapshot once committed; a commit that fails after the session
-        was resumed raises there, and leaves the resumed session running.
+        For an ``env.session`` sandbox, ``env.session(name, snapshot=snap)``
+        resumes the paused sandbox in place only when called on the same
+        ``SandboxEnvironment`` object in this process while still within
+        ``keep``; otherwise it starts a new sandbox restored from the snapshot.
+        For an ``env.connect`` sandbox, ``env.connect(name)`` resumes it in
+        place within ``keep`` from any process.
 
-        To a resumed session's processes the pause is a stall: their clock
-        jumps by its length, so timeouts and leases may have run out. The
-        ``Process`` handles of :meth:`start` end here (their commands run on,
-        unobserved), and a :meth:`run` in flight is cut.
+        Pass ``wait=False`` to return a :class:`SnapshotFuture` as soon as the
+        sandbox is paused. Passing that future to
+        ``env.session(name, snapshot=fut)`` can resume in place without waiting
+        for the commit to finish. ``await fut.wait()`` returns the committed
+        :class:`SandboxSnapshot`.
 
-        A ScratchVolume session can't be suspended (``SandboxUsageError``)."""
+        Resumed processes experience the pause as a clock jump, open network
+        connections close, in-flight :meth:`run` calls are cut, and existing
+        :class:`Process` handles close (their commands keep running and can be
+        reattached via :meth:`process`). Raises :class:`SandboxUsageError` if
+        already closed or started with ``disk="scratch"``.
+        """
         self._committable("suspend")
         if self._closed:
             raise SandboxUsageError(f"sandbox session {self.name} is closed already")
@@ -1230,8 +1251,9 @@ class Sandbox:
         r = await self._session_call("suspend", lambda c: c.suspend_session(keep_s))
         snapshot = _sandbox_snapshot(r.snapshot, self.name)
         self._suspended = True
+        self.left = "suspended"
         await _drop(self._detach())
-        if self._env is not None:
+        if self._env is not None and self.connected is None:
             self._env._suspended_session(self._ready, snapshot.generation, self._mount_modes())
         if wait:
             return snapshot
@@ -1240,9 +1262,7 @@ class Sandbox:
         return SnapshotFuture(self.name, 0, snapshot.generation, done)
 
     async def _suspend_taken(self, keep_s: float) -> Optional[SnapshotFuture]:
-        """Suspends the session and returns once its VM is paused, its commit
-        going on behind; None from a node that can only answer once it is
-        committed (it has no SuspendSessionStream), with nothing done."""
+        """Suspend and return a :class:`SnapshotFuture` as soon as paused."""
         client = await self._connected()
         events = client.suspend_session_stream(keep_s).__aiter__()
         try:
@@ -1254,6 +1274,7 @@ class Sandbox:
         except StopAsyncIteration:
             raise SandboxSessionError(f"sandbox session {self.name}'s suspend ended before it was paused") from None
         self._suspended = True
+        self.left = "suspended"
         client = self._detach()
         if first.WhichOneof("event") == "committed":
             done: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -1266,7 +1287,7 @@ class Sandbox:
             _COMMITTING.add(task)
             task.add_done_callback(_COMMITTING.discard)
             fut = SnapshotFuture(self.name, first.taken.paused_ms, first.taken.generation, task)
-        if self._env is not None:
+        if self._env is not None and self.connected is None:
             self._env._suspended_session(self._ready, fut.generation, self._mount_modes())
         return fut
 
@@ -1279,10 +1300,12 @@ class Sandbox:
             await _drop(client)
 
     async def cancel(self, reason: str = "cancelled") -> None:
-        """Aborts the session now: its commands are killed, and the session
-        ends as aborted. Leaving the ``async with`` block closes it gracefully
-        instead (:meth:`close`); calling it again does nothing. A suspended
-        session, not yet resumed, is discarded."""
+        """Abort the sandbox immediately, killing running commands.
+
+        Unlike :meth:`close`, this does not wait for commands to exit
+        gracefully or publish the disk. Discards a suspended sandbox that has
+        not yet been resumed. No-op if already closed or detached.
+        """
         if self._suspended:
             # Unless it was resumed meanwhile: then it is another Sandbox's.
             if self._env is not None and self._env._forget_suspended(self.name):
@@ -1291,11 +1314,12 @@ class Sandbox:
             return
         if self._closed:
             return
+        self.left = "cancelled"
         await _drop(self._detach())
         await self._ready.stop(f"sandbox session cancelled: {reason}")
 
     def __repr__(self) -> str:
-        return f"Sandbox(name={self.name!r}, endpoint={self.endpoint!r})"
+        return f"Sandbox(name={self.name!r})"
 
 
 async def _drop(client: Optional[SandboxClient]) -> None:

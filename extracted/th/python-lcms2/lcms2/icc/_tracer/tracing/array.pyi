@@ -1,6 +1,6 @@
 import numpy as np
-from collections.abc import Iterator
-from typing import Any, NoReturn
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any, Literal, NoReturn, overload
 from _typeshed import Incomplete
 from numpy.typing import ArrayLike, DTypeLike
 from .graph import Node
@@ -10,10 +10,12 @@ def elementwise(op: str, *operands: Operand, meta: dict[str, Any] | None = None)
 def matmul(node: Node, matrix: ArrayLike) -> TracedArray: ...
 
 class TracedArray:
+    __array_priority__: int
     node: Any
     moved: bool
+    column: bool
 
-    def __init__(self, node: Node, moved: bool = False) -> None: ...
+    def __init__(self, node: Node, moved: bool = False, column: bool = False) -> None: ...
     @property
     def n_channels(self) -> int: ...
     @property
@@ -29,6 +31,37 @@ class TracedArray:
     def channel(self, i: int) -> TracedArray: ...
     def __getitem__(self, item: Any) -> TracedArray: ...
     def __setitem__(self, item: Any, value: Operand) -> None: ...
+    @overload
+    def __array_ufunc__(
+        self,
+        ufunc: Literal[np.matmul],
+        method: str,
+        a: Operand,
+        b: Operand,
+        /,
+        *inputs: Operand,
+        out: Any = None,
+        **kwargs: Any,
+    ) -> TracedArray: ...
+    @overload
+    def __array_ufunc__(
+        self,
+        ufunc: np.ufunc,
+        method: str,
+        a: Operand,
+        b: Operand,
+        /,
+        *inputs: Operand,
+        out: Any = None,
+        **kwargs: Any,
+    ) -> TracedArray: ...
+    def __array_function__(
+        self,
+        func: Callable[..., Any],
+        types: Iterable[type],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any: ...
     def __matmul__(self, other: Operand) -> TracedArray: ...
     def __rmatmul__(self, other: Operand) -> TracedArray: ...
     def dot(self, other: Operand) -> TracedArray: ...
@@ -60,6 +93,7 @@ class TracedArray:
     def __or__(self, other: Operand) -> TracedArray: ...
     def __ror__(self, other: Operand) -> TracedArray: ...
     def __invert__(self) -> TracedArray: ...
+    def __array__(self, *args: Any, **kwargs: Any) -> NoReturn: ...
     def __hash__(self) -> int: ...
     def __bool__(self) -> bool: ...
     def __float__(self) -> float: ...

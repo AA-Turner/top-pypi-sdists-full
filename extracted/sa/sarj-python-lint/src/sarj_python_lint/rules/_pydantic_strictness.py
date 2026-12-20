@@ -1,11 +1,10 @@
-from __future__ import annotations
-
 import ast
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
 from sarj_python_lint.rule_base import Diagnostic, Severity
-from sarj_python_lint.rules._declared_contracts import MODEL_BASES
+from sarj_python_lint.rules._declared_contracts import MODEL_BASES, SETTINGS_BASES
+from sarj_python_lint.rules._model_scope import module_config_constants
 from sarj_python_lint.rules._resource_provenance import import_name_for_binding
 
 
@@ -15,7 +14,16 @@ if TYPE_CHECKING:
     from sarj_python_lint._file_context import PythonFileContext
 
 
-_CONFIG_FACTORIES = frozenset({"pydantic.ConfigDict", "pydantic.config.ConfigDict"})
+_CONFIG_FACTORIES = frozenset(
+    {
+        "pydantic.ConfigDict",
+        "pydantic.config.ConfigDict",
+        "pydantic_settings.SettingsConfigDict",
+        "pydantic_settings.main.SettingsConfigDict",
+    }
+)
+_NATIVE_MODEL_BASES = MODEL_BASES | SETTINGS_BASES
+_GENERIC_BASES = frozenset({"typing.Generic", "typing_extensions.Generic"})
 _FIELDS = frozenset({"pydantic.Field", "pydantic.fields.Field"})
 _STRICT = frozenset({"pydantic.Strict", "pydantic.types.Strict"})
 _VALIDATE_CALL = frozenset({"pydantic.validate_call", "pydantic.validate_call_decorator.validate_call"})
@@ -44,21 +52,48 @@ class Strict(Enum):
     DISABLED = auto()
 
 
-def config_strictness(value: ast.expr, context: PythonFileContext) -> Strict | None:
+def config_strictness(
+    value: ast.expr, context: PythonFileContext, *, seen: frozenset[str] = frozenset()
+) -> Strict | None:
     match value:
+        case ast.Name(id=name) if (
+            context.tree is not None
+            and name not in seen
+            and name not in context.binding_inventory.mutated
+            and (resolved := module_config_constants(context.tree).get(name)) is not None
+        ):
+            return config_strictness(resolved, context, seen=seen | {name})
+        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+            right_strict = config_strictness(right, context, seen=seen)
+            if right_strict is None or right_strict is not Strict.UNSET:
+                return right_strict
+            return config_strictness(left, context, seen=seen)
         case ast.Call(args=[], func=func, keywords=keywords) if all(keyword.arg is not None for keyword in keywords):
             factory = context.static_resource_provenance.runtime_import_name(func)
             return keyword_strictness(keywords) if factory in _CONFIG_FACTORIES else None
         case ast.Dict(keys=keys, values=values):
-            setting = Strict.UNSET
-            for key, item in zip(keys, values, strict=True):
-                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
-                    return None
-                if key.value == "strict":
-                    setting = _literal_strictness(item)
-            return setting
+            return _dict_strictness(keys, values, context, seen=seen)
         case _:
             return None
+
+
+def _dict_strictness(
+    keys: Sequence[ast.expr | None], values: Sequence[ast.expr], context: PythonFileContext, *, seen: frozenset[str]
+) -> Strict | None:
+    setting: Strict | None = Strict.UNSET
+    for key, item in zip(keys, values, strict=True):
+        if key is None:
+            spread = config_strictness(item, context, seen=seen)
+            if spread is None:
+                setting = None
+            elif spread is not Strict.UNSET:
+                setting = spread
+            continue
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            return None
+        if key.value == "strict":
+            setting = _literal_strictness(item)
+    return setting
 
 
 def keyword_strictness(keywords: Sequence[ast.keyword]) -> Strict | None:
@@ -232,6 +267,8 @@ def _class_strict_keyword(model: ast.ClassDef) -> ast.expr | None:
 def _explicit_model_opt_out(model: ast.ClassDef, context: PythonFileContext) -> ast.expr | None:
     if (option := _class_strict_keyword(model)) is not None:
         return option if _is_false(option) else None
+    if (inner_config := _inner_config_opt_out(model)) is not None:
+        return inner_config
     if "model_config" not in context.symbol_source:
         return None
     match context.binding_inventory.bindings.get(model, {}).get("model_config", ()):
@@ -241,7 +278,16 @@ def _explicit_model_opt_out(model: ast.ClassDef, context: PythonFileContext) -> 
                     ast.Assign(targets=[name], value=ast.Dict() as config)
                     | ast.AnnAssign(target=name, value=ast.Dict() as config)
                 ) as assignment if name is target and context.parents.get(assignment) is model:
-                    return _lax_dict_option(config)
+                    return _lax_dict_option(config, context, frozenset())
+                case (
+                    ast.Assign(targets=[name], value=ast.Name() | ast.BinOp(op=ast.BitOr()) as ref)
+                    | ast.AnnAssign(target=name, value=ast.Name() | ast.BinOp(op=ast.BitOr()) as ref)
+                ) as assignment if (
+                    name is target
+                    and context.parents.get(assignment) is model
+                    and _has_dict_lax_opt_out(ref, context, frozenset())
+                ):
+                    return ref
                 case _:
                     pass
         case _:
@@ -249,13 +295,58 @@ def _explicit_model_opt_out(model: ast.ClassDef, context: PythonFileContext) -> 
     return None
 
 
-def _lax_dict_option(config: ast.Dict) -> ast.expr | None:
+def _has_dict_lax_opt_out(value: ast.expr, context: PythonFileContext, seen: frozenset[str]) -> bool:
+    match value:
+        case ast.Dict():
+            return _lax_dict_option(value, context, seen) is not None
+        case ast.Name(id=name) if (
+            context.tree is not None
+            and name not in seen
+            and name not in context.binding_inventory.mutated
+            and (resolved := module_config_constants(context.tree).get(name)) is not None
+        ):
+            return _has_dict_lax_opt_out(resolved, context, seen | {name})
+        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+            right_strict = config_strictness(right, context, seen=seen)
+            if right_strict is None or right_strict is Strict.ENABLED:
+                return False
+            if right_strict is Strict.DISABLED:
+                return _has_dict_lax_opt_out(right, context, seen)
+            return _has_dict_lax_opt_out(left, context, seen)
+        case _:
+            return False
+
+
+def _inner_config_opt_out(model: ast.ClassDef) -> ast.expr | None:
+    for statement in model.body:
+        if not isinstance(statement, ast.ClassDef) or statement.name != "Config":
+            continue
+        for member in statement.body:
+            match member:
+                case (
+                    ast.Assign(targets=[ast.Name(id="strict")], value=value)
+                    | ast.AnnAssign(target=ast.Name(id="strict"), value=value)
+                ) if _is_false(value):
+                    return value
+                case _:
+                    pass
+    return None
+
+
+def _lax_dict_option(config: ast.Dict, context: PythonFileContext, seen: frozenset[str]) -> ast.expr | None:
     for key, item in zip(reversed(config.keys), reversed(config.values), strict=True):
         match key:
             case ast.Constant(value="strict"):
                 return item if _is_false(item) else None
             case ast.Constant(value=str()):
                 continue
+            case None:
+                spread = config_strictness(item, context, seen=seen)
+                if spread is Strict.UNSET:
+                    continue
+                if spread is Strict.DISABLED and _has_dict_lax_opt_out(item, context, seen):
+                    return item
+                return None
             case _:
                 return None
     return None
@@ -422,20 +513,41 @@ def _lax_config(call: ast.Call, context: PythonFileContext) -> bool:
     return config_strictness(config, context) in {Strict.UNSET, Strict.DISABLED}
 
 
-def _adapter_schema(call: ast.Call) -> ast.expr | None:
+def _adapter_schema(call: ast.Call, context: PythonFileContext) -> ast.expr | None:
     schema = call.args[0] if len(call.args) == 1 else _keyword(call, "type")
+    for _ in range(_MAX_MODEL_DEPTH):
+        unwrapped = _unwrap_adapter_schema(schema, context)
+        if unwrapped is schema:
+            return schema
+        schema = unwrapped
+    return schema
+
+
+def _unwrap_adapter_schema(schema: ast.expr | None, context: PythonFileContext) -> ast.expr | None:
     match schema:
         case (
             ast.BinOp(left=other, op=ast.BitOr(), right=ast.Constant(value=None))
             | ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=other)
         ):
             return other
+        case ast.Subscript(value=wrapper, slice=inner) if _import_name(wrapper, context) in _TYPING_UNIONS:
+            return single_non_none(inner) or schema
+        case ast.Subscript(value=wrapper, slice=ast.Tuple(elts=[inner, *metadata])) if (
+            _import_name(wrapper, context) in _ANNOTATED
+        ):
+            return None if _last_metadata_setting(metadata, context) is Strict.ENABLED else inner
         case _:
             return schema
 
 
+def single_non_none(inner: ast.expr) -> ast.expr | None:
+    items = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+    non_none = [item for item in items if not (isinstance(item, ast.Constant) and item.value is None)]
+    return non_none[0] if len(non_none) == 1 else None
+
+
 def _lax_adapter_schema(call: ast.Call, context: PythonFileContext) -> bool:
-    match _adapter_schema(call):
+    match _adapter_schema(call, context):
         case ast.Name(id=name) if name in _COERCIVE_SCALARS | _COERCIVE_CONTAINERS:
             return context.imports.builtin_is_unshadowed(name)
         case ast.Subscript(value=ast.Name(id=name)) if name in _COERCIVE_CONTAINERS:
@@ -470,7 +582,7 @@ def _same_json_validation(adapter: ast.Call, context: PythonFileContext) -> bool
     if config is not None and not (isinstance(config, ast.Constant) and config.value is None):
         return False
     builtins = context.imports.builtin_is_unshadowed
-    pending = [_adapter_schema(adapter)]
+    pending = [_adapter_schema(adapter, context)]
     while pending:
         match pending.pop():
             case ast.Constant(value=None):
@@ -527,6 +639,8 @@ def _lax_validation_call(call: ast.Call, target: ast.Attribute, context: PythonF
             )
         case ast.Call(func=func):
             receiver = func
+        case ast.Subscript(value=base):
+            receiver = base
         case _:
             pass
     return target.attr in _MODEL_VALIDATORS and _native_model_validator(
@@ -573,19 +687,33 @@ def _inherits_native_validator(
     model: ast.ClassDef, method: str | None, context: PythonFileContext, *, remaining: int
 ) -> bool:
     members = context.binding_inventory.bindings.get(model, {})
-    if method is not None and method in members:
-        return False
     if (
-        not model.bases
+        (method is not None and method in members)
         or not MODEL_CLASS_HOOKS.isdisjoint(members)
-        or any(_import_name(decorator, context) not in MODEL_IDENTITY_DECORATORS for decorator in model.decorator_list)
-        or any(keyword.arg in {None, "metaclass"} for keyword in model.keywords)
+        or not _has_plain_model_header(model, context)
     ):
         return False
-    return all(
-        _import_name(base, context) in MODEL_BASES
-        or _native_model_validator(base, method, context, remaining=remaining - 1)
-        for base in model.bases
+    has_native_base = False
+    for base in model.bases:
+        if _import_name(base, context) in _NATIVE_MODEL_BASES or _native_model_validator(
+            base, method, context, remaining=remaining - 1
+        ):
+            has_native_base = True
+        elif not _is_generic_base(base, context):
+            return False
+    return has_native_base
+
+
+def _is_generic_base(base: ast.expr, context: PythonFileContext) -> bool:
+    target = base.value if isinstance(base, ast.Subscript) else base
+    return _import_name(target, context) in _GENERIC_BASES
+
+
+def _has_plain_model_header(model: ast.ClassDef, context: PythonFileContext) -> bool:
+    return (
+        bool(model.bases)
+        and all(_import_name(decorator, context) in MODEL_IDENTITY_DECORATORS for decorator in model.decorator_list)
+        and all(keyword.arg not in {None, "metaclass"} for keyword in model.keywords)
     )
 
 

@@ -76,7 +76,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSocialVideoBody,
 ) -> Response[Error | SocialVideo]:
-    """Turn a post's text or a public page into a short vertical AI video.
+    """Turn a post's text or a public page into a short AI video (tall, square or wide).
 
      Audit action `social.video.create`. Queues one generation and answers `202` at once: the AI writes a
     3-5 scene script in `locale` from `text` (or from the page at `url`, read safely), a 1080x1920 H.264
@@ -114,7 +114,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateSocialVideoBody,
 ) -> Error | SocialVideo | None:
-    """Turn a post's text or a public page into a short vertical AI video.
+    """Turn a post's text or a public page into a short AI video (tall, square or wide).
 
      Audit action `social.video.create`. Queues one generation and answers `202` at once: the AI writes a
     3-5 scene script in `locale` from `text` (or from the page at `url`, read safely), a 1080x1920 H.264
@@ -147,7 +147,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateSocialVideoBody,
 ) -> Response[Error | SocialVideo]:
-    """Turn a post's text or a public page into a short vertical AI video.
+    """Turn a post's text or a public page into a short AI video (tall, square or wide).
 
      Audit action `social.video.create`. Queues one generation and answers `202` at once: the AI writes a
     3-5 scene script in `locale` from `text` (or from the page at `url`, read safely), a 1080x1920 H.264
@@ -183,7 +183,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateSocialVideoBody,
 ) -> Error | SocialVideo | None:
-    """Turn a post's text or a public page into a short vertical AI video.
+    """Turn a post's text or a public page into a short AI video (tall, square or wide).
 
      Audit action `social.video.create`. Queues one generation and answers `202` at once: the AI writes a
     3-5 scene script in `locale` from `text` (or from the page at `url`, read safely), a 1080x1920 H.264

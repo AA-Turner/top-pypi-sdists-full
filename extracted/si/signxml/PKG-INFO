@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: signxml
-Version: 5.5.0
+Version: 5.5.2
 Summary: Python XML Signature and XAdES library
 Project-URL: Homepage, https://github.com/XML-Security/signxml
 Project-URL: Documentation, https://xml-security.github.io/signxml/
@@ -33,7 +33,7 @@ Classifier: Topic :: Software Development
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.9
 Requires-Dist: certifi>=2023.11.17
-Requires-Dist: cryptography>=45
+Requires-Dist: cryptography>=50
 Requires-Dist: lxml<7,>=5.2.1
 Provides-Extra: test
 Requires-Dist: build; extra == 'test'
@@ -214,6 +214,10 @@ the `ML-DSA <https://en.wikipedia.org/wiki/ML-DSA>`_ algorithm, for example:
     invoice = XMLVerifier().verify(signed_invoice, x509_cert=cert, expect_config=config).signed_xml
     assert invoice.tag == "Invoice"
 
+``signature_methods`` restricts only the XML signature. An ECDSA issuer can still sign an ML-DSA certificate.
+For an ML-DSA-only trust policy, pin the trusted signing certificate with ``x509_cert`` as above or separately
+require ML-DSA throughout the certificate chain.
+
 Signing with external private keys
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -382,6 +386,20 @@ without a separate ``KeyInfo`` reference, set the expected count to two.
 
 Results follow the reference order in ``SignedInfo``, which varies by signer. Identify the signed XML payload
 by its expected element name and namespace.
+
+XPath signature exclusions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+Some XAdES signers use XPath transforms to exclude all ``ds:Signature`` elements from a whole-document reference
+so that adding another signature does not invalidate earlier signatures. SignXML does not support XPath or XSLT
+transforms directly due to the security vulnerabilities that they introduce. However, SignXML does
+provide a fixed-function transform that exactly matches and supports a narrow set of expressions literally and
+removes the signature subtrees without evaluating XPath. This functionality is opt-in. If you require it to
+validate signatures, pass
+``expect_config=XAdESSignatureConfiguration(allow_xpath_signature_exclusion=True)`` to ``XAdESVerifier.verify()``.
+The following expressions are supported:
+
+* XPath 1.0 accepts only ``not(ancestor-or-self::ds:Signature)`` or ``not(ancestor-or-self::dsig:Signature)``.
+* Filter 2.0 accepts only ``/descendant::ds:Signature`` or ``//ds:Signature`` with ``Filter="subtract"``.
 
 Authors
 -------

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyroomacoustics
-Version: 0.11.0
+Version: 0.11.1
 Summary: A simple framework for room acoustics and audio processing in Python.
 Author-email: "Laboratory for Audiovisual Communications, EPFL" <fakufaku@gmail.ch>
 Maintainer: Robin Scheibler

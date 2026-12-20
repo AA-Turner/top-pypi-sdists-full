@@ -37,7 +37,7 @@ from connectrpc.errors import ConnectError
 from flyteplugins.union.errors import (
     SandboxCommandFailed,
     SandboxCommandTimedOut,
-    SandboxSessionError,
+    SandboxProcessError,
     SandboxUsageError,
 )
 from flyteplugins.union.internal.sandbox.v2 import sandbox_pb2 as pb
@@ -155,58 +155,57 @@ class SessionGone(ConnectionError):
     """A command's stream was quiet, and its session had ended."""
 
 
-class ProcessError(SandboxSessionError):
-    """A command ended abnormally: the session failed or its stream broke. A
-    kind of :class:`SandboxSessionError`."""
-
-
-class ProcessUnsupported(ProcessError):
+class ProcessUnsupported(SandboxProcessError):
     """The sandbox cannot give a command what was asked for it: its node runs
     a version from before commands had a stdin or a terminal."""
 
 
-class InputClosed(ProcessError):
+class InputClosed(SandboxProcessError):
     """The command no longer takes input: it closed its stdin, or has ended."""
 
 
 @dataclass(frozen=True)
 class CommandResult:
-    """A finished command: what :meth:`Sandbox.run` returns."""
+    """Result of a finished command from :meth:`Sandbox.run` or :meth:`Process.wait`."""
 
-    #: The command line as it ran.
+    #: Shell command line that ran.
     command: str
+    #: Process exit status (``0`` on success).
     exit_code: int
-    #: Everything it wrote, decoded as UTF-8 (undecodable bytes replaced).
+    #: Captured standard output, decoded as UTF-8 (invalid bytes replaced).
     stdout: str
+    #: Captured standard error, decoded as UTF-8 (invalid bytes replaced).
     stderr: str
-    #: Wall time the sandbox measured, in seconds.
+    #: Command wall-clock duration in seconds.
     duration: float
-    #: Why it ended, when the sandbox says (a timeout, a signal).
+    #: Termination reason reported by the sandbox, if any (for example a timeout or signal).
     reason: str = ""
-    #: Whether it was stopped for running past its ``timeout``.
+    #: ``True`` if the command was stopped for exceeding its ``timeout``.
     timed_out: bool = False
-    #: Whether output was dropped: ``stdout`` and ``stderr`` keep at most
-    #: :data:`MAX_KEPT_BYTES` each, their end.
+    #: ``True`` if output was truncated (at most 64 MiB of the tail is kept per stream).
     truncated: bool = False
 
     @property
     def ok(self) -> bool:
+        """``True`` if ``exit_code == 0``."""
         return self.exit_code == 0
 
 
 @dataclass(frozen=True)
 class Tty:
-    """A terminal for a command to run on (``sb.start(command, tty=Tty(30, 120))``).
+    """Terminal configuration for :meth:`Sandbox.start` (``tty=Tty(rows, cols)``).
 
-    The command then sees a terminal on its stdin, stdout and stderr, as it
-    would in a terminal window: a shell prints a prompt and does job control,
-    programs use colour and redraw the screen, and Ctrl-C
-    (``p.stdin.write(b"\\x03")``) interrupts what is running. What it prints is one stream, ``p.stdout``.
+    Attaches a pseudo-terminal to stdin, stdout, and stderr so shells show
+    prompts and job control, interactive tools use color and cursor controls,
+    and ``p.stdin.write(b"\\x03")`` sends Ctrl-C. Output is merged into
+    ``p.stdout``.
     """
 
+    #: Terminal height in rows (1 to 65535).
     rows: int = 24
+    #: Terminal width in columns (1 to 65535).
     cols: int = 80
-    #: ``TERM`` for the command, if its ``env`` has none. Empty: ``xterm-256color``.
+    #: Value for ``TERM`` if not set in ``env``; empty defaults to ``xterm-256color``.
     term: str = ""
 
     def __post_init__(self) -> None:
@@ -336,9 +335,9 @@ class Input:
 
     A command that is not reading its stdin takes only what its pipe or
     terminal holds. After ten seconds in which it took nothing, a write raises
-    :class:`ProcessError`; what it had not taken of that write is kept, and
+    :class:`SandboxProcessError`; what it had not taken of that write is kept, and
     goes first with the next one. A command that has closed its stdin, or
-    ended, raises :class:`ProcessError` too, and nothing is kept.
+    ended, raises :class:`SandboxProcessError` too, and nothing is kept.
 
     The input is ended once: writing after it raises, and leaving a second
     block does nothing.
@@ -371,23 +370,26 @@ class Input:
 
 
 class Process:
-    """A running command, from :meth:`Sandbox.start`.
+    """A running command returned by :meth:`Sandbox.start` or :meth:`Sandbox.process`.
 
-    Stream its output as it comes with ``async for line in p.stdout`` (or
-    ``p.stderr``): lines as bytes. ``await p.wait()`` waits for it to exit and
-    returns its :class:`CommandResult`, with its output whether or not it was
-    streamed (at most :data:`MAX_KEPT_BYTES` of each stream, its end).
+    Stream lines with ``async for line in p.stdout`` (or ``p.stderr``) as
+    ``bytes``, or stream raw chunks with ``async for chunk in p.stdout.chunks()``.
+    Call ``await p.wait()`` to wait for exit and obtain a :class:`CommandResult`
+    (retaining up to 64 MiB of the tail per stream).
 
-    One started with ``stdin=True`` or ``tty=`` is also written to
-    (:attr:`stdin`); one on a terminal is told its size (:meth:`resize`); any
-    started command can be sent a signal (:meth:`signal`).
+    Commands started with ``stdin=True`` or ``tty=`` support writing via
+    :attr:`stdin`; terminal commands support :meth:`resize`; any started command
+    supports :meth:`signal`.
     """
 
     def __init__(self, command: str = "", *, timeout: Optional[float] = None, hint: str = "") -> None:
+        #: Command line string (empty when attached via :meth:`Sandbox.process`).
         self.command = command
+        #: Standard output stream (and merged terminal output when ``tty=`` is set).
         self.stdout = Output()
+        #: Standard error stream.
         self.stderr = Output()
-        #: Its exit code once it has exited, else None.
+        #: Exit code once the process exits, or ``None`` while running or if ended abnormally.
         self.exit_code: Optional[int] = None
         self._timeout = timeout
         self._hint = hint
@@ -453,9 +455,7 @@ class Process:
 
     @property
     def id(self) -> str:
-        """Its name in the sandbox, for :meth:`Sandbox.process` to find it by
-        from another client (a page reloaded, an app's other replica, this one
-        after a restart). Empty for one run with :meth:`Sandbox.run`."""
+        """Command identifier inside the sandbox, used by :meth:`Sandbox.process` to reattach."""
         return self._execution_id
 
     async def _until_started(self, what: str) -> SandboxClient:
@@ -471,33 +471,33 @@ class Process:
         if not self._started.is_set():
             if self._unsupported:
                 raise ProcessUnsupported(self._reason)
-            raise ProcessError(f"{what}: the command did not start: {self._reason or 'no reason given'}")
+            raise SandboxProcessError(f"{what}: the command did not start: {self._reason or 'no reason given'}")
         return client
 
     async def _failed(self, what: str, e: ConnectError) -> BaseException:
         """The error for a call about the command that failed with ``e``."""
         if cancelled(e):
             return asyncio.CancelledError()
-        err = ProcessError(f"{what} failed: {e}")
+        err = SandboxProcessError(f"{what} failed: {e}")
         if not reached_the_sandbox(e) and self._explain is not None:
             return await self._explain(err)
         return err
 
     @property
     def stdin(self) -> Input:
-        """The command's stdin, to write to. It needs ``stdin=True`` or
-        ``tty=`` at :meth:`Sandbox.start`.
+        """Writable stdin handle for commands started with ``stdin=True`` or ``tty=``.
 
-        ``async with p.stdin as stdin:`` ends the command's input when the
-        block is left, so the command reads end of file::
+        Use ``async with p.stdin as stdin:`` to close stdin (EOF) when the block
+        exits::
 
             p = await sb.start("python3 -", stdin=True)
             async with p.stdin as stdin:
                 await stdin.write("print(6 * 7)\\n")
             print((await p.wait()).stdout)
 
-        ``await p.stdin.write(b"ls\\n")`` writes without ending it: what is
-        typed at a command on a terminal.
+        Call ``await p.stdin.write(...)`` directly to send input without closing
+        stdin (for example, typing into an interactive shell). Raises
+        :class:`SandboxUsageError` if the command has no stdin.
         """
         if not self._has_stdin:
             raise SandboxUsageError("the command has no stdin: start it with stdin=True or tty=sandbox.Tty(...)")
@@ -549,14 +549,16 @@ class Process:
                 self._unsent = b""
                 raise InputClosed("the command ended before it read all of its input")
             if not patient:
-                raise ProcessError(
+                raise SandboxProcessError(
                     f"the command is not reading its stdin: {len(self._unsent)} bytes written to it are waiting, "
                     "and go first with the next write"
                 )
 
     async def resize(self, rows: int, cols: int) -> None:
-        """Tells the command's terminal its size, as a terminal window does
-        when it is resized. It needs ``tty=`` at :meth:`Sandbox.start`."""
+        """Resize the command's terminal to ``rows`` by ``cols`` (each 1 to 65535).
+
+        Raises :class:`SandboxUsageError` if the command was not started with ``tty=``.
+        """
         _terminal_size(rows, cols)
         client = await self._until_started("resizing a terminal")
         if not self._has_tty:
@@ -569,14 +571,12 @@ class Process:
                 raise await self._failed("resizing the command's terminal", e) from e
 
     async def signal(self, signal: int) -> None:
-        """Sends ``signal`` (``signal.SIGINT``, ``signal.SIGTERM``, ...) to the
-        command and everything it started.
+        """Send POSIX ``signal`` (for example ``signal.SIGINT`` or ``signal.SIGTERM``) to the command and its children.
 
-        One that stops a command (SIGTERM, SIGKILL, SIGHUP, SIGSTOP) or
-        continues it (SIGCONT) is sent again while the sandbox does not
-        answer, as other calls are. Any other is sent once: if the sandbox
-        cannot be reached this raises, and the signal may or may not have
-        arrived."""
+        Repeatable signals (``SIGHUP``, ``SIGKILL``, ``SIGTERM``, ``SIGCONT``,
+        ``SIGSTOP``) are retried on transient connection errors; other signals
+        are sent once.
+        """
         client = await self._until_started("signalling a command")
         try:
             await client.signal_execution(self._execution_id, int(signal))
@@ -601,17 +601,17 @@ class Process:
         return said and self._runtime_ms >= self._timeout * 1000 - 100
 
     async def wait(self, *, check: bool = True) -> CommandResult:
-        """Waits for it to exit; its :class:`CommandResult`.
+        """Wait for the command to exit and return its :class:`CommandResult`.
 
-        With ``check`` (the default) a nonzero exit raises
-        :class:`SandboxCommandFailed`, and running past its ``timeout`` raises
-        :class:`SandboxCommandTimedOut`; both carry the result. A session that
-        failed or ended under it raises :class:`SandboxSessionError` (or
-        :class:`SandboxSessionEnded`, saying why) either way.
+        With ``check=True`` (default), a nonzero exit raises
+        :class:`SandboxCommandFailed` and exceeding ``timeout`` raises
+        :class:`SandboxCommandTimedOut` (both carry ``.result``). If the
+        command's stream breaks, raises :class:`SandboxProcessError` (or
+        :class:`SandboxSessionEnded` if the sandbox ended).
         """
         await self._done.wait()
         if self._abnormal or self.exit_code is None:
-            err = ProcessError(self._reason or "the command ended without an exit code")
+            err = SandboxProcessError(self._reason or "the command ended without an exit code")
             cause = self._error
             if cause is not None and cancelled(cause):
                 raise asyncio.CancelledError from cause
@@ -859,7 +859,7 @@ class SandboxClient:
         """The :class:`Process` of a command another client started (by its
         :attr:`Process.id`), to carry on with: its output from the earliest
         the sandbox still keeps, and its stdin from where it is. Raises
-        :class:`ProcessError` if the sandbox has no such command (it ended
+        :class:`SandboxProcessError` if the sandbox has no such command (it ended
         more than ten minutes ago, or never was)."""
         req = pb.ExecuteRequest(client_id=self._client_id, execution_id=execution_id)
         req.attach_only = True
@@ -872,7 +872,7 @@ class SandboxClient:
             await proc._until_started("attaching to a command")
         except ProcessUnsupported:
             raise
-        except ProcessError:
+        except SandboxProcessError:
             await proc.wait()  # raises why, as the session's end when that is it
             raise
         return proc
@@ -1026,7 +1026,9 @@ class SandboxClient:
     async def put_bytes(self, path: str, data: bytes, *, mode: int = 0o644, overwrite: bool = True) -> int:
         """Writes ``data`` to ``path``; the sandbox creates its parents."""
         if len(data) > MAX_TRANSFER_BYTES:
-            raise ValueError(f"{path}: {len(data)} bytes is more than one call moves ({MAX_TRANSFER_BYTES} bytes)")
+            raise SandboxUsageError(
+                f"{path}: {len(data)} bytes is more than one call moves ({MAX_TRANSFER_BYTES} bytes)"
+            )
         req = pb.PutBytesRequest(target_path=path, data=data, mode=mode, overwrite=overwrite)
 
         def put() -> Awaitable[Any]:

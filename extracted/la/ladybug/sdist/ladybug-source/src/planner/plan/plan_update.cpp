@@ -3,6 +3,8 @@
 #include "binder/query/updating_clause/bound_insert_clause.h"
 #include "binder/query/updating_clause/bound_merge_clause.h"
 #include "binder/query/updating_clause/bound_set_clause.h"
+#include "common/finally_wrapper.h"
+#include "planner/operator/operator_properties.h"
 #include "planner/operator/persistent/logical_merge.h"
 #include "planner/operator/scan/logical_query_primary_key_lookup.h"
 #include "planner/planner.h"
@@ -51,29 +53,26 @@ void Planner::planInsertClause(const BoundUpdatingClause& updatingClause, Logica
     }
 }
 
-// Follows the pipeline that ends at `op` through probe sides, up to an accumulate, aggregation,
-// distinct or sort.
-static bool pipelineLooksUpTable(const LogicalOperator* op, const table_id_set_t& tableIDs) {
-    while (true) {
-        switch (op->getOperatorType()) {
-        case LogicalOperatorType::ACCUMULATE:
-        case LogicalOperatorType::AGGREGATE:
-        case LogicalOperatorType::DISTINCT:
-        case LogicalOperatorType::ORDER_BY:
-            return false;
-        case LogicalOperatorType::QUERY_PRIMARY_KEY_LOOKUP:
-            if (tableIDs.contains(op->constCast<LogicalQueryPrimaryKeyLookup>().getTableID())) {
+// Searches below `op` down to any pipeline breaker (accumulate, aggregation, distinct, sort, union,
+// etc.). Build sides are searched too: RemoveUnnecessaryJoinOptimizer can drop a join whose probe
+// side is a bare scan, which moves the build side into the MERGE's pipeline.
+static bool pipelineLooksUpTable(const LogicalOperator& op, const table_id_set_t& tableIDs) {
+    if (analyzeOperator(op).pipelineBehavior == PipelineBehavior::PIPELINE_BREAKER) {
+        return false;
+    }
+    if (op.getOperatorType() == LogicalOperatorType::QUERY_PRIMARY_KEY_LOOKUP) {
+        for (const auto tid : op.constCast<LogicalQueryPrimaryKeyLookup>().getTableIDs()) {
+            if (tableIDs.contains(tid)) {
                 return true;
             }
-            break;
-        default:
-            break;
         }
-        if (op->getNumChildren() == 0) {
-            return false;
-        }
-        op = op->getChild(0).get();
     }
+    for (auto& child : op.getChildren()) {
+        if (pipelineLooksUpTable(*child, tableIDs)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static table_id_set_t getWrittenNodeTables(const BoundMergeClause& mergeClause) {
@@ -117,11 +116,23 @@ void Planner::planMergeClause(const BoundUpdatingClause& updatingClause, Logical
         }
     }
     auto existenceMark = mergeClause.getExistenceMark();
-    planOptionalMatch(*mergeClause.getQueryGraphCollection(), predicates, existenceMark, plan,
-        nullptr /* hint */);
+    {
+        // See BoundMergeClause::SelfLoopRel.
+        auto& selfLoops = mergeClause.getSelfLoopRels();
+        FinallyWrapper restoreEndNodes{[&] {
+            for (auto& selfLoop : selfLoops) {
+                selfLoop.rel->setDstNode(selfLoop.rel->getSrcNode());
+            }
+        }};
+        for (auto& selfLoop : selfLoops) {
+            selfLoop.rel->setDstNode(selfLoop.matchEndNode);
+        }
+        planOptionalMatch(*mergeClause.getQueryGraphCollection(), predicates, existenceMark,
+            nullptr /* matchedFlag */, plan, nullptr /* hint */);
+    }
     // A per-row primary-key lookup in the MERGE's pipeline would see what the MERGE of an earlier
     // row wrote.
-    if (pipelineLooksUpTable(plan.getLastOperator().get(), getWrittenNodeTables(mergeClause))) {
+    if (pipelineLooksUpTable(*plan.getLastOperator(), getWrittenNodeTables(mergeClause))) {
         appendAccumulate(plan);
     }
     auto merge = std::make_shared<LogicalMerge>(existenceMark, keys, plan.getLastOperator());
@@ -162,8 +173,11 @@ void Planner::planMergeClause(const BoundUpdatingClause& updatingClause, Logical
 }
 
 void Planner::planSetClause(const BoundUpdatingClause& updatingClause, LogicalPlan& plan) {
-    appendAccumulate(plan);
     auto& setClause = updatingClause.constCast<BoundSetClause>();
+    for (auto& info : setClause.getInfos()) {
+        planSubqueryIfNecessary(info.columnData, plan);
+    }
+    appendAccumulate(plan);
     if (setClause.hasNodeInfo()) {
         appendSetProperty(setClause.getNodeInfos(), plan);
     }
@@ -177,6 +191,9 @@ void Planner::planDeleteClause(const BoundUpdatingClause& updatingClause, Logica
     auto& deleteClause = updatingClause.constCast<BoundDeleteClause>();
     if (deleteClause.hasRelInfo()) {
         appendDelete(deleteClause.getRelInfos(), plan);
+    }
+    if (deleteClause.hasRelInfo() && deleteClause.hasNodeInfo()) {
+        appendAccumulate(plan);
     }
     if (deleteClause.hasNodeInfo()) {
         appendDelete(deleteClause.getNodeInfos(), plan);

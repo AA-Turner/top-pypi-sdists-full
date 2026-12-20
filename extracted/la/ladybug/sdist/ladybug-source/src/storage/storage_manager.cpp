@@ -1,6 +1,7 @@
 #include "storage/storage_manager.h"
 
 #include "catalog/catalog.h"
+#include "catalog/catalog_entry/constraint_catalog_entry.h"
 #include "catalog/catalog_entry/node_table_catalog_entry.h"
 #include "catalog/catalog_entry/rel_group_catalog_entry.h"
 #include "common/arrow/arrow.h"
@@ -10,6 +11,7 @@
 #include "common/partition_routing_hook.h"
 #include "common/random_engine.h"
 #include "common/serializer/in_mem_file_writer.h"
+#include "common/string_utils.h"
 #include "main/attached_database.h"
 #include "main/client_context.h"
 #include "main/database.h"
@@ -21,6 +23,7 @@
 #include "storage/index/art_index.h"
 #include "storage/partition_storage_registry.h"
 #include "storage/storage_utils.h"
+#include "storage/storage_version_info.h"
 #include "storage/table/arrow_node_table.h"
 #include "storage/table/arrow_rel_table.h"
 #include "storage/table/arrow_table_support.h"
@@ -30,6 +33,7 @@
 #include "storage/table/ice_disk_rel_table.h"
 #include "storage/table/node_table.h"
 #include "storage/table/rel_table.h"
+#include "storage/unique_constraint_checker.h"
 #include "storage/wal/wal_replayer.h"
 #include "transaction/transaction.h"
 #include <format>
@@ -61,14 +65,17 @@ static void erasePartitionedParents(std::vector<NodeTableCatalogEntry*>& entries
 
 StorageManager::StorageManager(const std::string& databasePath, bool readOnly, bool enableChecksums,
     MemoryManager& memoryManager, bool enableCompression, bool enableDefaultHashIndex,
-    VirtualFileSystem* vfs)
+    VirtualFileSystem* vfs, bool enableInMemoryHashIndex)
     : databasePath{databasePath}, readOnly{readOnly}, dataFH{nullptr}, memoryManager{memoryManager},
       enableCompression{enableCompression}, enableDefaultHashIndex{enableDefaultHashIndex},
-      vfs_{vfs} {
+      vfs_{vfs}, enableInMemoryHashIndex{enableInMemoryHashIndex} {
     wal = std::make_unique<WAL>(databasePath, readOnly, enableChecksums, vfs, this);
     shadowFile =
         std::make_unique<ShadowFile>(*memoryManager.getBufferManager(), vfs, this->databasePath);
     inMemory = main::DBConfig::isDBPathInMemory(databasePath);
+    if (auto* bm = memoryManager.getBufferManager(); bm != nullptr) {
+        bmEvictCallbackID = bm->registerEvictCallback([this]() { return evictInMemPKIndexes(); });
+    }
     // Checkpoint intent/apply lock files (*.checkpoint.intent.lock and
     // *.checkpoint.apply.lock) are NOT created here.  All access, including subgraph
     // access, goes through the main database path returned by
@@ -76,10 +83,44 @@ StorageManager::StorageManager(const std::string& databasePath, bool readOnly, b
     // (with CREATE_IF_NOT_EXISTS) when a checkpoint starts via acquireCheckpointLocks().
     registerIndexType(PrimaryKeyIndex::getIndexType());
     registerIndexType(ArtPrimaryKeyIndex::getIndexType());
+    registerIndexType(ArtPrimaryKeyIndex::getUniqueIndexType());
 }
 
 StorageManager::~StorageManager() {
+    if (bmEvictCallbackID != 0) {
+        if (auto* bm = memoryManager.getBufferManager(); bm != nullptr) {
+            bm->unregisterEvictCallback(bmEvictCallbackID);
+        }
+    }
     ColumnarTableHookRegistry::unbindStorageManagerTables(this);
+}
+
+void StorageManager::setInMemoryHashIndexEnabled(bool enabled) {
+    enableInMemoryHashIndex.store(enabled, std::memory_order_release);
+    if (!enabled) {
+        std::shared_lock lck{mtx};
+        for (auto& [_, table] : tables) {
+            if (table && table->getTableType() == TableType::NODE) {
+                table->ptrCast<NodeTable>()->invalidateInMemPKIndex();
+            }
+        }
+    }
+}
+
+bool StorageManager::evictInMemPKIndexes() {
+    std::shared_lock lck{mtx, std::try_to_lock};
+    if (!lck.owns_lock()) {
+        return false;
+    }
+    bool evictedAny = false;
+    for (auto& [_, table] : tables) {
+        if (table && table->getTableType() == TableType::NODE) {
+            if (table->ptrCast<NodeTable>()->tryEvictInMemPKIndex()) {
+                evictedAny = true;
+            }
+        }
+    }
+    return evictedAny;
 }
 
 void StorageManager::initDataFileHandle(VirtualFileSystem* vfs, main::ClientContext* context) {
@@ -192,6 +233,9 @@ void StorageManager::recover(main::ClientContext& clientContext, bool throwOnWal
     bool enableChecksums) {
     const auto walReplayer = std::make_unique<WALReplayer>(clientContext);
     walReplayer->replay(throwOnWalReplayFailure, enableChecksums);
+    // Rebuild any missing UNIQUE constraint ART indexes once at open (after WAL replay and
+    // before user transactions start) from committed storage only, e.g. for v52/v53 databases.
+    UniqueConstraintChecker::buildMissingConstraintIndexesOnOpen(clientContext);
 }
 
 namespace {
@@ -220,8 +264,6 @@ bool isRemotelyRoutedPartition(const catalog::TableCatalogEntry* entry) {
 } // namespace
 
 void StorageManager::createNodeTable(NodeTableCatalogEntry* entry, main::ClientContext* context) {
-    tableNameCache[entry->getTableID()] = entry->getName();
-
     // A partition subgraph claimed by the routing wrapper owns no local storage:
     // no table object, no WAL records, no checkpoint work.
     if (isRemotelyRoutedPartition(entry)) {
@@ -407,15 +449,24 @@ ShadowFile& StorageManager::getShadowFile() const {
     return *shadowFile;
 }
 
-void StorageManager::reclaimDroppedIndexes() {
-    std::shared_lock lck{mtx};
+bool StorageManager::reclaimDroppedIndexes(transaction_t retentionHorizon) {
+    bool reclaimed = false;
     auto* pageAllocator = dataFH->getPageManager();
-    for (const auto& [tableID, table] : tables) {
-        if (table->getTableType() != TableType::NODE) {
-            continue;
+    {
+        std::shared_lock lck{mtx};
+        for (const auto& [tableID, table] : tables) {
+            if (table->getTableType() != TableType::NODE) {
+                continue;
+            }
+            if (table->cast<NodeTable>().reclaimDroppedIndexes(*pageAllocator, retentionHorizon)) {
+                reclaimed = true;
+            }
         }
-        table->cast<NodeTable>().reclaimDroppedIndexes(*pageAllocator);
     }
+    if (indexRegistry.reclaimRetiredTableIndexes(retentionHorizon, pageAllocator)) {
+        reclaimed = true;
+    }
+    return reclaimed;
 }
 
 void StorageManager::reclaimDroppedTables(const Catalog& catalog) {
@@ -498,7 +549,10 @@ bool StorageManager::checkpoint(main::ClientContext* context, const Catalog& cat
         }
     }
     lck.unlock();
-    reclaimDroppedIndexes();
+    hasChanges =
+        checkpointConstraintIndexes(context, catalog, pageAllocator, INVALID_TRANSACTION) ||
+        hasChanges;
+    hasChanges = reclaimDroppedIndexes(INVALID_TRANSACTION) || hasChanges;
     reclaimDroppedTables(catalog);
     // Remove partition children (and their files) whose catalog entry is gone. Only the main
     // storage manager may sweep the registry: attached/graph catalogs don't contain the
@@ -563,7 +617,9 @@ bool StorageManager::checkpoint(main::ClientContext* context, const Catalog& cat
         }
     }
     lck.unlock();
-    reclaimDroppedIndexes();
+    hasChanges = checkpointConstraintIndexes(context, catalog, pageAllocator, retentionHorizon) ||
+                 hasChanges;
+    hasChanges = reclaimDroppedIndexes(retentionHorizon) || hasChanges;
     reclaimDroppedTables(catalog);
     // See the other overload: registry sweeps are main-storage-manager only.
     if (this == context->getDatabase()->getStorageManager()) {
@@ -583,12 +639,24 @@ std::unordered_map<table_id_t, uint64_t> StorageManager::captureChangeEpochs() c
 }
 
 bool StorageManager::vacuumInMemoryUpdates(transaction_t horizon) {
-    std::shared_lock lck{mtx};
     bool didWork = false;
-    for (const auto& [id, table] : tables) {
-        if (table->vacuumInMemoryUpdates(horizon)) {
-            didWork = true;
+    {
+        std::shared_lock lck{mtx};
+        for (const auto& [id, table] : tables) {
+            if (table->vacuumInMemoryUpdates(horizon)) {
+                didWork = true;
+            }
+            if (table->getTableType() == TableType::NODE &&
+                table->cast<NodeTable>().reclaimDroppedIndexesInMemory(horizon)) {
+                didWork = true;
+            }
         }
+    }
+    if (indexRegistry.reclaimRetiredTableIndexes(horizon, nullptr)) {
+        didWork = true;
+    }
+    if (indexRegistry.reclaimRetiredConstraintIndexesInMemory(horizon)) {
+        didWork = true;
     }
     return didWork;
 }
@@ -622,6 +690,15 @@ void StorageManager::finalizeCheckpoint(main::ClientContext& context) {
     for (auto& [id, table] : tables) {
         table->finalizeCheckpoint(context);
     }
+    std::unique_lock cLck{indexRegistry.getMutex()};
+    for (auto& [_, managed] : indexRegistry.getConstraintIndexesUnsafe()) {
+        if (managed.index != nullptr) {
+            managed.index->finalizeCheckpoint();
+        }
+    }
+    indexRegistry.getCheckpointedConstraintOIDsUnsafe().clear();
+    indexRegistry.getDroppedConstraintPageRangesUnsafe().clear();
+    indexRegistry.hasConstraintIndexChangesUnsafe() = false;
 }
 
 void StorageManager::rollbackCheckpoint(const Catalog& catalog, main::ClientContext* context) {
@@ -653,7 +730,180 @@ void StorageManager::rollbackCheckpoint(const Catalog& catalog, main::ClientCont
         }
         tables.at(tableEntry->getTableID())->rollbackCheckpoint();
     }
+    {
+        std::unique_lock cLck{indexRegistry.getMutex()};
+        auto& constraintIndexes = indexRegistry.getConstraintIndexesUnsafe();
+        auto& checkpointedOIDs = indexRegistry.getCheckpointedConstraintOIDsUnsafe();
+        for (const auto oid : checkpointedOIDs) {
+            if (const auto it = constraintIndexes.find(oid);
+                it != constraintIndexes.end() && it->second.index != nullptr) {
+                it->second.index->rollbackCheckpoint();
+            }
+        }
+        checkpointedOIDs.clear();
+        if (!indexRegistry.getDroppedConstraintPageRangesUnsafe().empty()) {
+            indexRegistry.hasConstraintIndexChangesUnsafe() = true;
+        }
+    }
     dataFH->getPageManager()->rollbackCheckpoint();
+}
+
+ArtPrimaryKeyIndex* StorageManager::getConstraintIndex(common::oid_t constraintOID) const {
+    return indexRegistry.getConstraintIndex(constraintOID).get();
+}
+
+std::shared_ptr<ArtPrimaryKeyIndex> StorageManager::getConstraintIndexShared(
+    common::oid_t constraintOID) const {
+    return indexRegistry.getLiveConstraintIndex(constraintOID);
+}
+
+void StorageManager::addConstraintIndex(common::oid_t constraintOID,
+    std::unique_ptr<ArtPrimaryKeyIndex> index) {
+    indexRegistry.addConstraintIndex(constraintOID,
+        std::shared_ptr<ArtPrimaryKeyIndex>(std::move(index)), inMemory);
+}
+
+void StorageManager::removeConstraintIndex(common::oid_t constraintOID) {
+    indexRegistry.removeConstraintIndexImmediate(constraintOID, inMemory);
+}
+
+void StorageManager::removeConstraintIndexOnRollback(common::oid_t constraintOID) {
+    indexRegistry.removeConstraintIndexOnRollback(constraintOID);
+}
+
+void StorageManager::retireConstraintIndexByOID(common::oid_t constraintOID,
+    common::transaction_t dropCommitTS) {
+    indexRegistry.retireConstraintIndexByOID(constraintOID, dropCommitTS);
+}
+
+std::shared_ptr<ArtPrimaryKeyIndex> StorageManager::replaceConstraintIndex(
+    common::oid_t constraintOID, std::unique_ptr<ArtPrimaryKeyIndex> newIndex) {
+    return indexRegistry.replaceConstraintIndex(constraintOID,
+        std::shared_ptr<ArtPrimaryKeyIndex>(std::move(newIndex)));
+}
+
+void StorageManager::restoreConstraintIndexOnRollback(common::oid_t constraintOID,
+    std::shared_ptr<ArtPrimaryKeyIndex> previousIndex) {
+    indexRegistry.restoreConstraintIndexOnRollback(constraintOID, std::move(previousIndex));
+}
+
+void StorageManager::retireConstraintIndex(std::shared_ptr<ArtPrimaryKeyIndex> oldIndex,
+    common::transaction_t dropCommitTS) {
+    indexRegistry.retireConstraintIndex(std::move(oldIndex), dropCommitTS);
+}
+
+bool StorageManager::checkpointConstraintIndexes(main::ClientContext* context,
+    const Catalog& catalog, PageAllocator& pageAllocator, transaction_t retentionHorizon) {
+    std::unordered_set<oid_t> liveOIDs;
+    for (const auto* entry : catalog.getConstraintEntries(&DUMMY_CHECKPOINT_TRANSACTION)) {
+        liveOIDs.insert(entry->getOID());
+    }
+    std::unique_lock lck{indexRegistry.getMutex()};
+    auto& constraintIndexes = indexRegistry.getConstraintIndexesUnsafe();
+    auto& droppedPages = indexRegistry.getDroppedConstraintPageRangesUnsafe();
+    auto& checkpointedOIDs = indexRegistry.getCheckpointedConstraintOIDsUnsafe();
+    auto& hasChanges = indexRegistry.hasConstraintIndexChangesUnsafe();
+    checkpointedOIDs.clear();
+    bool changed =
+        indexRegistry.drainReclaimableRetiredConstraintsLocked(retentionHorizon, inMemory);
+    changed = hasChanges || changed;
+    if (retentionHorizon == INVALID_TRANSACTION) {
+        for (auto it = constraintIndexes.begin(); it != constraintIndexes.end();) {
+            if (!liveOIDs.contains(it->first)) {
+                if (!inMemory && it->second.index != nullptr) {
+                    indexRegistry.recordDroppedConstraintPagesLocked(*it->second.index);
+                }
+                it = constraintIndexes.erase(it);
+                changed = true;
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (const auto& range : droppedPages) {
+        pageAllocator.freePageRange(range);
+        changed = true;
+    }
+    for (auto& [oid, managed] : constraintIndexes) {
+        if (managed.dropCommitTS != INVALID_TRANSACTION || managed.index == nullptr) {
+            continue;
+        }
+        if (managed.index->isDirty()) {
+            managed.index->checkpoint(context, pageAllocator, *shadowFile);
+            checkpointedOIDs.push_back(oid);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void StorageManager::serializeConstraintIndexes(const Catalog& catalog,
+    const Transaction* transaction, Serializer& ser) const {
+    auto constraintEntries = catalog.getConstraintEntries(transaction);
+    std::sort(constraintEntries.begin(), constraintEntries.end(),
+        [](const auto* a, const auto* b) { return a->getOID() < b->getOID(); });
+    std::shared_lock lck{indexRegistry.getMutex()};
+    const auto& constraintIndexes = indexRegistry.getConstraintIndexesUnsafe();
+    std::vector<std::pair<oid_t, const ArtPrimaryKeyIndex*>> toSerialize;
+    toSerialize.reserve(constraintEntries.size());
+    for (const auto* entry : constraintEntries) {
+        if (const auto it = constraintIndexes.find(entry->getOID());
+            it != constraintIndexes.end() && it->second.index != nullptr) {
+            toSerialize.emplace_back(entry->getOID(), it->second.index.get());
+        }
+    }
+    ser.writeDebuggingInfo("num_constraint_indexes");
+    ser.write<uint64_t>(toSerialize.size());
+    for (const auto& [oid, index] : toSerialize) {
+        ser.write<oid_t>(oid);
+        index->serialize(ser);
+    }
+}
+
+void StorageManager::deserializeConstraintIndexes(main::ClientContext* context,
+    Deserializer& deSer) {
+    static constexpr uint64_t MAX_CONSTRAINT_INDEXES = 1'000'000;
+    static constexpr uint64_t MAX_CONSTRAINT_STORAGE_INFO_SIZE = 1024 * 1024;
+    std::string key;
+    deSer.validateDebuggingInfo(key, "num_constraint_indexes");
+    uint64_t numConstraintIndexes = 0;
+    deSer.deserializeValue<uint64_t>(numConstraintIndexes);
+    if (numConstraintIndexes > MAX_CONSTRAINT_INDEXES) {
+        throw RuntimeException("The database file may be corrupted.");
+    }
+    std::unordered_map<oid_t, IndexRegistry::ManagedConstraintIndex> loadedIndexes;
+    loadedIndexes.reserve(numConstraintIndexes);
+    for (uint64_t i = 0; i < numConstraintIndexes; ++i) {
+        oid_t constraintOID = INVALID_OID;
+        deSer.deserializeValue<oid_t>(constraintOID);
+        auto indexInfo = IndexInfo::deserialize(deSer);
+        if (indexInfo.indexType != ArtPrimaryKeyIndex::UNIQUE_INDEX_TYPE_NAME ||
+            indexInfo.isPrimary || !indexInfo.isBuiltin) {
+            throw RuntimeException("The database file may be corrupted.");
+        }
+        uint64_t storageInfoSize = 0;
+        deSer.deserializeValue<uint64_t>(storageInfoSize);
+        if (storageInfoSize == 0 || storageInfoSize > MAX_CONSTRAINT_STORAGE_INFO_SIZE) {
+            throw RuntimeException("The database file may be corrupted.");
+        }
+        auto storageInfoBuffer = std::make_unique<uint8_t[]>(storageInfoSize);
+        deSer.read(storageInfoBuffer.get(), storageInfoSize);
+        if (loadedIndexes.contains(constraintOID)) {
+            throw RuntimeException("The database file may be corrupted.");
+        }
+        auto loaded = ArtPrimaryKeyIndex::load(context, this, std::move(indexInfo),
+            std::span<uint8_t>(storageInfoBuffer.get(), storageInfoSize));
+        auto artIndex = std::shared_ptr<ArtPrimaryKeyIndex>(
+            dynamic_cast_checked<ArtPrimaryKeyIndex*>(loaded.release()));
+        artIndex->clearDirty();
+        loadedIndexes.emplace(constraintOID,
+            IndexRegistry::ManagedConstraintIndex{std::move(artIndex), INVALID_TRANSACTION});
+    }
+    std::unique_lock lck{indexRegistry.getMutex()};
+    indexRegistry.getConstraintIndexesUnsafe() = std::move(loadedIndexes);
+    indexRegistry.getCheckpointedConstraintOIDsUnsafe().clear();
+    indexRegistry.getDroppedConstraintPageRangesUnsafe().clear();
+    indexRegistry.hasConstraintIndexChangesUnsafe() = false;
 }
 
 std::optional<std::reference_wrapper<const IndexType>> StorageManager::getIndexType(
@@ -709,6 +959,7 @@ void StorageManager::serialize(const Catalog& catalog, main::ClientContext* cont
             tables.at(info.oid)->serialize(ser);
         }
     }
+    serializeConstraintIndexes(catalog, &DUMMY_CHECKPOINT_TRANSACTION, ser);
 }
 
 void StorageManager::serialize(const Catalog& catalog, const Transaction& snapshotTxn,
@@ -755,6 +1006,7 @@ void StorageManager::serialize(const Catalog& catalog, const Transaction& snapsh
             tables.at(info.oid)->serialize(ser);
         }
     }
+    serializeConstraintIndexes(catalog, &snapshotTxn, ser);
 }
 
 void StorageManager::deserialize(main::ClientContext* context, const Catalog* catalog,
@@ -763,6 +1015,7 @@ void StorageManager::deserialize(main::ClientContext* context, const Catalog* ca
     deSer.validateDebuggingInfo(key, "num_node_tables");
     uint64_t numNodeTables = 0;
     deSer.deserializeValue<uint64_t>(numNodeTables);
+    deSer.validateLength(numNodeTables, sizeof(table_id_t));
     for (auto i = 0u; i < numNodeTables; i++) {
         deSer.validateDebuggingInfo(key, "table_id");
         table_id_t tableID = INVALID_TABLE_ID;
@@ -784,7 +1037,6 @@ void StorageManager::deserialize(main::ClientContext* context, const Catalog* ca
             sm.getTable(tableID)->deserialize(context, &sm, deSer);
             continue;
         }
-        tableNameCache[tableID] = tableEntry->getName();
         if (tableEntry->getStorageFormat() == StorageFormat::ICEBUG_DISK) {
             // Create icebug-disk-backed node table
             tables[tableID] =
@@ -813,6 +1065,7 @@ void StorageManager::deserialize(main::ClientContext* context, const Catalog* ca
     deSer.validateDebuggingInfo(key, "num_rel_groups");
     uint64_t numRelGroups = 0;
     deSer.deserializeValue<uint64_t>(numRelGroups);
+    deSer.validateLength(numRelGroups, sizeof(table_id_t));
     for (auto i = 0u; i < numRelGroups; i++) {
         deSer.validateDebuggingInfo(key, "rel_group_id");
         table_id_t relGroupID = INVALID_TABLE_ID;
@@ -824,6 +1077,7 @@ void StorageManager::deserialize(main::ClientContext* context, const Catalog* ca
         deSer.validateDebuggingInfo(key, "num_inner_rel_tables");
         uint64_t numInnerRelTables = 0;
         deSer.deserializeValue<uint64_t>(numInnerRelTables);
+        deSer.validateLength(numInnerRelTables);
         auto relGroupEntry = catalog->getTableCatalogEntry(&DUMMY_TRANSACTION, relGroupID)
                                  ->ptrCast<RelGroupCatalogEntry>();
         for (auto k = 0u; k < numInnerRelTables; k++) {
@@ -857,6 +1111,15 @@ void StorageManager::deserialize(main::ClientContext* context, const Catalog* ca
             }
             tables.at(info.oid)->deserialize(context, this, deSer);
         }
+    }
+    if (deSer.getStorageVersion() >= StorageVersionInfo::STORAGE_VERSION_54) {
+        deserializeConstraintIndexes(context, deSer);
+    } else {
+        std::unique_lock lck{indexRegistry.getMutex()};
+        indexRegistry.getConstraintIndexesUnsafe().clear();
+        indexRegistry.getCheckpointedConstraintOIDsUnsafe().clear();
+        indexRegistry.getDroppedConstraintPageRangesUnsafe().clear();
+        indexRegistry.hasConstraintIndexChangesUnsafe() = false;
     }
 }
 

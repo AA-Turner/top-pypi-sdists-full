@@ -214,6 +214,14 @@ void RelBatchInsert::appendNodeGroup(const RelGroupCatalogEntry& relGroupEntry, 
 
     auto* relTable = sharedState->table->ptrCast<RelTable>();
 
+    if (relInfo.direction == RelDataDirection::FWD) {
+        storage::UniqueConstraintChecker::checkAndRecordRelBatchInsert(
+            transaction->getClientContext(), relTable,
+            dynamic_cast_checked<const InMemChunkedCSRNodeGroup&>(*localState.chunkedGroup),
+            csrHeader, startNodeOffset, numNodes, relInfo.insertColumnIDs,
+            relInfo.outputDataColumns);
+    }
+
     InMemChunkedCSRNodeGroup sliceToWriteToDisk{
         dynamic_cast_checked<InMemChunkedCSRNodeGroup&>(*localState.chunkedGroup),
         relInfo.outputDataColumns};
@@ -270,8 +278,15 @@ void RelBatchInsert::finalizeInternal(ExecutionContext* context) {
     if (relInfo->direction == RelDataDirection::FWD) {
         DASSERT(relInfo->partitioningIdx == 0);
 
-        auto outputMsg = std::format("{} tuples have been copied to the {} table.",
-            sharedState->getNumRows(), relInfo->tableName);
+        auto* copyPartitionerState =
+            dynamic_cast<CopyPartitionerSharedState*>(partitionerSharedState.get());
+        const auto totalRowsCopied =
+            sharedState->getNumRows() +
+            (copyPartitionerState != nullptr ?
+                    copyPartitionerState->numLocalRowsInserted.load(std::memory_order_relaxed) :
+                    0);
+        auto outputMsg = std::format("{} tuples have been copied to the {} table.", totalRowsCopied,
+            relInfo->tableName);
         auto clientContext = context->clientContext;
         FactorizedTableUtils::appendStringToTable(sharedState->fTable.get(), outputMsg,
             MemoryManager::Get(*clientContext));
@@ -287,18 +302,6 @@ void RelBatchInsert::finalizeInternal(ExecutionContext* context) {
                 MemoryManager::Get(*context->clientContext));
             warningContext->defaultPopulateAllWarnings(context->queryID);
         }
-    }
-    // UNIQUE constraints are validated once at the end of the load (rather than per
-    // row): a violation aborts the transaction and discards the whole COPY. Group
-    // validation covers all (src, dst) pair tables, so cross-pair duplicates are caught.
-    // finalizeInternal runs once per stored direction (BWD first, then FWD), but only
-    // the FWD pass can see this COPY's rows: the BWD pass runs before any of them exist.
-    // Every constrained table has forward storage (enforced at bind time), so validating
-    // in the FWD branch alone halves the cost for default storage without missing
-    // duplicates.
-    if (relInfo->direction == RelDataDirection::FWD) {
-        storage::UniqueConstraintChecker::validateTableConstraints(context->clientContext,
-            sharedState->table->ptrCast<storage::RelTable>());
     }
     sharedState->numRows.store(0);
     sharedState->table->cast<RelTable>().setHasChanges();

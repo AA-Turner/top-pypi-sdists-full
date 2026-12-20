@@ -77,6 +77,37 @@ class AnnotationStyle(enum.Enum):
     '''
 
 
+@jsii.enum(jsii_type="projen.python.uvConfig.Attestations")
+class Attestations(enum.Enum):
+    '''(experimental) When to generate a PEP 740 publish attestation for each distribution.
+
+    :stability: experimental
+    :schema: Attestations
+    '''
+
+    AUTOMATIC = "AUTOMATIC"
+    '''(experimental) Sign when using trusted publishing on PyPI or TestPyPI.
+
+    (automatic)
+
+    :stability: experimental
+    '''
+    ALWAYS = "ALWAYS"
+    '''(experimental) Require signing, including on other indexes.
+
+    Fails without trusted publishing. (always)
+
+    :stability: experimental
+    '''
+    NEVER = "NEVER"
+    '''(experimental) Do not generate attestations.
+
+    Matching attestation files are still uploaded. (never)
+
+    :stability: experimental
+    '''
+
+
 @jsii.data_type(
     jsii_type="projen.python.uvConfig.AuditOptions",
     jsii_struct_bases=[],
@@ -589,10 +620,12 @@ class ForkStrategy(enum.Enum):
     jsii_struct_bases=[],
     name_mapping={
         "url": "url",
+        "artifact_base_url": "artifactBaseUrl",
         "authenticate": "authenticate",
         "cache_control": "cacheControl",
         "default": "default",
         "exclude_newer": "excludeNewer",
+        "exclude_newer_package": "excludeNewerPackage",
         "explicit": "explicit",
         "format": "format",
         "hash_algorithm": "hashAlgorithm",
@@ -606,10 +639,12 @@ class Index:
         self,
         *,
         url: builtins.str,
+        artifact_base_url: typing.Optional[builtins.str] = None,
         authenticate: typing.Optional["AuthPolicy"] = None,
         cache_control: typing.Optional[typing.Union["IndexCacheControl", typing.Dict[builtins.str, typing.Any]]] = None,
         default: typing.Optional[builtins.bool] = None,
         exclude_newer: typing.Optional["ExcludeNewerOverride"] = None,
+        exclude_newer_package: typing.Optional[typing.Mapping[builtins.str, "ExcludeNewerOverride"]] = None,
         explicit: typing.Optional[builtins.bool] = None,
         format: typing.Optional["IndexFormat"] = None,
         hash_algorithm: typing.Optional["IndexHashAlgorithm"] = None,
@@ -619,10 +654,12 @@ class Index:
     ) -> None:
         '''
         :param url: (experimental) The URL of the index. Expects to receive a URL (e.g., ``https://pypi.org/simple``) or a local path.
+        :param artifact_base_url: (experimental) The URL prefix from which this index serves package files. When this index is proxied, uv uses its ``artifact-base-url`` and the proxy's ``artifact-base-url`` to download packages without changing the URLs recorded in the lockfile. PyPI defaults to ``https://files.pythonhosted.org/packages/``.
         :param authenticate: (experimental) When uv should use authentication for requests to the index. Example:: [[tool.uv.index]] name = "my-index" url = "https://<omitted>/simple" authenticate = "always"
         :param cache_control: (experimental) Cache control configuration for this index. When set, these headers will override the server's cache control headers for both package metadata requests and artifact downloads:: [[tool.uv.index]] name = "my-index" url = "https://<omitted>/simple" cache-control = { api = "max-age=600", files = "max-age=3600" }
         :param default: (experimental) Mark the index as the default index. By default, uv uses PyPI as the default index, such that even if additional indexes are defined via ``[[tool.uv.index]]``, PyPI will still be used as a fallback for packages that aren't found elsewhere. To disable the PyPI default, set ``default = true`` on at least one other index. Marking an index as default will move it to the front of the list of indexes, such that it is given the highest priority when resolving packages.
         :param exclude_newer: (experimental) An index-specific ``exclude-newer`` cutoff. Accepts the same date, timestamp, and duration values as the global ``exclude-newer`` setting. Set this to ``false`` to disable ``exclude-newer`` for this index entirely. When set to a value, packages resolved from this index will use that cutoff instead of the globally-specified value, unless a package-specific ``exclude-newer-package`` override is present. This option is in preview and may change in any future release:: [tool.uv] exclude-newer = "2025-01-01T00:00:00Z" [[tool.uv.index]] name = "internal" url = "https://internal.example.com/simple" exclude-newer = "7 days"
+        :param exclude_newer_package: (experimental) Package-specific cutoffs for distributions resolved from this index. For each package, accepts the same date, timestamp, and duration values as the global ``exclude-newer`` setting. Set a package's value to ``false`` to disable ``exclude-newer`` for that package on this index. These override the index's ``exclude-newer`` value and the global cutoff. Top-level ``exclude-newer-package`` settings take precedence over these overrides. This option is in preview and may change in any future release:: [[tool.uv.index]] name = "internal" url = "https://internal.example.com/simple" exclude-newer = "7 days" exclude-newer-package = { example = false }
         :param explicit: (experimental) Mark the index as explicit. Explicit indexes will *only* be used when explicitly requested via a ``[tool.uv.sources]`` definition, as in:: [[tool.uv.index]] name = "pytorch" url = "https://download.pytorch.org/whl/cu130" explicit = true [tool.uv.sources] torch = { index = "pytorch" }
         :param format: (experimental) The format used by the index. Indexes can either be PEP 503-compliant (i.e., a PyPI-style registry implementing the Simple API) or structured as a flat list of distributions (e.g., ``--find-links``). In both cases, indexes can point to either local or remote resources.
         :param hash_algorithm: (experimental) The hash algorithm that must be used for distributions resolved from this index. If a distribution does not advertise a hash using this algorithm, lockfile generation will fail. This option is in preview and may change in any future release:: [[tool.uv.index]] name = "my-index" url = "https://<omitted>/simple" hash-algorithm = "sha256"
@@ -638,10 +675,12 @@ class Index:
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__075e56d66f36a514ad1fafdc5b03260161a84fb1d2c5ce8069204ee4b239111d)
             check_type(argname="argument url", value=url, expected_type=type_hints["url"])
+            check_type(argname="argument artifact_base_url", value=artifact_base_url, expected_type=type_hints["artifact_base_url"])
             check_type(argname="argument authenticate", value=authenticate, expected_type=type_hints["authenticate"])
             check_type(argname="argument cache_control", value=cache_control, expected_type=type_hints["cache_control"])
             check_type(argname="argument default", value=default, expected_type=type_hints["default"])
             check_type(argname="argument exclude_newer", value=exclude_newer, expected_type=type_hints["exclude_newer"])
+            check_type(argname="argument exclude_newer_package", value=exclude_newer_package, expected_type=type_hints["exclude_newer_package"])
             check_type(argname="argument explicit", value=explicit, expected_type=type_hints["explicit"])
             check_type(argname="argument format", value=format, expected_type=type_hints["format"])
             check_type(argname="argument hash_algorithm", value=hash_algorithm, expected_type=type_hints["hash_algorithm"])
@@ -651,6 +690,8 @@ class Index:
         self._values: typing.Dict[builtins.str, typing.Any] = {
             "url": url,
         }
+        if artifact_base_url is not None:
+            self._values["artifact_base_url"] = artifact_base_url
         if authenticate is not None:
             self._values["authenticate"] = authenticate
         if cache_control is not None:
@@ -659,6 +700,8 @@ class Index:
             self._values["default"] = default
         if exclude_newer is not None:
             self._values["exclude_newer"] = exclude_newer
+        if exclude_newer_package is not None:
+            self._values["exclude_newer_package"] = exclude_newer_package
         if explicit is not None:
             self._values["explicit"] = explicit
         if format is not None:
@@ -684,6 +727,22 @@ class Index:
         result = self._values.get("url")
         assert result is not None, "Required property 'url' is missing"
         return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def artifact_base_url(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The URL prefix from which this index serves package files.
+
+        When this index is proxied, uv uses its ``artifact-base-url`` and the proxy's
+        ``artifact-base-url`` to download packages without changing the URLs recorded in the
+        lockfile.
+
+        PyPI defaults to ``https://files.pythonhosted.org/packages/``.
+
+        :stability: experimental
+        :schema: Index#artifact-base-url
+        '''
+        result = self._values.get("artifact_base_url")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def authenticate(self) -> typing.Optional["AuthPolicy"]:
@@ -764,6 +823,33 @@ class Index:
         '''
         result = self._values.get("exclude_newer")
         return typing.cast(typing.Optional["ExcludeNewerOverride"], result)
+
+    @builtins.property
+    def exclude_newer_package(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, "ExcludeNewerOverride"]]:
+        '''(experimental) Package-specific cutoffs for distributions resolved from this index.
+
+        For each package, accepts the same date, timestamp, and duration values as the global
+        ``exclude-newer`` setting. Set a package's value to ``false`` to disable ``exclude-newer`` for that
+        package on this index.
+
+        These override the index's ``exclude-newer`` value and the global cutoff. Top-level
+        ``exclude-newer-package`` settings take precedence over these overrides.
+
+        This option is in preview and may change in any future release::
+
+           [[tool.uv.index]]
+           name = "internal"
+           url = "https://internal.example.com/simple"
+           exclude-newer = "7 days"
+           exclude-newer-package = { example = false }
+
+        :stability: experimental
+        :schema: Index#exclude-newer-package
+        '''
+        result = self._values.get("exclude_newer_package")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, "ExcludeNewerOverride"]], result)
 
     @builtins.property
     def explicit(self) -> typing.Optional[builtins.bool]:
@@ -2567,6 +2653,154 @@ class PrereleaseMode(enum.Enum):
     '''
 
 
+@jsii.data_type(
+    jsii_type="projen.python.uvConfig.ProxyIndex",
+    jsii_struct_bases=[],
+    name_mapping={
+        "artifact_base_url": "artifactBaseUrl",
+        "proxy_for": "proxyFor",
+        "url": "url",
+        "authenticate": "authenticate",
+        "cache_control": "cacheControl",
+        "ignore_error_codes": "ignoreErrorCodes",
+        "name": "name",
+    },
+)
+class ProxyIndex:
+    def __init__(
+        self,
+        *,
+        artifact_base_url: builtins.str,
+        proxy_for: builtins.str,
+        url: builtins.str,
+        authenticate: typing.Optional["AuthPolicy"] = None,
+        cache_control: typing.Optional[typing.Union["IndexCacheControl", typing.Dict[builtins.str, typing.Any]]] = None,
+        ignore_error_codes: typing.Optional[typing.Sequence[jsii.Number]] = None,
+        name: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''(experimental) A proxy for a package index.
+
+        :param artifact_base_url: (experimental) The URL prefix under which the proxy serves package files.
+        :param proxy_for: (experimental) The upstream index's name or Simple API URL.
+        :param url: (experimental) The proxy's Simple API endpoint.
+        :param authenticate: (experimental) When to authenticate requests to the proxy's Simple API.
+        :param cache_control: (experimental) Cache control headers for the proxy's Simple API and package files.
+        :param ignore_error_codes: (experimental) HTTP status codes to ignore when querying the proxy.
+        :param name: (experimental) The proxy's name, used for credential lookup.
+
+        :stability: experimental
+        :schema: ProxyIndex
+        '''
+        if isinstance(cache_control, dict):
+            cache_control = IndexCacheControl(**cache_control)
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__cfbc740c9f1fe7324bb548b4d49b1a421b31d48395e008891112e711873a5612)
+            check_type(argname="argument artifact_base_url", value=artifact_base_url, expected_type=type_hints["artifact_base_url"])
+            check_type(argname="argument proxy_for", value=proxy_for, expected_type=type_hints["proxy_for"])
+            check_type(argname="argument url", value=url, expected_type=type_hints["url"])
+            check_type(argname="argument authenticate", value=authenticate, expected_type=type_hints["authenticate"])
+            check_type(argname="argument cache_control", value=cache_control, expected_type=type_hints["cache_control"])
+            check_type(argname="argument ignore_error_codes", value=ignore_error_codes, expected_type=type_hints["ignore_error_codes"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "artifact_base_url": artifact_base_url,
+            "proxy_for": proxy_for,
+            "url": url,
+        }
+        if authenticate is not None:
+            self._values["authenticate"] = authenticate
+        if cache_control is not None:
+            self._values["cache_control"] = cache_control
+        if ignore_error_codes is not None:
+            self._values["ignore_error_codes"] = ignore_error_codes
+        if name is not None:
+            self._values["name"] = name
+
+    @builtins.property
+    def artifact_base_url(self) -> builtins.str:
+        '''(experimental) The URL prefix under which the proxy serves package files.
+
+        :stability: experimental
+        :schema: ProxyIndex#artifact-base-url
+        '''
+        result = self._values.get("artifact_base_url")
+        assert result is not None, "Required property 'artifact_base_url' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def proxy_for(self) -> builtins.str:
+        '''(experimental) The upstream index's name or Simple API URL.
+
+        :stability: experimental
+        :schema: ProxyIndex#proxy-for
+        '''
+        result = self._values.get("proxy_for")
+        assert result is not None, "Required property 'proxy_for' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def url(self) -> builtins.str:
+        '''(experimental) The proxy's Simple API endpoint.
+
+        :stability: experimental
+        :schema: ProxyIndex#url
+        '''
+        result = self._values.get("url")
+        assert result is not None, "Required property 'url' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def authenticate(self) -> typing.Optional["AuthPolicy"]:
+        '''(experimental) When to authenticate requests to the proxy's Simple API.
+
+        :stability: experimental
+        :schema: ProxyIndex#authenticate
+        '''
+        result = self._values.get("authenticate")
+        return typing.cast(typing.Optional["AuthPolicy"], result)
+
+    @builtins.property
+    def cache_control(self) -> typing.Optional["IndexCacheControl"]:
+        '''(experimental) Cache control headers for the proxy's Simple API and package files.
+
+        :stability: experimental
+        :schema: ProxyIndex#cache-control
+        '''
+        result = self._values.get("cache_control")
+        return typing.cast(typing.Optional["IndexCacheControl"], result)
+
+    @builtins.property
+    def ignore_error_codes(self) -> typing.Optional[typing.List[jsii.Number]]:
+        '''(experimental) HTTP status codes to ignore when querying the proxy.
+
+        :stability: experimental
+        :schema: ProxyIndex#ignore-error-codes
+        '''
+        result = self._values.get("ignore_error_codes")
+        return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
+
+    @builtins.property
+    def name(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The proxy's name, used for credential lookup.
+
+        :stability: experimental
+        :schema: ProxyIndex#name
+        '''
+        result = self._values.get("name")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "ProxyIndex(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
 @jsii.enum(jsii_type="projen.python.uvConfig.PythonDownloads")
 class PythonDownloads(enum.Enum):
     '''
@@ -3408,6 +3642,14 @@ class TargetTriple(enum.Enum):
 
     :stability: experimental
     '''
+    WASM32_HYPHEN_PYEMSCRIPTEN_UNDERSCORE_2026_UNDERSCORE_0 = "WASM32_HYPHEN_PYEMSCRIPTEN_UNDERSCORE_2026_UNDERSCORE_0"
+    '''(experimental) A wasm32 target using the ``pyemscripten_2026_0`` platform.
+
+    Meant for use with Python 3.14.
+    See `https://pyodide.org/en/stable/development/abi/314.html <https://pyodide.org/en/stable/development/abi/314.html>`_ (wasm32-pyemscripten_2026_0)
+
+    :stability: experimental
+    '''
     ARM64_HYPHEN_APPLE_HYPHEN_IOS = "ARM64_HYPHEN_APPLE_HYPHEN_IOS"
     '''(experimental) An ARM64 target for iOS device.
 
@@ -3429,6 +3671,30 @@ class TargetTriple(enum.Enum):
 
     By default, iOS 13.0 is used, but respects the ``IPHONEOS_DEPLOYMENT_TARGET``
     environment variable if set. (x86_64-apple-ios-simulator)
+
+    :stability: experimental
+    '''
+
+
+@jsii.enum(jsii_type="projen.python.uvConfig.TlsCaStore")
+class TlsCaStore(enum.Enum):
+    '''(experimental) A CA store used to verify TLS certificates.
+
+    :stability: experimental
+    :schema: TlsCaStore
+    '''
+
+    SYSTEM = "SYSTEM"
+    '''(experimental) The operating system's certificate store.
+
+    (system)
+
+    :stability: experimental
+    '''
+    BUNDLED = "BUNDLED"
+    '''(experimental) Mozilla roots bundled with uv.
+
+    (bundled)
 
     :stability: experimental
     '''
@@ -3801,6 +4067,7 @@ class TrustedPublishing(enum.Enum):
     name_mapping={
         "add_bounds": "addBounds",
         "allow_insecure_host": "allowInsecureHost",
+        "attestations": "attestations",
         "audit": "audit",
         "build_backend": "buildBackend",
         "build_constraint_dependencies": "buildConstraintDependencies",
@@ -3858,6 +4125,7 @@ class TrustedPublishing(enum.Enum):
         "prerelease_package": "prereleasePackage",
         "preview": "preview",
         "preview_features": "previewFeatures",
+        "proxy_index": "proxyIndex",
         "publish_url": "publishUrl",
         "pyodide_install_mirror": "pyodideInstallMirror",
         "pypy_install_mirror": "pypyInstallMirror",
@@ -3873,6 +4141,7 @@ class TrustedPublishing(enum.Enum):
         "resolution": "resolution",
         "sources": "sources",
         "system_certs": "systemCerts",
+        "tls_ca_store": "tlsCaStore",
         "torch_backend": "torchBackend",
         "trusted_publishing": "trustedPublishing",
         "upgrade": "upgrade",
@@ -3886,6 +4155,7 @@ class UvConfiguration:
         *,
         add_bounds: typing.Optional["AddBoundsKind"] = None,
         allow_insecure_host: typing.Optional[typing.Sequence[builtins.str]] = None,
+        attestations: typing.Optional["Attestations"] = None,
         audit: typing.Optional[typing.Union["AuditOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         build_backend: typing.Optional[typing.Union["BuildBackendSettings", typing.Dict[builtins.str, typing.Any]]] = None,
         build_constraint_dependencies: typing.Optional[typing.Sequence[typing.Any]] = None,
@@ -3943,6 +4213,7 @@ class UvConfiguration:
         prerelease_package: typing.Optional[typing.Mapping[builtins.str, "PrereleaseMode"]] = None,
         preview: typing.Optional[builtins.bool] = None,
         preview_features: typing.Any = None,
+        proxy_index: typing.Optional[typing.Sequence[typing.Union["ProxyIndex", typing.Dict[builtins.str, typing.Any]]]] = None,
         publish_url: typing.Optional[builtins.str] = None,
         pyodide_install_mirror: typing.Optional[builtins.str] = None,
         pypy_install_mirror: typing.Optional[builtins.str] = None,
@@ -3958,6 +4229,7 @@ class UvConfiguration:
         resolution: typing.Optional["ResolutionMode"] = None,
         sources: typing.Optional[typing.Mapping[builtins.str, typing.Sequence[typing.Any]]] = None,
         system_certs: typing.Optional[builtins.bool] = None,
+        tls_ca_store: typing.Optional[typing.Sequence["TlsCaStore"]] = None,
         torch_backend: typing.Optional["TorchMode"] = None,
         trusted_publishing: typing.Optional["TrustedPublishing"] = None,
         upgrade: typing.Optional[builtins.bool] = None,
@@ -3968,11 +4240,12 @@ class UvConfiguration:
 
         :param add_bounds: (experimental) The default version specifier when adding a dependency. When adding a dependency to the project, if no constraint or URL is provided, a constraint is added based on the latest compatible version of the package. By default, a lower bound constraint is used, e.g., ``>=1.2.3``. When ``--frozen`` is provided, no resolution is performed, and dependencies are always added without constraints. This option is in preview and may change in any future release.
         :param allow_insecure_host: (experimental) Allow insecure connections to host. Expects to receive either a hostname (e.g., ``localhost``), a host-port pair (e.g., ``localhost:8080``), or a URL (e.g., ``https://localhost``). WARNING: Hosts included in this list will not be verified against the system's certificate store. Only use ``--allow-insecure-host`` in a secure network with verified sources, as it bypasses SSL verification and could expose you to MITM attacks.
+        :param attestations: (experimental) Control when to generate PEP 740 publish attestations. With the ``pypi-attestations`` preview feature enabled, uv signs distributions by default when using trusted publishing on PyPI or TestPyPI. Use ``always`` to require signing, even on other indexes, or ``never`` to upload only attestations that already exist. Signing sends the filename and digest to Sigstore's public instance and records the signing identity and signature in its public transparency log.
         :param audit: 
         :param build_backend: (experimental) Configuration for the uv build backend. Note that those settings only apply when using the ``uv_build`` backend, other build backends (such as hatchling) have their own configuration.
         :param build_constraint_dependencies: (experimental) Constraints to apply when solving build dependencies. Build constraints are used to restrict the versions of build dependencies that are selected when building a package during resolution or installation. Including a package as a constraint will *not* trigger installation of the package during a build; instead, the package must be requested elsewhere in the project's build dependency graph. !!! note In ``uv lock``, ``uv sync``, and ``uv run``, uv will only read ``build-constraint-dependencies`` from the ``pyproject.toml`` at the workspace root, and will ignore any declarations in other workspace members or ``uv.toml`` files. Hashes can be included to verify downloaded build dependency archives. To provide hashes, use a table with ``requirement`` and ``hashes``. uv records these hashes in ``uv.lock``.
         :param cache_dir: (experimental) Path to the cache directory.
-        :param cache_keys: (experimental) The keys to consider when caching builds for the project. Cache keys enable you to specify the files or directories that should trigger a rebuild when modified. By default, uv will rebuild a project whenever the ``pyproject.toml``, ``setup.py``, or ``setup.cfg`` files in the project directory are modified, or if a ``src`` directory is added or removed, i.e.:: cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "setup.cfg" }, { dir = "src" }] As an example: if a project uses dynamic metadata to read its dependencies from a ``requirements.txt`` file, you can specify ``cache-keys = [{ file = "requirements.txt" }, { file = "pyproject.toml" }]`` to ensure that the project is rebuilt whenever the ``requirements.txt`` file is modified (in addition to watching the ``pyproject.toml``). Globs are supported, following the syntax of the ```glob`` <https://docs.rs/glob/0.3.1/glob/struct.Pattern.html>`_ crate. For example, to invalidate the cache whenever a ``.toml`` file in the project directory or any of its subdirectories is modified, you can specify ``cache-keys = [{ file = "*_/*.toml" }]``. Note that the use of globs can be expensive, as uv may need to walk the filesystem to determine whether any files have changed. Cache keys can also include version control information. For example, if a project uses ``setuptools_scm`` to read its version from a Git commit, you can specify ``cache-keys = [{ git = { commit = true }, { file = "pyproject.toml" }]`` to include the current Git commit hash in the cache key (in addition to the ``pyproject.toml``). Git tags are also supported via ``cache-keys = [{ git = { commit = true, tags = true } }]``. Cache keys can also include environment variables. For example, if a project relies on ``MACOSX_DEPLOYMENT_TARGET`` or other environment variables to determine its behavior, you can specify ``cache-keys = [{ env = "MACOSX_DEPLOYMENT_TARGET" }]`` to invalidate the cache whenever the environment variable changes. Cache keys only affect the project defined by the ``pyproject.toml`` in which they're specified (as opposed to, e.g., affecting all members in a workspace), and all paths and globs are interpreted as relative to the project directory.
+        :param cache_keys: (experimental) The keys to consider when caching builds for the project. Cache keys enable you to specify the files or directories that should trigger a rebuild when modified. By default, uv will rebuild a project whenever the ``pyproject.toml``, ``setup.py``, or ``setup.cfg`` files in the project directory are modified, or if a ``src`` directory is added or removed, i.e.:: cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "setup.cfg" }, { dir = "src" }] As an example: if a project uses dynamic metadata to read its dependencies from a ``requirements.txt`` file, you can specify ``cache-keys = [{ file = "requirements.txt" }, { file = "pyproject.toml" }]`` to ensure that the project is rebuilt whenever the ``requirements.txt`` file is modified (in addition to watching the ``pyproject.toml``). Globs are supported, following the syntax of the ```glob`` <https://docs.rs/glob/0.3.1/glob/struct.Pattern.html>`_ crate. For example, to invalidate the cache whenever a ``.toml`` file in the project directory or any of its subdirectories is modified, you can specify ``cache-keys = [{ file = "*_/*.toml" }]``. Note that the use of globs can be expensive, as uv may need to walk the filesystem to determine whether any files have changed. Cache keys can also include version control information. For example, if a project uses ``setuptools_scm`` to read its version from a Git commit, you can specify ``cache-keys = [{ git = { commit = true } }, { file = "pyproject.toml" }]`` to include the current Git commit hash in the cache key (in addition to the ``pyproject.toml``). Git tags are also supported via ``cache-keys = [{ git = { commit = true, tags = true } }]``. Cache keys can also include environment variables. For example, if a project relies on ``MACOSX_DEPLOYMENT_TARGET`` or other environment variables to determine its behavior, you can specify ``cache-keys = [{ env = "MACOSX_DEPLOYMENT_TARGET" }]`` to invalidate the cache whenever the environment variable changes. Cache keys only affect the project defined by the ``pyproject.toml`` in which they're specified (as opposed to, e.g., affecting all members in a workspace), and all paths and globs are interpreted as relative to the project directory.
         :param check_url: (experimental) Check an index URL for existing files to skip duplicate uploads. This option allows retrying publishing that failed after only some, but not all files have been uploaded, and handles error due to parallel uploads of the same file. Before uploading, the index is checked. If the exact same file already exists in the index, the file will not be uploaded. If an error occurred during the upload, the index is checked again, to handle cases where the identical file was uploaded twice in parallel. The exact behavior will vary based on the index. When uploading to PyPI, uploading the same file succeeds even without ``--check-url``, while most other indexes error. The index must provide one of the supported hashes (SHA-256, SHA-384, or SHA-512).
         :param compile_bytecode: (experimental) Compile Python files to bytecode after installation. By default, uv does not compile Python (``.py``) files to bytecode (``__pycache__/*.pyc``); instead, compilation is performed lazily the first time a module is imported. For use-cases in which start time is critical, such as CLI applications and Docker containers, this option can be enabled to trade longer installation times for faster start times. When enabled, uv will process the entire site-packages directory (including packages that are not being modified by the current operation) for consistency. Like pip, it will also ignore errors.
         :param concurrent_builds: (experimental) The maximum number of source distributions that uv will build concurrently at any given time. Defaults to the number of available CPU cores. Default: the number of available CPU cores.
@@ -4005,7 +4278,7 @@ class UvConfiguration:
         :param link_mode: (experimental) The method to use when installing packages from the global cache. Defaults to ``clone`` (also known as Copy-on-Write) on macOS and Linux, and ``hardlink`` on Windows. WARNING: The use of symlink link mode is discouraged, as they create tight coupling between the cache and the target environment. For example, clearing the cache (``uv cache clean``) will break all installed packages by way of removing the underlying source files. Use symlinks with caution. Default: clone``(also known as Copy-on-Write) on macOS and Linux, and``hardlink` on
         :param managed: (experimental) Whether the project is managed by uv. If ``false``, uv will ignore the project when ``uv run`` is invoked.
         :param minimum_libc_version: (experimental) The minimum libc versions to support when resolving for Linux. During universal resolution, wheels must support the configured libc versions to satisfy ``required-environments``. For example, ``{ glibc = "2.31" }`` accepts ``manylinux_2_17`` wheels as coverage, but not ``manylinux_2_34`` wheels. Both are retained in the lockfile so installation can select the best wheel for the current machine. An omitted libc is not required. Use ``required-environments`` to specify the Linux architectures to support. Each configured libc version needs compatible wheels for those environments. Generic Linux wheels do not constrain libc and can satisfy either implementation. Packages with a usable source distribution can still be selected. This setting is respected by ``uv lock`` and ``uv pip compile --universal``. This option is in preview and may change in any future release. Use ``--preview-features minimum-libc-version`` or configure ``preview-features = ["minimum-libc-version"]`` to disable the warning.
-        :param native_tls: (experimental) Whether to load TLS certificates from the platform's native certificate store. By default, uv uses bundled Mozilla root certificates. When enabled, this loads certificates from the platform's native certificate store instead. (Deprecated: use ``system-certs`` instead.)
+        :param native_tls: (experimental) Whether to load TLS certificates from the platform's native certificate store. Set ```tls-ca-store`` <#tls-ca-store>`_ to ``"system"`` in place of ``native-tls = true`` or ``"bundled"`` in place of ``native-tls = false``.
         :param no_binary: (experimental) Don't install pre-built wheels. The given packages will be built and installed from source. The resolver will still use pre-built wheels to extract package metadata, if available.
         :param no_binary_package: (experimental) Don't install pre-built wheels for a specific package.
         :param no_build: (experimental) Don't build source distributions. When enabled, uv will reuse cached wheels from previously built source distributions, but operations that require building a source distribution will exit with an error. First-party packages, such as projects in the workspace, will still be built. uv will also still build editable requirements, and their build backends may run arbitrary Python code.
@@ -4025,6 +4298,7 @@ class UvConfiguration:
         :param prerelease_package: (experimental) The strategy to use when considering pre-release versions for specific packages. Package-specific modes take precedence over the global ```prerelease`` <#prerelease>`_ mode. Accepts a dictionary mapping package names to any supported pre-release mode.
         :param preview: (experimental) Whether to enable all experimental, preview features. Use ``preview-features`` instead.
         :param preview_features: (experimental) Whether to enable specific or all experimental preview features. Unknown feature names are ignored with a warning.
+        :param proxy_index: (experimental) The proxy indexes to use when resolving and downloading packages. ``proxy-for`` selects the upstream index by name or Simple API URL. uv looks up packages at the proxy's ``url`` and downloads files under the proxy's ``artifact-base-url``. In lockfiles, uv records the upstream index URL. For package file URLs, uv replaces the proxy's ``artifact-base-url`` with the upstream index's ``artifact-base-url``.
         :param publish_url: (experimental) The URL for publishing packages to the Python package index (by default: `https://upload.pypi.org/legacy/ <https://upload.pypi.org/legacy/>`_).
         :param pyodide_install_mirror: (experimental) Mirror URL to use for downloading managed Pyodide installations. By default, managed Pyodide installations are downloaded from `GitHub <https://github.com/pyodide/pyodide/releases>`_. This variable can be set to a mirror URL to use a different source for Pyodide installations. The provided URL will replace ``https://github.com/pyodide/pyodide/releases/download`` in, e.g., ``https://github.com/pyodide/pyodide/releases/download/0.29.5/xbuildenv-0.29.5.tar.gz``. Distributions can be read from a local directory by using the ``file://`` URL scheme.
         :param pypy_install_mirror: (experimental) Mirror URL to use for downloading managed PyPy installations. By default, managed PyPy installations are downloaded from `downloads.python.org <https://downloads.python.org/>`_. This variable can be set to a mirror URL to use a different source for PyPy installations. The provided URL will replace ``https://downloads.python.org/pypy`` in, e.g., ``https://downloads.python.org/pypy/pypy3.8-v7.3.7-osx64.tar.bz2``. Distributions can be read from a local directory by using the ``file://`` URL scheme.
@@ -4039,7 +4313,8 @@ class UvConfiguration:
         :param required_version: (experimental) Enforce a requirement on the version of uv. If the version of uv does not meet the requirement at runtime, uv will exit with an error. Accepts a `PEP 440 <https://peps.python.org/pep-0440/>`_ specifier, like ``==0.5.0`` or ``>=0.5.0``.
         :param resolution: (experimental) The strategy to use when selecting between the different compatible versions for a given package requirement. By default, uv will use the latest compatible version of each package (``highest``).
         :param sources: (experimental) The sources to use when resolving dependencies. ``tool.uv.sources`` enriches the dependency metadata with additional sources, incorporated during development. A dependency source can be a Git repository, a URL, a local path, or an alternative registry. See `Dependencies <https://docs.astral.sh/uv/concepts/projects/dependencies/>`_ for more.
-        :param system_certs: (experimental) Whether to load TLS certificates from the platform's native certificate store. By default, uv uses bundled Mozilla root certificates. When enabled, this loads certificates from the platform's native certificate store instead.
+        :param system_certs: (experimental) Whether to load TLS certificates from the platform's native certificate store. Enabling this setting selects the same roots as setting ```tls-ca-store`` <#tls-ca-store>`_ to ``"system"``. When disabled, uv uses the bundled Mozilla roots (``"bundled"``).
+        :param tls_ca_store: (experimental) The certificate authority (CA) stores to trust when verifying TLS certificates. Use ``"system"`` for the operating system's certificate store or ``"bundled"`` for the Mozilla roots bundled with uv. To trust both, specify a list. Including ``"bundled"`` can restore trust in roots removed from the system store. Within a single file, uv prefers ``tls-ca-store`` over ```system-certs`` <#system-certs>`_ and ``system-certs`` over the deprecated ```native-tls`` <#native-tls>`_. If any file sets ``tls-ca-store``, the highest-priority file that sets any of these three options determines the entire selection. For example, ``system-certs = true`` or ``native-tls = true`` in the project's ``uv.toml`` overrides ``tls-ca-store = "bundled"`` in the user's ``uv.toml``. If no file sets ``tls-ca-store``, ``system-certs`` takes precedence over ``native-tls`` even when ``system-certs`` comes from a lower-priority file.
         :param torch_backend: (experimental) The backend to use when fetching packages in the PyTorch ecosystem. When set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem, and will instead use the defined backend. For example, when set to ``cpu``, uv will use the CPU-only PyTorch index; when set to ``cu126``, uv will use the PyTorch index for CUDA 12.6. The ``auto`` mode will attempt to detect the appropriate PyTorch index based on the currently installed CUDA drivers. This setting is only respected by ``uv pip`` commands. This option is in preview and may change in any future release.
         :param trusted_publishing: (experimental) Configure trusted publishing. By default, uv checks for trusted publishing when running in a supported environment, but ignores it if it isn't configured. uv's supported environments for trusted publishing include GitHub Actions and GitLab CI/CD.
         :param upgrade: (experimental) Allow package upgrades, ignoring pinned versions in any existing output file.
@@ -4063,6 +4338,7 @@ class UvConfiguration:
             type_hints = cached_type_hints(_typecheckingstub__dc04a41ac6b3f4657c0dca1f873f83584612a895d87f8c6a6b420bd4d56e6612)
             check_type(argname="argument add_bounds", value=add_bounds, expected_type=type_hints["add_bounds"])
             check_type(argname="argument allow_insecure_host", value=allow_insecure_host, expected_type=type_hints["allow_insecure_host"])
+            check_type(argname="argument attestations", value=attestations, expected_type=type_hints["attestations"])
             check_type(argname="argument audit", value=audit, expected_type=type_hints["audit"])
             check_type(argname="argument build_backend", value=build_backend, expected_type=type_hints["build_backend"])
             check_type(argname="argument build_constraint_dependencies", value=build_constraint_dependencies, expected_type=type_hints["build_constraint_dependencies"])
@@ -4120,6 +4396,7 @@ class UvConfiguration:
             check_type(argname="argument prerelease_package", value=prerelease_package, expected_type=type_hints["prerelease_package"])
             check_type(argname="argument preview", value=preview, expected_type=type_hints["preview"])
             check_type(argname="argument preview_features", value=preview_features, expected_type=type_hints["preview_features"])
+            check_type(argname="argument proxy_index", value=proxy_index, expected_type=type_hints["proxy_index"])
             check_type(argname="argument publish_url", value=publish_url, expected_type=type_hints["publish_url"])
             check_type(argname="argument pyodide_install_mirror", value=pyodide_install_mirror, expected_type=type_hints["pyodide_install_mirror"])
             check_type(argname="argument pypy_install_mirror", value=pypy_install_mirror, expected_type=type_hints["pypy_install_mirror"])
@@ -4135,6 +4412,7 @@ class UvConfiguration:
             check_type(argname="argument resolution", value=resolution, expected_type=type_hints["resolution"])
             check_type(argname="argument sources", value=sources, expected_type=type_hints["sources"])
             check_type(argname="argument system_certs", value=system_certs, expected_type=type_hints["system_certs"])
+            check_type(argname="argument tls_ca_store", value=tls_ca_store, expected_type=type_hints["tls_ca_store"])
             check_type(argname="argument torch_backend", value=torch_backend, expected_type=type_hints["torch_backend"])
             check_type(argname="argument trusted_publishing", value=trusted_publishing, expected_type=type_hints["trusted_publishing"])
             check_type(argname="argument upgrade", value=upgrade, expected_type=type_hints["upgrade"])
@@ -4145,6 +4423,8 @@ class UvConfiguration:
             self._values["add_bounds"] = add_bounds
         if allow_insecure_host is not None:
             self._values["allow_insecure_host"] = allow_insecure_host
+        if attestations is not None:
+            self._values["attestations"] = attestations
         if audit is not None:
             self._values["audit"] = audit
         if build_backend is not None:
@@ -4259,6 +4539,8 @@ class UvConfiguration:
             self._values["preview"] = preview
         if preview_features is not None:
             self._values["preview_features"] = preview_features
+        if proxy_index is not None:
+            self._values["proxy_index"] = proxy_index
         if publish_url is not None:
             self._values["publish_url"] = publish_url
         if pyodide_install_mirror is not None:
@@ -4289,6 +4571,8 @@ class UvConfiguration:
             self._values["sources"] = sources
         if system_certs is not None:
             self._values["system_certs"] = system_certs
+        if tls_ca_store is not None:
+            self._values["tls_ca_store"] = tls_ca_store
         if torch_backend is not None:
             self._values["torch_backend"] = torch_backend
         if trusted_publishing is not None:
@@ -4335,6 +4619,23 @@ class UvConfiguration:
         '''
         result = self._values.get("allow_insecure_host")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def attestations(self) -> typing.Optional["Attestations"]:
+        '''(experimental) Control when to generate PEP 740 publish attestations.
+
+        With the ``pypi-attestations`` preview feature enabled, uv signs distributions by default
+        when using trusted publishing on PyPI or TestPyPI. Use ``always`` to require signing, even
+        on other indexes, or ``never`` to upload only attestations that already exist.
+
+        Signing sends the filename and digest to Sigstore's public instance and records the
+        signing identity and signature in its public transparency log.
+
+        :stability: experimental
+        :schema: UvConfiguration#attestations
+        '''
+        result = self._values.get("attestations")
+        return typing.cast(typing.Optional["Attestations"], result)
 
     @builtins.property
     def audit(self) -> typing.Optional["AuditOptions"]:
@@ -4416,7 +4717,7 @@ class UvConfiguration:
         determine whether any files have changed.
 
         Cache keys can also include version control information. For example, if a project uses
-        ``setuptools_scm`` to read its version from a Git commit, you can specify ``cache-keys = [{ git = { commit = true }, { file = "pyproject.toml" }]``
+        ``setuptools_scm`` to read its version from a Git commit, you can specify ``cache-keys = [{ git = { commit = true } }, { file = "pyproject.toml" }]``
         to include the current Git commit hash in the cache key (in addition to the
         ``pyproject.toml``). Git tags are also supported via ``cache-keys = [{ git = { commit = true, tags = true } }]``.
 
@@ -4978,10 +5279,8 @@ class UvConfiguration:
     def native_tls(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Whether to load TLS certificates from the platform's native certificate store.
 
-        By default, uv uses bundled Mozilla root certificates. When enabled, this loads
-        certificates from the platform's native certificate store instead.
-
-        (Deprecated: use ``system-certs`` instead.)
+        Set ```tls-ca-store`` <#tls-ca-store>`_ to ``"system"`` in place of ``native-tls = true``
+        or ``"bundled"`` in place of ``native-tls = false``.
 
         :stability: experimental
         :schema: UvConfiguration#native-tls
@@ -5243,6 +5542,22 @@ class UvConfiguration:
         return typing.cast(typing.Any, result)
 
     @builtins.property
+    def proxy_index(self) -> typing.Optional[typing.List["ProxyIndex"]]:
+        '''(experimental) The proxy indexes to use when resolving and downloading packages.
+
+        ``proxy-for`` selects the upstream index by name or Simple API URL. uv looks up packages
+        at the proxy's ``url`` and downloads files under the proxy's ``artifact-base-url``.
+
+        In lockfiles, uv records the upstream index URL. For package file URLs, uv replaces
+        the proxy's ``artifact-base-url`` with the upstream index's ``artifact-base-url``.
+
+        :stability: experimental
+        :schema: UvConfiguration#proxy-index
+        '''
+        result = self._values.get("proxy_index")
+        return typing.cast(typing.Optional[typing.List["ProxyIndex"]], result)
+
+    @builtins.property
     def publish_url(self) -> typing.Optional[builtins.str]:
         '''(experimental) The URL for publishing packages to the Python package index (by default: `https://upload.pypi.org/legacy/ <https://upload.pypi.org/legacy/>`_).
 
@@ -5436,14 +5751,39 @@ class UvConfiguration:
     def system_certs(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Whether to load TLS certificates from the platform's native certificate store.
 
-        By default, uv uses bundled Mozilla root certificates. When enabled, this loads
-        certificates from the platform's native certificate store instead.
+        Enabling this setting selects the same roots as setting ```tls-ca-store`` <#tls-ca-store>`_
+        to ``"system"``. When disabled, uv uses the bundled Mozilla roots (``"bundled"``).
 
         :stability: experimental
         :schema: UvConfiguration#system-certs
         '''
         result = self._values.get("system_certs")
         return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def tls_ca_store(self) -> typing.Optional[typing.List["TlsCaStore"]]:
+        '''(experimental) The certificate authority (CA) stores to trust when verifying TLS certificates.
+
+        Use ``"system"`` for the operating system's certificate store or ``"bundled"`` for
+        the Mozilla roots bundled with uv. To trust both, specify a list. Including
+        ``"bundled"`` can restore trust in roots removed from the system store.
+
+        Within a single file, uv prefers ``tls-ca-store`` over ```system-certs`` <#system-certs>`_
+        and ``system-certs`` over the deprecated ```native-tls`` <#native-tls>`_.
+
+        If any file sets ``tls-ca-store``, the highest-priority file that sets any of these
+        three options determines the entire selection. For example, ``system-certs = true``
+        or ``native-tls = true`` in the project's ``uv.toml`` overrides ``tls-ca-store = "bundled"``
+        in the user's ``uv.toml``.
+
+        If no file sets ``tls-ca-store``, ``system-certs`` takes precedence over ``native-tls``
+        even when ``system-certs`` comes from a lower-priority file.
+
+        :stability: experimental
+        :schema: UvConfiguration#tls-ca-store
+        '''
+        result = self._values.get("tls_ca_store")
+        return typing.cast(typing.Optional[typing.List["TlsCaStore"]], result)
 
     @builtins.property
     def torch_backend(self) -> typing.Optional["TorchMode"]:
@@ -5640,6 +5980,7 @@ class WheelDataIncludes:
 __all__ = [
     "AddBoundsKind",
     "AnnotationStyle",
+    "Attestations",
     "AuditOptions",
     "AuthPolicy",
     "BuildBackendSettings",
@@ -5657,12 +5998,14 @@ __all__ = [
     "PipGroupName",
     "PipOptions",
     "PrereleaseMode",
+    "ProxyIndex",
     "PythonDownloads",
     "PythonPreference",
     "ResolutionMode",
     "SchemaConflictItem",
     "StaticMetadata",
     "TargetTriple",
+    "TlsCaStore",
     "ToolUvWorkspace",
     "TorchMode",
     "TrustedPublishing",
@@ -5718,10 +6061,12 @@ def _typecheckingstub__40119fb701476139f4f89afe787fc740c19de4b6a32684d3dd48077ce
 def _typecheckingstub__075e56d66f36a514ad1fafdc5b03260161a84fb1d2c5ce8069204ee4b239111d(
     *,
     url: builtins.str,
+    artifact_base_url: typing.Optional[builtins.str] = None,
     authenticate: typing.Optional[AuthPolicy] = None,
     cache_control: typing.Optional[typing.Union[IndexCacheControl, typing.Dict[builtins.str, typing.Any]]] = None,
     default: typing.Optional[builtins.bool] = None,
     exclude_newer: typing.Optional[ExcludeNewerOverride] = None,
+    exclude_newer_package: typing.Optional[typing.Mapping[builtins.str, ExcludeNewerOverride]] = None,
     explicit: typing.Optional[builtins.bool] = None,
     format: typing.Optional[IndexFormat] = None,
     hash_algorithm: typing.Optional[IndexHashAlgorithm] = None,
@@ -5824,6 +6169,19 @@ def _typecheckingstub__945d6160c5542e9b39ed19c707a1b0e7ee5ea909cc55041a32f162098
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__cfbc740c9f1fe7324bb548b4d49b1a421b31d48395e008891112e711873a5612(
+    *,
+    artifact_base_url: builtins.str,
+    proxy_for: builtins.str,
+    url: builtins.str,
+    authenticate: typing.Optional[AuthPolicy] = None,
+    cache_control: typing.Optional[typing.Union[IndexCacheControl, typing.Dict[builtins.str, typing.Any]]] = None,
+    ignore_error_codes: typing.Optional[typing.Sequence[jsii.Number]] = None,
+    name: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__5b46b2b7c2469ab6410378ad3f31dbc8765e96c46f61c3c1491291cc61b80c51(
     *,
     extra: typing.Optional[builtins.str] = None,
@@ -5856,6 +6214,7 @@ def _typecheckingstub__dc04a41ac6b3f4657c0dca1f873f83584612a895d87f8c6a6b420bd4d
     *,
     add_bounds: typing.Optional[AddBoundsKind] = None,
     allow_insecure_host: typing.Optional[typing.Sequence[builtins.str]] = None,
+    attestations: typing.Optional[Attestations] = None,
     audit: typing.Optional[typing.Union[AuditOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     build_backend: typing.Optional[typing.Union[BuildBackendSettings, typing.Dict[builtins.str, typing.Any]]] = None,
     build_constraint_dependencies: typing.Optional[typing.Sequence[typing.Any]] = None,
@@ -5913,6 +6272,7 @@ def _typecheckingstub__dc04a41ac6b3f4657c0dca1f873f83584612a895d87f8c6a6b420bd4d
     prerelease_package: typing.Optional[typing.Mapping[builtins.str, PrereleaseMode]] = None,
     preview: typing.Optional[builtins.bool] = None,
     preview_features: typing.Any = None,
+    proxy_index: typing.Optional[typing.Sequence[typing.Union[ProxyIndex, typing.Dict[builtins.str, typing.Any]]]] = None,
     publish_url: typing.Optional[builtins.str] = None,
     pyodide_install_mirror: typing.Optional[builtins.str] = None,
     pypy_install_mirror: typing.Optional[builtins.str] = None,
@@ -5928,6 +6288,7 @@ def _typecheckingstub__dc04a41ac6b3f4657c0dca1f873f83584612a895d87f8c6a6b420bd4d
     resolution: typing.Optional[ResolutionMode] = None,
     sources: typing.Optional[typing.Mapping[builtins.str, typing.Sequence[typing.Any]]] = None,
     system_certs: typing.Optional[builtins.bool] = None,
+    tls_ca_store: typing.Optional[typing.Sequence[TlsCaStore]] = None,
     torch_backend: typing.Optional[TorchMode] = None,
     trusted_publishing: typing.Optional[TrustedPublishing] = None,
     upgrade: typing.Optional[builtins.bool] = None,

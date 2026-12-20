@@ -728,6 +728,53 @@ def test_capability_machine_without_repo_checkout_is_not_capable() -> None:
     assert ft.capable_machines("macos", "other-repo", FLEET) == []
 
 
+def test_upstream_followup_after_edge_reaches_drive_queue_not_epic(monkeypatch) -> None:
+    """#4457: the cross-repo ref `run_followthrough` injects into the
+    follow-up's own `after` lands in the drive-queue `after=` list
+    `auto_queue_follow_ups` builds (so the follow-up actually waits on it)
+    but never in the epic's own Work order/`add_child` splice, which only
+    ever records same-repo issue numbers."""
+    monkeypatch.delenv(ft.NO_FOLLOWTHROUGH_ENV_VAR, raising=False)
+    enqueue = Enqueue()
+    ctx = ft.build_auto_queue_context(REPO, _cfg(auto_queue=True), enqueue=enqueue)
+    assert ctx is not None
+
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [_fake_upstream_outcome(number=9001, repo="quadraui")]
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION),
+        _UPSTREAM_PLAN,
+        process_upstream_gaps=fake_process,
+        auto_queue=ctx,
+    )
+    assert disp.action == ft.ACTION_FILED
+    assert enqueue.calls == [dict(
+        repo=REPO, issue=200, machine=None, after=["quadraui#9001"], position=None,
+    )]
+    assert writer.children == [(50, 200, ())]
+
+
+def test_upstream_followup_after_edge_needs_no_epic() -> None:
+    """A follow-up whose ONLY `after` edge is the injected cross-repo
+    upstream ref is not rejected for "declares `after` edges but has no
+    epic to record them in" (#4457) — that check exists for a same-repo
+    edge, which DOES need an epic's Work order to record it in; a
+    cross-repo ref is never spliced into any epic checklist at all (see
+    `_write_follow_ups`), so it needs no epic either."""
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [_fake_upstream_outcome(number=9001, repo="quadraui")]
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION, epic_number=None, epic_body=""),
+        _UPSTREAM_PLAN,
+        process_upstream_gaps=fake_process,
+    )
+    assert disp.action == ft.ACTION_FILED
+    assert not any("no epic to record" in r for r in disp.reasons)
+    assert writer.children == []
+
+
 def test_auto_queue_off_files_but_never_queues(monkeypatch) -> None:
     monkeypatch.delenv(ft.NO_FOLLOWTHROUGH_ENV_VAR, raising=False)
     enqueue = Enqueue()
@@ -1501,17 +1548,33 @@ integer line index is public.
 
 
 def _fake_upstream_outcome(repo="quadraui", title="Expose per-pane scroll offsets",
-                            number=9001, status="filed", detail="", parked=False):
+                            number=9001, status="filed", detail="", parked=False,
+                            upstream_repo=None):
     gap = SimpleNamespace(repo=repo, title=title)
+    # `upstream_repo` (`process_upstream_gaps`'s own RESOLVED coord repo
+    # name) defaults to `repo` — every real "filed"/"already-filed"/
+    # "deduped" outcome sets both to the same resolved name; a test that
+    # wants to exercise the "as written by the worker" vs. resolved-name
+    # distinction passes them separately.
+    resolved = upstream_repo if upstream_repo is not None else (repo if number is not None else None)
     return SimpleNamespace(gap=gap, status=status, number=number, detail=detail,
-                            parked=parked)
+                            parked=parked, upstream_repo=resolved)
 
 
-def test_upstream_blocked_partial_parks_without_closing() -> None:
-    """quadracalc#48's own shape: the worker's final message carries a
-    `BLOCKED_ON_UPSTREAM` marker. Follow-through must not plan or file an
-    ordinary follow-up for this — it files/links the upstream gap and
-    leaves the parent open as the tracker."""
+_UPSTREAM_PLAN = {
+    "items": [{"item": "f32 scroll offset", "verified_still_missing": True,
+               "evidence": "no f32 getter anywhere"}],
+    "follow_ups": [{"key": "f1", "title": "Expose f32 scroll offset consumer",
+                     "body": "Wire the new quadraui API in.", "files": ["coord/x.py"]}],
+}
+
+
+def test_upstream_blocked_partial_files_followup_after_upstream_and_closes() -> None:
+    """quadracalc#48's own shape, reworked (#4457): the worker's final
+    message carries a `BLOCKED_ON_UPSTREAM` marker. Follow-through files/
+    links the upstream gap, then plans and files an ORDINARY follow-up
+    whose own `after` carries the upstream ref — and closes the parent,
+    same as any other remainder, rather than leaving it open forever."""
     calls: list[tuple[str, str, int]] = []
 
     def fake_process(final_message, *, repo_name, issue_number):
@@ -1520,19 +1583,94 @@ def test_upstream_blocked_partial_parks_without_closing() -> None:
 
     disp, writer, sinks = _run(
         _partial(resolution_text=_UPSTREAM_RESOLUTION),
-        plan={},  # never read: the plan leg is never even dispatched
+        plan=_UPSTREAM_PLAN,
         process_upstream_gaps=fake_process,
     )
 
-    assert disp.action == ft.ACTION_UPSTREAM_PARKED
-    assert writer.closed == []
-    assert writer.created == []
+    assert disp.action == ft.ACTION_FILED
     assert len(calls) == 1
     assert calls[0][1:] == ("claude-coordinator", 101)
-    [(number, comment)] = writer.comments
-    assert number == 101
-    assert "quadraui#9001" in comment
-    assert not sinks.prompts  # the plan leg was never dispatched
+    # #4457: the upstream-gap note is folded into the SAME close comment,
+    # not posted as its own `comment_issue` call — it is only true once
+    # the parent actually closes, and must not re-post on a sweep that
+    # leaves the row open.
+    assert writer.comments == []
+    assert sinks.prompts  # the plan leg WAS dispatched this time
+    # #4457: the plan leg is told about the confirmed upstream ref before
+    # it ever runs, so it knows not to report the remainder `all_landed`.
+    assert "quadraui#9001" in sinks.prompts[0]
+    [closed_number, close_comment] = writer.closed[0]
+    assert closed_number == 101
+    assert "quadraui#9001" in close_comment
+    [created] = writer.created
+    assert disp.plan is not None
+    [fu] = disp.plan.follow_ups
+    assert fu.after == ("quadraui#9001",)
+    assert f"#{created['number']} —" in close_comment
+    # Non-blocking review concern: with `followthrough_auto_queue` off (as
+    # here — no `auto_queue` kwarg), nothing else records the cross-repo
+    # `after` edge anywhere the filed follow-up's own issue page shows —
+    # the body names it directly.
+    assert "Waits on: quadraui#9001" in created["body"]
+
+
+def test_upstream_blocked_partial_all_landed_plan_is_rejected_not_closed() -> None:
+    """#4457 review: a confirmed `BLOCKED_ON_UPSTREAM` gap means the
+    remainder is NOT fully landed. A plan leg that nonetheless reports
+    every item landed (so files no follow-up at all) must not be allowed
+    to close the parent — that would drop the just-confirmed upstream
+    dependency on the floor, with nothing left waiting on it. The upstream
+    gap itself still gets filed/linked (idempotent either way), but the
+    parent stays open, rejected, for the next sweep (or an operator) to
+    resolve."""
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [_fake_upstream_outcome()]
+
+    all_landed_plan = {
+        "items": [{"item": "f32 scroll offset", "verified_still_missing": False,
+                   "evidence": "coord/x.py:1"}],
+        "follow_ups": [],
+    }
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION),
+        plan=all_landed_plan,
+        process_upstream_gaps=fake_process,
+    )
+
+    assert disp.action == ft.ACTION_REJECTED
+    assert any("quadraui#9001" in r for r in disp.reasons)
+    assert writer.closed == []
+    assert writer.comments == []
+    assert sinks.alerts
+
+
+def test_upstream_blocked_partial_fully_deduped_plan_is_rejected_not_closed() -> None:
+    """A confirmed upstream gap plus a plan whose every follow-up is
+    `already_covered_by` an existing issue: nothing is filed or queued, so
+    the upstream wait would be recorded nowhere. The parent must stay open."""
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [_fake_upstream_outcome()]
+
+    deduped_plan = {
+        "items": [{"item": "f32 scroll offset", "verified_still_missing": True}],
+        "follow_ups": [
+            {"key": "a", "title": "t", "body": "", "already_covered_by": "#2440"},
+        ],
+    }
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION),
+        plan=deduped_plan,
+        process_upstream_gaps=fake_process,
+    )
+
+    assert disp.action == ft.ACTION_REJECTED
+    assert any("quadraui#9001" in r and "already_covered_by" in r for r in disp.reasons)
+    assert writer.closed == []
+    assert writer.created == []
+    assert writer.comments == []
+    assert sinks.alerts
 
 
 def test_upstream_blocked_partial_dry_run_does_not_write() -> None:
@@ -1550,40 +1688,39 @@ def test_upstream_blocked_partial_dry_run_does_not_write() -> None:
 
 
 def test_upstream_blocked_partial_write_failure_alerts() -> None:
+    """The write failure this covers is now downstream of the upstream-gap
+    filing (#4457, comment folded into the close) — a `close_issue` that
+    fails still alerts and reports `ACTION_WRITE_FAILED`, the same as any
+    other follow-through write failure."""
     def fake_process(final_message, *, repo_name, issue_number):
         return [_fake_upstream_outcome()]
 
-    class BrokenCommentWriter(FakeWriter):
-        def comment_issue(self, repo_name, number, *, body):
+    class BrokenCloseWriter(FakeWriter):
+        def close_issue(self, repo_name, number, *, comment):
             raise RuntimeError("boom")
 
     disp, writer, sinks = _run(
         _partial(resolution_text=_UPSTREAM_RESOLUTION),
-        plan={},
-        writer=BrokenCommentWriter(),
+        plan=_UPSTREAM_PLAN,
+        writer=BrokenCloseWriter(),
         process_upstream_gaps=fake_process,
     )
     assert disp.action == ft.ACTION_WRITE_FAILED
     assert sinks.alerts
 
 
-def test_upstream_already_parked_does_not_re_comment() -> None:
-    """Re-entry guard (#4079c review): once a key is already parked, a
-    repeat sweep must write nothing, not even a second comment."""
-    def must_not_be_called(final_message, *, repo_name, issue_number):
-        raise AssertionError("must not file/link again once already parked")
+def test_upstream_blocked_partial_has_no_already_parked_skip_param() -> None:
+    """#4457: there is no more `already_upstream_parked` re-entry guard —
+    a row whose latest decision-log entry already reads
+    `ACTION_UPSTREAM_PARKED` (recorded before this rework) is migrated by
+    simply running this same flow again on the next sweep, not skipped
+    forever. `coord.board_doctor.run_followthrough_sweep` no longer reads
+    `upstream_parked_keys` or passes any such argument here — confirmed by
+    `run_followthrough` accepting no keyword of that name at all."""
+    import inspect
 
-    disp, writer, sinks = _run(
-        _partial(resolution_text=_UPSTREAM_RESOLUTION),
-        plan={},
-        process_upstream_gaps=must_not_be_called,
-        already_upstream_parked=True,
-    )
-    assert disp.action == ft.ACTION_UPSTREAM_ALREADY_PARKED
-    assert not writer.wrote_anything
-    # Never recorded — recording would overwrite the original
-    # `ACTION_UPSTREAM_PARKED` entry `upstream_parked_keys` reads back.
-    assert not sinks.records
+    assert "already_upstream_parked" not in inspect.signature(ft.run_followthrough).parameters
+    assert not hasattr(ft, "ACTION_UPSTREAM_ALREADY_PARKED")
 
 
 def test_upstream_gap_unresolved_is_not_claimed_parked() -> None:
@@ -1608,22 +1745,28 @@ def test_upstream_gap_unresolved_is_not_claimed_parked() -> None:
 def test_upstream_gap_not_a_gap_parked_counts_as_resolved() -> None:
     """A `"not-a-gap"` outcome that parked the downstream row directly
     (#3930/#3977) has no upstream issue number and is still a legitimate
-    resolution — not a failure."""
+    resolution — not a failure. With nothing to name, the follow-up's own
+    `after` gets no injected ref and the parent still closes normally."""
     gap = SimpleNamespace(repo="quadraui", title="Expose per-pane scroll offsets")
-    outcome = SimpleNamespace(gap=gap, status="not-a-gap", number=None, detail="", parked=True)
+    outcome = SimpleNamespace(gap=gap, status="not-a-gap", number=None, detail="",
+                               parked=True, upstream_repo=None)
 
     def fake_process(final_message, *, repo_name, issue_number):
         return [outcome]
 
     disp, writer, sinks = _run(
         _partial(resolution_text=_UPSTREAM_RESOLUTION),
-        plan={},
+        plan=_UPSTREAM_PLAN,
         process_upstream_gaps=fake_process,
     )
-    assert disp.action == ft.ACTION_UPSTREAM_PARKED
-    [(number, comment)] = writer.comments
+    assert disp.action == ft.ACTION_FILED
+    assert writer.comments == []
+    [(number, close_comment)] = writer.closed
     assert number == 101
-    assert "not-a-gap" in comment
+    assert "not-a-gap" in close_comment
+    assert disp.plan is not None
+    [fu] = disp.plan.follow_ups
+    assert fu.after == ()
 
 
 def test_upstream_gap_not_a_gap_unparked_still_counts_as_resolved() -> None:
@@ -1645,15 +1788,43 @@ def test_upstream_gap_not_a_gap_unparked_still_counts_as_resolved() -> None:
 
     disp, writer, sinks = _run(
         _partial(resolution_text=_UPSTREAM_RESOLUTION),
-        plan={},
+        plan=_UPSTREAM_PLAN,
         process_upstream_gaps=fake_process,
     )
-    assert disp.action == ft.ACTION_UPSTREAM_PARKED
-    assert writer.closed == []
-    [(number, comment)] = writer.comments
+    assert disp.action == ft.ACTION_FILED
+    assert writer.comments == []
+    [(number, close_comment)] = writer.closed
     assert number == 101
-    assert "not-a-gap" in comment
-    assert sinks.records and sinks.records[0]["action"] == ft.ACTION_UPSTREAM_PARKED
+    assert "not-a-gap" in close_comment
+    assert sinks.records and sinks.records[0]["action"] == ft.ACTION_FILED
+
+
+def test_upstream_blocked_partial_already_filed_injects_parked_ref_into_followup() -> None:
+    """#4450's own repro shape, reworked for #4457: `process_upstream_gaps`
+    reports the gap `"already-filed"` (a previous pass, or the transition-
+    time capture, already filed it) rather than `"filed"` fresh — this
+    still carries the upstream ref, both into the filed follow-up's own
+    `after` AND into the recorded evidence, exactly like a fresh `"filed"`
+    outcome does."""
+    def fake_process(final_message, *, repo_name, issue_number):
+        return [_fake_upstream_outcome(status="already-filed", number=3536,
+                                        repo="quadraui")]
+
+    disp, writer, sinks = _run(
+        _partial(resolution_text=_UPSTREAM_RESOLUTION),
+        plan=_UPSTREAM_PLAN,
+        process_upstream_gaps=fake_process,
+    )
+    assert disp.action == ft.ACTION_FILED
+    assert sinks.records and sinks.records[0]["action"] == ft.ACTION_FILED
+    assert f"{ft.UPSTREAM_PARKED_REF_PREFIX}quadraui#3536" in sinks.records[0]["evidence"]
+    assert disp.plan is not None
+    [fu] = disp.plan.follow_ups
+    assert fu.after == ("quadraui#3536",)
+    assert writer.comments == []
+    [(number, close_comment)] = writer.closed
+    assert number == 101
+    assert "quadraui#3536" in close_comment and "already-filed" in close_comment
 
 
 class TestUpstreamParkedKeys:
@@ -1678,6 +1849,45 @@ class TestUpstreamParkedKeys:
     def test_unrelated_action_is_not_a_key(self) -> None:
         decisions = [{"key": "quadraui#48", "action": ft.ACTION_ALREADY_COVERED}]
         assert ft.upstream_parked_keys(decisions) == set()
+
+
+class TestUpstreamParkedRefs:
+    """:func:`coord.board_doctor_followthrough.upstream_parked_refs` (#4450)."""
+
+    def test_named_ref_is_read_back(self) -> None:
+        decisions = [{
+            "key": "quadpad#32",
+            "action": ft.ACTION_UPSTREAM_PARKED,
+            "evidence": [
+                "1 BLOCKED_ON_UPSTREAM marker(s) filed/linked; parent left "
+                "open as the tracker",
+                f"{ft.UPSTREAM_PARKED_REF_PREFIX}quadraui#3536",
+            ],
+        }]
+        assert ft.upstream_parked_refs(decisions) == {"quadpad#32": "quadraui#3536"}
+
+    def test_not_a_gap_park_names_nothing(self) -> None:
+        """A `"not-a-gap"` park has no real upstream issue to name — the
+        key is parked (`upstream_parked_keys`) but absent here."""
+        decisions = [{
+            "key": "quadpad#32",
+            "action": ft.ACTION_UPSTREAM_PARKED,
+            "evidence": ["1 BLOCKED_ON_UPSTREAM marker(s) filed/linked; "
+                         "parent left open as the tracker"],
+        }]
+        assert ft.upstream_parked_keys(decisions) == {"quadpad#32"}
+        assert ft.upstream_parked_refs(decisions) == {}
+
+    def test_a_later_non_parked_entry_for_the_same_key_wins(self) -> None:
+        decisions = [
+            {
+                "key": "quadpad#32",
+                "action": ft.ACTION_UPSTREAM_PARKED,
+                "evidence": [f"{ft.UPSTREAM_PARKED_REF_PREFIX}quadraui#3536"],
+            },
+            {"key": "quadpad#32", "action": ft.ACTION_FILED, "evidence": []},
+        ]
+        assert ft.upstream_parked_refs(decisions) == {}
 
 
 class TestFollowthroughSignature:

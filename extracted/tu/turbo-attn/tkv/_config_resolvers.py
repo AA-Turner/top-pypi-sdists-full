@@ -18,7 +18,30 @@ logger = logging.getLogger(__name__)
 # '', 'native_tq' and 'cuda_standalone' all select the same split-K CUDA
 # decode + Turbo split-D prefill path — the only engine there is. These are
 # the real values set in production / tests (e.g. TKV_ENGINE=native_tq).
-_VALID_ENGINES: tuple[str, ...] = ("", "native_tq", "cuda_standalone")
+_VALID_ENGINES: tuple[str, ...] = ("", "native_tq", "cuda_standalone", "triton")
+
+
+def should_use_triton_engine(device: object | None = None) -> bool:
+    """Return True when the portable pure-Triton engine should be used.
+
+    Selected explicitly via ``TKV_ENGINE=triton``, or automatically when
+    running on non-CUDA accelerators (AMD ROCm via ``torch.version.hip``
+    or Intel XPU).
+    """
+    import torch
+
+    eng = resolve_engine()
+    if eng == "triton":
+        return True
+    if eng in ("native_tq", "cuda_standalone"):
+        return False
+    if getattr(torch.version, "hip", None) is not None:
+        return True
+    if device is not None:
+        dev = torch.device(device)
+        if dev.type == "xpu":
+            return True
+    return False
 
 
 def resolve_engine() -> str:

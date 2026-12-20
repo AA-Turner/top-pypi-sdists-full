@@ -44,6 +44,31 @@ class LoadConfigTest(unittest.TestCase):
     def _dict_to_env(self, d):
         return {f"CAN_{k.upper()}": str(v) for k, v in d.items()}
 
+    def _load_config_isolated(self, config=None, rc=None):
+        missing_file = f"{self.test_dir}/missing.conf"
+        with (
+            unittest.mock.patch.object(can, "rc", rc if rc is not None else {}),
+            unittest.mock.patch.dict("os.environ", {}, clear=True),
+        ):
+            return can.util.load_config(path=missing_file, config=config)
+
+    def test_legacy_bustype_does_not_modify_config_argument(self):
+        for extra in ({}, {"interface": ""}, {"interface": "virtual"}):
+            with self.subTest(interface=extra.get("interface", "<missing>")):
+                original = {"bustype": "virtual", "channel": "0", **extra}
+                supplied = original.copy()
+                result = self._load_config_isolated(config=supplied)
+                self.assertEqual(result, {"interface": "virtual", "channel": 0})
+                self.assertEqual(supplied, original)
+
+    def test_legacy_bustype_does_not_modify_can_rc(self):
+        original = {"bustype": "virtual", "channel": "0"}
+        rc = original.copy()
+        for _ in range(2):
+            result = self._load_config_isolated(rc=rc)
+            self.assertEqual(result, {"interface": "virtual", "channel": 0})
+        self.assertEqual(rc, original)
+
     def test_config_default(self):
         tmp_config = self._gen_configration_file(["default"])
         config = can.util.load_config(path=tmp_config)
@@ -85,6 +110,38 @@ class LoadConfigTest(unittest.TestCase):
         expected = self.configuration_out["one"].copy()
         expected.update({"interface": "socketcan", "channel": 3, "bitrate": 250000})
         self.assertEqual(config, expected)
+
+    def test_listen_only_is_normalized_to_bool(self):
+        """
+        Test Scope:
+            Normalization of the listen_only config value.
+        Preconditions:
+            No config file, environment or rc values.
+        Events:
+            Load configs with listen_only given as "1", "0", "true" and "false",
+            then as None, then as "off".
+        Evaluate:
+            The loaded listen_only value is the matching bool; None leaves
+            listen_only out of the loaded config; "off" raises ValueError.
+        """
+        for value, expected in (
+            ("1", True),
+            ("0", False),
+            ("true", True),
+            ("false", False),
+        ):
+            config = self._load_config_isolated(
+                config={"interface": "virtual", "listen_only": value}
+            )
+            self.assertIs(config["listen_only"], expected)
+        config = self._load_config_isolated(
+            config={"interface": "virtual", "listen_only": None}
+        )
+        self.assertNotIn("listen_only", config)
+        with self.assertRaises(ValueError):
+            self._load_config_isolated(
+                config={"interface": "virtual", "listen_only": "off"}
+            )
 
 
 if __name__ == "__main__":

@@ -23,7 +23,12 @@ if _vllm_is_present():
     from vllm.v1.attention.backends.flash_attn import (
         FlashAttentionMetadata,
     )
-    from vllm.v1.kv_cache_interface import FullAttentionSpec, SlidingWindowSpec
+
+    try:
+        from vllm.v1.kv_cache_interface import FullAttentionSpec, SlidingWindowSpec
+    except ImportError:  # vLLM >= 0.35 unified both into AttentionSpec
+        from vllm.v1.kv_cache_interface import AttentionSpec as FullAttentionSpec
+        from vllm.v1.kv_cache_interface import AttentionSpec as SlidingWindowSpec
 
     from tkv.integrations.vllm._vendored_fa_metadata_builder import (
         FlashAttentionMetadataBuilder,

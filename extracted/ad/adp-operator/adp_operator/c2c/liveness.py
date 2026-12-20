@@ -341,6 +341,19 @@ class LivenessMonitor:
             if peer is None:
                 self._drop_outbound(peer_id)
                 continue
+            with self._lock:
+                connected_instance_id = self._connection_instances.get(
+                    peer_id
+                )
+            current_instance_id = peer.get("instance_id")
+            if current_instance_id != connected_instance_id:
+                self._drop_outbound(peer_id)
+                logging.info(
+                    "[存活] 节点实例已替换，关闭旧观察连接: "
+                    "peer_node=%s old_instance=%s new_instance=%s",
+                    peer_id, connected_instance_id, current_instance_id,
+                )
+                continue
             self._observe(peer_id, peer)
 
     def _connect_missing_neighbors(

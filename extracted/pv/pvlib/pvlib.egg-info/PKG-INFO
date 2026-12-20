@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pvlib
-Version: 0.16.1
+Version: 0.16.2
 Summary: A set of functions and classes for simulating the performance of photovoltaic energy systems.
 Home-page: https://github.com/pvlib/pvlib-python
 Author-email: pvlib python Developers <pvlib-admin@googlegroups.com>
@@ -28,7 +28,7 @@ Requires-Dist: tzdata
 Provides-Extra: optional
 Requires-Dist: cython; extra == "optional"
 Requires-Dist: ephem; extra == "optional"
-Requires-Dist: nrel-pysam; extra == "optional"
+Requires-Dist: nlr-pysam; extra == "optional"
 Requires-Dist: numba>=0.17.0; extra == "optional"
 Requires-Dist: solarfactors>=1.6.1; extra == "optional"
 Requires-Dist: statsmodels; extra == "optional"

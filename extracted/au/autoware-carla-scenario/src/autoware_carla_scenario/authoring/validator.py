@@ -16,7 +16,15 @@ import keyword
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import Annotated, Any, Literal, Optional, get_args, get_origin
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+    get_args,
+    get_origin,
+)
 
 from .models import (
     AUTO_MODEL,
@@ -43,7 +51,13 @@ from .models import (
     color_attribute,
     condition_refs,
 )
-from ..route.model import anchor_problem, parse_anchor, parse_cross, parse_route_search
+from ..route.model import (
+    anchor_problem,
+    parse_anchor,
+    parse_cross,
+    parse_route_search,
+    same_name,
+)
 from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
@@ -106,6 +120,9 @@ from .registry import (
     read_bool,
     searchable_lanelet_fields,
 )
+
+if TYPE_CHECKING:
+    from pydantic import ValidationError
 
 __all__ = [
     "Issue",
@@ -2111,7 +2128,7 @@ def _check_entity_numbers(out: _Collector, path: str, entity: Entity) -> None:
     speed = _plain_number(entity.initial_speed_kmh)
     numbers: list[tuple[str, float]] = [
         ("initial_speed_kmh", speed),
-        ("spawn.s.value", entity.spawn.s.value),
+        ("spawn.s.value", _plain_number(entity.spawn.s.value)),
         ("spawn.t", entity.spawn.t),
         ("spawn.heading", entity.spawn.heading),
     ]
@@ -3479,18 +3496,27 @@ def _resolved(
     try:
         resolved = resolve_document(document, values=values, strict=False)
     except ValidationError as exc:
-        written = _written_paths(kind_choices)
-        for error in exc.errors():
-            if error["type"] == "string_type":
-                # The expression branch of a number-or-expression field.
-                continue
-            out.issues.append(
-                written(
-                    Issue("error", _loc_path(error["loc"]), f"{label}: {error['msg']}.")
-                )
-            )
+        out.issues.extend(resolution_issues(exc, kind_choices, label))
         return None, kind_choices
     return resolved, kind_choices
+
+
+def resolution_issues(
+    exc: ValidationError, kind_choices: Mapping[int, int], label: str = ""
+) -> tuple[Issue, ...]:
+    """The errors of *exc*, raised by :func:`~.parameters.resolve_document`
+    when a value an expression gives is one its field refuses (a negative
+    size), as issues at the paths their fields have as written
+    (:func:`_written_paths`, *kind_choices* the choice each entity whose kind
+    is chosen takes), each message after *label* when one is given."""
+    written = _written_paths(kind_choices)
+    prefix = f"{label}: " if label else ""
+    return tuple(
+        written(Issue("error", _loc_path(error["loc"]), f"{prefix}{error['msg']}."))
+        for error in exc.errors()
+        # The expression branch of a number-or-expression field.
+        if error["type"] != "string_type"
+    )
 
 
 def _case_report(
@@ -3975,13 +4001,19 @@ def _crossing_unasked(
     """Why a place where the path from *approach* (turning *turn*, the
     *path*-th) through junction *junction* crosses the ego's route may not
     exist on every match -- the route search does not ask for it with
-    ``crosses: yes`` -- or ``None`` when it does (or there is no such
-    junction, reported elsewhere)."""
+    ``crosses: yes`` -- or ``None`` when it does, or may on some maps (an
+    entry naming the approach or turn by the traffic, the anchor by
+    direction, or the other way round: :func:`~..route.model.same_name`), or
+    there is no such junction (reported elsewhere)."""
     segments = [s for s in route.segments if s.kind == "junction"]
     if junction < 0 or junction >= len(segments):
         return None
     for entry in segments[junction].paths:
-        if entry.approach != approach or (turn is not None and entry.turn != turn):
+        # A side named by the traffic (kerb) and one by direction (left) may
+        # be the same on the map: such an entry may ask for it.
+        if same_name(entry.approach, approach) is False or (
+            turn is not None and same_name(entry.turn, turn) is False
+        ):
             continue
         if entry.path != path:
             continue

@@ -89,6 +89,24 @@ class BypassLatentMqaAttend:
         out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Split-K paged latent-MQA decode over the packed native slab."""
+        from tkv.config import should_use_triton_engine
+
+        if should_use_triton_engine(q.device):
+            from tkv.kernels.triton_mla_attn import triton_latent_mqa_decode
+
+            return triton_latent_mqa_decode(
+                q,
+                kv_cache,
+                block_table,
+                seq_lens,
+                scale=self.scale,
+                page_size=int(kv_cache.shape[1]),
+                rope_head_dim=self.slot.rope_dim,
+                group=self.slot.group,
+                out=out,
+                sliding_window=self.sliding_window,
+            )
+
         from tkv.kernels.turbo_attn_decode_latent_mqa import tq_latent_mqa_batch_decode
 
         return tq_latent_mqa_batch_decode(

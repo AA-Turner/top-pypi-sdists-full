@@ -5,16 +5,13 @@
 
 """Non-mutating full-context processing through existing mhctools backends."""
 
-from importlib import metadata, util
 import math
 from numbers import Real
-from pathlib import Path
 
 import mhctools
 from mhctools import PeptideInput
 from mhctools.cleavage import CleavageModel
 
-from .file_digest import file_sha256
 from .cleavage_profile import (
     CleavageProfile, profile_from_cleavage_result, profile_from_residue_scores,
 )
@@ -27,28 +24,9 @@ def _inputs(peptides):
     return peptides
 
 
-def _pepsickle_model_identity(human_only):
-    """Fingerprint the weights actually found on this interpreter's import path."""
-    identity_error = ""
-    try:
-        spec = util.find_spec("pepsickle")
-    except (ImportError, ValueError) as error:
-        spec, identity_error = None, str(error)
-    digest = ""
-    version = "unknown"
-    if spec is not None:
-        try:
-            version = metadata.version("pepsickle")
-        except metadata.PackageNotFoundError:
-            pass
-        if spec.origin:
-            path = Path(spec.origin).parent / "trained_model_dict.pickle"
-            try:
-                if path.is_file():
-                    digest = file_sha256(path)
-            except OSError as error:
-                identity_error = str(error)
-    model = CleavageModel(
+def pepsickle_audit_model(human_only, version):
+    """Describe the epitope model and retain the selected runtime's version."""
+    return CleavageModel(
         name="pepsickle-epitope-human" if human_only else "pepsickle-epitope-mammal",
         version=version, enzyme="proteasome", uniprot="", species="",
         compartments=("proteasomal",), evidence="quantitative_model",
@@ -60,7 +38,34 @@ def _pepsickle_model_identity(human_only):
                     "Human-only training is experimental and uses fewer observations.",
         score_name="cleavage_probability", score_units="dimensionless",
         scored_endpoint="site_cleavage")
-    return model, digest, identity_error
+
+
+def verified_pepsickle_batch(predictor, sequences, status):
+    """Return the scores and model metadata verified together by MHCtools.
+
+    Parameters
+    ----------
+    predictor : mhctools.Pepsickle
+        Predictor selected for this batch.
+    sequences : iterable of str
+        Unique source sequences.
+    status : mhctools.PepsickleRuntimeStatus
+        Availability probe for the requested model.
+
+    Returns
+    -------
+    tuple
+        Per-sequence scores and the worker's model identity.
+    """
+    identity = status.identity
+    if identity is None:
+        raise ValueError("Missing runtime identity for the selected Pepsickle model")
+    outputs, metadata = predictor.cleavage_batch(sequences)
+    if (metadata["software_version"] != identity["package_version"]
+            or metadata["weights_sha256"] != identity["weights_sha256"]):
+        raise ValueError("Pepsickle runtime changed after the model check. "
+                         "Restart the run with a stable Pepsickle environment.")
+    return outputs, metadata
 
 
 def audit_pepsickle_inputs(peptides, *, human_only=False, threshold=.5):
@@ -77,7 +82,7 @@ def audit_pepsickle_inputs(peptides, *, human_only=False, threshold=.5):
         raise ValueError("Invalid Pepsickle model settings")
     if not peptides:
         return ()
-    model, digest, identity_error = _pepsickle_model_identity(human_only)
+    status = mhctools.pepsickle_runtime_status("epitope", human_only=human_only)
     backend_version = mhctools.__version__
     settings = (
         ("human_only", str(human_only)),
@@ -90,26 +95,29 @@ def audit_pepsickle_inputs(peptides, *, human_only=False, threshold=.5):
     )
     eligible = tuple(dict.fromkeys(p.sequence for p in peptides
                                   if p.n_term == p.c_term == "free"))
-    outputs, batch_error = {}, None
-    if eligible and digest:
+    outputs, batch_error, identity = {}, None, None
+    if eligible and status.available:
         try:
             predictor = mhctools.Pepsickle(
                 human_only=human_only, threshold=threshold, isolate_subprocess=True)
-            outputs = predictor.cleavage_probs_many(eligible)
+            outputs, identity = verified_pepsickle_batch(predictor, eligible, status)
             if not isinstance(outputs, dict) or set(outputs) != set(eligible):
                 raise ValueError("Processing batch did not return exactly the requested contexts")
         except Exception as error:
             batch_error = str(error) or type(error).__name__
+            identity = None
+    model = pepsickle_audit_model(human_only, identity["software_version"] if identity else "unknown")
+    digest = identity["weights_sha256"] if identity else ""
     profiles = []
     for peptide in peptides:
         if peptide.n_term != "free" or peptide.c_term != "free":
             profile = CleavageProfile(
                 peptide, model, "unassessed", reason_codes=("unsupported_terminal_chemistry",),
                 backend_version=backend_version, model_asset_sha256=digest, settings=settings)
-        elif not digest:
+        elif not status.available:
             profile = CleavageProfile(
                 peptide, model, "unassessed", reason_codes=("pepsickle_model_assets_unavailable",),
-                error_message=identity_error,
+                error_message=status.detail,
                 backend_version=backend_version, model_asset_sha256=digest, settings=settings)
         elif batch_error is not None:
             profile = CleavageProfile(

@@ -343,7 +343,7 @@ class RunSamples:
     def live_url(self, key: str, *, upstream: str, can_cancel: bool = False) -> str:
         """The model URL to give one sample's agent (rl-next W35): Probe's local rollout proxy forwards its calls to
         ``upstream`` (the API root it would call, `http://router:30000/v1`) byte for byte and records the sample's
-        progress and, while watched, its turns. ``can_cancel``: `probe samples cancel` may stop it (its calls then
+        progress and, while watched, its turns. ``can_cancel``: `probe episodes cancel` may stop it (its calls then
         answer `403 probe_canceled`); off by default. Call after `attempt_start`. Returns ``upstream`` itself when
         the proxy is off (`PROBE_LIVE_PROXY=0`), cannot start, or fails its health check. Never raises."""
 
@@ -741,7 +741,7 @@ class RunSamples:
             effect = ("its samples cannot be asked to do it" if what.startswith("on_")
                       else "an ask it cannot do is refused with the generic reason" if what == "refuse"
                       else "its samples call the model server directly" if what == "live_url"
-                      else "`probe samples live` misses those samples" if what.startswith("attempt_")
+                      else "`probe episodes live` misses those samples" if what.startswith("attempt_")
                       else "that sample was sent without its files" if what == "log files"
                       else "that item was left out (a final sample still counts in its step's seal)")
             _diagnostics.warn(

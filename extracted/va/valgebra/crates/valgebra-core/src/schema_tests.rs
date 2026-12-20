@@ -82,9 +82,9 @@ fn patterns_are_read_from_every_node_that_holds_one() {
     found.sort_unstable();
     assert_eq!(found, ["a", "b", "c", "d"]);
     assert_eq!(Schema::Str.patterns(), Vec::<&str>::new());
-    // The walk that measures a tree says whether it holds one, at its root, in
-    // a node below it, or nowhere.
-    let holds = |schema: &Schema| schema.measure(&|_| true).holds_a_pattern;
+    // The walk that measures a tree finds one at its root, in a node below
+    // it, or nowhere.
+    let holds = |schema: &Schema| !schema.patterns().is_empty();
     assert!(holds(&tree));
     assert!(holds(&refined("a")));
     assert!(!holds(&Schema::refine(
@@ -1326,7 +1326,7 @@ fn a_rewrite_of_one_child_keeps_the_rest_of_its_node() {
 /// than child schemas. Neither measure can read a child the other misses.
 #[test]
 fn both_size_measures_read_the_shared_traversal() {
-    let depth = |schema: &Schema| schema.measure(&|_| true).depth;
+    let depth = |schema: &Schema| schema.measure(&|_| true, &mut Vec::new()).depth;
     for schema in every_variant() {
         let children: Vec<&Schema> = schema.children().collect();
         let deepest = children.iter().map(|c| depth(c)).max().unwrap_or(0);
@@ -1535,26 +1535,25 @@ fn the_escaped_marker_walk_finds_a_marker_wherever_it_sits() {
     let open_none: &dyn Fn(u64) -> bool = &|_| false;
     let open_all: &dyn Fn(u64) -> bool = &|_| true;
     let open_seven: &dyn Fn(u64) -> bool = &|token| token == 7;
+    let escapes = |schema: &Schema, is_open: &dyn Fn(u64) -> bool| {
+        schema.measure(is_open, &mut Vec::new()).escaped_self_ref
+    };
 
     // A bare marker is the shortest case, and the one an arm that only
     // recursed into children would miss: a marker has no children.
-    assert!(Schema::SelfRef(7).measure(open_none).escaped_self_ref);
+    assert!(escapes(&Schema::SelfRef(7), open_none));
     // Open is the other answer, and it is the common one: inside the builder
     // of the definition the marker stands for, every schema carries it.
-    assert!(!Schema::SelfRef(7).measure(open_all).escaped_self_ref);
+    assert!(!escapes(&Schema::SelfRef(7), open_all));
     // Which token is which is the caller's fact, so two markers under one
     // predicate answer differently.
-    assert!(!Schema::SelfRef(7).measure(open_seven).escaped_self_ref);
-    assert!(Schema::SelfRef(9).measure(open_seven).escaped_self_ref);
+    assert!(!escapes(&Schema::SelfRef(7), open_seven));
+    assert!(escapes(&Schema::SelfRef(9), open_seven));
 
     // A schema with no marker at all is the finished shape, and `recursive`
     // returns one: the marker it minted is a back edge by then.
-    assert!(
-        !Schema::Ref(DefIx::new(0))
-            .measure(open_none)
-            .escaped_self_ref
-    );
-    assert!(!Schema::Int.measure(open_none).escaped_self_ref);
+    assert!(!escapes(&Schema::Ref(DefIx::new(0)), open_none));
+    assert!(!escapes(&Schema::Int, open_none));
 
     // Buried, under each way a schema holds a child: an escaped marker
     // anywhere in the tree is one the validator must not carry.
@@ -1565,8 +1564,8 @@ fn the_escaped_marker_walk_finds_a_marker_wherever_it_sits() {
             Schema::set(Schema::SelfRef(9)),
         )),
     ]);
-    assert!(buried.measure(open_none).escaped_self_ref);
-    assert!(!buried.measure(open_all).escaped_self_ref);
+    assert!(escapes(&buried, open_none));
+    assert!(!escapes(&buried, open_all));
 }
 
 #[test]
@@ -2372,21 +2371,30 @@ fn measured_tree() -> impl proptest::strategy::Strategy<Value = Schema> {
                     vec![MapClause { key, value }],
                 )
             }),
-            inner.prop_map(|s| Schema::Refine {
-                base: Arc::new(s),
-                constraints: vec![Constraint::MinLen(1), Constraint::MaxLen(4)].into(),
+            (inner, prop::sample::select(vec!["a", "b", "c"])).prop_map(|(s, text)| {
+                Schema::Refine {
+                    base: Arc::new(s),
+                    constraints: vec![
+                        Constraint::Regex(text.to_owned()),
+                        Constraint::MinLen(1),
+                        Constraint::Regex(format!("{text}{text}")),
+                    ]
+                    .into(),
+                }
             }),
         ]
     })
 }
 
 proptest::proptest! {
-    /// One walk reads what the three readings it stands for read: the depth as
+    /// One walk reads what the four readings it stands for read: the depth as
     /// the recursion over every child defines it, the node count as
-    /// `node_count`'s worklist counts it, and an escaped marker as the
-    /// recursion over every child finds one.
+    /// `node_count`'s worklist counts it, an escaped marker as the recursion
+    /// over every child finds one, and the patterns the recursion meets, the
+    /// shallower first and of one depth in the order it meets them, appended
+    /// to what the list held before.
     #[test]
-    fn one_measure_is_the_depth_the_count_and_the_marker_test(
+    fn one_measure_is_the_depth_the_count_the_marker_test_and_the_patterns(
         tree in measured_tree(),
         open in 0_u64..4,
     ) {
@@ -2396,11 +2404,62 @@ proptest::proptest! {
                 _ => schema.children().any(|child| escapes(child, is_open)),
             }
         }
+        fn found<'a>(schema: &'a Schema, depth: usize, out: &mut Vec<(usize, &'a str)>) {
+            if let Schema::Refine { constraints, .. } = schema {
+                for constraint in constraints.iter() {
+                    if let Constraint::Regex(text) = constraint {
+                        out.push((depth, text));
+                    }
+                }
+            }
+            for child in schema.children() {
+                found(child, depth + 1, out);
+            }
+        }
         let is_open: &dyn Fn(u64) -> bool = &|token| token < open;
-        let measure = tree.measure(is_open);
+        let mut patterns = vec!["held before"];
+        let measure = tree.measure(is_open, &mut patterns);
         proptest::prop_assert_eq!(measure.depth, tree.depth());
         proptest::prop_assert_eq!(measure.nodes, tree.node_count());
         proptest::prop_assert_eq!(measure.escaped_self_ref, escapes(&tree, is_open));
+        let mut met = Vec::new();
+        found(&tree, 0, &mut met);
+        met.sort_by_key(|(depth, _)| *depth);
+        let mut expected = vec!["held before"];
+        expected.extend(met.into_iter().map(|(_, text)| text));
+        proptest::prop_assert_eq!(patterns, expected);
+    }
+
+    /// The resolution that keeps each subtree holding no marker is the rewrite
+    /// of every node, and it answers `None` exactly where no marker of the
+    /// token lies below: a marker of another token, or none, leaves the tree
+    /// as it was. The two are held on trees whose member sets are sorted, as
+    /// every constructor leaves them; the generator writes raw ones, which a
+    /// rewrite of every node for a token it never draws sorts, where the
+    /// resolution keeps a set it does not change as it was written.
+    #[test]
+    fn a_resolution_is_the_whole_rewrite_and_none_where_no_marker_lies(
+        tree in measured_tree(),
+        token in 0_u64..3,
+    ) {
+        fn rewritten(schema: &Schema, token: u64, ref_id: DefIx) -> Schema {
+            match schema {
+                Schema::SelfRef(t) if *t == token => Schema::Ref(ref_id),
+                other => other.map_children(&|child| rewritten(child, token, ref_id)),
+            }
+        }
+        fn names(schema: &Schema, token: u64) -> bool {
+            matches!(schema, Schema::SelfRef(t) if *t == token)
+                || schema.children().any(|child| names(child, token))
+        }
+        let ref_id = DefIx::new(5);
+        let tree = rewritten(&tree, 3, ref_id);
+        let resolved = tree.self_resolved(token, ref_id);
+        proptest::prop_assert_eq!(resolved.is_some(), names(&tree, token));
+        proptest::prop_assert_eq!(
+            resolved.unwrap_or_else(|| tree.clone()),
+            rewritten(&tree, token, ref_id)
+        );
     }
 
     /// A record's fields are sorted by `str`'s own order: the byte loop
@@ -2651,10 +2710,10 @@ fn two_handles_of_one_node_compare_equal_at_once() {
     );
 }
 
-/// The order is the variant's place in the declaration and then the payload,
-/// as a derived comparison gives it, and it agrees with equality: over one
-/// representative of each variant, and over each against a copy of itself with
-/// another payload.
+/// The order is what asks no predicate before what asks one, then the variant's
+/// place in the declaration and then the payload, as a derived comparison gives
+/// those two, and it agrees with equality: over one representative of each
+/// variant, and over each against a copy of itself with another payload.
 #[test]
 fn the_order_agrees_with_equality_over_every_variant() {
     let variants = every_variant();
@@ -2683,6 +2742,100 @@ fn the_order_agrees_with_equality_over_every_variant() {
         every,
         (0..20).collect::<Vec<u8>>(),
         "a rank for each variant"
+    );
+}
+
+/// A refinement of `base` by one predicate.
+fn checked(base: Schema) -> Schema {
+    Schema::refine(base, vec![Constraint::Predicate(PredIx::new(0))])
+}
+
+/// Schemas whose own walk runs a predicate on the value: one a node for each way
+/// down to it.
+fn asking() -> Vec<Schema> {
+    vec![
+        checked(Schema::ANYTHING),
+        checked(Schema::Str),
+        Schema::refine(
+            Schema::Str,
+            vec![
+                Constraint::Predicate(PredIx::new(0)),
+                Constraint::MaxLen(9),
+                Constraint::Regex("a+".to_owned()),
+            ],
+        ),
+        Schema::refine(
+            Schema::union([Schema::Bytes, checked(Schema::Str)]),
+            vec![Constraint::MinLen(1)],
+        ),
+        checked(Schema::Str).complement(),
+        Schema::union([checked(Schema::Int), Schema::Ref(DefIx::new(0))]),
+        Schema::meet([Schema::Str.complement(), checked(Schema::ANYTHING)]),
+    ]
+}
+
+/// A schema asks a predicate where deciding a value runs one on that value. One
+/// on a part of it does not count, whichever constructor holds the part, and
+/// neither does one past a reference.
+#[test]
+fn a_schema_asks_the_predicates_its_own_value_meets() {
+    for schema in asking() {
+        assert!(schema.asks_a_predicate(), "{schema:?}");
+    }
+    let on_a_part = [
+        Schema::list(SeqShape::homogeneous(checked(Schema::Int))),
+        Schema::set(checked(Schema::Int)),
+        Schema::mapping(MapClause {
+            key: Schema::Str,
+            value: checked(Schema::Int),
+        }),
+        Schema::refine(
+            Schema::list(SeqShape::homogeneous(checked(Schema::Int))),
+            vec![Constraint::MaxLen(1)],
+        ),
+        Schema::Union(Vec::new().into()),
+    ];
+    for schema in every_variant().iter().chain(&on_a_part) {
+        assert!(!schema.asks_a_predicate(), "{schema:?}");
+    }
+}
+
+/// Every schema asking a predicate sorts after every one asking none, so a union
+/// and a meet built from the two hold it last, however they are written, and a
+/// refinement holds its predicate after its other constraints.
+#[test]
+fn what_asks_a_predicate_is_the_last_member() {
+    for silent in every_variant() {
+        for asks in asking() {
+            assert!(silent < asks, "{silent:?} and {asks:?}");
+            assert!(asks > silent, "{silent:?} and {asks:?}");
+        }
+    }
+    let pattern = Schema::refine(Schema::Str, vec![Constraint::Regex("a+".to_owned())]);
+    let rule = checked(Schema::ANYTHING);
+    for members in [
+        [pattern.clone(), rule.clone()],
+        [rule.clone(), pattern.clone()],
+    ] {
+        let Schema::Union(joined) = Schema::union(members.clone()) else {
+            panic!("a union of two");
+        };
+        assert_eq!(*joined, [pattern.clone(), rule.clone()]);
+        let Schema::Intersection(met) = Schema::meet(members) else {
+            panic!("a meet of two");
+        };
+        assert_eq!(*met, [pattern.clone(), rule.clone()]);
+    }
+    let Schema::Refine { constraints, .. } = &asking()[2] else {
+        panic!("a refinement");
+    };
+    assert_eq!(
+        **constraints,
+        [
+            Constraint::MaxLen(9),
+            Constraint::Regex("a+".to_owned()),
+            Constraint::Predicate(PredIx::new(0)),
+        ]
     );
 }
 
@@ -2782,4 +2935,153 @@ fn each_variant_orders_by_its_payload() {
             "{low:?} and {high:?}"
         );
     }
+}
+
+// THEORY: lattice-theory
+/// A complement of a union is pushed to the meet of its branches' complements and one of a
+/// meet to the union of its members', at every level of the unions and meets above them and
+/// not inside a list. Asked of a root meet, the complement of a meet it holds stays.
+#[test]
+fn complements_are_pushed_to_the_atoms_they_stand_on() {
+    let list = |of: Schema| Schema::list(SeqShape::homogeneous(of));
+    let (a, b, c) = (list(Schema::Int), list(Schema::Str), list(Schema::Bytes));
+    let not = |schema: &Schema| schema.clone().complement();
+    let any = |members: &[&Schema]| Schema::union(members.iter().copied().cloned());
+    let all = |members: &[&Schema]| Schema::meet(members.iter().copied().cloned());
+    let (neither, apart) = (all(&[&not(&a), &not(&b)]), any(&[&not(&a), &not(&b)]));
+    let (of_union, of_meet) = (not(&any(&[&a, &b])), not(&all(&[&a, &b])));
+    let rows = [
+        (of_union.clone(), neither.clone()),
+        (of_meet.clone(), apart.clone()),
+        (any(&[&c, &of_meet]), any(&[&c, &apart])),
+        (not(&any(&[&c, &all(&[&a, &b])])), all(&[&not(&c), &apart])),
+        (
+            not(&all(&[&c, &not(&all(&[&a, &b]))])),
+            any(&[&not(&c), &all(&[&a, &b])]),
+        ),
+    ];
+    for (written, pushed) in &rows {
+        assert_eq!(
+            written.complements_pushed_to_atoms().as_ref(),
+            Some(pushed),
+            "{written:?}"
+        );
+        assert_eq!(
+            written.complements_pushed_to_ask().as_ref(),
+            Some(pushed),
+            "{written:?}"
+        );
+        assert_eq!(list(written.clone()).complements_pushed_to_atoms(), None);
+        assert_eq!(pushed.complements_pushed_to_atoms(), None, "{pushed:?}");
+    }
+    let (beside_union, beside_meet) = (all(&[&c, &of_union]), all(&[&c, &of_meet]));
+    assert_eq!(
+        beside_union.complements_pushed_to_ask(),
+        Some(all(&[&c, &neither]))
+    );
+    assert_eq!(
+        beside_meet.complements_pushed_to_atoms(),
+        Some(all(&[&c, &apart]))
+    );
+    assert_eq!(beside_meet.complements_pushed_to_ask(), None);
+}
+
+// THEORY: lattice-theory
+/// A complement of complements, and a member standing inside another of its meet or its
+/// union, are read as what they denote, at any depth; a schema holding neither is left as
+/// it is, and so is a member no one set answers for.
+#[test]
+fn complements_are_read_against_each_other() {
+    let list = |of: Schema| Schema::list(SeqShape::homogeneous(of));
+    let (a, b, c) = (list(Schema::Int), list(Schema::Str), list(Schema::Bytes));
+    let not = |schema: &Schema| schema.clone().complement();
+    let any = |members: &[&Schema]| Schema::union(members.iter().copied().cloned());
+    let all = |members: &[&Schema]| Schema::meet(members.iter().copied().cloned());
+    let read = |schema: &Schema| schema.complements_canceled(&|_| true);
+    let rows = [
+        (not(&all(&[&not(&a), &not(&b)])), any(&[&a, &b])),
+        (not(&any(&[&not(&a), &not(&b)])), all(&[&a, &b])),
+        (all(&[&a, &not(&all(&[&a, &b]))]), all(&[&a, &not(&b)])),
+        (all(&[&a, &any(&[&not(&a), &b])]), all(&[&a, &b])),
+        (all(&[&not(&a), &any(&[&a, &b])]), all(&[&not(&a), &b])),
+        (any(&[&a, &not(&any(&[&a, &b]))]), any(&[&a, &not(&b)])),
+        (any(&[&a, &all(&[&not(&a), &b])]), any(&[&a, &b])),
+        (any(&[&not(&a), &all(&[&a, &b])]), any(&[&not(&a), &b])),
+        (
+            any(&[&c, &all(&[&not(&a), &any(&[&a, &b])])]),
+            any(&[&c, &all(&[&not(&a), &b])]),
+        ),
+    ];
+    for (spelled, denoted) in &rows {
+        assert_eq!(read(spelled).as_ref(), Some(denoted), "{spelled:?}");
+        assert_eq!(read(&list(spelled.clone())), Some(list(denoted.clone())));
+        assert_eq!(read(denoted), None, "{denoted:?}");
+    }
+    // Two members are read beside one, one beside two, and one beside what another is read
+    // as, whichever of the two is written first.
+    let (first, second) = (any(&[&not(&a), &b]), any(&[&not(&a), &c]));
+    assert_eq!(read(&all(&[&a, &first, &second])), Some(all(&[&a, &b, &c])));
+    let both = not(&all(&[&a, &b, &c]));
+    assert_eq!(read(&all(&[&a, &b, &both])), Some(all(&[&a, &b, &not(&c)])));
+    for (b, c) in [(&b, &c), (&c, &b)] {
+        let (without, either) = (not(&all(&[&a, b])), any(&[b, c]));
+        let left = all(&[&a, &not(b), c]);
+        assert_eq!(read(&all(&[&a, &without, &either])), Some(left));
+    }
+    // A member written twice stands beside itself nowhere.
+    let written_twice = Schema::Intersection(vec![any(&[&a, &b]), any(&[&a, &b])].into());
+    assert_eq!(read(&written_twice), None);
+    for kept in [
+        not(&all(&[&not(&a), &b])),
+        all(&[&a, &any(&[&b, &c])]),
+        any(&[&all(&[&a, &b]), &all(&[&a, &c])]),
+        Schema::ANYTHING,
+    ] {
+        assert_eq!(read(&kept), None, "{kept:?}");
+    }
+    // `a` is a member nothing settles, so it is read beside no other and cancels with none.
+    let unsettled = |schema: &Schema| schema.complements_canceled(&|known| *known != a);
+    assert_eq!(unsettled(&all(&[&a, &not(&all(&[&a, &b]))])), None);
+    assert_eq!(
+        unsettled(&all(&[&b, &not(&all(&[&a, &b]))])),
+        Some(all(&[&b, &not(&a)]))
+    );
+}
+
+/// Members are read beside one another until `BESIDE_STEPS` comparisons are made, and
+/// the rest of a wide schema is left as it stands.
+#[test]
+fn a_wide_schema_is_read_beside_itself_to_the_bound() {
+    let list = |of: usize| Schema::Literal(ConstIx::new(of));
+    // Each member but the first holds it and a constant of its own, and the last is the
+    // one read last.
+    let holding = |width: usize| {
+        Schema::union(
+            std::iter::once(list(0))
+                .chain((1..width).map(|at| Schema::meet([list(0).complement(), kind(at)]))),
+        )
+    };
+    let left = |width: usize| {
+        let schema = holding(width);
+        let read = schema.complements_canceled(&|_| true).unwrap_or(schema);
+        match &read {
+            Schema::Union(members) => members
+                .iter()
+                .filter(|member| matches!(member, Schema::Intersection(_)))
+                .count(),
+            other => panic!("{other:?} is no union"),
+        }
+    };
+    assert_eq!(left(64), 0);
+    let wide = left(512);
+    assert!(0 < wide && wide < 511, "{wide} of 511 left");
+    // A member that holds no other is compared with none.
+    let beside = Schema::union((2..600).map(list).chain([holding(2)]));
+    let denoted = Schema::union((2..600).map(list).chain([list(0), kind(1)]));
+    assert_eq!(beside.complements_canceled(&|_| true), Some(denoted));
+}
+
+/// A set apart from every other, by `at`.
+fn kind(at: usize) -> Schema {
+    Schema::Instance(ClassIx::new(at))
 }

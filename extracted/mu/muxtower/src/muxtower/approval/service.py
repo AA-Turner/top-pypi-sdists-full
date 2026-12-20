@@ -3,6 +3,7 @@
 import logging
 import os
 import time
+from collections.abc import Callable
 
 from muxtower.approval.answers import TerminalAnswers, check_answers
 from muxtower.approval.models import ApprovalResult
@@ -11,6 +12,7 @@ from muxtower.runtimes.models import APPROVABLE_STATES, PANEL, AgentState
 from muxtower.runtimes.spec import Runtime, Step
 from muxtower.sessions.live import ScreenState, merge
 from muxtower.sessions.models import StateSource
+from muxtower.sessions.pane_threads import note_of
 from muxtower.sessions.ports import SessionRecord
 from muxtower.sessions.service import SessionService
 from muxtower.terminal.ports import PaneRef, TmuxPort
@@ -32,10 +34,13 @@ def send_steps(tmux: TmuxPort, pane: PaneRef, steps: list[Step]) -> None:
 
 
 class ApprovalService:
-    def __init__(self, sessions: SessionService) -> None:
+    def __init__(self, sessions: SessionService, guarded: Callable[[SessionRecord], bool]) -> None:
+        self.guarded = guarded
         self.sessions = sessions
 
     def _fresh(self, record: SessionRecord, runtime: Runtime) -> tuple[AgentState, ScreenState, StateSource]:
+        if (live := self.sessions.live_of(record.id)).shared:
+            raise Conflict(note_of(live))
         text = self.sessions.tmux.capture(record.pane)
         if text is None:
             raise Conflict("pane is gone")
@@ -73,6 +78,8 @@ class ApprovalService:
         return state, screen
 
     def _send(self, record: SessionRecord, steps: list[Step]) -> None:
+        if self.guarded(record):
+            raise Conflict(note_of(self.sessions.live_of(record.id)))
         send_steps(self.sessions.tmux, record.pane, steps)
 
     def pane_folder(self, record: SessionRecord) -> str | None:

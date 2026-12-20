@@ -48,6 +48,8 @@ if TYPE_CHECKING:
     import lanelet2.routing
     import typesafe_carla.carla as carla
 
+    from ..route.geometry import MapFeatures
+
 # ``_parse_geo_reference`` moved to `projection`, beside `map_origin`, which is
 # the only thing that consults it now.  Re-exported because it is the
 # geoReference parser this package has always offered under this name.
@@ -122,6 +124,7 @@ class MapManager:
     _instance: ClassVar[Optional["MapManager"]] = None
     _lanelet_map: Optional[lanelet2.core.LaneletMap]
     _routing_graph: Optional[lanelet2.routing.RoutingGraph]
+    _features: Optional[MapFeatures]
     _road_network: Optional[RoadNetwork]
     _geo_origin: Optional[tuple[float, float, float]]
     _mgrs_offset: Optional[tuple[float, float]]
@@ -135,6 +138,7 @@ class MapManager:
             cls._instance = super().__new__(cls)
             cls._instance._lanelet_map = None
             cls._instance._routing_graph = None
+            cls._instance._features = None
             cls._instance._road_network = None
             cls._instance._geo_origin = None
             cls._instance._mgrs_offset = None
@@ -156,7 +160,10 @@ class MapManager:
 
     @classmethod
     def reset(cls) -> None:
-        """Reset the singleton (for testing only)."""
+        """Reset the singleton (for testing only), and with it the map's
+        :attr:`features`."""
+        if cls._instance is not None:
+            cls._instance._features = None
         cls._instance = None
 
     # ------------------------------------------------------------------
@@ -243,6 +250,8 @@ class MapManager:
         self._lanelet_map, projector, projector_type = load_lanelet2(
             lanelet2_path, origin, projector_type
         )
+        # The features of a map read before (:attr:`features`) are not this one's.
+        self._features = None
         logger.info(
             "Loaded %s with the %s projection", lanelet2_path.name, projector_type
         )
@@ -333,6 +342,26 @@ class MapManager:
                 time.monotonic() - started,
             )
         return self._routing_graph
+
+    @property
+    def features(self) -> MapFeatures:
+        """The loaded map's :class:`~autoware_carla_scenario.route.geometry.MapFeatures`,
+        made on first use and shared by whatever reads the loaded map -- the
+        adversities' scene, the scenario's route frame, a construction zone,
+        a turn indicator named by the traffic -- so its per-lanelet caches and
+        its traffic side are read once a map (the map's shared features,
+        :func:`~autoware_carla_scenario.route.geometry.map_features`).  Made again should the map be
+        another (the routing graph is asked for only then); :meth:`reset`
+        lets it go with the map.
+        """
+        lanelet_map = self.lanelet_map
+        held = self._features
+        if held is None or held.map is not lanelet_map:
+            from ..route.geometry import map_features  # noqa: PLC0415
+
+            held = map_features(lanelet_map, self.routing_graph)
+            self._features = held
+        return held
 
     @property
     def road_network(self) -> RoadNetwork:
@@ -725,6 +754,20 @@ def build_routing_graph(
         lanelet2.traffic_rules.Locations.Germany, participant
     )
     return lanelet2.routing.RoutingGraph(lanelet_map, rules)
+
+
+def create_routing_graph(
+    lanelet_map: lanelet2.core.LaneletMap,
+) -> lanelet2.routing.RoutingGraph:
+    """Build a routing graph for *lanelet_map* using default traffic rules:
+    German, for a vehicle (:func:`build_routing_graph`).
+
+    Here, beside the map it is read off, so route search and the lanelet
+    sweeper both reach it without one importing the other (#3776);
+    :mod:`~..sweeper.constraints` re-exports it."""
+    import lanelet2.traffic_rules
+
+    return build_routing_graph(lanelet_map, lanelet2.traffic_rules.Participants.Vehicle)
 
 
 def run_carla_map(world: carla.World) -> carla.Map:

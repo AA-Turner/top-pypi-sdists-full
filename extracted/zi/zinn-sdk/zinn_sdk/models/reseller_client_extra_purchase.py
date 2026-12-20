@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..models.reseller_client_extra_purchase_billed_to import ResellerClientExtraPurchaseBilledTo
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ResellerClientExtraPurchase")
 
@@ -20,6 +24,8 @@ class ResellerClientExtraPurchase:
         status (str):
         amount_minor (int):
         currency (str):
+        billed_to (ResellerClientExtraPurchaseBilledTo | Unset):
+        ends_at (datetime.datetime | None | Unset): When a reseller-billed product was stopped; null while it runs.
     """
 
     purchase_id: UUID
@@ -27,6 +33,8 @@ class ResellerClientExtraPurchase:
     status: str
     amount_minor: int
     currency: str
+    billed_to: ResellerClientExtraPurchaseBilledTo | Unset = UNSET
+    ends_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +48,18 @@ class ResellerClientExtraPurchase:
 
         currency = self.currency
 
+        billed_to: str | Unset = UNSET
+        if not isinstance(self.billed_to, Unset):
+            billed_to = self.billed_to.value
+
+        ends_at: None | str | Unset
+        if isinstance(self.ends_at, Unset):
+            ends_at = UNSET
+        elif isinstance(self.ends_at, datetime.datetime):
+            ends_at = self.ends_at.isoformat()
+        else:
+            ends_at = self.ends_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -51,6 +71,10 @@ class ResellerClientExtraPurchase:
                 "currency": currency,
             }
         )
+        if billed_to is not UNSET:
+            field_dict["billed_to"] = billed_to
+        if ends_at is not UNSET:
+            field_dict["ends_at"] = ends_at
 
         return field_dict
 
@@ -67,12 +91,38 @@ class ResellerClientExtraPurchase:
 
         currency = d.pop("currency")
 
+        _billed_to = d.pop("billed_to", UNSET)
+        billed_to: ResellerClientExtraPurchaseBilledTo | Unset
+        if isinstance(_billed_to, Unset):
+            billed_to = UNSET
+        else:
+            billed_to = ResellerClientExtraPurchaseBilledTo(_billed_to)
+
+        def _parse_ends_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                ends_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return ends_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        ends_at = _parse_ends_at(d.pop("ends_at", UNSET))
+
         reseller_client_extra_purchase = cls(
             purchase_id=purchase_id,
             extra_code=extra_code,
             status=status,
             amount_minor=amount_minor,
             currency=currency,
+            billed_to=billed_to,
+            ends_at=ends_at,
         )
 
         reseller_client_extra_purchase.additional_properties = d

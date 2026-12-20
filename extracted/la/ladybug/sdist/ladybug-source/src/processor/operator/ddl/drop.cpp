@@ -1,6 +1,7 @@
 #include "processor/operator/ddl/drop.h"
 
 #include "catalog/catalog.h"
+#include "catalog/catalog_entry/constraint_catalog_entry.h"
 #include "catalog/catalog_entry/index_catalog_entry.h"
 #include "catalog/catalog_entry/node_table_catalog_entry.h"
 #include "catalog/catalog_entry/rel_group_catalog_entry.h"
@@ -16,9 +17,12 @@
 #include "parser/expression/parsed_literal_expression.h"
 #include "processor/execution_context.h"
 #include "storage/buffer_manager/memory_manager.h"
+#include "storage/index/art_index.h"
+#include "storage/local_storage/local_storage.h"
 #include "storage/storage_manager.h"
 #include "storage/table/node_table.h"
 #include "transaction/transaction.h"
+#include "transaction/transaction_context.h"
 #include "transaction/transaction_manager.h"
 #include <format>
 
@@ -118,9 +122,34 @@ void Drop::dropSequence(const main::ClientContext* context) {
 }
 
 void Drop::dropTable(const main::ClientContext* context) {
-    auto catalog = Catalog::Get(*context);
     auto transaction = transaction::Transaction::Get(*context);
     auto memoryManager = storage::MemoryManager::Get(*context);
+    if (!dropInfo.dbName.empty()) {
+        auto* attachedDB =
+            main::DatabaseManager::Get(*context)->getAttachedDatabase(dropInfo.dbName);
+        auto* attachedCatalog = attachedDB->getCatalog();
+        if (!attachedCatalog->containsTable(transaction, dropInfo.name,
+                context->useInternalCatalogEntry())) {
+            auto message = std::format("Table {} does not exist.", dropInfo.name);
+            switch (dropInfo.conflictAction) {
+            case ConflictAction::ON_CONFLICT_DO_NOTHING: {
+                appendMessage(message, memoryManager);
+                return;
+            }
+            case ConflictAction::ON_CONFLICT_THROW: {
+                throw BinderException(message);
+            }
+            default:
+                UNREACHABLE_CODE;
+            }
+        }
+        auto& extTx = transaction::TransactionContext::Get(*context)->getOrBeginAttachedTransaction(
+            *attachedDB);
+        attachedCatalog->dropTable(*const_cast<main::ClientContext*>(context), extTx, dropInfo);
+        appendMessage(std::format("Table {} has been dropped.", dropInfo.name), memoryManager);
+        return;
+    }
+    auto catalog = Catalog::Get(*context);
     if (!catalog->containsTable(transaction, dropInfo.name, context->useInternalCatalogEntry())) {
         auto message = std::format("Table {} does not exist.", dropInfo.name);
         switch (dropInfo.conflictAction) {
@@ -193,7 +222,26 @@ void Drop::dropTable(const main::ClientContext* context) {
     default:
         UNREACHABLE_CODE;
     }
+    std::vector<oid_t> droppedConstraintOIDs;
+    for (auto* constraint : catalog->getConstraintEntries(transaction, entry->getTableID())) {
+        droppedConstraintOIDs.push_back(constraint->getOID());
+    }
     catalog->dropTableEntryAndIndex(transaction, dropInfo.name);
+    if (!droppedConstraintOIDs.empty()) {
+        auto* storageManager = storage::StorageManager::Get(*context);
+        if (auto* localStorage = transaction->getLocalStorage()) {
+            for (const auto oid : droppedConstraintOIDs) {
+                localStorage->clearConstraintDelta(storageManager, oid);
+            }
+        }
+        transaction->pushCommitCallback(
+            [storageManager, droppedConstraintOIDs = std::move(droppedConstraintOIDs)](
+                transaction::Transaction& txn) {
+                for (const auto oid : droppedConstraintOIDs) {
+                    storageManager->retireConstraintIndexByOID(oid, txn.getCommitTS());
+                }
+            });
+    }
     // Checked after the catalog change, as TransactionManager::addLocalWriter requires.
     auto* transactionManager = transaction::TransactionManager::Get(*context);
     for (auto tableID : storageTableIDs) {
@@ -286,6 +334,10 @@ void Drop::dropIndex(const main::ClientContext* context) {
         throw BinderException(
             std::format("Table {} is not a node table; cannot drop index.", dropInfo.name));
     }
+    auto* nodeTableEntry = tableEntry->ptrCast<NodeTableCatalogEntry>();
+    if (nodeTableEntry->isPartitioned() || nodeTableEntry->isPartitionChild()) {
+        throw BinderException("DROP INDEX is not supported on partitioned node tables yet.");
+    }
     auto tableID = tableEntry->getTableID();
     auto storageManager = storage::StorageManager::Get(*context);
     auto* nodeTable = storageManager->getTable(tableID)->ptrCast<storage::NodeTable>();
@@ -295,7 +347,7 @@ void Drop::dropIndex(const main::ClientContext* context) {
     // Use getIndexHolder (not getIndex) so an unloaded/orphan holder — whose catalog entry
     // is already gone — is still recognized as present and can be dropped, instead of
     // throwing "Index ... not loaded yet".
-    const auto inStorage = nodeTable->getIndexHolder(dropInfo.indexName).has_value();
+    const auto inStorage = nodeTable->getIndexHolder(transaction, dropInfo.indexName).has_value();
     if (!inCatalog && !inStorage) {
         auto message =
             std::format("Index {} does not exist in table {}.", dropInfo.indexName, dropInfo.name);
@@ -316,8 +368,9 @@ void Drop::dropIndex(const main::ClientContext* context) {
         catalog->dropIndex(transaction, tableID, dropInfo.indexName);
     }
     if (inStorage) {
-        // Removes the in-memory index; its pages are reclaimed on the next checkpoint.
-        nodeTable->dropIndex(dropInfo.indexName);
+        // Marks the index dropped for this transaction; commit retires it past the snapshot
+        // horizon and rollback cleanly restores it.
+        nodeTable->dropIndex(transaction, dropInfo.indexName);
         // A storage-only index (the built-in PK hash index) has no catalog entry to record the
         // drop, but cached plans may rely on it (e.g. COUNT of the key bound as the internal id).
         transaction->recordCatalogChange(catalog);

@@ -95,13 +95,13 @@ class PreferPackageForModuleFamily(ProjectRule):
 
     def __init__(self) -> None:
         self._indexed_project: ProjectIndexSet | None = None
-        self._families: dict[Path, _Family] = {}
+        self._families_by_dir: dict[Path, dict[Path, _Family]] = {}
 
     @override
     def prepare(self, indexes: ProjectIndexSet) -> None:
         super().prepare(indexes)
         self._indexed_project = None
-        self._families = {}
+        self._families_by_dir = {}
 
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
@@ -113,30 +113,58 @@ class PreferPackageForModuleFamily(ProjectRule):
         ):
             return []
         if self._indexed_project is not project:
-            self._families = _index_families(project, context.session.generated_paths)
+            self._families_by_dir = {}
             self._indexed_project = project
-        if (family := self._families.get(unit.path)) is None:
+        directory = unit.path.parent
+        if (families := self._families_by_dir.get(directory)) is None:
+            families = _index_directory_families(project, directory, context.session.generated_paths)
+            self._families_by_dir[directory] = families
+        if (family := families.get(unit.path)) is None:
             return []
         return [Diagnostic(context.path, 1, 1, self.code, _message(unit.path, family), Severity.ERROR)]
 
 
-def _index_families(project: ProjectIndexSet, generated: GeneratedPathFacts) -> dict[Path, _Family]:
-    directories: defaultdict[Path, dict[str, SourceUnit]] = defaultdict(dict)
-    for unit in project.source_units:
-        path = unit.path
-        if unit.module is None or unit.tree is None or project.source_unit(unit.module) is not unit:
-            continue
-        if path.suffix != ".py" or path.stem in _EXCLUDED_STEMS:
-            continue
-        if is_test_path(path) or is_test_support_path(path) or generated.is_generated(path, unit.source):
-            continue
-        directories[path.parent][path.stem] = unit
+def _index_directory_families(
+    project: ProjectIndexSet, directory: Path, generated: GeneratedPathFacts
+) -> dict[Path, _Family]:
+    candidates = {
+        unit.path.stem: unit for unit in project.source_units if _is_family_candidate_unit(project, directory, unit)
+    }
+    if len(candidates) < _MINIMUM_MEMBERS or not _has_candidate_prefix_group(directory, candidates):
+        return {}
+    units = {
+        stem: unit
+        for stem, unit in candidates.items()
+        if not generated.is_generated(unit.path, unit.source) and unit.tree is not None
+    }
     families: dict[Path, _Family] = {}
-    for directory, units in directories.items():
-        for family in _directory_families(project, directory, units):
-            for stem in family.stems:
-                families.setdefault(units[stem].path, family)
+    for family in _directory_families(project, directory, units):
+        for stem in family.stems:
+            families.setdefault(units[stem].path, family)
     return families
+
+
+def _is_family_candidate_unit(project: ProjectIndexSet, directory: Path, unit: SourceUnit) -> bool:
+    path = unit.path
+    return (
+        path.parent == directory
+        and path.suffix == ".py"
+        and path.stem not in _EXCLUDED_STEMS
+        and unit.module is not None
+        and project.source_unit(unit.module) is unit
+        and not is_test_path(path)
+        and not is_test_support_path(path)
+    )
+
+
+def _has_candidate_prefix_group(directory: Path, candidates: Mapping[str, SourceUnit]) -> bool:
+    return any(
+        len(members) >= _MINIMUM_LONGER_NAMES
+        and (len(members) + (1 if prefix in candidates else 0)) >= _MINIMUM_MEMBERS
+        and not (directory / prefix).is_dir()
+        and not (directory / f"{prefix}s").is_dir()
+        for prefix, members in _prefix_groups(candidates).items()
+    )
 
 
 def _directory_families(

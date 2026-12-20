@@ -14,7 +14,14 @@ from sarj_python_lint.rule_base import (
     Severity,
 )
 from sarj_python_lint.rules._ast_names import terminal_name
-from sarj_python_lint.rules._model_scope import SPREAD, config_entries, mutates_itself, pydantic_models
+from sarj_python_lint.rules._model_scope import (
+    SPREAD,
+    config_entries,
+    enables_validate_assignment,
+    module_config_constants,
+    mutates_itself,
+    pydantic_models,
+)
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 
 
@@ -53,7 +60,7 @@ class RequireExplicitPydanticModelConfig(Rule):
     id = "require-explicit-pydantic-model-config"
     code = "SARJ715"
     documentation = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Declare explicit frozen and extra policy in model_config on Pydantic domain models.",
         rationale=(
             "Pydantic BaseModel defaults to mutable instances (`frozen=False`) and silently drops unknown keys "
@@ -117,6 +124,7 @@ class RequireExplicitPydanticModelConfig(Rule):
         ):
             return []
         models = pydantic_models(context)
+        module_configs = module_config_constants(context.tree)
         findings: list[Diagnostic] = []
         for model in models.values():
             node = model.node
@@ -128,7 +136,7 @@ class RequireExplicitPydanticModelConfig(Rule):
                 or context.suppressions.is_suppressed(node.lineno, self.code)
             ):
                 continue
-            entries = config_entries(node, models)
+            entries = config_entries(node, models, module_configs=module_configs)
             if SPREAD in entries:
                 continue
             missing = _missing_keys(node, entries, is_root=_is_root_model(node, context, models))
@@ -141,13 +149,13 @@ class RequireExplicitPydanticModelConfig(Rule):
                     node.col_offset + 1,
                     self.code,
                     _format_message(node.name, missing),
-                    severity=Severity.WARNING,
+                    severity=Severity.ERROR,
                 )
             )
         return findings
 
 
-def _all_bases_resolved(node: ast.ClassDef, models: dict[str, ModelClass]) -> bool:
+def _all_bases_resolved(node: ast.ClassDef, models: Mapping[str, ModelClass]) -> bool:
     for written_base in node.bases:
         match written_base:
             case ast.Subscript(value=base):
@@ -191,7 +199,7 @@ def _is_root_model(node: ast.ClassDef, context: PythonFileContext, models: Mappi
 
 def _missing_keys(node: ast.ClassDef, entries: Mapping[str, ast.expr], *, is_root: bool) -> tuple[str, ...]:
     missing: list[str] = []
-    if "frozen" not in entries and "validate_assignment" not in entries and not mutates_itself(node):
+    if "frozen" not in entries and not enables_validate_assignment(entries) and not mutates_itself(node):
         missing.append("frozen")
     if not is_root and "extra" not in entries:
         missing.append("extra")

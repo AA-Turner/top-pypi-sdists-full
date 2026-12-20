@@ -7,20 +7,18 @@ from functools import cached_property
 import re
 from typing import TYPE_CHECKING, final
 
-from sarj_sql_lint.postgres_policy import aggregate_name, normalize_group_comments, parse_postgres
-
 from sarj_python_lint.rules._ast_index import walk
 from sarj_python_lint.rules._sql import sql_string_value
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator
 
     from sqlglot import exp
     from sqlglot.tokenizer_core import Token, TokenType
 
     from sarj_python_lint._file_context import PythonFileContext
-    from sarj_python_lint.rules._nominal_project import NominalSource
+    from sarj_python_lint.rules._nominal_project import NominalScope, NominalSource
     from sarj_python_lint.rules._resource_provenance import ResourceProvenance
 
 
@@ -94,7 +92,6 @@ _PATTERN_HINT = re.compile(r"\b(?:I?LIKE|SIMILAR)\b|~", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"%(?:\([^)]+\))?s")
 _POSTGRES_PLACEHOLDER = re.compile(r"%%|%(?:\([^)]+\))?[sbt]")
 _FORMAT_HOLE = re.compile(r"(?<!\{)\{(?:[A-Za-z_]\w*|\d*)\}(?!\})")
-_ORDER_BY = re.compile(r"\bORDER\s+BY\b", re.IGNORECASE)
 _SQL_HOLE = "__sarj_sql_hole__"
 _OVERRIDE_SOURCES = frozenset({"typing", "typing_extensions"})
 _MAX_WRAPPER_DEPTH = 8
@@ -111,11 +108,20 @@ class TransactionalQuery:
 class _RecoveredQuery:
     node: ast.expr
     sql: str
+    format_call: ast.Call | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ForwardedArgument:
+    expression: ast.expr
+    call: ast.Call
+    owner: ast.ClassDef
 
 
 def query_signal(sql: str, *, dialect: str = "postgres") -> str | None:
     if _SELECT.search(sql) is None:
         return None
+    from sarj_sql_lint.postgres_policy import parse_postgres  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
     import sqlglot  # ruff: ignore[import-outside-top-level] -- SQL parsing is unnecessary for unrelated Python.
     from sqlglot.errors import SqlglotError  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
 
@@ -199,6 +205,7 @@ def _prepared_sql(sql: str, dialect: str) -> str:
 
             prepared = normalize_postgres_ctas(normalize_postgres_explain(prepared))
     if "GROUP" in prepared.upper() and ("/*" in prepared or "--" in prepared):
+        from sarj_sql_lint.postgres_policy import normalize_group_comments  # ruff: ignore[import-outside-top-level] -- paired with the lazy tokenizer.
         import sqlglot  # ruff: ignore[import-outside-top-level] -- tokenize only GROUP candidates with comments.
 
         return normalize_group_comments(prepared, sqlglot.tokenize(prepared, read=dialect))
@@ -221,6 +228,7 @@ def _statement_texts(sql: str, dialect: str) -> Iterator[str]:
 
 
 def _statement_signal(statement: exp.Expr, sql: str, dialect: str) -> str | None:
+    from sarj_sql_lint.postgres_policy import aggregate_name  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
     from sqlglot import exp  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
 
     if isinstance(statement, exp.Describe) and statement.args.get("style") != "ANALYZE":
@@ -249,28 +257,46 @@ def transactional_queries(context: PythonFileContext) -> Iterator[TransactionalQ
         dialects.add("analytical")
     single = next(iter(dialects)) if len(dialects) == 1 else None
     for candidate in queries:
-        dialect = single or _executing_dialect(candidate.node, context)
-        if dialect is not None and dialect != "analytical":
-            sql = candidate.sql
-            if dialect == "postgres" and "{" in sql and _ORDER_BY.search(sql) is not None:
-                sql = _psycopg_order_directions(candidate.node, sql, context)
+        dialect = single or _executing_dialect(candidate.format_call or candidate.node, context)
+        if dialect is None or dialect == "analytical":
+            continue
+        sql = _candidate_sql(candidate, dialect, context)
+        if sql is not None and _SELECT.search(sql) is not None:
             yield TransactionalQuery(candidate.node, sql, dialect)
+
+
+def _candidate_sql(candidate: _RecoveredQuery, dialect: str, context: PythonFileContext) -> str | None:
+    if candidate.format_call is not None:
+        return candidate.sql if dialect == "postgres" else None
+    sql = candidate.sql
+    if dialect == "postgres" and "{" in sql:
+        sql = _psycopg_fields(candidate.node, sql, context)
+    if isinstance(candidate.node, ast.Name) and (
+        sql == candidate.sql
+        or query_signal(candidate.sql) is not None
+        or pattern_match_signal(candidate.sql) is not None
+    ):
+        return None
+    return sql
 
 
 def _psycopg_format_call(node: ast.expr, context: PythonFileContext) -> ast.Call | None:
     constructor = context.parents.get(node)
-    if not isinstance(constructor, ast.Call) or constructor.args != [node] or constructor.keywords:
-        return None
-    method = context.parents.get(constructor)
+    if isinstance(node, ast.Name) and isinstance(constructor, ast.Attribute):
+        method = constructor
+    else:
+        if not isinstance(constructor, ast.Call) or constructor.args != [node] or constructor.keywords:
+            return None
+        method = context.parents.get(constructor)
     if not isinstance(method, ast.Attribute) or method.attr != "format":
         return None
     call = context.parents.get(method)
-    if (
-        not isinstance(call, ast.Call)
-        or call.func is not method
-        or any(item.arg is None for item in call.keywords)
-        or context.static_resource_provenance.runtime_import_name(constructor.func) != "psycopg.sql.SQL"
-    ):
+    if not isinstance(call, ast.Call) or call.func is not method or any(item.arg is None for item in call.keywords):
+        return None
+    if isinstance(constructor, ast.Call):
+        if context.static_resource_provenance.runtime_import_name(constructor.func) != "psycopg.sql.SQL":
+            return None
+    elif not isinstance(node, ast.Name) or _bound_sql_template(node, context) is None:
         return None
     return call
 
@@ -332,6 +358,11 @@ class _Forwarding:
         )
 
     def literals(self, parameter: ast.arg) -> Iterator[ast.Constant]:
+        for argument in self.arguments(parameter):
+            if (literal := self._class_literal(argument.expression, argument.call, argument.owner)) is not None:
+                yield literal
+
+    def arguments(self, parameter: ast.arg) -> Iterator[_ForwardedArgument]:
         arguments = self.context.parents.get(parameter)
         function = self.context.parents.get(arguments) if arguments is not None else None
         owner = self.context.parents.get(function) if function is not None else None
@@ -351,12 +382,9 @@ class _Forwarding:
             or not self._unwritten(function.name)
         ):
             return
-        index = positional.index(parameter) - 1 if parameter in positional else None
-        keyword = parameter.arg if parameter not in function.args.posonlyargs else None
         for call in self._calls(owner).get(function.name, ()):
-            argument = _bound_argument(call, index, keyword)
-            if argument is not None and (literal := self._class_literal(argument, call, owner)) is not None:
-                yield literal
+            if (argument := _bound_argument(call, function.args, parameter)) is not None:
+                yield _ForwardedArgument(argument, call, owner)
 
     def _calls(self, owner: ast.ClassDef) -> dict[str, list[ast.Call]]:
         if (calls := self.class_calls.get(owner)) is not None:
@@ -414,27 +442,88 @@ class _Forwarding:
         return (written := self.written_attributes) is not None and name not in written
 
 
-def _bound_argument(call: ast.Call, index: int | None, keyword: str | None) -> ast.expr | None:
+def _bound_argument(call: ast.Call, arguments: ast.arguments, parameter: ast.arg) -> ast.expr | None:
     if any(isinstance(item, ast.Starred) for item in call.args) or any(item.arg is None for item in call.keywords):
         return None
-    if index is not None and index < len(call.args):
-        return call.args[index]
-    return next((item.value for item in call.keywords if item.arg == keyword), None)
+    positional = (*arguments.posonlyargs, *arguments.args)
+    if len(call.args) >= len(positional):
+        return None
+    bound = {argument.arg: value for argument, value in zip(positional[1:], call.args, strict=False)}
+    keywords = {argument.arg for argument in (*arguments.args, *arguments.kwonlyargs)} - {positional[0].arg}
+    for item in call.keywords:
+        if item.arg is None or item.arg not in keywords or item.arg in bound:
+            return None
+        bound[item.arg] = item.value
+    required = positional[1 : len(positional) - len(arguments.defaults)]
+    if any(argument.arg not in bound for argument in required) or any(
+        argument.arg not in bound and default is None
+        for argument, default in zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True)
+    ):
+        return None
+    return bound.get(parameter.arg)
 
 
-def _psycopg_order_directions(node: ast.expr, sql: str, context: PythonFileContext) -> str:
+def _psycopg_fields(node: ast.expr, sql: str, context: PythonFileContext) -> str:
     if (call := _psycopg_format_call(node, context)) is None:
         return sql
-    directions = {
-        item.arg: direction
+    return _format_fields(call, sql, context)
+
+
+def _format_fields(call: ast.Call, sql: str, context: PythonFileContext) -> str:
+    fields = {
+        item.arg: text
         for item in call.keywords
         if item.arg is not None
         and f"{{{item.arg}}}" in sql
-        and (direction := _order_direction(item.value, context)) is not None
+        and (text := _order_direction(item.value, context) or _sql_fragment(item.value, context)) is not None
     }
-    return (
-        _FORMAT_HOLE.sub(lambda match: directions.get(match.group()[1:-1], match.group()), sql) if directions else sql
-    )
+    return _FORMAT_HOLE.sub(lambda match: fields.get(match.group()[1:-1], match.group()), sql) if fields else sql
+
+
+def _sql_fragment(expression: ast.expr, context: PythonFileContext) -> str | None:
+    if (argument := _sql_constructor_argument(expression, context)) is None:
+        return None
+    if isinstance(argument, ast.Name):
+        if (value := _unmutated_assignment(argument, context)) is None:
+            return None
+        argument = value
+    match argument:
+        case ast.Constant(value=str() as text) if query_signal(text) is None and pattern_match_signal(text) is None:
+            return text
+        case _:
+            return None
+
+
+def _sql_constructor_argument(expression: ast.expr, context: PythonFileContext) -> ast.expr | None:
+    match expression:
+        case ast.Call(func=function, args=[argument], keywords=[]) if (
+            context.static_resource_provenance.runtime_import_name(function) == "psycopg.sql.SQL"
+        ):
+            return argument
+        case _:
+            return None
+
+
+def _unmutated_assignment(node: ast.Name, context: PythonFileContext) -> ast.expr | None:
+    provenance = context.static_resource_provenance
+    if (
+        provenance.wildcard
+        or provenance.dynamic_namespace
+        or node.id in provenance.mutated
+        or not isinstance(binding := provenance.runtime_binding(node.id, node), ast.Name)
+    ):
+        return None
+    return provenance.assignment_value(binding, node)
+
+
+def _bound_sql_template(node: ast.Name, context: PythonFileContext) -> ast.Constant | None:
+    match _unmutated_assignment(node, context):
+        case ast.Call(func=function, args=[ast.Constant(value=str()) as literal], keywords=[]) if (
+            context.static_resource_provenance.runtime_import_name(function) == "psycopg.sql.SQL"
+        ):
+            return literal
+        case _:
+            return None
 
 
 def _order_direction(expression: ast.expr, context: PythonFileContext) -> str | None:
@@ -474,9 +563,75 @@ def _recover_queries(context: PythonFileContext) -> Iterator[_RecoveredQuery]:
             continue
         if isinstance(node, ast.BinOp | ast.JoinedStr):
             consumed.update(id(child) for child in walk(node))
-        if _SELECT.search(sql) is None:
+        if _SELECT.search(sql) is None and ("{" not in sql or _psycopg_format_call(node, context) is None):
             continue
         yield _RecoveredQuery(node, sql)
+    yield from _recover_bound_templates(context)
+
+
+def _recover_bound_templates(context: PythonFileContext) -> Iterator[_RecoveredQuery]:
+    forwarding = _Forwarding(context)
+    for call in context.nodes(ast.Call):
+        if (
+            not isinstance(call.func, ast.Attribute)
+            or call.func.attr != "format"
+            or not call.keywords
+            or any(item.arg is None for item in call.keywords)
+        ):
+            continue
+        match call.func.value:
+            case ast.Call(args=[ast.Name() as node], keywords=[]) as constructor if (
+                context.static_resource_provenance.runtime_import_name(constructor.func) == "psycopg.sql.SQL"
+            ):
+                literal = _unmutated_assignment(node, context)
+            case ast.Name() as node:
+                literal = _bound_sql_template(node, context)
+                if literal is None:
+                    yield from _recover_forwarded_templates(node, call, forwarding)
+            case _:
+                continue
+        if isinstance(literal, ast.Constant) and isinstance(literal.value, str) and "{" in literal.value:
+            yield _RecoveredQuery(node, literal.value)
+
+
+def _recover_forwarded_templates(
+    receiver: ast.Name, call: ast.Call, forwarding: _Forwarding
+) -> Iterator[_RecoveredQuery]:
+    provenance = forwarding.provenance
+    if (
+        call.args
+        or provenance.wildcard
+        or provenance.dynamic_namespace
+        or receiver.id in provenance.mutated
+        or not isinstance(parameter := provenance.runtime_binding(receiver.id, receiver), ast.arg)
+    ):
+        return
+    context = forwarding.context
+    for argument in forwarding.arguments(parameter):
+        if (template := _sql_constructor_argument(argument.expression, context)) is None:
+            continue
+        value = _unmutated_assignment(template, context) if isinstance(template, ast.Name) else template
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            continue
+        sql = value.value
+        if (
+            "{" not in sql
+            or not _valid_forwarded_format(sql, call)
+            or query_signal(sql) is not None
+            or pattern_match_signal(sql) is not None
+        ):
+            continue
+        rendered = _format_fields(call, sql, context)
+        if rendered != sql:
+            yield _RecoveredQuery(template, rendered, call)
+
+
+def _valid_forwarded_format(sql: str, call: ast.Call) -> bool:
+    remaining = _FORMAT_HOLE.sub("", sql)
+    if "{" in remaining or "}" in remaining:
+        return False
+    keywords = {f"{{{item.arg}}}" for item in call.keywords}
+    return all(match.group() in keywords for match in _FORMAT_HOLE.finditer(sql))
 
 
 def _driver_dialect(qualified: str) -> str | None:
@@ -510,10 +665,10 @@ def _has_analytical_wrapper(context: PythonFileContext) -> bool:
         qualified.update(_annotation_references(declaration.annotation, context))
     if not qualified:
         return False
-    sources = context.session.nominal_project.sources(
+    scope = context.session.nominal_project.scope(
         context.path, context.session.first_party, include_generated=True, project=context.session.project
     )
-    return any(_analytical_query_type(name, sources, frozenset()) for name in qualified)
+    return any(_analytical_query_type(name, scope, frozenset()) for name in qualified)
 
 
 def _annotation_references(annotation: ast.expr | None, context: PythonFileContext) -> set[str]:
@@ -538,14 +693,12 @@ def _annotation_qualified_name(node: ast.expr, context: PythonFileContext) -> st
     root = node
     while isinstance(root, ast.Attribute):
         root = root.value
-    if not isinstance(root, ast.Name) or context.has_wildcard_import:
-        return None
-    if root.id in context.imports.shadowed_names:
+    if not isinstance(root, ast.Name) or context.has_wildcard_import or root.id in context.imports.shadowed_names:
         return None
     return context.module_imports.resolved_qualified_name(node)
 
 
-def _analytical_query_type(qualified: str, sources: Mapping[str, NominalSource], seen: frozenset[str]) -> bool:
+def _analytical_query_type(qualified: str, sources: NominalScope, seen: frozenset[str]) -> bool:
     if qualified in seen or len(seen) >= _MAX_WRAPPER_DEPTH:
         return False
     module, _, symbol = qualified.rpartition(".")

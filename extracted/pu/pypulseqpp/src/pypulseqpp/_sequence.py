@@ -1419,8 +1419,7 @@ class Sequence:
         Returns
         -------
         list[scipy.interpolate.PPoly | None]
-            One spline per axis, None where an axis plays nothing and has no
-            offset.
+            One spline per axis, or None for an axis without gradients or offsets.
 
         Warns
         -----
@@ -1567,7 +1566,7 @@ class Sequence:
         ``unique_k_positions``; ``max_gradient`` (Hz/m and mT/m) and ``max_slew_rate``
         (Hz/m/s and T/m/s), each per axis and as a vector magnitude, after each block's
         rotation; and ``timing_ok`` with ``timing_error_report``. A sequence whose
-        encoding visits more than one position also carries ``dimensions``,
+        encoding visits more than one position also includes ``dimensions``,
         ``spatial_resolution_mm``, ``repetitions`` and ``is_cartesian``.
 
 
@@ -2496,7 +2495,7 @@ class Sequence:
         Raises
         ------
         RuntimeError
-            If the sequence carries rotation or RF-shim extensions.
+            If the sequence contains rotation or RF-shim extensions.
 
         Warns
         -----
@@ -2540,7 +2539,7 @@ class Sequence:
         return self.signature_value
 
     def _note_signature(self, written: bytes, kind: str) -> str | None:
-        """Record and return the signature ``written`` carries, if any."""
+        """Record and return the signature of ``written``, if present."""
         found = _SIGNATURE.search(written.decode("ascii", "replace"))
         if found is None:
             self.signature_type = self.signature_file = self.signature_value = None
@@ -2557,7 +2556,7 @@ class Sequence:
         remove_duplicates: bool = True,
         verify: bool = False,
     ) -> None:
-        """Replace this sequence with the one in a Pulseq text or binary file.
+        """Replace the sequence contents with a Pulseq text or binary file.
 
         The format is detected from the contents. Revisions from 1.2.0 are
         read; those before 1.5.0 are converted to 1.5.
@@ -2578,16 +2577,15 @@ class Sequence:
         Raises
         ------
         RuntimeError
-            If ``verify`` is set and the file carries no signature, or the
-            signature it carries is not the signature of its contents.
+            If ``verify`` is enabled and the file signature is missing or does
+            not match the file contents.
         TypeError
             If a file object returns text, as one opened in text mode does.
 
         Warns
         -----
         UserWarning
-            If ``detect_rf_use`` is set and every pulse in the file already
-            records what it is for.
+            If ``detect_rf_use`` is enabled and every RF event already specifies its use.
 
         Notes
         -----
@@ -2853,8 +2851,8 @@ class Sequence:
         the ``PlotTRsize`` and ``PlotTRstart`` definitions when present; a
         sequence that does not repeat is one repetition, drawn whole.
 
-        ``tr``: by default, the one that acquires the most ADC blocks, ties broken by
-        the largest gradient excursion on the axes that differ between repetitions.
+        ``tr``: by default, the repetition containing the most ADC blocks; ties are
+        resolved by the largest gradient excursion on the varying axes.
 
         ``max_underlays``: the repetitions in which each axis reaches its most negative
         and most positive value are drawn as well.

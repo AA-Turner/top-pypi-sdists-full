@@ -23,7 +23,7 @@ from muxtower.agents.home import AgentHome
 from muxtower.concierge.store import CONCIERGE_FILES
 from muxtower.continuing.login import check_login
 from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unauthorized, Unavailable
-from muxtower.hooks.events import HookEvent, apply_event
+from muxtower.hooks.events import HookEvent, HookResult, apply_event
 from muxtower.hooks.file_events import FILE_HOOKS, LocalReport
 from muxtower.hooks.guard_file import guard_file, guard_text, read_guard
 from muxtower.hooks.harnesses import harness
@@ -35,6 +35,7 @@ from muxtower.runtimes.concierge_config import MUXTOWER_TOOLS
 from muxtower.runtimes.mcp_env import mcp_env
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState
 from muxtower.runtimes.spec import Runtime, RuntimeConfig
+from muxtower.sessions import pane_threads
 from muxtower.sessions.interrupted import stored_options
 from muxtower.sessions.launch import launch_args
 from muxtower.sessions.launch_files import LAUNCH_FILE_MAX_AGE, LaunchFiles
@@ -47,7 +48,7 @@ from muxtower.sessions.ports import SessionRecord, SessionRepository, SessionSou
 from muxtower.sessions.stopping import Closing, StopEscalation
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS, agent_id_of
 from muxtower.sessions.views import session_view
-from muxtower.terminal.ports import TmuxPort
+from muxtower.terminal.ports import PaneInfo, TmuxPort
 
 if TYPE_CHECKING:
     from muxtower.sessions.fresh_start import FreshStarts
@@ -56,6 +57,7 @@ logger = logging.getLogger("muxtower.sessions")
 AccountInfos = list[AccountInfo]
 
 DEFAULT_COLS, DEFAULT_ROWS = 120, 40
+READ_ATTEMPTS = 2  # reads of a pane's open rollouts for one report while conflict evidence keeps moving
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,9 @@ class SessionService:
         # The names of muxtower's MCP tools (set by the app): the concierge's guard allows those exactly.
         self.muxtower_tools: Callable[[], list[str]] | None = None
         self.stopping: StopEscalation | None = None  # set by the app: what follows a pane's close (`stopping.py`)
+        # Set by the app (`Monitor.only_open`), blocking: whether the pane holds this root open alone (True),
+        # beside another complete root (False), else None; and the evidence revision taken before that read.
+        self.only_open: Callable[[SessionRecord, str], tuple[bool | None, int]] = lambda _record, _thread: (None, 0)
         self.names: SessionNames | None = None  # every name a session went by (`names.py`), set by the app
         self._launch_lock = threading.Lock()
         self._launching = 0
@@ -174,9 +179,8 @@ class SessionService:
         if live is None:
             fresh = LiveSession()
             raw = self.repo.load_hook_state(session_id)
-            if raw:
-                fresh.hook = HookState.load(raw)
-                fresh.last_message = fresh.hook.last_message
+            if record := self.repo.get(session_id):
+                pane_threads.restore(fresh, record, self.transcript_key(record.runtime), raw)
             # One per session even when two threads ask at once (a hook, a link): its `writing` lock is shared.
             live = self.live.setdefault(session_id, fresh)
         return live
@@ -188,6 +192,10 @@ class SessionService:
         return live.effective
 
     def _merge(self, record: SessionRecord, live: LiveSession) -> Effective:
+        if live.conflict:
+            return merge(None, None, time.monotonic())
+        if live.multiple_threads:
+            return merge(live.hook, None, time.monotonic())
         runtime = self.runtime_of(record)
         if runtime is None:
             return merge(live.hook, live.screen, time.monotonic(), linked=live.linked)
@@ -267,11 +275,19 @@ class SessionService:
         (`Runtime.for_concierge`), whatever an owner's runtime file says."""
         return runtime.for_concierge() if concierge else runtime
 
-    def start_concierge(self, runtime: str, cwd: str, name: str, args: Sequence[str], prompt: str | None) -> Session:
+    @staticmethod
+    def new_id() -> str:
+        return uuid.uuid4().hex[:12]
+
+    def start_concierge(
+        self, session_id: str, runtime: str, cwd: str, name: str, args: Sequence[str], prompt: str | None
+    ) -> Session:
         """The concierge's session (`concierge/lifecycle.py`): `args` as given, none of New sessions' defaults
         (`launch.mode`, `launch.args`: one there would reach it too), with its runtime's harness and its own
         session token, as any session. Internal: no route or tool starts one."""
-        return self.launch(self.resolve_runtime(runtime), cwd, args, name, hooks=True, prompt=prompt, concierge=True)
+        return self.launch(
+            self.resolve_runtime(runtime), cwd, args, name, hooks=True, prompt=prompt, concierge_id=session_id
+        )
 
     def _resume_binding(self, runtime: Runtime, agent: str, account_id: str | None) -> AccountBinding | None:
         matches = [
@@ -338,15 +354,15 @@ class SessionService:
     def launch(
         self, runtime: Runtime, cwd: str, args: Sequence[str], name: str | None, hooks: bool,
         again: SessionRecord | None = None, prompt: str | None = None, account_id: str | None = None,
-        resume: str | None = None, concierge: bool = False,
+        resume: str | None = None, concierge_id: str | None = None,
     ) -> Session:  # fmt: skip
         """Starts the runtime's binary with `args` in a tmux session of its own; with its hooks, if it has
         them, reporting to this daemon. `again`: an interrupted session started again under its own id
         (its name, marks and team stay with it). The first prompt comes last, with the
         runtime's `prompt_args` or after `--` so an option taking several values cannot consume it.
         Conflict, with what the agent said, when it exits at once."""
-        session_id = again.id if again else uuid.uuid4().hex[:12]
-        concierge = concierge or self.is_concierge(session_id)
+        session_id = again.id if again else concierge_id or self.new_id()
+        concierge = concierge_id is not None or self.is_concierge(session_id)
         runtime = self.concierge_runtime(runtime, concierge)
         binding, home = self._launchable(runtime, hooks, again, account_id, resume)
         hook_token = secrets.token_urlsafe(24)
@@ -532,6 +548,11 @@ class SessionService:
         if (agent := agent_id_of(transcript, self.transcript_key(record.runtime))) and agent != record.agent_id:
             if self.helper_transcript(record, transcript):
                 return
+            self.remember_agent(record, agent)
+
+    def remember_agent(self, record: SessionRecord, agent: str) -> None:
+        """Keep the verified main id even when the rollout is temporarily unavailable."""
+        if record.agent_id != agent:
             replaced, record.agent_id = record.agent_id, agent
             self.repo.upsert(record)
             # Each conversation it had stays the session's (a /clear, typed or Fresh start's): the one it replaces too.
@@ -613,12 +634,12 @@ class SessionService:
             return False
         return secrets.compare_digest(record.hook_token_hash, _hash(hook_token))
 
-    def apply_hook(self, session_id: str, hook_token: str, event: HookEvent) -> bool:
-        """Returns True when the session entered an attention state."""
+    def apply_hook(self, session_id: str, hook_token: str, event: HookEvent) -> HookResult | None:
+        """None for an ignored report that changed nothing."""
         record = self.repo.get(session_id)
         if record is None or record.hook_token_hash is None:
             raise NotFound("unknown session")
-        if not self.holds_token(session_id, hook_token):
+        if record.interrupted_at is not None or not secrets.compare_digest(record.hook_token_hash, _hash(hook_token)):
             raise Unauthorized("bad hook token")
         runtime = self.runtime_of(record)
         key = runtime.config.hooks if runtime else None
@@ -630,18 +651,86 @@ class SessionService:
                 raise Unauthorized("wrong hook harness")
         elif key in FILE_HOOKS:
             raise Unauthorized("wrong hook harness")
-        if self.helper_transcript(record, event.transcript_path):
-            return False
         live = self.live_of(session_id)
-        if event.transcript_path:
-            live.hook_transcript = event.transcript_path
+        result, seen = self._apply_hook(record, live, hook_token, event, None)
+        # Outside the writer lock: the pane's open rollouts, read now; then everything checked again under it.
+        # A root this session showed before may be a late report as well as a missed /resume back to it: only
+        # its SessionStart (or a pending one's proof) returns there. A novel one is a missed /new.
+        thread = event.session_id
+        if seen is None or not thread or thread in self.repo.agent_ids_of(record.id):
+            return result
+        # Alone: it replaces the main. Beside another complete root: unknown, never a switch, until verified.
+        # Conflict evidence that moved during a read asks for a fresh one, a bounded number of times.
+        for _ in range(READ_ATTEMPTS):
+            alone, evidence = self.only_open(record, thread)
+            if alone is None:
+                return result
+            result, again = self._apply_hook(record, live, hook_token, event, (seen, alone, evidence))
+            if again is None:
+                return result
+        return result  # still racing: withheld
+
+    def _apply_hook(
+        self,
+        record: SessionRecord,
+        live: LiveSession,
+        hook_token: str,
+        event: HookEvent,
+        read: tuple[int, bool, int] | None,
+    ) -> tuple[HookResult | None, int | None]:
+        """The result, and for a report only the pane's open rollouts can settle, the identity revision it saw (a
+        first pass) or that the read must be made again (`read`: that revision, whether its root was open alone or
+        beside another, and the conflict evidence revision taken just before the read)."""
+        session_id = record.id
+        runtime = self.runtime_of(record)
+        key = runtime.config.hooks if runtime else None
         hooks = harness(key)
-        if runtime and runtime.config.submit and event.hook_event_name in runtime.config.submit.hook_events:
-            self.prompt_submitted(session_id)
-        if event.hook_event_name == "SessionStart" and self.fresh_starts is not None:
-            self.fresh_starts.session_started(session_id, event)
+        transcripts = self.transcript_key(record.runtime)
         with live.writing:
+            if not self.holds_token(session_id, hook_token) or self.live.get(session_id) is not live:
+                raise Unauthorized("expired hook session")
+            if read is not None and read[0] != live.revision:
+                return None, None  # an identity changed since: the report is refused
+            if read is not None and read[2] != live.evidence:
+                return None, read[0]  # a conflict set, seen or resolved during the read: read again
             before = self.effective(record).state
+            guarded, pending, main = live.multiple_threads, live.pending_start, live.main_thread
+            sole = read[0] if read is not None and read[1] else None
+            accepted = pane_threads.accept(live, record, transcripts, event, sole)
+            started = accepted and event.hook_event_name == "SessionStart"
+            if started or (live.main_thread, live.pending_start) != (main, pending):
+                live.revision += 1
+            if accepted and live.main_thread != main and live.main_thread:
+                # At once, not at the next capture: a late report of a former root is then never novel.
+                self.repo.note_agent_ids(session_id, [a for a in (main, live.main_thread) if a])
+            if accepted and live.conflict and (started or live.main_thread != main):
+                live.conflict = None  # its identity verified: an explicit start or a recovery
+                live.effective = None
+            if accepted is None and read is not None and not read[1] and event.session_id:
+                live.evidence += 1  # fresh evidence of the conflict: a capture read before it cannot clear it
+                if live.conflict == event.session_id:
+                    return None, None
+                live.conflict = event.session_id
+                pane_threads.stamp(live, record)
+                self._save_hook(session_id, live, False)
+                self.refresh(record, live, before)
+                return HookResult.GUARD_CHANGED, None
+            if not accepted:
+                if live.multiple_threads != guarded:
+                    self.guard_pane(record, live)
+                    self.refresh(record, live, before)
+                    return HookResult.GUARD_CHANGED, None
+                if live.pending_start != pending:
+                    pane_threads.stamp(live, record)
+                    self._save_hook(session_id, live, False)
+                return None, live.revision if accepted is None and read is None else None
+            if event.transcript_path:
+                live.hook_transcript = event.transcript_path
+            if runtime and runtime.config.submit and event.hook_event_name in runtime.config.submit.hook_events:
+                if not live.conflict:  # the box typed into may have been the other thread's
+                    self.prompt_submitted(session_id)
+            if event.hook_event_name == "SessionStart" and self.fresh_starts is not None:
+                self.fresh_starts.session_started(session_id, event)
             if isinstance(event, LocalReport) and record.account is None and record.launch_home is None:
                 live.hook_transcript = event.remember(self.hook_files / f"{record.id}.events", live.hook_transcript)
             previous = live.hook
@@ -653,8 +742,52 @@ class SessionService:
                 and event.hook_event_name not in ("SessionStart", "SessionEnd")
                 and not (event.hook_event_name == "Notification" and event.notification_type == "idle_prompt")
             )
+            pane_threads.stamp(live, record)
             self._save_hook(session_id, live, active)
-            return self.refresh(record, live, before)
+            return HookResult.ATTENTION if self.refresh(record, live, before) else HookResult.APPLIED, None
+
+    def observe_threads(self, record: SessionRecord, live: LiveSession, pane: PaneInfo, side: bool) -> bool:
+        """Under the writer lock. A tokenless guard lasts only for this particular pane process."""
+        if record.hook_token_hash:
+            if not side or live.multiple_threads:
+                return False
+            self.guard_pane(record, live)
+            return True
+        if not side and not live.adopted_guard:
+            return False
+        if not pane.pid or not record.server_id or pane.server_id != record.server_id:
+            changed = side and not live.multiple_threads
+            live.multiple_threads |= side
+            return changed
+        launch = pane_threads.generation(record, pane.pid)
+        before = live.multiple_threads
+        if side and live.adopted_guard != launch:
+            state = HookState(AgentState.UNKNOWN, time.monotonic(), launch=launch, multiple_threads=True)
+            self.repo.save_hook_state(record.id, state.dump())
+            live.adopted_guard = launch
+        live.multiple_threads = launch == live.adopted_guard
+        return before != live.multiple_threads
+
+    def resolve_conflict(self, record: SessionRecord, live: LiveSession) -> None:
+        """Under the writer lock: the main alone open again, its identity verified."""
+        live.conflict = live.effective = None
+        live.evidence += 1
+        pane_threads.stamp(live, record)
+        self._save_hook(record.id, live, False)
+
+    def guard_pane(self, record: SessionRecord, live: LiveSession) -> None:
+        """Persist a newly observed attachment without advancing activity, under the writer lock."""
+        live.multiple_threads = True
+        pane_threads.stamp(live, record)
+        self._save_hook(record.id, live, False)
+
+    def discard_attachment(self, record: SessionRecord, live: LiveSession) -> None:
+        """During reconciliation, retire an old side binding without recording it as a former main."""
+        pane_threads.stamp(live, record)
+        self._save_hook(record.id, live, False)
+        record.agent_id = None
+        self.repo.upsert(record)
+        live.attached_id = None
 
     def _save_hook(self, session_id: str, live: LiveSession, active: bool) -> None:
         at = datetime.now(UTC) if active else None

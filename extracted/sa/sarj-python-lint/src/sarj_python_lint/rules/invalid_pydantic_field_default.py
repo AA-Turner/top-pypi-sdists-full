@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple, final, override
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, NamedTuple, final, override
 
 from sarj_python_lint._source import read_python_source
 from sarj_python_lint.rule_base import (
@@ -18,6 +19,12 @@ from sarj_python_lint.rule_base import (
 from sarj_python_lint.rules._annotation_semantics import bit_or_members as _bit_union_members
 from sarj_python_lint.rules._imports import ImportIndex
 from sarj_python_lint.rules._paths import checkout_root, is_test_path
+from sarj_python_lint.rules._pydantic_field_contract import (
+    ANNOTATED_TYPES_SOURCES,
+    ANNOTATED_TYPES_SYMBOLS,
+    SETTINGS_SOURCES,
+    extract_annotated_type_bounds,
+)
 
 
 if TYPE_CHECKING:
@@ -28,10 +35,35 @@ if TYPE_CHECKING:
 
 _PYDANTIC_BASE_MODEL_SOURCES = frozenset({"pydantic", "pydantic.main"})
 _PYDANTIC_FIELD_SOURCES = frozenset({"pydantic", "pydantic.fields"})
+_PYDANTIC_TYPE_SOURCES = frozenset({"pydantic", "pydantic.types"})
 _PYDANTIC_VALIDATOR_SOURCES = frozenset({"pydantic", "pydantic.functional_validators"})
 _PYDANTIC_LEGACY_VALIDATOR_SOURCES = frozenset({"pydantic"})
 _TYPING_SOURCES = frozenset({"typing", "typing_extensions"})
 _COLLECTION_SOURCES = frozenset({"collections.abc", "typing", "typing_extensions"})
+_KNOWN_NON_NULL_PYDANTIC_SCALARS = frozenset(
+    {
+        "AnyHttpUrl",
+        "AnyUrl",
+        "FiniteFloat",
+        "HttpUrl",
+        "NegativeFloat",
+        "NegativeInt",
+        "NonNegativeFloat",
+        "NonNegativeInt",
+        "NonPositiveFloat",
+        "NonPositiveInt",
+        "PositiveFloat",
+        "PositiveInt",
+        "PostgresDsn",
+        "SecretBytes",
+        "SecretStr",
+        "StrictBool",
+        "StrictBytes",
+        "StrictFloat",
+        "StrictInt",
+        "StrictStr",
+    }
+)
 _KNOWN_NON_NULL_BUILTINS = frozenset(
     {
         "bool",
@@ -106,12 +138,36 @@ class _LiteralKey(NamedTuple):
 class _BoundViolation(NamedTuple):
     bound_name: str
     bound: int | float
+    source: str = "Field"
+
+
+_CONSTRAINED_SCALAR_BOUNDS: Final[Mapping[str, _BoundViolation]] = MappingProxyType(
+    {
+        "PositiveInt": _BoundViolation("gt", 0, "PositiveInt"),
+        "NonNegativeInt": _BoundViolation("ge", 0, "NonNegativeInt"),
+        "NegativeInt": _BoundViolation("lt", 0, "NegativeInt"),
+        "NonPositiveInt": _BoundViolation("le", 0, "NonPositiveInt"),
+        "PositiveFloat": _BoundViolation("gt", 0.0, "PositiveFloat"),
+        "NonNegativeFloat": _BoundViolation("ge", 0.0, "NonNegativeFloat"),
+        "NegativeFloat": _BoundViolation("lt", 0.0, "NegativeFloat"),
+        "NonPositiveFloat": _BoundViolation("le", 0.0, "NonPositiveFloat"),
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _AnnotatedBoundSource:
+    name: str
+    expr: ast.expr
+    source: str
 
 
 class _AnnotationContract(NamedTuple):
     annotation: ast.expr
     imports: ImportIndex
     constraints: tuple[ast.Call, ...]
+    string_constraints: tuple[ast.Call, ...]
+    annotated_bounds: tuple[_AnnotatedBoundSource, ...]
     transforms_default: bool
 
 
@@ -230,15 +286,19 @@ class InvalidPydanticFieldDefault(Rule):
 
 
 def _is_direct_base_model(node: ast.ClassDef, imports: ImportIndex) -> bool:
-    pydantic_bases = sum(
-        imports.resolves(base, sources=_PYDANTIC_BASE_MODEL_SOURCES, symbol="BaseModel") for base in node.bases
-    )
+    pydantic_bases = sum(_is_pydantic_model_base(base, imports) for base in node.bases)
     if pydantic_bases != 1:
         return False
     return all(
-        imports.resolves(base, sources=_PYDANTIC_BASE_MODEL_SOURCES, symbol="BaseModel")
+        _is_pydantic_model_base(base, imports)
         or (isinstance(base, ast.Subscript) and imports.resolves(base.value, sources=_TYPING_SOURCES, symbol="Generic"))
         for base in node.bases
+    )
+
+
+def _is_pydantic_model_base(base: ast.expr, imports: ImportIndex) -> bool:
+    return imports.resolves(base, sources=_PYDANTIC_BASE_MODEL_SOURCES, symbol="BaseModel") or imports.resolves(
+        base, sources=SETTINGS_SOURCES, symbol="BaseSettings"
     )
 
 
@@ -272,6 +332,8 @@ def _resolve_annotation_contract(
             annotation=annotation,
             imports=imports,
             constraints=(),
+            string_constraints=(),
+            annotated_bounds=(),
             transforms_default=False,
         )
     if (
@@ -290,6 +352,8 @@ def _resolve_annotation_contract(
         annotation=annotation,
         imports=imports,
         constraints=(),
+        string_constraints=(),
+        annotated_bounds=(),
         transforms_default=False,
     )
 
@@ -399,7 +463,10 @@ def _class_default_diagnostics(
             contract.annotation,
             default,
             constraints,
-            contract.imports,
+            string_constraints=contract.string_constraints,
+            annotated_bounds=contract.annotated_bounds,
+            imports=contract.imports,
+            default_imports=imports,
         )
         if message is None:
             continue
@@ -420,10 +487,14 @@ def _invalid_default_message(
     annotation: ast.expr,
     default: ast.expr,
     constraints: tuple[ast.Call, ...],
+    *,
+    string_constraints: tuple[ast.Call, ...],
+    annotated_bounds: tuple[_AnnotatedBoundSource, ...],
     imports: ImportIndex,
+    default_imports: ImportIndex,
 ) -> str | None:
     literal = _literal_value(default)
-    container_length = _literal_container_length(default)
+    container_length = _literal_container_length(default, default_imports)
     if literal is _MISSING and container_length is None:
         return None
     if literal is None and _provably_non_null(annotation, imports):
@@ -445,12 +516,25 @@ def _invalid_default_message(
             "use one of the declared literal values."
         )
 
-    if (violation := _bound_violation(literal, container_length, constraints)) is not None:
-        bound_name = violation.bound_name
-        bound = violation.bound
+    if (
+        violation := _bound_violation(
+            literal,
+            container_length,
+            annotation,
+            constraints,
+            string_constraints=string_constraints,
+            annotated_bounds=annotated_bounds,
+            imports=imports,
+        )
+    ) is not None:
         rendered_default = repr(literal) if literal is not _MISSING else ast.unparse(default)
+        constraint_label = (
+            f"`{violation.source}` ({violation.bound_name}={violation.bound!r})"
+            if violation.source in _CONSTRAINED_SCALAR_BOUNDS
+            else f"`{violation.source}({violation.bound_name}={violation.bound!r})`"
+        )
         return (
-            f"`{field_name}` defaults to {rendered_default}, which violates `Field({bound_name}={bound!r})`; "
+            f"`{field_name}` defaults to {rendered_default}, which violates {constraint_label}; "
             "choose a default inside the declared bounds."
         )
     return None
@@ -459,7 +543,12 @@ def _invalid_default_message(
 def _bound_violation(
     default: object,
     container_length: int | None,
+    annotation: ast.expr,
     constraints: tuple[ast.Call, ...],
+    *,
+    string_constraints: tuple[ast.Call, ...],
+    annotated_bounds: tuple[_AnnotatedBoundSource, ...],
+    imports: ImportIndex,
 ) -> _BoundViolation | None:
     bounds = {
         keyword.arg: _literal_value(keyword.value)
@@ -467,22 +556,121 @@ def _bound_violation(
         for keyword in call.keywords
         if keyword.arg is not None
     }
-    if isinstance(default, (int, float)) and not isinstance(default, bool):
-        return _numeric_bound_violation(default, bounds)
-    if isinstance(default, (str, bytes)):
-        return _length_bound_violation(len(default), bounds)
-    if container_length is not None:
-        return _length_bound_violation(container_length, bounds)
+    match default:
+        case bool():
+            return None
+        case int() | float():
+            return (
+                _intrinsic_scalar_violation(default, annotation, imports)
+                or _annotated_numeric_bound_violation(default, annotated_bounds)
+                or _numeric_bound_violation(default, bounds)
+            )
+        case str():
+            return (
+                _string_constraint_violation(default, string_constraints)
+                or _annotated_length_bound_violation(len(default), annotated_bounds)
+                or _length_bound_violation(len(default), bounds)
+            )
+        case bytes():
+            return _annotated_length_bound_violation(len(default), annotated_bounds) or _length_bound_violation(
+                len(default), bounds
+            )
+        case _:
+            if container_length is None:
+                return None
+            return _annotated_length_bound_violation(container_length, annotated_bounds) or _length_bound_violation(
+                container_length, bounds
+            )
+
+
+def _annotated_numeric_bound_violation(
+    default: float, annotated_bounds: tuple[_AnnotatedBoundSource, ...]
+) -> _BoundViolation | None:
+    for item in annotated_bounds:
+        if item.name == "multiple_of":
+            if (multiple := _violates_int_multiple(default, _literal_value(item.expr))) is not None:
+                return _BoundViolation("multiple_of", multiple, item.source)
+            continue
+        if item.name not in {"gt", "ge", "lt", "le"}:
+            continue
+        bound = _literal_value(item.expr)
+        if not isinstance(bound, (int, float)) or isinstance(bound, bool):
+            continue
+        if _numeric_bound_is_violated(item.name, default, bound):
+            return _BoundViolation(item.name, bound, item.source)
     return None
 
 
-def _length_bound_violation(length: int, bounds: Mapping[str, _LiteralValue]) -> _BoundViolation | None:
+def _annotated_length_bound_violation(
+    length: int, annotated_bounds: tuple[_AnnotatedBoundSource, ...]
+) -> _BoundViolation | None:
+    for item in annotated_bounds:
+        if item.name not in {"min_length", "max_length"}:
+            continue
+        bound = _literal_value(item.expr)
+        if not isinstance(bound, int) or isinstance(bound, bool) or bound < 0:
+            continue
+        if (item.name == "min_length" and length < bound) or (item.name == "max_length" and length > bound):
+            return _BoundViolation(item.name, bound, item.source)
+    return None
+
+
+def _intrinsic_scalar_violation(default: float, annotation: ast.expr, imports: ImportIndex) -> _BoundViolation | None:
+    scalar = _constrained_scalar_bound(annotation, imports)
+    if scalar is not None and _numeric_bound_is_violated(scalar.bound_name, default, scalar.bound):
+        return scalar
+    return None
+
+
+def _constrained_scalar_bound(node: ast.expr, imports: ImportIndex) -> _BoundViolation | None:
+    node = _parse_forward_annotation(node)
+    if (symbol := imports.resolved_symbol(node, sources=_PYDANTIC_TYPE_SOURCES)) is not None:
+        return _CONSTRAINED_SCALAR_BOUNDS.get(symbol)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _single_non_null_scalar_bound(tuple(_bit_union_members(node)), imports)
+    if isinstance(node, ast.Subscript) and imports.resolves(node.value, sources=_TYPING_SOURCES, symbol="Optional"):
+        return _constrained_scalar_bound(node.slice, imports)
+    if isinstance(node, ast.Subscript) and imports.resolves(node.value, sources=_TYPING_SOURCES, symbol="Union"):
+        return _single_non_null_scalar_bound(_slice_members(node.slice), imports)
+    return None
+
+
+def _single_non_null_scalar_bound(members: tuple[ast.expr, ...], imports: ImportIndex) -> _BoundViolation | None:
+    non_null = [
+        member
+        for member in members
+        if not (isinstance(parsed := _parse_forward_annotation(member), ast.Constant) and parsed.value is None)
+    ]
+    return _constrained_scalar_bound(non_null[0], imports) if len(non_null) == 1 else None
+
+
+def _string_constraint_violation(default: str, string_constraints: tuple[ast.Call, ...]) -> _BoundViolation | None:
+    if not string_constraints:
+        return None
+    stripped = default
+    for call in string_constraints:
+        if (strip_flag := _literal_keyword_bool(call, "strip_whitespace", default=False)) is None:
+            return None
+        if strip_flag:
+            stripped = stripped.strip()
+    sc_bounds = {
+        keyword.arg: _literal_value(keyword.value)
+        for call in string_constraints
+        for keyword in call.keywords
+        if keyword.arg is not None
+    }
+    return _length_bound_violation(len(stripped), sc_bounds, source="StringConstraints")
+
+
+def _length_bound_violation(
+    length: int, bounds: Mapping[str, _LiteralValue], *, source: str = "Field"
+) -> _BoundViolation | None:
     for name in ("min_length", "max_length"):
         bound = bounds.get(name, _MISSING)
         if not isinstance(bound, int) or isinstance(bound, bool) or bound < 0:
             continue
         if (name == "min_length" and length < bound) or (name == "max_length" and length > bound):
-            return _BoundViolation(name, bound)
+            return _BoundViolation(name, bound, source)
     return None
 
 
@@ -493,6 +681,20 @@ def _numeric_bound_violation(default: float, bounds: Mapping[str, _LiteralValue]
             continue
         if _numeric_bound_is_violated(name, default, bound):
             return _BoundViolation(name, bound)
+    if (multiple := _violates_int_multiple(default, bounds.get("multiple_of", _MISSING))) is not None:
+        return _BoundViolation("multiple_of", multiple)
+    return None
+
+
+def _violates_int_multiple(default: float, bound: object) -> int | None:
+    if (
+        isinstance(default, int)
+        and not isinstance(default, bool)
+        and isinstance(bound, int)
+        and not isinstance(bound, bool)
+        and bound > 0
+    ):
+        return bound if default % bound != 0 else None
     return None
 
 
@@ -514,8 +716,10 @@ def _provably_non_null(node: ast.expr, imports: ImportIndex) -> bool:
     node = _parse_forward_annotation(node)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         return all(_provably_non_null(member, imports) for member in _bit_union_members(node))
-    if isinstance(node, ast.Name):
-        return node.id in _KNOWN_NON_NULL_BUILTINS and imports.builtin_is_unshadowed(node.id)
+    if isinstance(node, ast.Name) and node.id in _KNOWN_NON_NULL_BUILTINS:
+        return imports.builtin_is_unshadowed(node.id)
+    if imports.resolved_symbol(node, sources=_PYDANTIC_TYPE_SOURCES) in _KNOWN_NON_NULL_PYDANTIC_SCALARS:
+        return True
     if not isinstance(node, ast.Subscript):
         return False
     if isinstance(node.value, ast.Name) and node.value.id in _KNOWN_NON_NULL_BUILTINS:
@@ -536,7 +740,7 @@ def _provably_non_null(node: ast.expr, imports: ImportIndex) -> bool:
     )
 
 
-def _literal_container_length(node: ast.expr) -> int | None:
+def _literal_container_length(node: ast.expr, imports: ImportIndex) -> int | None:
     match node:
         case ast.List() | ast.Tuple():
             elements = node.elts
@@ -547,8 +751,31 @@ def _literal_container_length(node: ast.expr) -> int | None:
         case ast.Dict(keys=raw_keys):
             keys = tuple(_constant_key(key) for key in raw_keys if key is not None)
             return _distinct_literal_count(keys) if len(keys) == len(raw_keys) else None
+        case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if name in {
+            "frozenset",
+            "set",
+            "list",
+            "tuple",
+            "dict",
+        } and imports.builtin_is_unshadowed(name):
+            return _builtin_container_call_length(name, args)
         case _:
             return None
+
+
+def _builtin_container_call_length(name: str, args: Sequence[ast.expr]) -> int | None:
+    if not args:
+        return 0
+    if len(args) != 1 or name == "dict":
+        return None
+    arg = args[0]
+    if name in {"frozenset", "set"} and isinstance(arg, (ast.List, ast.Tuple, ast.Set)):
+        if any(isinstance(element, ast.Starred) for element in arg.elts):
+            return None
+        return _distinct_literal_count(tuple(_constant_key(element) for element in arg.elts))
+    if name in {"list", "tuple"} and isinstance(arg, (ast.List, ast.Tuple)):
+        return None if any(isinstance(element, ast.Starred) for element in arg.elts) else len(arg.elts)
+    return None
 
 
 def _constant_key(node: ast.expr) -> _LiteralKey | None:
@@ -756,23 +983,41 @@ def _alias_value(statement: ast.stmt, symbol: str) -> ast.expr | None:
 def _annotated_contract(
     base: _AnnotationContract, members: tuple[ast.expr, ...], imports: ImportIndex
 ) -> _AnnotationContract:
+    calls = tuple(member for member in members[1:] if isinstance(member, ast.Call))
     fields = tuple(
-        member
-        for member in members[1:]
-        if isinstance(member, ast.Call)
-        and imports.resolves(member.func, sources=_PYDANTIC_FIELD_SOURCES, symbol="Field")
+        call for call in calls if imports.resolves(call.func, sources=_PYDANTIC_FIELD_SOURCES, symbol="Field")
     )
+    string_constraints = tuple(
+        call
+        for call in calls
+        if imports.resolves(call.func, sources=_PYDANTIC_TYPE_SOURCES, symbol="StringConstraints")
+    )
+    annotated_bounds = _collect_annotated_bound_sources(calls, imports)
     transforms_default = any(
-        isinstance(member, ast.Call)
-        and any(
-            imports.resolves(member.func, sources=_PYDANTIC_VALIDATOR_SOURCES, symbol=symbol)
-            for symbol in ("BeforeValidator", "PlainValidator", "WrapValidator")
-        )
-        for member in members[1:]
+        imports.resolved_symbol(call.func, sources=_PYDANTIC_VALIDATOR_SOURCES)
+        in {"BeforeValidator", "PlainValidator", "WrapValidator"}
+        for call in calls
     )
     return _AnnotationContract(
         annotation=base.annotation,
         imports=base.imports,
         constraints=(*base.constraints, *fields),
+        string_constraints=(*base.string_constraints, *string_constraints),
+        annotated_bounds=(*base.annotated_bounds, *annotated_bounds),
         transforms_default=base.transforms_default or transforms_default,
     )
+
+
+def _collect_annotated_bound_sources(
+    calls: tuple[ast.Call, ...], imports: ImportIndex
+) -> tuple[_AnnotatedBoundSource, ...]:
+    collected: list[_AnnotatedBoundSource] = []
+    for call in calls:
+        symbol = imports.resolved_symbol(call.func, sources=ANNOTATED_TYPES_SOURCES)
+        if (
+            symbol in ANNOTATED_TYPES_SYMBOLS
+            and symbol is not None
+            and (extracted := extract_annotated_type_bounds(call, symbol)) is not None
+        ):
+            collected.extend(_AnnotatedBoundSource(bound.name, bound.expr, symbol) for bound in extracted)
+    return tuple(collected)

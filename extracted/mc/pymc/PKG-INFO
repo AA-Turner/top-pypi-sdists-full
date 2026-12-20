@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymc
-Version: 6.5.0
+Version: 6.5.1
 Summary: Probabilistic Programming in Python: Bayesian Modeling and Probabilistic Machine Learning with PyTensor
 Author-email: PyMC Developers <pymc.devs@gmail.com>
 License-Expression: Apache-2.0

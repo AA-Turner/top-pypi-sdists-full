@@ -108,8 +108,9 @@ def test_one_push_and_one_attestation_under_the_merge_build_prefix(
     _runtime(tmp_path, applier).push_attest(SHA, STAMP)
 
     pushes = [c for c in applier.calls if c[:2] == ["docker", "push"]]
-    assert len(pushes) == 3
+    assert len(pushes) == 4
     assert any(p[2].endswith(f"/{PREFIX}/omninode-runtime:{TAG}") for p in pushes)
+    assert any(p[2].endswith(f"/{PREFIX}/omninode-cloud-migrate:{TAG}") for p in pushes)
     files = sorted((tmp_path / "lab-attestations").glob("*.json"))
     assert [f.name for f in files] == [f"{TAG}.json"]
     record = json.loads(files[0].read_text())
@@ -120,6 +121,7 @@ def test_one_push_and_one_attestation_under_the_merge_build_prefix(
             "omninode-runtime": DIGEST,
             "infra-migrate": DIGEST,
             "onex-api": DIGEST,
+            "omninode-cloud-migrate": DIGEST,
         },
         "built_at": "2026-12-15T15:00:00Z",
     }
@@ -174,7 +176,7 @@ def test_the_agent_hands_the_build_to_the_push_with_the_dev_sha(
     _runtime(tmp_path, applier).build_pushed(agent, cmd)
 
     pushes = [c for c in applier.calls if c[:2] == ["docker", "push"]]
-    assert len(pushes) == 3
+    assert len(pushes) == 4
     assert SHA[:8] in pushes[0][2]
     tags = [c for c in applier.calls if c[:2] == ["docker", "tag"]]
     assert tags[0][2] == SOURCE
@@ -243,3 +245,41 @@ def test_a_passing_dev_job_submits_no_shadow_roll() -> None:
     )
 
     assert submitted == []
+
+
+class StdinApplier(Applier):
+    """Records the stdin text each command was given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.env: dict[str, str] = {}
+        self.stdin: list[tuple[list[str], str | None]] = []
+
+    def _runner(self, argv: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.stdin.append((list(argv), kwargs.get("input")))
+        return super()._run(argv)
+
+
+def test_a_push_identity_logs_in_by_stdin_before_every_push(tmp_path: Path) -> None:
+    """The push secret reaches the registry login on stdin, never an argv."""
+    applier = StdinApplier()
+    store_value = "store-held-value"
+    runtime = _runtime(tmp_path, applier)
+    runtime._env = {
+        **runtime._env,
+        "DEPLOY_AGENT_LAB_REGISTRY_PUSH_USER": "merge-builder",
+        "DEPLOY_AGENT_LAB_REGISTRY_PUSH_SECRET_KEY": "LAB_REGISTRY_PUSH_TOKEN",
+        "DEPLOY_AGENT_LAB_REGISTRY_PUSH_SECRET": store_value,
+    }
+
+    runtime.push_attest(SHA, STAMP)
+
+    logins = [c for c in applier.calls if c[:2] == ["docker", "login"]]
+    assert len(logins) == 1
+    assert (logins[0], store_value) in applier.stdin
+    first_push = next(
+        i for i, c in enumerate(applier.calls) if c[:2] == ["docker", "push"]
+    )
+    assert applier.calls.index(logins[0]) < first_push
+    assert all(store_value not in " ".join(c) for c in applier.calls)
+    assert len(list((tmp_path / "lab-attestations").glob("*.json"))) == 1

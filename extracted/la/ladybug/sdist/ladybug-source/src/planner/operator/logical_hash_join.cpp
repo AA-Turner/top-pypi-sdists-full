@@ -2,6 +2,7 @@
 
 #include "planner/operator/factorization/flatten_resolver.h"
 #include "planner/operator/factorization/sink_util.h"
+#include "planner/operator/operator_properties.h"
 #include "planner/operator/scan/logical_scan_node_table.h"
 
 using namespace lbug::common;
@@ -135,6 +136,7 @@ binder::expression_vector LogicalHashJoin::getExpressionsToMaterialize() const {
 std::unique_ptr<LogicalOperator> LogicalHashJoin::copy() {
     auto op = std::make_unique<LogicalHashJoin>(joinConditions, joinType, mark, children[0]->copy(),
         children[1]->copy(), cardinality);
+    op->matchNullKeys = matchNullKeys;
     op->sipInfo = sipInfo;
     return op;
 }
@@ -156,7 +158,10 @@ binder::expression_vector LogicalHashJoin::getJoinNodeIDs() const {
 binder::expression_vector LogicalHashJoin::getJoinNodeIDs(
     const std::vector<join_condition_t>& joinConditions) {
     binder::expression_vector result;
-    for (auto& [probeKey, _] : joinConditions) {
+    for (auto& [probeKey, buildKey] : joinConditions) {
+        if (probeKey->getUniqueName() != buildKey->getUniqueName()) {
+            continue;
+        }
         if (probeKey->expressionType != ExpressionType::PROPERTY) {
             continue;
         }
@@ -167,24 +172,6 @@ binder::expression_vector LogicalHashJoin::getJoinNodeIDs(
     }
     return result;
 }
-
-class JoinNodeIDUniquenessAnalyzer {
-public:
-    static bool isUnique(const LogicalOperator* op, const binder::Expression& joinNodeID) {
-        switch (op->getOperatorType()) {
-        case LogicalOperatorType::FILTER:
-        case LogicalOperatorType::FLATTEN:
-        case LogicalOperatorType::LIMIT:
-        case LogicalOperatorType::PROJECTION:
-        case LogicalOperatorType::SEMI_MASKER:
-            return isUnique(op->getChild(0).get(), joinNodeID);
-        case LogicalOperatorType::SCAN_NODE_TABLE:
-            return *op->constCast<LogicalScanNodeTable>().getNodeID() == joinNodeID;
-        default:
-            return false;
-        }
-    }
-};
 
 bool LogicalHashJoin::requireFlatProbeKeys() const {
     // Flatten for multiple join keys.
@@ -200,7 +187,7 @@ bool LogicalHashJoin::requireFlatProbeKeys() const {
     if (probeKey->dataType.getLogicalTypeID() != LogicalTypeID::INTERNAL_ID) {
         return true;
     }
-    return !JoinNodeIDUniquenessAnalyzer::isUnique(children[1].get(), *buildKey);
+    return !isUniqueKeyPreservingSubtree(*children[1], buildKey.get());
 }
 
 } // namespace planner

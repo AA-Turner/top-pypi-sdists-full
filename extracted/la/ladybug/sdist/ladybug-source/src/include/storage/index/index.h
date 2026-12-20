@@ -24,6 +24,7 @@ namespace storage {
 enum class IndexConstraintType : uint8_t {
     PRIMARY = 0,              // Primary key index
     SECONDARY_NON_UNIQUE = 1, // Secondary index that is not unique
+    UNIQUE = 2,               // Unique constraint index (single or composite key)
 };
 
 enum class IndexDefinitionType : uint8_t {
@@ -130,10 +131,10 @@ public:
     DELETE_COPY_AND_MOVE(Index);
 
     bool isPrimary() const { return indexInfo.isPrimary; }
-    bool isExtension() const { return indexInfo.isBuiltin; }
+    bool isExtension() const { return !indexInfo.isBuiltin; }
     bool isLoaded() const { return loaded; }
-    std::string getName() const { return indexInfo.name; }
-    IndexInfo getIndexInfo() const { return indexInfo; }
+    const std::string& getName() const { return indexInfo.name; }
+    const IndexInfo& getIndexInfo() const { return indexInfo; }
 
     virtual std::unique_ptr<InsertState> initInsertState(main::ClientContext* context,
         visible_func isVisible) = 0;
@@ -200,6 +201,10 @@ public:
         // DO NOTHING.
     }
     virtual std::vector<IndexStorageEntry> getStorageEntries() const { return {}; }
+    // Raw PageRanges owned directly in data.lbdb by an extension index. Persisted on IndexHolder
+    // so dropping a table or index while the extension is unloaded reclaims these pages without
+    // leaking. Built-in indexes are always force-loaded and leave this empty.
+    virtual std::vector<PageRange> getOwnedPageRanges() const { return {}; }
     virtual void finalize(main::ClientContext*) {
         // DO NOTHING.
     }
@@ -230,9 +235,9 @@ class IndexHolder {
 public:
     explicit IndexHolder(std::unique_ptr<Index> loadedIndex);
     IndexHolder(IndexInfo indexInfo, std::unique_ptr<uint8_t[]> storageInfoBuffer,
-        uint64_t storageInfoBufferSize);
+        uint64_t storageInfoBufferSize, std::vector<PageRange> ownedPageRanges = {});
 
-    std::string getName() const { return indexInfo.name; }
+    const std::string& getName() const { return indexInfo.name; }
     bool isLoaded() const { return loaded; }
     const IndexInfo& getIndexInfo() const { return indexInfo; }
 
@@ -254,22 +259,7 @@ public:
             index->rollbackCheckpoint();
         }
     }
-    void reclaimStorage(PageAllocator& pageAllocator) const {
-        if (loaded) {
-            DASSERT(index);
-            index->reclaimStorage(pageAllocator);
-            return;
-        }
-        // An unloaded holder has no Index object to reclaim from. This is safe because:
-        // * Built-in indexes (PK hash / ART) are always force-loaded in NodeTable::deserialize(),
-        //   so an unloaded holder can never be a built-in index that owns raw page ranges.
-        // * Extension indexes own no raw pages at the holder level: their data lives in
-        //   catalog-managed internal tables and is reclaimed through the catalog when those
-        //   tables are dropped (their Index::reclaimStorage is a no-op even when loaded).
-        // If a future built-in index is not force-loaded, or an extension starts owning raw
-        // pages, holders dropped while unloaded would silently leak their pages.
-        DASSERT(!indexInfo.isBuiltin);
-    }
+    LBUG_API void reclaimStorage(PageAllocator& pageAllocator) const;
     std::vector<IndexStorageEntry> getStorageEntries() const {
         if (!loaded) {
             return {};
@@ -294,6 +284,7 @@ private:
     IndexInfo indexInfo;
     std::unique_ptr<uint8_t[]> storageInfoBuffer;
     uint64_t storageInfoBufferSize;
+    std::vector<PageRange> ownedPageRanges;
     bool loaded;
 
     // Loaded index structure.

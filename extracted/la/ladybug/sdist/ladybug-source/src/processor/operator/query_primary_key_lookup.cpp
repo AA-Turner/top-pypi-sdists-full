@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include "binder/expression/expression_util.h"
+#include "common/assert.h"
+#include "common/exception/internal.h"
 #include "processor/execution_context.h"
 #include "storage/buffer_manager/memory_manager.h"
 #include "storage/shadow_file.h"
@@ -26,6 +28,16 @@ std::string QueryPrimaryKeyLookupPrintInfo::toString() const {
     return result;
 }
 
+void QueryPrimaryKeyLookup::initGlobalStateInternal(ExecutionContext* context) {
+    if (tables.size() == 1) {
+        auto* table = tables[0];
+        auto* transaction = transaction::Transaction::Get(*context->clientContext);
+        if (table->tryGetPrimaryKeyIndex(transaction) == nullptr && table->canUseInMemPKIndex()) {
+            table->getOrBuildInMemPKIndex(transaction, context->clientContext);
+        }
+    }
+}
+
 void QueryPrimaryKeyLookup::initLocalStateInternal(ResultSet* resultSet,
     ExecutionContext* context) {
     nodeIDVector = resultSet->getValueVector(opInfo.nodeIDPos).get();
@@ -34,14 +46,97 @@ void QueryPrimaryKeyLookup::initLocalStateInternal(ResultSet* resultSet,
     for (auto& pos : opInfo.outVectorsPos) {
         outVectors.push_back(resultSet->getValueVector(pos).get());
     }
-    scanState = createNodeTableScanState(table, nodeIDVector, outVectors,
-        MemoryManager::Get(*context->clientContext));
-    tableInfo.initScanState(*scanState, outVectors, context->clientContext);
+    scanStates.clear();
+    scanStates.reserve(tables.size());
+    auto* mm = MemoryManager::Get(*context->clientContext);
+    for (auto i = 0u; i < tables.size(); ++i) {
+        auto state = createNodeTableScanState(tables[i], nodeIDVector, outVectors, mm);
+        tableInfos[i].initScanState(*state, outVectors, context->clientContext);
+        scanStates.push_back(std::move(state));
+    }
     keyEvaluator->init(*resultSet, context->clientContext);
+    keyIsInternalID =
+        keyEvaluator->resultVector->dataType.getLogicalTypeID() == LogicalTypeID::INTERNAL_ID;
 }
 
 bool QueryPrimaryKeyLookup::getNextTuplesInternal(ExecutionContext* context) {
     auto transaction = transaction::Transaction::Get(*context->clientContext);
+    if (tables.size() > 1) {
+        DASSERT(keyIsInternalID);
+        sel_t outputSize = 0;
+        std::vector<std::vector<sel_t>> perTablePositions(tables.size());
+        do {
+            restoreSelVector(*nodeIDVector->state);
+            if (!children[0]->getNextTuple(context)) {
+                return false;
+            }
+            saveSelVector(*nodeIDVector->state);
+            keyEvaluator->evaluate();
+            auto* keyVector = keyEvaluator->resultVector.get();
+            const auto& inputSelVector = nodeIDVector->state->getSelVector();
+            const auto& keySelVector = keyVector->state->getSelVector();
+            const auto numRows = inputSelVector.getSelSize();
+            if (keySelVector.getSelSize() != numRows) [[unlikely]] {
+                throw InternalException(
+                    "Primary key lookup key selection size does not match its input rows.");
+            }
+            auto& outputSelVector = nodeIDVector->state->getSelVectorUnsafe();
+            const auto outputBuffer = outputSelVector.getMutableBuffer();
+            outputSize = 0;
+            for (auto& positions : perTablePositions) {
+                positions.clear();
+            }
+            for (sel_t i = 0; i < numRows; ++i) {
+                const auto inputPos = inputSelVector[i];
+                const auto keyPos = keySelVector[i];
+                if (keyVector->isNull(keyPos)) {
+                    continue;
+                }
+                const auto nodeID = keyVector->getValue<nodeID_t>(keyPos);
+                for (auto t = 0u; t < tables.size(); ++t) {
+                    if (tables[t]->getTableID() == nodeID.tableID) {
+                        nodeIDVector->setValue<nodeID_t>(inputPos, nodeID);
+                        outputBuffer[outputSize++] = inputPos;
+                        perTablePositions[t].push_back(inputPos);
+                        break;
+                    }
+                }
+            }
+            outputSelVector.setToFiltered(outputSize);
+        } while (outputSize == 0);
+        for (auto* outVector : outVectors) {
+            outVector->resetAuxiliaryBuffer();
+        }
+        // Save the full compacted selection and look up each table's subset of rows.
+        auto& outputSelVector = nodeIDVector->state->getSelVectorUnsafe();
+        std::vector<sel_t> allOutputPositions(outputSize);
+        for (sel_t i = 0; i < outputSize; ++i) {
+            allOutputPositions[i] = outputSelVector[i];
+        }
+        const auto outputBuffer = outputSelVector.getMutableBuffer();
+        for (auto t = 0u; t < tables.size(); ++t) {
+            if (perTablePositions[t].empty()) {
+                continue;
+            }
+            const auto count = static_cast<sel_t>(perTablePositions[t].size());
+            for (sel_t i = 0; i < count; ++i) {
+                outputBuffer[i] = perTablePositions[t][i];
+            }
+            outputSelVector.setToFiltered(count);
+            tables[t]->lookupMultiple(transaction, *scanStates[t]);
+            tableInfos[t].castColumns();
+        }
+        for (sel_t i = 0; i < outputSize; ++i) {
+            outputBuffer[i] = allOutputPositions[i];
+        }
+        outputSelVector.setToFiltered(outputSize);
+        metrics->numOutputTuple.increase(outputSize);
+        return true;
+    }
+
+    auto* table = tables[0];
+    auto& tableInfo = tableInfos[0];
+    auto& scanState = scanStates[0];
     sel_t outputSize = 0;
     do {
         // The node-id vector shares its DataChunkState with the child (the key expression lives
@@ -57,53 +152,73 @@ bool QueryPrimaryKeyLookup::getNextTuplesInternal(ExecutionContext* context) {
         saveSelVector(*nodeIDVector->state);
         keyEvaluator->evaluate();
         auto* keyVector = keyEvaluator->resultVector.get();
-        // The key evaluator's result vector may own a DataChunkState that is independent of the
-        // input chunk. When the key is not a direct reference to an in-scope expression (e.g. an
-        // implicit CAST wrapped around a correlated variable, such as comparing a SERIAL primary
-        // key with an INT64 UNWIND element), ExpressionMapper hands back an evaluator whose
-        // already-flat children give it a fresh state pinned at position 0, so its selection does
-        // not track the rows exposed by the child operator. The evaluator contract aligns the i-th
-        // selected entry of a result with the i-th selected entry of each operand, so zip the two
-        // selections by index and drive everything from the input chunk's selection: indexing the
-        // node-id vector with the key result's positions resolved node IDs into slot 0 and
-        // collapsed the shared output selection to [0], freezing every downstream read of
-        // pre-lookup variables (and any later lookup's key) at the first input row.
-        // If the key result shares this state, both selections are the same object; writing
-        // outputSelVector[outputSize] with outputSize <= i only rewrites slots at or before the
-        // one being read, so no snapshot is needed.
+        // The key group may be unflat, so one call probes up to a whole vector of keys. The input
+        // selection vector and the key's are zipped by index: the evaluator contract aligns the
+        // i-th selected entry of a result with the i-th selected entry of each operand. When the
+        // key shares the node-id state (a direct reference or a function over the group) both are
+        // the same object. When it does not (e.g. a CAST over an already-flat child gets a fresh
+        // state pinned at position 0) it is only valid for a single input row.
         const auto& inputSelVector = nodeIDVector->state->getSelVector();
         const auto& keySelVector = keyVector->state->getSelVector();
-        const auto numRows =
-            std::min<sel_t>(inputSelVector.getSelSize(), keySelVector.getSelSize());
-        auto& outputSelVector = nodeIDVector->state->getSelVectorUnsafe();
-        outputSelVector.setToFiltered();
-        outputSize = 0;
-        // One paired-read lock for the whole batch instead of one per key.
-        storage::ShadowFile::PairedReadScope pkReads{table->getPairedReadShadowFile(transaction)};
-        for (sel_t i = 0; i < numRows; ++i) {
-            const auto inputPos = inputSelVector[i];
-            const auto keyPos = keySelVector[i];
-            if (keyVector->isNull(keyPos)) {
-                continue;
-            }
-            offset_t offset;
-            if (!table->lookupPK(transaction, keyVector, keyPos, offset)) {
-                continue;
-            }
-            nodeIDVector->setValue<nodeID_t>(inputPos, {offset, table->getTableID()});
-            outputSelVector[outputSize++] = inputPos;
+        const auto numRows = inputSelVector.getSelSize();
+        // Invariant, not an input check: the planner gives the key exactly one dependent group,
+        // so its evaluator either shares this state or both sides are a single flat row.
+        if (keySelVector.getSelSize() != numRows) [[unlikely]] {
+            throw InternalException(
+                "Primary key lookup key selection size does not match its input rows.");
         }
-        outputSelVector.setSelSize(outputSize);
+        // Compact the surviving positions in place. Input and output are the same selection
+        // vector (and the key's may be too), so every read of position i must happen before a
+        // write at an index <= i, and the vector is only switched to its mutable buffer after the
+        // loop: switching earlier would make inputSelVector[i] read stale buffer contents when the
+        // input was unfiltered.
+        auto& outputSelVector = nodeIDVector->state->getSelVectorUnsafe();
+        const auto outputBuffer = outputSelVector.getMutableBuffer();
+        outputSize = 0;
+        // Probe in chunks. Each chunk resolves the primary-key index afresh and holds one
+        // ShadowFile::PairedReadScope, so the hash index takes its paired-read lock once per chunk
+        // instead of once per key. Chunking shortens how long a pending checkpoint apply waits
+        // for this reader (it blocks all new paired readers while it waits) and how long one
+        // resolved index pointer is used, but it does not make that pointer safe: NodeTable's
+        // indexes have no mutex and reclaimDroppedIndexes runs outside applyMtx, so a concurrent
+        // DROP INDEX + CHECKPOINT can still free the index while a chunk probes it.
+        // The target and scope never outlive this loop: neither spans a getNextTuple call or the
+        // return, and lookupMultiple below runs outside any scope.
+        for (sel_t chunkStart = 0; chunkStart < numRows; chunkStart += PK_LOOKUP_CHUNK_SIZE) {
+            const auto chunkEnd = std::min<sel_t>(numRows, chunkStart + PK_LOOKUP_CHUNK_SIZE);
+            // An internal-ID key resolves to the offset without an index probe.
+            const auto target = keyIsInternalID ? storage::NodeTable::PKLookupTarget{} :
+                                                  table->getPKLookupTarget(transaction);
+            storage::ShadowFile::PairedReadScope pkReads{target.pairedReadShadowFile};
+            for (auto i = chunkStart; i < chunkEnd; ++i) {
+                const auto inputPos = inputSelVector[i];
+                const auto keyPos = keySelVector[i];
+                if (keyVector->isNull(keyPos)) {
+                    continue;
+                }
+                offset_t offset;
+                if (!table->lookupPKWithTarget(transaction, target, keyVector, keyPos, offset)) {
+                    continue;
+                }
+                nodeIDVector->setValue<nodeID_t>(inputPos, {offset, table->getTableID()});
+                outputBuffer[outputSize++] = inputPos;
+            }
+        }
+        outputSelVector.setToFiltered(outputSize);
     } while (outputSize == 0);
+    // The out vectors are reused across batches; drop the previous batch's string/list data so the
+    // auxiliary buffers do not grow for the whole query (NodeTable::scanInternal does the same).
+    // Not resetOutVectors(): its setToUnfiltered would discard the compacted selection.
+    for (auto* outVector : scanState->outputVectors) {
+        outVector->resetAuxiliaryBuffer();
+    }
     table->lookupMultiple(transaction, *scanState);
     tableInfo.castColumns();
     // The out vectors live in the same group as the node-id vector, whose state is the one the
-    // child drives -- marking it unflat here would leak that flip into the child's next batch (e.g.
-    // a hash join probe expecting flat keys). The group's flatness is already managed by the
-    // operators below us.
-    if (scanState->outState != nodeIDVector->state) {
-        scanState->outState->setToUnflat();
-    }
+    // child drives, and the scan state's out state is that same state. The group's flatness is
+    // managed by the operators below us: marking it unflat here would leak into the child's next
+    // batch (e.g. a hash join probe expecting flat keys).
+    DASSERT(scanState->outState == nodeIDVector->state);
     metrics->numOutputTuple.increase(outputSize);
     return true;
 }

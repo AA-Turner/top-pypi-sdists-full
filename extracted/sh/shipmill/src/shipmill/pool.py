@@ -24,7 +24,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
-from shipmill import agent_marker, cli_command, item_list, link, model, pool_marks, verdicts
+from shipmill import agent_marker, cli_command, item_list, item_rules, link, model, pool_marks, verdicts
 from shipmill.app_gh import ADVISORY
 from shipmill.asking import decided_body
 from shipmill.autonomy import HOLD_LABEL, Autonomy, AutonomyPolicy, Hold, Stage, StageKind
@@ -147,6 +147,9 @@ LIMIT = 4000  # open items a run reads per repository, the most recently updated
 LABELS = 50
 BLOCKERS = 20
 CLOSERS = 10
+# an issue's newest comments a page of issues brings, kept small so a page of PAGE issues stays
+# light (#3110); the fetch pages a longer thread back, so no comment is left out (#3041)
+COMMENTS = 10
 AUTHOR = "author { login __typename }"
 ISSUE_FIELDS = (
     f"number title body createdAt updatedAt lastEditedAt labels(first: {LABELS}) {{ nodes {{ name }} }}"
@@ -154,7 +157,7 @@ ISSUE_FIELDS = (
     f" blockedBy(first: {BLOCKERS}) {{ nodes {{ number state closedAt repository {{ nameWithOwner }} }} }}"
     # its newest comments, where its verdict and hold sentences are, with where older ones start:
     # the fetch pages a longer thread back (#3041), so a verdict or hold out of the window still counts
-    f" comments(last: {triage.THREAD_WINDOW}) {{ {triage.WINDOW_INFO} nodes {{ {triage.COMMENT} }} }}"
+    f" comments(last: {COMMENTS}) {{ {triage.WINDOW_INFO} nodes {{ {triage.COMMENT} }} }}"
 )
 PULL_FIELDS = (
     f"number title body createdAt updatedAt headRefOid labels(first: {LABELS}) {{ nodes {{ name }} }}"
@@ -400,7 +403,7 @@ def joins(pool: Pool, bot_login: str | None) -> dict[ItemRef, set[ItemRef]]:
         owner, _, name = ref.repo.partition("/")
         for owner_, name_, number in ts.item_depends(item.depends_node(), (owner, name), bot_login):
             tie(ref, ref_of(f"{owner_}/{name_}", number))
-        for owner_, name_, number in ts.trusted_holds(item.node(), (owner, name), bot_login):
+        for owner_, name_, number in item_rules.trusted_holds(item.node(), (owner, name), bot_login):
             tie(ref, ref_of(f"{owner_}/{name_}", number))
     return found
 
@@ -633,7 +636,7 @@ type PlanServes = Callable[[str], str | None]  # a pull request body's plan's on
 
 def verdict_serves(item: Item, bot_login: str | None) -> Serves:
     """An issue's newest trusted triage verdict's goals, its verdict marker's `serves` (spec 160)"""
-    body = triage.trusted_verdict([c.node() for c in item.comments], _MARKER, bot_login)
+    body = item_rules.trusted_verdict([c.node() for c in item.comments], _MARKER, bot_login)
     found = None if body is None else verdicts.read(body, verdicts.REPO)
     return Serves(() if found is None else tuple(goal.goal for goal in found.serves))
 

@@ -60,24 +60,20 @@ mid-range, and matches how downstream readers interpret the
 score as a "credibility tag" rather than a strict joint
 probability.
 
-Pepsickle (Weeder et al., Bioinformatics 2021) inference runs in an
-isolated subprocess to avoid the macOS libomp clash between torch and
-the parent's pandas/numpy/pyarrow OpenMP runtime (issue #266). As of
-mhctools 3.13.3 (openvax/mhctools#201) that isolation is built in:
-``Pepsickle(isolate_subprocess=True)`` does the right thing,
-batching unique sequences per call. Vaxrank used to ship its own
-launcher + subprocess module here; now it just sets the kwarg.
+MHCtools loads Pepsickle (Weeder et al., Bioinformatics 2021) in a
+subprocess to avoid the macOS libomp clash with the host (#266). Its
+runtime check identifies the selected model and weights before the
+batch. The host need not have Pepsickle installed (#1128).
 
 Issue: openvax/vaxrank#249.
 """
 
-import importlib.util
 import logging
 import math
-import os
 
 from mhctools.processing_predictor import ProcessingPredictor
 
+from .cleavage_inference import verified_pepsickle_batch
 from .processing_prediction import ProcessingPrediction
 from .cleavage_profile import _residue_scores
 
@@ -124,54 +120,24 @@ def processing_component_probabilities(seq_probs, start, length):
 # Pepsickle invocation (delegates to mhctools' built-in subprocess isolation)
 # ----------------------------------------------------------------------------
 
-def pepsickle_installed():
-    """Single source of truth for whether ``pepsickle`` is available to run.
-
-    ``mhctools.Pepsickle`` imports ``pepsickle`` lazily on first use, or shells
-    out to ``PEPSICKLE_PYTHON`` / ``PEPSICKLE_GB_PYTHON`` when configured
-    (openvax/vaxrank#783).
-    """
-    return (
-        importlib.util.find_spec('pepsickle') is not None
-        or bool(os.environ.get('PEPSICKLE_PYTHON') or os.environ.get('PEPSICKLE_GB_PYTHON'))
-    )
+def pepsickle_installed(human_only=False):
+    """Whether MHCtools can load the selected epitope model in its worker."""
+    from mhctools import pepsickle_runtime_status
+    return pepsickle_runtime_status("epitope", human_only=human_only).available
 
 
-def load_default_processing_predictor(human_only=False, threshold=0.5):
-    """Construct an ``mhctools.Pepsickle`` with subprocess isolation
-    on, or return ``None`` if mhctools / pepsickle isn't installed.
-
-    ``isolate_subprocess=True`` (mhctools 3.13.3+) routes
-    ``cleavage_probs`` calls through a fresh interpreter so torch's
-    libomp doesn't clash with the parent's pandas / numpy / pyarrow
-    libomp on macOS (issue #266).
-    """
-    if not pepsickle_installed():
-        logger.info(
-            "pepsickle is not installed; skipping proteasome-cleavage "
-            "annotation. Install with `pip install mhctools[pepsickle]` or "
-            "pass --no-processing-aware-annotation.")
-        return None
+def load_default_processing_predictor(human_only=False, threshold=0.5, *, runtime_status=None):
+    """Return an isolated epitope predictor after a successful MHCtools probe."""
     try:
-        from mhctools import Pepsickle
-    except ImportError as e:
-        logger.warning(
-            "mhctools.Pepsickle is not importable (%s); skipping "
-            "proteasome-cleavage annotation. Install with `pip install "
-            "mhctools[pepsickle]` or pass --no-processing-aware-annotation.",
-            e)
+        from mhctools import Pepsickle, pepsickle_runtime_status
+    except ImportError:
         return None
-    try:
-        return Pepsickle(
-            human_only=bool(human_only),
-            threshold=float(threshold),
-            isolate_subprocess=True)
-    except Exception as e:
-        logger.warning(
-            "Failed to construct mhctools.Pepsickle (%s); skipping "
-            "proteasome-cleavage annotation.", e)
-        logger.debug("Pepsickle construction traceback:", exc_info=True)
+    if runtime_status is None:
+        runtime_status = pepsickle_runtime_status("epitope", human_only=human_only)
+    if not runtime_status.available:
+        logger.info("Skipping proteasome-cleavage annotation. %s", runtime_status.detail)
         return None
+    return Pepsickle(human_only=human_only, threshold=threshold, isolate_subprocess=True)
 
 
 # ----------------------------------------------------------------------------
@@ -179,7 +145,7 @@ def load_default_processing_predictor(human_only=False, threshold=0.5):
 # ----------------------------------------------------------------------------
 
 def annotate_processing(epitopes, predictor=None,
-                        human_only=False, threshold=0.5):
+                        human_only=False, threshold=0.5, *, runtime_status=None):
     """Build a map of pepsickle ``ProcessingPrediction`` records for
     the given ``CandidateEpitope`` objects.
 
@@ -202,6 +168,9 @@ def annotate_processing(epitopes, predictor=None,
         constructing the default predictor. Ignored when ``predictor``
         is supplied (caller is responsible for configuring their own
         predictor).
+    runtime_status : mhctools.PepsickleRuntimeStatus, optional
+        Result of the CLI preflight for this run's epitope model. Reusing
+        it avoids loading the same model again just to inspect its assets.
 
     Returns
     -------
@@ -233,25 +202,33 @@ def annotate_processing(epitopes, predictor=None,
     # probabilities on each unique source sequence. The default path
     # uses mhctools' built-in subprocess isolation; the test-seam
     # path uses whatever object the caller passed in.
+    from mhctools import Pepsickle, pepsickle_runtime_status
     if predictor is None:
+        if runtime_status is None:
+            runtime_status = pepsickle_runtime_status("epitope", human_only=human_only)
         predictor = load_default_processing_predictor(
-            human_only=human_only, threshold=threshold)
+            human_only=human_only, threshold=threshold, runtime_status=runtime_status)
         if predictor is None:
             return 0, processing_predictions
+    elif isinstance(predictor, Pepsickle):
+        runtime_status = pepsickle_runtime_status(
+            predictor.model_type, human_only=predictor.human_only,
+            python_executable=predictor.python_executable)
+        if not runtime_status.available:
+            logger.info("Skipping proteasome-cleavage annotation. %s", runtime_status.detail)
+            return 0, processing_predictions
 
-    # Batch every unique source into ONE predictor call when the
-    # predictor exposes ``cleavage_probs_many`` (mhctools 3.13.3+).
-    # The per-source path used to spawn a fresh subprocess per
-    # sequence — ~1-2s startup × N sources turned a 30s run into 15
-    # minutes on Pt02. Stub predictors in tests only implement
-    # ``cleavage_probs``; fall back to the per-source loop for those.
+    version = getattr(predictor, 'version', None)
+    digest = ""
     sources = list(by_source)
     probs_by_source = {}
     cleavage_probs_many = getattr(predictor, 'cleavage_probs_many', None)
-    if cleavage_probs_many is not None:
-        logger.info(
-            "Pepsickle: scoring %d unique source sequence(s) in a "
-            "single isolated-subprocess batch...", len(sources))
+    if isinstance(predictor, Pepsickle):
+        logger.info("Pepsickle: scoring %d unique source sequence(s) in one batch.", len(sources))
+        probs_by_source, identity = verified_pepsickle_batch(predictor, sources, runtime_status)
+        version = identity["software_version"]
+        digest = identity["weights_sha256"]
+    elif cleavage_probs_many is not None:
         try:
             probs_by_source = dict(cleavage_probs_many(sources))
         except Exception as e:
@@ -327,8 +304,8 @@ def annotate_processing(epitopes, predictor=None,
                 source_sequence=source,
                 predictor_name=PEPSICKLE_PREDICTOR_NAME,
                 peptide_offset=offset,
-                predictor_version=getattr(
-                    predictor, 'version', None),
+                predictor_version=version,
+                model_asset_sha256=digest,
                 c_term_cleavage_prob=c_term,
                 max_internal_cut_prob=max_internal,
                 processing_score=processing_score,

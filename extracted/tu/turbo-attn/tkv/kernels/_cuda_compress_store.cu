@@ -944,11 +944,10 @@ __device__ __forceinline__ void tkv_pre_transform(
     }
 }
 
-__device__ __forceinline__ void tkv_pre_q_head(const TkvPreArgs& a, int n, int hq, int lane) {
-    float x[EPT];
-    tkv_pre_load(reinterpret_cast<const unsigned short*>(a.q_raw)
-                     + n * a.q_tok_stride + hq * a.q_head_stride,
-                 a.raw_f16, lane, x);
+// Query head hq of token n from its loaded raw row: transformed, rotated when
+// q_rot_scale asks, and written to q_out.
+__device__ __forceinline__ void tkv_pre_q_finish(const TkvPreArgs& a, int n, int hq, int lane,
+                                                 float (&x)[EPT]) {
     tkv_pre_transform(a, a.q_norm_w, n, lane, x);
     if (a.q_rot_scale != nullptr) {
         #pragma unroll
@@ -959,6 +958,14 @@ __device__ __forceinline__ void tkv_pre_q_head(const TkvPreArgs& a, int n, int h
         tkv_wht_normalized(x, lane);
     }
     tkv_pre_store(a.q_out + ((long long) n * a.num_q_heads + hq) * HEAD_DIM, lane, x);
+}
+
+__device__ __forceinline__ void tkv_pre_q_head(const TkvPreArgs& a, int n, int hq, int lane) {
+    float x[EPT];
+    tkv_pre_load(reinterpret_cast<const unsigned short*>(a.q_raw)
+                     + n * a.q_tok_stride + hq * a.q_head_stride,
+                 a.raw_f16, lane, x);
+    tkv_pre_q_finish(a, n, hq, lane, x);
 }
 
 // Main kernel: WARPS_PER_BLOCK warps per block, each warp owns one (token, head).
@@ -1265,6 +1272,13 @@ __global__ void fused_compress_store_kernel(
 // rotation serially and no row waits on a second launch. The rotated rows
 // and the stored bytes are those of oscar_pretransform_kv followed by
 // fused_compress_store (same rotation, same compress arithmetic).
+//
+// With the pre-transform prologue (``pre.k_raw != nullptr``) a rotation CTA
+// stages its rows from the raw projection outputs through the prologue's
+// own per-row transform (tkv_pre_load / tkv_pre_transform), and the
+// column-tile-0 CTA of each row writes the prologue's rows (Q, K, V) as
+// fused_compress_store's prologue launch does. The rows rotated are the
+// rows that launch writes, so nothing moves but the launch.
 struct TkvRcArgs {
     uint8_t* kv_cache;
     const int64_t* slot_mapping;
@@ -1287,6 +1301,8 @@ struct TkvRcArgs {
     // (2, H, row tiles) arrival counts; zero between launches (the finishing
     // CTA resets its own, so a CUDA graph replays from zero).
     int* counters;
+    // k_raw == nullptr => the rows are read from the problems' x.
+    TkvPreArgs pre;
 };
 
 static constexpr int TKV_RC_VQ_K = VQ_MODE_K ? VQ_NCENT_K : 0;
@@ -1302,6 +1318,45 @@ struct TkvRcStage {
     float4* s_vq;
     const float* vq_k;
     const float* vq_v;
+    const TkvPreArgs& pre;
+    // K is problem 0, V 1 and the query 2; a query problem's row o is query
+    // head h * row_mult + o % row_mult of token o / row_mult.
+    template <class Put>
+    __device__ __forceinline__ bool row(const TqOscarProblem& pr, int pi, int o, int h, int lane,
+                                        const Put& put) const
+    {
+        if (pre.k_raw == nullptr) return false;
+        const bool write = blockIdx.x == 0;
+        float x[EPT];
+        if (pi == 2) {
+            const int n = o / pr.row_mult;
+            const int hq = h * pr.row_mult + (o - n * pr.row_mult);
+            tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.q_raw)
+                             + n * pre.q_tok_stride + hq * pre.q_head_stride,
+                         pre.raw_f16, lane, x);
+            tkv_pre_transform(pre, pre.q_norm_w, n, lane, x);
+            if (write) {
+                tkv_pre_store(pre.q_out + ((long long)n * pre.num_q_heads + hq) * HEAD_DIM, lane, x);
+            }
+        } else {
+            const long long out = ((long long)o * NUM_KV_HEADS + h) * HEAD_DIM;
+            if (pi == 0) {
+                tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.k_raw)
+                                 + o * pre.k_tok_stride + h * HEAD_DIM,
+                             pre.raw_f16, lane, x);
+                tkv_pre_transform(pre, pre.k_norm_w, o, lane, x);
+                if (write) tkv_pre_store(pre.k_out + out, lane, x);
+            } else {
+                tkv_pre_load(reinterpret_cast<const unsigned short*>(pre.v_raw)
+                                 + o * pre.v_tok_stride + h * HEAD_DIM,
+                             pre.raw_f16, lane, x);
+                if (write && pre.v_out != nullptr) tkv_pre_store(pre.v_out + out, lane, x);
+            }
+        }
+        #pragma unroll
+        for (int e = 0; e < EPT; e++) put(lane * EPT + e, x[e]);
+        return true;
+    }
     __device__ __forceinline__ void operator()(int pi, int tid) const {
         if (TKV_RC_VQ_SM == 1) return;
         const float* src = pi == 0 ? (VQ_MODE_K ? vq_k : nullptr)
@@ -1367,7 +1422,7 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
 {
     __shared__ float4 s_vq[TKV_RC_VQ_SM];
     __shared__ int s_last;
-    const TkvRcStage stage{s_vq, a.vq_k, a.vq_v};
+    const TkvRcStage stage{s_vq, a.vq_k, a.vq_v, a.pre};
     tkv_pdl_wait();
     if constexpr (WIDE) {
         tq_oscar_rotate_rows_wide_body<D>(ps, n_outer, stage);
@@ -1382,9 +1437,16 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
     const int pi = h >= heads_kv ? 1 : 0;
     h -= pi * heads_kv;
 
+    // The grid's row tiles cover the query's rows too (a KV head's query
+    // heads are rows of one problem); a K/V tile past the K/V rows has
+    // nothing to count or compress.
+    constexpr int ROWS = WIDE ? TqOscarWideTile<D <= 256 ? D : 256>::TILE_R : TQ_OSCAR_ROWS;
+    if ((int)blockIdx.z * ROWS >= a.n_rows) return;
+    const int kv_tiles = (a.n_rows + ROWS - 1) / ROWS;
+
     __threadfence();
     __syncthreads();
-    int* cnt = a.counters + ((pi * heads_kv + h) * (int)gridDim.z + (int)blockIdx.z);
+    int* cnt = a.counters + ((pi * heads_kv + h) * kv_tiles + (int)blockIdx.z);
     if (threadIdx.x == 0 && threadIdx.y == 0) {
         const int done = atomicAdd(cnt, 1);
         s_last = done == (int)gridDim.x - 1;
@@ -1394,7 +1456,6 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
     if (!s_last) return;
     __threadfence();
 
-    constexpr int ROWS = WIDE ? TqOscarWideTile<D <= 256 ? D : 256>::TILE_R : TQ_OSCAR_ROWS;
     const TqOscarProblem& pr = pi == 0 ? ps.p[0] : ps.p[1];
     const int o_end = min(((int)blockIdx.z + 1) * ROWS, a.n_rows);
     for (int o = (int)blockIdx.z * ROWS + (int)threadIdx.y; o < o_end; o += (int)blockDim.y) {
@@ -1403,6 +1464,8 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
     }
     tkv_pdl_launch_dependents();
 }
+
+#include "_oscar_prefill_compress.cuh"
 
 #include "_cuda_compress_store_kernels.cuh"
 
@@ -1471,12 +1534,41 @@ void oscar_rotate_compress(
     torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
     c10::optional<torch::Tensor> vq_k_centroids, c10::optional<torch::Tensor> vq_v_centroids,
     c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
-    c10::optional<torch::Tensor> ring_dst, torch::Tensor counters)
+    c10::optional<torch::Tensor> ring_dst, torch::Tensor counters,
+    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
+    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
+    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
+    int64_t pre_norm_mode, double pre_eps, c10::optional<torch::Tensor> pre_positions,
+    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
+    int64_t pre_rot_dim, c10::optional<torch::Tensor> pre_q_rot_scale)
 {
     cs_host::oscar_rotate_compress(
         cs_in_process_variant(), key, value, k_out, v_out, k_mats, v_mats, q, q_mats, q_out,
         kv_cache, slot_mapping, k_boundaries, v_boundaries, k_centroids, v_centroids,
         k_scale_inv, v_scale_inv, slot_stride, vq_k_centroids, vq_v_centroids, ring_q, ring_s,
-        ring_dst, counters);
+        ring_dst, counters, CS_PRE_ARGS);
+}
+void oscar_prefill_compress(
+    torch::Tensor key, torch::Tensor value, c10::optional<torch::Tensor> k_mats,
+    c10::optional<torch::Tensor> v_mats,
+    torch::Tensor kv_cache, torch::Tensor slot_mapping,
+    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
+    torch::Tensor k_centroids, torch::Tensor v_centroids,
+    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
+    c10::optional<torch::Tensor> k_rot_out, c10::optional<torch::Tensor> v_rot_out,
+    c10::optional<torch::Tensor> vq_k_centroids, c10::optional<torch::Tensor> vq_v_centroids,
+    c10::optional<torch::Tensor> ring_q, c10::optional<torch::Tensor> ring_s,
+    c10::optional<torch::Tensor> ring_dst,
+    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
+    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
+    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
+    int64_t pre_norm_mode, double pre_eps, c10::optional<torch::Tensor> pre_positions,
+    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
+    int64_t pre_rot_dim, c10::optional<torch::Tensor> pre_q_rot_scale)
+{
+    cs_host::oscar_prefill_compress(
+        cs_in_process_variant(), key, value, k_mats, v_mats, kv_cache, slot_mapping, k_boundaries,
+        v_boundaries, k_centroids, v_centroids, k_scale_inv, v_scale_inv, slot_stride, k_rot_out,
+        v_rot_out, vq_k_centroids, vq_v_centroids, ring_q, ring_s, ring_dst, CS_PRE_ARGS);
 }
 #endif  // !TQ_DEVICE_ONLY

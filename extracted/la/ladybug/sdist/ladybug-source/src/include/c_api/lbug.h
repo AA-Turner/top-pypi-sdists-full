@@ -1111,7 +1111,8 @@ LBUG_C_API lbug_state lbug_value_create_list(uint64_t num_elements, lbug_value**
  * The field names and values are copied into the struct value, so destroying the field names and
  * values after creating the struct value is safe.
  * Caller is responsible for destroying the returned value.
- * @param num_fields The number of fields in the struct.
+ * @param num_fields The number of fields in the struct. With 0, field_names and field_values are
+ * not read.
  * @param field_names The field names of the struct.
  * @param field_values The field values of the struct.
  * @param[out] out_value The output parameter that will hold a pointer to the created struct value.
@@ -1634,35 +1635,40 @@ LBUG_C_API lbug_state lbug_timestamp_to_tm(lbug_timestamp_t timestamp, struct tm
  * @brief Convert tm struct to timestamp_ns value.
  * @param tm The tm struct to convert.
  * @param[out] out_result The output parameter that will hold the timestamp_ns value.
- * @return The state indicating the success or failure of the operation.
+ * @return The state indicating the success or failure of the operation. Fails for a value
+ * outside the TIMESTAMP_NS range (1677-09-21 00:12:44 to 2262-04-11 23:47:16).
  */
 LBUG_C_API lbug_state lbug_timestamp_ns_from_tm(struct tm tm, lbug_timestamp_ns_t* out_result);
 /**
  * @brief Convert tm struct to timestamp_ms value.
  * @param tm The tm struct to convert.
  * @param[out] out_result The output parameter that will hold the timestamp_ms value.
- * @return The state indicating the success or failure of the operation.
+ * @return The state indicating the success or failure of the operation. Fails for a value
+ * outside the TIMESTAMP range.
  */
 LBUG_C_API lbug_state lbug_timestamp_ms_from_tm(struct tm tm, lbug_timestamp_ms_t* out_result);
 /**
  * @brief Convert tm struct to timestamp_sec value.
  * @param tm The tm struct to convert.
  * @param[out] out_result The output parameter that will hold the timestamp_sec value.
- * @return The state indicating the success or failure of the operation.
+ * @return The state indicating the success or failure of the operation. Fails for a value
+ * outside the TIMESTAMP range.
  */
 LBUG_C_API lbug_state lbug_timestamp_sec_from_tm(struct tm tm, lbug_timestamp_sec_t* out_result);
 /**
  * @brief Convert tm struct to timestamp_tz value.
  * @param tm The tm struct to convert.
  * @param[out] out_result The output parameter that will hold the timestamp_tz value.
- * @return The state indicating the success or failure of the operation.
+ * @return The state indicating the success or failure of the operation. Fails for a value
+ * outside the TIMESTAMP range.
  */
 LBUG_C_API lbug_state lbug_timestamp_tz_from_tm(struct tm tm, lbug_timestamp_tz_t* out_result);
 /**
- * @brief Convert timestamp_ns to corresponding string.
- * @param timestamp The timestamp_ns value to convert.
- * @param[out] out_result The output parameter that will hold the string value.
- * @return The state indicating the success or failure of the operation.
+ * @brief Convert tm struct to timestamp value.
+ * @param tm The tm struct to convert.
+ * @param[out] out_result The output parameter that will hold the timestamp value.
+ * @return The state indicating the success or failure of the operation. Fails for a value
+ * outside the TIMESTAMP range.
  */
 LBUG_C_API lbug_state lbug_timestamp_from_tm(struct tm tm, lbug_timestamp_t* out_result);
 /**
@@ -1690,11 +1696,12 @@ LBUG_C_API lbug_state lbug_date_to_tm(lbug_date_t date, struct tm* out_result);
  * @brief Convert tm struct to date value.
  * @param tm The tm struct to convert.
  * @param[out] out_result The output parameter that will hold the date value.
- * @return The state indicating the success or failure of the operation.
+ * @return The state indicating the success or failure of the operation. Fails for a date
+ * outside the DATE range (years -290307 to 294247).
  */
 LBUG_C_API lbug_state lbug_date_from_tm(struct tm tm, lbug_date_t* out_result);
 /**
- * @brief Convert interval to corresponding difftime value in seconds.
+ * @brief Convert interval to corresponding difftime value in seconds. A month counts as 30 days.
  * @param interval The interval value to convert.
  * @param[out] out_result The output parameter that will hold the difftime value.
  */
@@ -1703,8 +1710,10 @@ LBUG_C_API void lbug_interval_to_difftime(lbug_interval_t interval, double* out_
  * @brief Convert difftime value in seconds to interval.
  * @param difftime The difftime value to convert.
  * @param[out] out_result The output parameter that will hold the interval value.
+ * @return The state indicating the success or failure of the operation. Fails for NaN, an
+ * infinity, or a value whose microseconds do not fit in a signed 64-bit integer.
  */
-LBUG_C_API void lbug_interval_from_difftime(double difftime, lbug_interval_t* out_result);
+LBUG_C_API lbug_state lbug_interval_from_difftime(double difftime, lbug_interval_t* out_result);
 
 // Version
 /**

@@ -346,7 +346,7 @@ class ColorSpace:
             normalized=normalized,
         )
 
-    def to_xyz(self, values: Any) -> np.ndarray:
+    def to_xyz(self, values: Any, /) -> np.ndarray:
         """Convert device values to CIE XYZ (D50).
 
         Parameters
@@ -377,7 +377,7 @@ class ColorSpace:
         """
         raise NotImplementedError
 
-    def from_xyz(self, xyz: Any) -> np.ndarray:
+    def from_xyz(self, xyz: Any, /) -> np.ndarray:
         """Convert CIE XYZ (D50) to device values.
 
         Parameters
@@ -425,9 +425,13 @@ class ColorSpace:
         """
         cached = self.__dict__.get("_profile")
         if cached is None:
+            from .._errors import ICCWriteWarning
             from .._profile import Profile
 
-            cached = self.__dict__["_profile"] = Profile.from_space(self)
+            with warnings.catch_warnings():
+                if type(self).__module__.startswith("lcms2."):
+                    warnings.simplefilter("ignore", ICCWriteWarning)
+                cached = self.__dict__["_profile"] = Profile.from_space(self)
         return cached
 
     def to_icc_profile(
@@ -485,13 +489,16 @@ class ColorSpace:
               curves and linear map exactly.
             - ``'exact_mpet'``: v5 chain of matrix and curve elements.
             - ``'exact_calc'``: v5 calculator elements.
+            - ``'clipped_lut'``: the ``'exact_lut'`` tables, but `to_xyz` leaves the
+              v2/v4 XYZ range 0..1.99997 somewhere, so those colours are clipped.
             - ``'clut_fallback'``: sampled lookup tables; `notes` says why.
 
         Warns
         -----
         ICCWriteWarning
             When `to_xyz` or `from_xyz` cannot be traced (for example ``np.asarray`` on the
-            input, ``float()``, Python branches on values) and sampled tables are written.
+            input, ``float()``, Python branches on values) and sampled tables are written,
+            and when ``'clipped_lut'`` tables are written.
 
         Raises
         ------

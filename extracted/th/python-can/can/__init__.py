@@ -19,9 +19,11 @@ __all__ = [
     "BLFWriter",
     "BitTiming",
     "BitTimingFd",
+    "BitTimingLimits",
     "BufferedReader",
     "Bus",
     "BusABC",
+    "BusLoadListener",
     "BusState",
     "CSVReader",
     "CSVWriter",
@@ -57,6 +59,7 @@ __all__ = [
     "bit_timing",
     "broadcastmanager",
     "bus",
+    "bus_load",
     "ctypesutil",
     "detect_available_configs",
     "exceptions",
@@ -80,7 +83,7 @@ __all__ = [
 from . import typechecking  # isort:skip
 from . import util  # isort:skip
 from . import broadcastmanager, interface
-from .bit_timing import BitTiming, BitTimingFd
+from .bit_timing import BitTiming, BitTimingFd, BitTimingLimits
 from .broadcastmanager import (
     CyclicSendTaskABC,
     LimitedDurationCyclicSendTaskABC,
@@ -88,6 +91,7 @@ from .broadcastmanager import (
     RestartableCyclicTaskABC,
 )
 from .bus import BusABC, BusState, CanProtocol
+from .bus_load import BusLoadListener
 from .exceptions import (
     CanError,
     CanInitializationError,

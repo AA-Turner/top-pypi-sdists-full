@@ -36,6 +36,7 @@ from ..basetypes import (
     FaultType,
     LimitEnable,
     NotificationParameters,
+    NotificationParametersBufferReady,
     NotificationParametersChangeOfReliabilityType,
     NotificationParametersChangeOfState,
     NotificationParametersOutOfRange,
@@ -70,6 +71,7 @@ from ..object import (
     CredentialDataInputObject,
     EscalatorObject,
     EventEnrollmentObject as _EventEnrollmentObject,
+    EventLogObject,
     GlobalGroupObject,
     IntegerValueObject,
     LargeAnalogValueObject,
@@ -87,6 +89,8 @@ from ..object import (
     PulseConverterObject,
     StagingObject,
     TimerObject,
+    TrendLogMultipleObject,
+    TrendLogObject,
 )
 from ..apdu import (
     APDU,
@@ -102,6 +106,9 @@ from .fault import FaultAlgorithm, OutOfRangeFaultAlgorithm
 # some debugging
 _debug = 0
 _log = ModuleLogger(globals())
+
+# record numbers in a log buffer wrap from 2**32 - 1 back to 1
+_BUFFER_READY_WRAP = 4294967295
 
 #
 #   EventAlgorithm
@@ -669,13 +676,17 @@ class EventAlgorithm(Algorithm, DebugContents):
                 "    - current_date, current_time: %r, %r", current_date, current_time
             )
 
+        # the day of the week is 1 for Monday through 7 for Sunday, the bits of
+        # Valid_Days are 0 for Monday through 6 for Sunday
+        day_of_week_index = current_date[3] - 1
+
         # build up a set of request calls
         recipient_futures = set()
 
         for destination in notification_class_object.recipientList:
             if _debug:
                 EventAlgorithm._debug("    - destination: %r", destination)
-            if not destination.validDays[3]:
+            if not destination.validDays[day_of_week_index]:
                 if _debug:
                     EventAlgorithm._debug("    - not today")
                 continue
@@ -719,7 +730,8 @@ class EventAlgorithm(Algorithm, DebugContents):
                 network_number = recipient.address.networkNumber
                 mac_address = recipient.address.macAddress
 
-                if network_number == 0:
+                # no network number is the local network too (#25)
+                if not network_number:
                     if not mac_address:
                         pdu_destination = LocalBroadcast()
                     else:
@@ -838,6 +850,11 @@ class EventAlgorithm(Algorithm, DebugContents):
             (BinaryOutputObject, BinaryLightingOutputObject, MultiStateOutputObject),
         ):
             properties = ("presentValue", "feedbackValue")
+        elif isinstance(
+            monitored_object, (EventLogObject, TrendLogObject, TrendLogMultipleObject)
+        ):
+            # the reliability and status flags are enough
+            properties = ()
         elif isinstance(monitored_object, (CredentialDataInputObject,)):
             properties = ("updateTime", "presentValue")
         elif isinstance(monitored_object, (EscalatorObject, LiftObject)):
@@ -1726,15 +1743,34 @@ class OutOfRangeEventAlgorithm(EventAlgorithm, DebugContents):
 class BufferReadyEventAlgorithm(EventAlgorithm):
     """
     Clause 13.3.7
+
+    The monitored value is the Total_Record_Count of the buffer object and
+    the previous count is the value at the time of the last notification
+    (the Last_Notify_Record property for intrinsic reporting).  Record
+    numbers wrap from 2**32 - 1 back to 1, so the number of records since the
+    last notification is computed modulo 2**32 - 1.
+
+    The transition is always NORMAL to NORMAL and uses the TO-NORMAL entries
+    of the notification class, it is not made when the TO-NORMAL bit of
+    Event_Enable is clear.
     """
+
+    _debug: Callable[..., None]
+    _debug_contents: Tuple[str, ...] = (
+        "pCurrentState",
+        "pMonitoredValue",
+        "pThreshold",
+        "pPreviousCount",
+    )
 
     event_type = EventType.bufferReady
 
     pCurrentState: EventState
-    pMonitoredValue: BitString
-    pLogBuffer: DeviceObjectPropertyReference
+    pMonitoredValue: Unsigned
     pThreshold: Unsigned
     pPreviousCount: Unsigned
+    pTimeDelay: Optional[Unsigned]
+    pTimeDelayNormal: Optional[Unsigned]
 
     def __init__(
         self,
@@ -1747,30 +1783,87 @@ class BufferReadyEventAlgorithm(EventAlgorithm):
 
         if monitoring_object:
             # algorithmic reporting
+            event_parameters = monitoring_object.eventParameters.bufferReady
             self.bind(
-                pCurrentState=(monitored_object, "eventState"),
-                pMonitoredValue=(
-                    monitored_object,
-                    monitoring_object.objectPropertyReference.propertyIdentifier,
-                ),
-                pLogBuffer=monitored_object,
-                pThreshold=monitoring_object.eventParameters.outOfRange.notificationThreshold,
-                pPreviousCount=monitoring_object.eventParameters.outOfRange.previousNotificationCount,
+                pMonitoredValue=(monitored_object, "totalRecordCount"),
+                pThreshold=event_parameters.notificationThreshold,
+                pPreviousCount=event_parameters.previousNotificationCount,
+                pTimeDelay=None,
+                pTimeDelayNormal=None,
             )
         else:
             # intrinsic reporting
             self.bind(
-                pCurrentState=(monitored_object, "eventState"),
-                pMonitoredValue=(monitored_object, "recordCount"),
-                pLogBuffer=monitored_object,
-                pThreshold=monitored_object.notificationThreshold,
-                pPreviousCount=monitored_object.recordsSinceNotification,
+                pMonitoredValue=(monitored_object, "totalRecordCount"),
+                pThreshold=(monitored_object, "notificationThreshold"),
+                pPreviousCount=(monitored_object, "lastNotifyRecord"),
+                pTimeDelay=None,
+                pTimeDelayNormal=None,
             )
 
     def execute(self):
         if _debug:
             BufferReadyEventAlgorithm._debug("execute")
-        raise NotImplementedError("BUFFER_READY not implemented")
+            BufferReadyEventAlgorithm._debug(
+                "    - current state: %r", self._current_state
+            )
+
+        # notifications are only sent from the NORMAL state
+        if self._current_state != EventState.normal:
+            return
+
+        threshold = self.pThreshold
+        monitored_value = self.pMonitoredValue
+        if (not threshold) or (monitored_value is None):
+            if _debug:
+                BufferReadyEventAlgorithm._debug("    - no threshold or value")
+            return
+
+        # the TO-NORMAL transition must be enabled
+        config_object = self.monitoring_object or self.monitored_object
+        event_enable = getattr(config_object, "eventEnable", None)
+        if (event_enable is not None) and (not event_enable[2]):
+            if _debug:
+                BufferReadyEventAlgorithm._debug("    - to-normal not enabled")
+            return
+
+        previous_count = self.pPreviousCount or 0
+        records = (monitored_value - previous_count) % _BUFFER_READY_WRAP
+        if _debug:
+            BufferReadyEventAlgorithm._debug(
+                "    - records since notification: %r", records
+            )
+
+        if records >= threshold:
+            self.state_transition(EventState.normal)
+
+    def event_notification_parameters(self) -> NotificationParameters:
+        if _debug:
+            BufferReadyEventAlgorithm._debug("event_notification_parameters")
+
+        buffer_object = self.monitored_object
+        previous_count = self.pPreviousCount or 0
+        current_count = self.pMonitoredValue
+
+        notification_parameters = NotificationParameters(
+            bufferReady=NotificationParametersBufferReady(
+                bufferProperty=DeviceObjectPropertyReference(
+                    objectIdentifier=buffer_object.objectIdentifier,
+                    propertyIdentifier=PropertyIdentifier.logBuffer,
+                    deviceIdentifier=buffer_object._app.device_object.objectIdentifier,
+                ),
+                previousNotification=previous_count,
+                currentNotification=current_count,
+            ),
+        )
+
+        # this notification is now the previous one
+        self.pPreviousCount = current_count
+        if self.monitoring_object:
+            event_parameters = self.monitoring_object.eventParameters.bufferReady
+            event_parameters.previousNotificationCount = current_count
+
+        return notification_parameters
 
 
 #

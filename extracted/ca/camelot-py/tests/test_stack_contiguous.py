@@ -9,6 +9,8 @@ import pytest
 
 from camelot.core import Table
 from camelot.core import TableList
+from camelot.utils import get_table_index
+from tests.doubles import TextlineStub
 
 
 def _make_table(df, page=1, order=1, cols_x=(0, 100, 200), rows_y=(300, 200, 100)):
@@ -61,6 +63,20 @@ def test_two_tables_same_columns_get_stacked():
     assert list(result.iloc[:, 1]) == ["Alice", "Bob", "Charlie", "Diana"]
 
 
+def test_stacked_table_shape_matches_its_df():
+    # Parsers set Table.shape from the df; the stacked table must too, or
+    # repr() and TableList.filter(min_rows=...) keep the first page's size.
+    tables = []
+    for page, rows in ((1, [["1", "Alice"], ["2", "Bob"]]), (2, [["3", "Cleo"]])):
+        t = _make_table(pd.DataFrame(rows), page=page)
+        t.shape = t.df.shape
+        tables.append(t)
+    stacked = TableList(tables).stack_contiguous()
+    assert stacked[0].shape == stacked[0].df.shape == (3, 2)
+    assert repr(stacked[0]) == "<Table shape=(3, 2)>"
+    assert stacked.filter(min_rows=3).n == 1
+
+
 def test_two_tables_different_columns_not_stacked():
     df1 = pd.DataFrame([["a", "b"]])
     df2 = pd.DataFrame([["c", "d", "e"]])  # different ncols
@@ -101,6 +117,52 @@ def test_match_first_row_keeps_only_first_header():
     assert result.shape == (4, 2)
     # No second 'ID'/'Name' header lurking in the body.
     assert "ID" not in result.iloc[1:].values.flatten().tolist()
+
+
+def test_drop_repeated_headers_keeps_cell_data_and_geometry_aligned():
+    header = ["ID", "Name"]
+    first = _make_table(pd.DataFrame([header, ["1", "Alice"]]))
+    header_only = _make_table(pd.DataFrame([header]), page=2, rows_y=(500, 450))
+    last = _make_table(
+        pd.DataFrame([header, ["2", "Bob"], ["3", "Charlie"]]),
+        page=3,
+        rows_y=(400, 320, 290, 230),
+    )
+    tables = TableList([first, header_only, last])
+    for table in tables:
+        for row, values in zip(table.cells, table.df.values, strict=True):
+            for cell, text in zip(row, values, strict=True):
+                cell.text = text
+
+    stacked = tables.stack_contiguous(match="first_row")[0]
+    assert stacked.data == stacked.df.values.tolist()
+    # No gap for the skipped page or for the 80-point header on page 3.
+    assert stacked.rows == [*first.rows, (100, 70), (70, 10)]
+    assert stacked._bbox == (0, 10, 200, 300)
+    assert stacked.cells[2][0].lt == (0, 100)
+    assert stacked.cells[3][1].rb == (200, 10)
+    assert last.data[0] == header
+    assert last.cells[1][0].lt == (0, 320)
+
+
+@pytest.mark.parametrize(
+    ("match", "keep", "last_row"),
+    [("column_count", False, 3), ("first_row", True, 3), ("first_row", False, 2)],
+)
+def test_stacked_table_can_look_up_continuation_rows(match, keep, last_row):
+    df = pd.DataFrame([["ID", "Name"], ["1", "Alice"]])
+    first = _make_table(df)
+    # Parsing populates the first table's row lookup before stacking.
+    get_table_index(first, TextlineStub(10, 135, 20, 145), direction="horizontal")
+    stacked = TableList([first, _make_table(df, page=2)]).stack_contiguous(
+        match=match, keep_first_header=keep
+    )[0]
+    top, bottom = stacked.rows[-1]
+    textline = TextlineStub(10, bottom + 5, 20, top - 5)
+    indices, _ = get_table_index(stacked, textline, direction="horizontal")
+    assert indices == [(last_row, 0, textline.get_text())]
+    assert len(stacked._rows_np) == len(stacked.rows) == stacked.shape[0]
+    assert len(first._rows_np) == 2
 
 
 def test_match_first_row_keep_repeated_header_when_requested():
@@ -156,9 +218,15 @@ def test_stack_averages_quality_metrics():
 def test_stack_does_not_mutate_input_tables():
     df1 = pd.DataFrame([["1", "Alice"]])
     df2 = pd.DataFrame([["2", "Bob"]])
-    t1 = _make_table(df1)
-    t2 = _make_table(df2)
+    t1 = _make_table(df1, rows_y=(200, 100))
+    t2 = _make_table(df2, page=2, rows_y=(200, 100))
     original_t2_rows = list(t2.rows)
-    _ = TableList([t1, t2]).stack_contiguous()
+    original_corner = t2.cells[0][0].lt
+    stacked = TableList([t1, t2]).stack_contiguous()[0]
+    assert t2.cells[0][0].lt == original_corner
+    stacked.cells[-1][0].text = "edited"
+    stacked.df.iloc[-1, 0] = "edited"
+    assert t2.cells[0][0].text == ""
+    assert t2.df.iloc[0, 0] == "2"
     assert t2.rows == original_t2_rows  # input unchanged
     assert t1.df.shape == (1, 2)

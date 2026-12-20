@@ -50,7 +50,7 @@ class TkvAttentionBackend(AttentionBackend):
 
     forward_includes_kv_cache_update: ClassVar[bool] = True
     accept_output_buffer: ClassVar[bool] = True
-    supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = ["tkv", "tkv-bypass"]
+    supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = ["tkv", "tkv-bypass", "tkv-bf16"]
 
     @classmethod
     def get_kv_cache_spec_class(cls, spec_kind: str = "full") -> type | None:
@@ -316,9 +316,14 @@ class TkvAttentionBackend(AttentionBackend):
         # Checked FIRST so bypass NEVER reaches the codec bit-width path
         # (_get_tq_bit_width / resolve_declared_tkv_bits), which would
         # error 'TKV_BITS is unset' and never requires TKV_BITS for bypass.
+        from tkv.integrations.vllm.constants import is_bypass_cache_dtype
         from tkv.runtime.bypass_bf16 import bypass_mode_active
 
-        if bypass_mode_active() or cache_dtype_str == "tkv-bypass" or _spec_dtype == torch.bfloat16:
+        if (
+            bypass_mode_active()
+            or is_bypass_cache_dtype(cache_dtype_str)
+            or _spec_dtype == torch.bfloat16
+        ):
             from tkv.runtime.bypass_slot import bypass_kv_slot
 
             return (

@@ -114,7 +114,12 @@ _PIN_LINE_RE = re.compile(rb"(?m)^snapshot pinned\r?$")
 # domain included, so a clone's counter landed past its 42-bit lane: the clone
 # could not be cloned again and its writers got ENOSPC. The load now compares
 # raw parts while the dumped counter is inside the lane.
-_CLIENT_VERSION = "1.5.0-union.5"
+# 1.5.0-union.6 adds unionai/juicefs#56: `juicefs checkpoint` now flushes
+# delayed staged blocks through the pin mark immediately instead of waiting for
+# `--upload-delay` to expire, so mounts using a non-zero upload delay (e.g.
+# `UNION_VOLUME_UPLOAD_DELAY=60s`) coalesce transient writes without stalling
+# snapshots, suspends, or commits.
+_CLIENT_VERSION = "1.5.0-union.6"
 
 
 # --- JuiceFS client mechanics ------------------------------------------------

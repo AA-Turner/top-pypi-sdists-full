@@ -182,6 +182,39 @@ VIEW_PURPOSE: dict[View, str] = {
 
 
 #: A tool renamed outright -> the call its refusal names (`server/retired.py`).
-RENAMED_TOOL_CALLS: dict[str, str] = {
-    "episodes": 'samples(view="episodes" for old "list", "list" for old "branches", "show" for old "branch", "task_samples" for old "task_branches"; sample=... for old branch=...)',
+RENAMED_TOOL_CALLS: dict[str, str] = {}
+
+
+#: Old tool -> old view -> the call its refusal names (`server/retired.py`).
+MOVED_VIEW_CALLS: dict[str, dict[str, str]] = {
+    "episodes": {
+        "best_checkpoint": 'samples(view="best_checkpoint"; sample=... for old branch=...)',
+        "branch": 'samples(view="show"; sample=... for old branch=...)',
+        "branches": 'samples(view="list"; sample=... for old branch=...)',
+        "capture": 'samples(view="capture"; sample=... for old branch=...)',
+        "compare": 'samples(view="compare"; sample=... for old branch=...)',
+        "curve": 'samples(view="curve"; sample=... for old branch=...)',
+        "episode": 'episodes(view="show"; sample=... for old branch=...)',
+        "failures": 'samples(view="failures"; sample=... for old branch=...)',
+        "hardware": 'samples(view="hardware"; sample=... for old branch=...)',
+        "logs": 'samples(view="logs"; sample=... for old branch=...)',
+        "points": 'samples(view="points"; sample=... for old branch=...)',
+        "points_capture": 'samples(view="points_capture"; sample=... for old branch=...)',
+        "stats": 'samples(view="stats"; sample=... for old branch=...)',
+        "task": 'samples(view="task"; sample=... for old branch=...)',
+        "task_branches": 'samples(view="task_samples"; sample=... for old branch=...)',
+        "task_history": 'samples(view="task_history"; sample=... for old branch=...)',
+        "task_list": 'samples(view="task_list"; sample=... for old branch=...)',
+        "tasks": 'samples(view="tasks"; sample=... for old branch=...)',
+        "tokens": 'samples(view="tokens"; sample=... for old branch=...)',
+        "verdict": 'samples(view="verdict"; sample=... for old branch=...)',
+    },
+    "samples": {
+        "episode": 'episodes(view="show")',
+        "episodes": 'episodes(view="list")',
+        "live": 'episodes(view="live")',
+        "live_turns": 'episodes(view="live_turns")',
+        "step_tasks": 'episodes(view="step_tasks")',
+        "weights": 'episodes(view="weights")',
+    },
 }

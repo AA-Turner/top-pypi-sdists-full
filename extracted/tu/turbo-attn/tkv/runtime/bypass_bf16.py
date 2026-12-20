@@ -35,23 +35,24 @@ logger = logging.getLogger(__name__)
 # ``TkvAttentionImpl`` sets it when it builds the bypass path;
 # ``get_kv_cache_shape`` checks it first.
 _BYPASS_MODE_ACTIVE = False
+_BYPASS_CACHE_DTYPES = ("tkv-bypass", "tkv-bf16")
 
 
 def mark_bypass_active() -> None:
-    "Mark tkv-bypass mode active for this process."
+    "Mark tkv-bypass / tkv-bf16 mode active for this process."
     global _BYPASS_MODE_ACTIVE
     _BYPASS_MODE_ACTIVE = True
 
 
 def bypass_mode_active() -> bool:
-    "Return whether tkv-bypass mode is active."
+    "Return whether tkv-bypass / tkv-bf16 mode is active."
     if _BYPASS_MODE_ACTIVE:
         return True
     try:
         from vllm.config import get_current_vllm_config
 
         cc = getattr(get_current_vllm_config(), "cache_config", None)
-        if getattr(cc, "cache_dtype", None) == "tkv-bypass":
+        if getattr(cc, "cache_dtype", None) in _BYPASS_CACHE_DTYPES:
             return True
     except Exception:
         pass
@@ -350,6 +351,64 @@ class BypassBf16Attend:
         out_gate: torch.Tensor | None = None,
     ) -> None:
         "Run split-K paged flash decode over the fused KV slab."
+        from tkv.config import should_use_triton_engine
+
+        if (
+            should_use_triton_engine(q.device)
+            and rel_bias is None
+            and out_gate is None
+            and self.softcap == 0.0
+            and self.alibi_slopes is None
+        ):
+            from tkv.kernels.triton_bypass_attn import triton_bypass_decode_csr
+
+            n = int(num_tokens)
+            max_pages = max(1, (int(max_seq_len) + int(page_size) - 1) // int(page_size))
+            splits = 1 if max_pages <= 2 else min(16, max_pages)
+            mid_out = None
+            mid_lse = None
+            if splits > 1:
+                mid_out = getattr(self, "_triton_mid_out", None)
+                mid_lse = getattr(self, "_triton_mid_lse", None)
+                if (
+                    mid_out is None
+                    or int(mid_out.shape[0]) < n
+                    or int(mid_out.shape[2]) < splits
+                    or mid_out.device != q.device
+                ):
+                    mid_out = torch.empty(
+                        (n, self.num_heads, max(16, splits), self.head_dim),
+                        dtype=torch.float32,
+                        device=q.device,
+                    )
+                    mid_lse = torch.empty(
+                        (n, self.num_heads, max(16, splits)),
+                        dtype=torch.float32,
+                        device=q.device,
+                    )
+                    self._triton_mid_out = mid_out
+                    self._triton_mid_lse = mid_lse
+            eff_sink = attn_sink if attn_sink is not None else self.attn_sink
+            triton_bypass_decode_csr(
+                q,
+                kv_cache,
+                indptr=indptr,
+                indices=indices,
+                last_page_len=last_page_len,
+                num_tokens=n,
+                num_kv_heads=self.num_kv_heads,
+                head_dim=self.head_dim,
+                page_size=int(page_size),
+                scale=1.0 if q_prescaled else self.scale,
+                out=out,
+                mid_out=mid_out,
+                mid_lse=mid_lse,
+                sliding_window=self.sliding_window,
+                attn_sink=eff_sink,
+                num_splits=splits,
+            )
+            return
+
         from tkv.kernels.loaders import BypassDecodeLoader
         from tkv.kernels.reduce_epilogue import ReduceEpilogue
         from tkv.kernels.turbo_attn_decode import (
@@ -561,7 +620,7 @@ class BypassBf16Attend:
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
     ) -> None:
-        """Turbo prefill (CuTeDSL) over the fused bf16 slab via the BypassLoader."""
+        """Turbo prefill (CuTeDSL / Triton) over the fused bf16 slab."""
         self._prefill_paged_attend(
             q,
             k_view,
@@ -598,6 +657,37 @@ class BypassBf16Attend:
         q_prescaled: bool = False,
     ) -> None:
         "Launch varlen Turbo prefill attention over the fused KV slab."
+        from tkv.config import should_use_triton_engine
+
+        if (
+            should_use_triton_engine(q.device)
+            and rel_bias is None
+            and self.softcap == 0.0
+            and self.alibi_slopes is None
+        ):
+            from tkv.kernels.triton_bypass_attn import triton_bypass_prefill
+
+            eff_sink = attn_sink if attn_sink is not None else self.attn_sink
+            triton_bypass_prefill(
+                q,
+                k_view,
+                v_view,
+                block_table=block_table,
+                seq_lens=seq_lens,
+                cu_seqlens_q=cu_seqlens_q,
+                num_tokens=num_tokens,
+                num_kv_heads=self.num_kv_heads,
+                head_dim=self.head_dim,
+                page_size=int(page_size),
+                scale=1.0 if q_prescaled else self.scale,
+                causal=causal,
+                out=out,
+                sliding_window=self.sliding_window,
+                attn_sink=eff_sink,
+                ancestor_mask=ancestor_mask,
+            )
+            return
+
         from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
         from tkv.kernels.loaders import BypassLoader
 

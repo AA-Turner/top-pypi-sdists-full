@@ -168,28 +168,46 @@ impl G2P {
         th.phonemize_with(text, &self.engine.dict, |latin| self.engine.phonemize(latin))
     }
 
-    #[pyo3(signature = (text, punc_norm=false))]
-    fn phonemize(&self, text: &str, punc_norm: bool) -> PyResult<String> {
+    #[pyo3(signature = (text, punc_norm=false, *, prefer_vi=false))]
+    fn phonemize(&self, text: &str, punc_norm: bool, prefer_vi: bool) -> PyResult<String> {
         let input = if punc_norm { crate::punc::apply_punc_norm(text) } else { text.to_string() };
-        Ok(self.engine.phonemize(&input))
+        Ok(self.engine.phonemize_with_vi_hint(&input, prefer_vi))
     }
 
-    #[pyo3(signature = (texts, punc_norm=false))]
-    fn phonemize_batch(&self, py: Python<'_>, texts: Vec<String>, punc_norm: bool) -> PyResult<Vec<String>> {
+    #[pyo3(signature = (texts, punc_norm=false, *, prefer_vi=false))]
+    fn phonemize_batch(&self, py: Python<'_>, texts: Vec<String>, punc_norm: bool, prefer_vi: bool) -> PyResult<Vec<String>> {
         py.allow_threads(|| {
             use rayon::prelude::*;
             Ok(texts.into_par_iter().map(|t| {
                 let input = if punc_norm { crate::punc::apply_punc_norm(&t) } else { t };
-                self.engine.phonemize(&input)
+                self.engine.phonemize_with_vi_hint(&input, prefer_vi)
             }).collect())
         })
     }
+}
+
+#[cfg(feature = "python")]
+pyo3::create_exception!(sea_g2p_rs, MathTextError, pyo3::exceptions::PyValueError);
+
+#[cfg(feature = "python")]
+#[pyfunction]
+fn verbalize_math(expression: &str) -> PyResult<String> {
+    lang::vi::math::verbalize_math(expression).map_err(|e| MathTextError::new_err(e.to_string()))
+}
+
+#[cfg(feature = "python")]
+#[pyfunction]
+fn normalize_math_text(text: &str) -> PyResult<String> {
+    lang::vi::math::normalize_math_text(text).map_err(|e| MathTextError::new_err(e.to_string()))
 }
 
 /// sea_g2p_rs: Rust core for sea-g2p
 #[cfg(feature = "python")]
 #[pymodule]
 fn sea_g2p_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("MathTextError", m.py().get_type::<MathTextError>())?;
+    m.add_function(wrap_pyfunction!(verbalize_math, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_math_text, m)?)?;
     m.add_class::<G2P>()?;
     m.add_class::<lang::vi::Normalizer>()?;
     m.add_function(wrap_pyfunction!(punc_norm, m)?)?;

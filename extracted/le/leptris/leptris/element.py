@@ -97,12 +97,14 @@ class _ElementMethods:
             )
             if rc != 0:
                 raise LeptrisError(f"append failed (status {rc})")
+            _accel.clear_iter_cache(document)
             return child
         raw = _ffi.lib.leptris_element_create_child(
             self._cd(), name
         )
         if raw == _ffi.ffi.NULL:
             raise LeptrisError("element_create_child failed")
+        _accel.clear_iter_cache(document)
         return _accel.create(
             int(_ffi.ffi.cast("uintptr_t", raw)),
             _ffi.ffi.cast("LeptrisElement", raw),
@@ -127,6 +129,7 @@ class _ElementMethods:
         )
         if rc != 0:
             raise LeptrisError(f"append failed (status {rc})")
+        _accel.clear_iter_cache(self._document)
 
     def set(self, name, value) -> None:
         """Set an attribute (lxml's ``.set()``; libleptris 1.9.216+).
@@ -143,6 +146,8 @@ class _ElementMethods:
         )
         if rc != 0:
             raise LeptrisError(f"set_attribute failed (status {rc})")
+        _accel.clear_iter_cache(self._document)
+        _accel.clear_attrib_cache(self)
 
     def visit_entering(self, visit) -> None:
         """Walk this subtree in document order, calling
@@ -203,15 +208,17 @@ class _ElementMethods:
         # The C cursor walks first_child/next_sibling/parent directly —
         # no expression is built and no engine evaluation happens, so
         # the descendant-or-self root omission (leptris/leptris#557)
-        # cannot bite here.
-        self._check_alive()
+        # cannot bite here. The accelerator's poison check raises the
+        # same LeptrisError for a closed document; the pure-Python
+        # filter fallback below keeps the explicit alive check.
         if tag is None or tag == "*":
-            return _accel.subtree_iter(self, True, None, None)
+            return _accel.subtree_iter_all(self)
         if tag.startswith("{") and "}" in tag:
             uri, local = tag[1:].split("}", 1)
             return _accel.subtree_iter(self, True, uri, local)
         if _QNAME.match(tag):
             return _accel.subtree_iter(self, True, None, tag)
+        self._check_alive()
         return self._iter_filter(tag)
 
     def _iter_filter(self, tag) -> Iterator["Element"]:

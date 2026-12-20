@@ -69,7 +69,9 @@ from coord.dao import TERMINAL_STATUSES as _ASSIGNMENT_TERMINAL_STATUSES
 from coord.models import Assignment, Board, coordinator_owned_docs
 
 if TYPE_CHECKING:
+    from coord.drive_queue import QueueEntry
     from coord.entry_truth import EntryTruth
+    from coord.failure_class import FailureClassification
 
 _log = logging.getLogger(__name__)
 
@@ -1299,6 +1301,7 @@ def merged_partial_dependent_holds(
     record: Callable[[Any, str, tuple[str, ...]], None] | None = None,
     is_ordering_only_after: Callable[[str, int, str], bool] | None = None,
     is_remainder_upstream_parked: Callable[[str, int], bool] | None = None,
+    remainder_upstream_park_ref: Callable[[str, int], str | None] | None = None,
 ) -> list[str]:
     """Hold every ``waiting`` dependent of an unresolved ``merged-partial``
     prerequisite, and release every entry THIS function previously held
@@ -1339,7 +1342,15 @@ def merged_partial_dependent_holds(
     takes, defaulting to the same real implementations
     (:func:`~coord.drive_queue.is_ordering_only_after_edge`/
     :func:`~coord.drive_queue.is_merged_partial_remainder_upstream_parked`)
-    — #2096's "one question, one answer". A dep whose own issue is still
+    — #2096's "one question, one answer". *remainder_upstream_park_ref*
+    (#4450) is the matching seam for :func:`~coord.drive_queue.
+    merged_partial_remainder_upstream_park_ref`, read for every dep that
+    STAYS held (including a hard, non-order-only edge) purely to name the
+    parked ref and the ``--order-only`` remedy in the hold reason
+    (:func:`coord.queue_diagnose.partial_remainder_hold_reason`'s own
+    *parked_refs*) — never consulted for the hold/release decision itself,
+    which stays exactly *is_remainder_upstream_parked*'s boolean. A dep
+    whose own issue is still
     open normally keeps a dependent held; this is the one exception: an
     edge that is purely ordering (predicted, #2247, or declared
     ``--order-only``, #4263) needs nothing from the dep's remainder beyond
@@ -1350,6 +1361,15 @@ def merged_partial_dependent_holds(
     of staying held forever behind a remainder that will never close its
     own issue. A plain operator/epic declared edge is unaffected and
     keeps waiting for the dep's issue to actually close.
+
+    Since #4457, a dep only reads parked here during the MIGRATION window
+    for a row a sweep recorded before that rework — `run_followthrough`
+    no longer leaves a `BLOCKED_ON_UPSTREAM` remainder's own issue open
+    forever; it closes it and files the remainder as its own follow-up,
+    same as any other remainder, on the very next sweep that reaches the
+    row. This order-only exception is not deleted because that migration
+    window still needs it, but a dep found parked here is expected to
+    resolve on its own shortly, not persist indefinitely.
 
     *hold* is called once per newly-held entry with the
     :func:`coord.queue_diagnose.partial_remainder_hold_reason` text
@@ -1373,6 +1393,7 @@ def merged_partial_dependent_holds(
         STATE_WAITING,
         is_merged_partial_remainder_upstream_parked,
         is_ordering_only_after_edge,
+        merged_partial_remainder_upstream_park_ref,
     )
     from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
 
@@ -1382,7 +1403,32 @@ def merged_partial_dependent_holds(
     parked_checker = (
         is_remainder_upstream_parked or is_merged_partial_remainder_upstream_parked
     )
+    ref_getter = (
+        remainder_upstream_park_ref or merged_partial_remainder_upstream_park_ref
+    )
     notes: list[str] = []
+
+    def _dep_park_ref(dep_key: str) -> str | None:
+        """The upstream ref to name in the hold reason for *dep_key* (#4450):
+        ``None`` when *dep_key* does not read as upstream-parked, the
+        recorded ref when it does, or ``""`` for a park that recorded no
+        ref. Read regardless of whether the edge is order-only, since a
+        HARD edge that stays held still deserves the parked-upstream text.
+        An exception reads as "not parked", the same fail-closed posture
+        *ordering_checker*/*parked_checker* take above.
+        """
+        parsed = _parse_row_key(dep_key)
+        if parsed is None:
+            return None
+        try:
+            if not parked_checker(*parsed):
+                return None
+        except Exception:  # noqa: BLE001 — uncertain reads as not parked
+            return None
+        try:
+            return ref_getter(*parsed) or ""
+        except Exception:  # noqa: BLE001 — the ref is cosmetic
+            return ""
 
     def _dep_unresolved(dependent: Any, dep_key: str) -> bool:
         dep_entry = entries_by_key.get(dep_key)
@@ -1424,7 +1470,13 @@ def merged_partial_dependent_holds(
             continue
         unresolved = tuple(dep for dep in entry.after if _dep_unresolved(entry, dep))
         if unresolved and entry.state == STATE_WAITING:
-            reason = queue_diagnose.partial_remainder_hold_reason(unresolved)
+            parked_refs = {
+                dep: ref for dep in unresolved
+                if (ref := _dep_park_ref(dep)) is not None
+            }
+            reason = queue_diagnose.partial_remainder_hold_reason(
+                unresolved, entry_key=entry.key, parked_refs=parked_refs
+            )
             if hold is not None:
                 hold(entry, reason)
             if record is not None:
@@ -3100,10 +3152,11 @@ def run_followthrough_sweep(
     rather than aborting the whole sweep.
 
     A row resolved as :data:`~coord.board_doctor_followthrough.
-    ACTION_ALREADY_COVERED`, :data:`~coord.board_doctor_followthrough.
-    ACTION_UPSTREAM_PARKED` or :data:`~coord.board_doctor_followthrough.
-    ACTION_UPSTREAM_ALREADY_PARKED` does not consume one of *max_rows*'
-    slots — see the loop's own comment for why.
+    ACTION_ALREADY_COVERED` does not consume one of *max_rows*' slots —
+    see the loop's own comment for why. A `BLOCKED_ON_UPSTREAM` row
+    (#4457) no longer gets a slot-free pass of its own once its gap is
+    filed/linked: it falls through into the ordinary plan-leg flow, same
+    as any other remainder, and so counts toward the cap exactly like one.
 
     *coordinator_owned_docs* (#4079a, :func:`coord.models.coordinator_owned_docs`)
     and *process_upstream_gaps* (#4079c,
@@ -3111,13 +3164,7 @@ def run_followthrough_sweep(
     :func:`~coord.board_doctor_followthrough.run_followthrough` so a plan
     naming a coordinator-owned doc, or a parent whose resolution text
     itself carries a `BLOCKED_ON_UPSTREAM` marker, is handled there rather
-    than closing the parent on either. *run_followthrough*'s own
-    ``already_upstream_parked`` argument is seeded here from
-    :func:`~coord.board_doctor_followthrough.upstream_parked_keys`'s read of
-    the durable decision log — the same "already filed → reuse, don't
-    rewrite" shape *already_refiled* uses for :func:`run_refile_sweep` below
-    — so a row this (or an earlier) sweep already parked is never
-    re-commented on.
+    than closing the parent on either.
 
     *rejected_signature_loader* (default
     :func:`_load_rejected_followthrough_signature`, #4215) seeds
@@ -3131,10 +3178,9 @@ def run_followthrough_sweep(
     raises reads as "nothing rejected to compare against" rather than
     aborting the whole sweep. A row this check short-circuits does not
     consume one of *max_rows*' slots either, for the same reason the
-    already-covered/upstream-parked rows above do not.
+    already-covered row above does not.
     """
     from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
-    from coord.state import board_doctor_decisions  # noqa: PLC0415
 
     if board is None:
         from coord.state import build_board  # noqa: PLC0415
@@ -3149,9 +3195,6 @@ def run_followthrough_sweep(
         rejected_signature_loader or _load_rejected_followthrough_signature
     )
     row_writer = writer or board_doctor_followthrough.GitHubFollowThroughWriter()
-    already_parked: set[str] = board_doctor_followthrough.upstream_parked_keys(
-        board_doctor_decisions()
-    )
     cap = getattr(
         getattr(config, "board_doctor", None), "followthrough_cap",
         board_doctor_followthrough.DEFAULT_FOLLOWUP_CAP,
@@ -3259,7 +3302,6 @@ def run_followthrough_sweep(
                         )
                     )
                 ),
-                already_upstream_parked=row.key in already_parked,
                 already_rejected_unchanged=already_rejected_unchanged,
                 dry_run=dry_run,
                 auto_queue=auto_queue,
@@ -3280,16 +3322,17 @@ def run_followthrough_sweep(
             dispatched += 1
             continue
         dispositions.append(disposition)
-        # Neither `ACTION_ALREADY_COVERED` nor an upstream-parked or
-        # rejected-unchanged disposition dispatches a plan leg, and by
-        # design none of them ever resolves on its own (the parent stays
-        # open as the tracker) — counting any of them toward the cap would
-        # starve the rest of the sweep's real budget indefinitely (#4079c,
-        # see the cap's own comment above).
+        # Neither `ACTION_ALREADY_COVERED` nor a rejected-unchanged
+        # disposition dispatches a plan leg, so counting either toward the
+        # cap would starve the rest of the sweep's real budget indefinitely
+        # (#4079c, see the cap's own comment above). `ACTION_UPSTREAM_
+        # PARKED` (#4457) is the same shape, but ONLY as a `dry_run`
+        # preview — a real run falls through into the ordinary plan-leg
+        # flow once its gap is filed/linked and never returns this action,
+        # so it counts toward the cap like any other dispatched row.
         if disposition.action not in (
             board_doctor_followthrough.ACTION_ALREADY_COVERED,
             board_doctor_followthrough.ACTION_UPSTREAM_PARKED,
-            board_doctor_followthrough.ACTION_UPSTREAM_ALREADY_PARKED,
             board_doctor_followthrough.ACTION_REJECTED_UNCHANGED,
         ):
             dispatched += 1
@@ -9956,8 +9999,8 @@ def run_sweep(
             # per-row failure inside `run_followthrough_sweep` is already
             # contained there and never reaches here, but this is the
             # outer belt for anything upstream of that row loop (reading
-            # the decision log for `already_parked`, building the board
-            # when none was passed, …) — one bad round must still let
+            # the decision log for `already_rejected_unchanged`, building
+            # the board when none was passed, …) — one bad round must still let
             # every OTHER pass in this function run and the CLI exit 0.
             _log.warning(
                 "board-doctor: merged-partial follow-through sweep failed "
@@ -10149,6 +10192,1100 @@ def run_test_failure_edge_sweep(
         counter_namespace=TEST_FAILURE_EDGE_COUNTER_NAMESPACE,
     )
     return report
+
+
+#: The cause minted for an open PR whose drive-queue row is terminally
+#: ``failed`` with no recorded reason — :func:`run_open_pr_stall_sweep`'s
+#: one auto-tier cause. Mapped to :data:`TIER_AUTO` by
+#: :func:`_open_pr_stall_tier_of`, so :func:`sweep` hands it to
+#: :func:`_default_open_pr_stall_redispatch` while under its
+#: convergence limit.
+CAUSE_OPEN_PR_STALL_NO_REASON = "open-pr-stall-terminal-no-reason"
+
+#: The cause minted for an open PR whose drive-queue row is terminally
+#: ``failed`` WITH a recorded reason — mapped to :data:`TIER_ALERT`, so a
+#: human sees the reason instead of an automatic retry.
+CAUSE_OPEN_PR_STALL_WITH_REASON = "open-pr-stall-terminal-with-reason"
+
+#: The cause minted for an open PR whose drive-queue row is terminally
+#: ``failed``, with NO recorded reason, but
+#: :func:`_open_pr_stall_already_redispatched` finds this exact
+#: (repo, issue) already spent its one auto re-dispatch — mapped to
+#: :data:`TIER_ALERT`, same as :data:`CAUSE_OPEN_PR_STALL_WITH_REASON`:
+#: a row reaching this cause has already had its one bounded chance and
+#: is paged rather than redispatched a second time.
+CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED = "open-pr-stall-redispatch-exhausted"
+
+#: The cause minted when an open PR's drive-queue row is NOT already
+#: terminally ``done`` (merged or issue-closed — see
+#: :func:`_open_pr_stall_review_infra_row`), the issue's latest ``type=
+#: "work"`` assignment finished ``status="done"`` with no verdict ever
+#: propagated onto it (see :func:`_open_pr_stall_unresolved_work`), and the
+#: MOST RECENT ``type="review"`` assignment for that issue finished
+#: ``status="failed"`` with no verdict ever captured, AND its recorded
+#: ``failure_reason`` classifies as an infra failure — disk exhaustion, a
+#: runner/worker killed before it could report, a rate limit — rather than
+#: anything about the diff under review. See
+#: :func:`_open_pr_stall_review_infra_failure` for the classification and
+#: :func:`_open_pr_stall_dead_review` for "most recent." Mapped to
+#: :data:`TIER_AUTO` by :func:`_open_pr_stall_tier_of`, exactly like
+#: :data:`CAUSE_OPEN_PR_STALL_NO_REASON`: a review that never reached a
+#: human-meaningful verdict has nothing a retry could make worse.
+CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR = "open-pr-stall-review-infra-error"
+
+#: The cause minted for :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR`'s
+#: shape once :func:`_default_open_pr_stall_already_redispatched_check`
+#: (keyed to :data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT`) reports this
+#: exact (repo, issue) already spent its one bounded review
+#: re-dispatch (tracked under :data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT`
+#: — a SEPARATE audit-log event type from the work/test cause's own, so
+#: the two causes' one-bounded-chance budgets for the same issue never
+#: share a ledger) — mapped to :data:`TIER_ALERT`, same posture as
+#: :data:`CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED`.
+CAUSE_OPEN_PR_STALL_REVIEW_REDISPATCH_EXHAUSTED = (
+    "open-pr-stall-review-redispatch-exhausted"
+)
+
+#: :func:`_default_open_pr_stall_review_redispatch`'s own durable marker —
+#: the review-cause sibling of :data:`OPEN_PR_STALL_REDISPATCH_EVENT`. See
+#: that constant's docstring for why this bookkeeping has to live in the
+#: audit log (immune to the hourly sweep's ``clear_absent_rows`` walk)
+#: rather than the generic board-doctor convergence counter; the same
+#: reasoning applies here verbatim, just for the review shape instead of
+#: the work/test one.
+OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT = "open_pr_stall_review_redispatched"
+
+#: The cause minted when an open PR's drive-queue row is terminally
+#: :data:`~coord.drive_queue.STATE_FAILED` and its frozen ``last_reason``
+#: is a CI-gate reason (:func:`coord.merge_queue.is_ci_infra_reason` — a
+#: failing check the merge gate's own #1892 auto-rerun already found
+#: verdictless, i.e. unrelated to the diff — or
+#: :func:`coord.merge_queue.is_ci_failed_reason` — a plain terminal
+#: ``checks failed`` reading) — see :func:`_open_pr_stall_ci_rerun_row`.
+#: By the time either reason reaches this row, every in-queue bounded
+#: retry :mod:`coord.merge_queue`'s own ``process()`` already runs for it
+#: (#1892's infra auto-rerun, #2252's one-shot flake re-check) is spent —
+#: the remaining candidates still worth ONE more cheap `gh run rerun
+#: --failed` are exactly the two quadraui#1942 named: a job that never
+#: said anything about the code, or one that failed for a reason outside
+#: the diff entirely (release ordering — a dependency published after
+#: this run started). Mapped to :data:`TIER_AUTO` by
+#: :func:`_open_pr_stall_tier_of`, exactly like
+#: :data:`CAUSE_OPEN_PR_STALL_NO_REASON`.
+CAUSE_OPEN_PR_STALL_CI_RERUN = "open-pr-stall-ci-rerun"
+
+#: The cause minted for :data:`CAUSE_OPEN_PR_STALL_CI_RERUN`'s shape once
+#: :func:`_default_open_pr_stall_already_redispatched_check` (keyed to
+#: :data:`OPEN_PR_STALL_CI_RERUN_EVENT`) reports this exact (repo, issue)
+#: already spent its one bounded CI rerun — mapped to :data:`TIER_ALERT`,
+#: same posture as :data:`CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED`.
+CAUSE_OPEN_PR_STALL_CI_RERUN_EXHAUSTED = "open-pr-stall-ci-rerun-exhausted"
+
+#: :func:`_default_open_pr_stall_ci_rerun`'s own durable marker — the
+#: CI-rerun sibling of :data:`OPEN_PR_STALL_REDISPATCH_EVENT`/
+#: :data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT`. Lives in the audit log
+#: for the identical reason those two do (immune to the hourly sweep's
+#: ``clear_absent_rows`` walk — see :data:`OPEN_PR_STALL_REDISPATCH_EVENT`'s
+#: docstring) and keeps its own ledger so the three causes' one-bounded-
+#: chance budgets for the same issue never share one.
+OPEN_PR_STALL_CI_RERUN_EVENT = "open_pr_stall_ci_reran"
+
+#: :func:`sweep`'s *counter_namespace* for :func:`run_open_pr_stall_sweep` —
+#: its own independent convergence budget, isolated from the hourly
+#: :func:`run_sweep` call and every other namespaced caller, so this
+#: sweep's cadence never borrows (or exhausts) a counter another pass
+#: relies on for the same drive-queue key.
+#:
+#: This counter is NOT what bounds :data:`CAUSE_OPEN_PR_STALL_NO_REASON`
+#: to exactly one auto re-dispatch — see
+#: :data:`OPEN_PR_STALL_REDISPATCH_EVENT` for why that bound has to live
+#: somewhere the hourly sweep's ``clear_absent_rows`` housekeeping can
+#: never touch.
+OPEN_PR_STALL_COUNTER_NAMESPACE = "open-pr-stall"
+
+#: The :mod:`coord.audit` ``event_type`` :func:`_default_open_pr_stall_
+#: redispatch` records on every CONFIRMED auto re-dispatch — the durable
+#: memory :func:`_open_pr_stall_already_redispatched` reads back to decide
+#: whether a reason-less terminal failure has already spent its one bounded
+#: re-dispatch.
+#:
+#: Deliberately NOT the generic board-doctor convergence counter every
+#: other cause in this module relies on (:data:`OPEN_PR_STALL_COUNTER_
+#: NAMESPACE` above). That counter lives in the same ``board_doctor_*``
+#: state :func:`sweep`'s ``clear_absent_rows`` walk prunes once a row's
+#: real key stops appearing in a sweep's own ``rows`` — which is exactly
+#: what happens here: the FIRST re-dispatch puts the row back on the
+#: drive queue, where it sits ``waiting``/``running`` (not stuck, so
+#: absent from both this sweep's own walk and the hourly
+#: :func:`run_sweep` call's) for however long the re-dispatched leg
+#: itself takes to run — routinely well over an hour. The next hourly
+#: sweep's clear loop (board_doctor.py's ``sweep()``, the loop over
+#: ``state.board_doctor_tracked_rows()``) then wipes this sweep's
+#: namespaced counter for that key, because nothing currently stuck
+#: proves the row is still "present." If the re-dispatched leg then fails
+#: again with no reason, the wiped counter reads ``count=1`` again instead
+#: of ``2``, and the row is re-dispatched forever instead of paged on its
+#: second occurrence. An audit-log row is immune to that walk — it lives
+#: in a completely different table that ``clear_absent_rows`` never
+#: reads or writes — so it is what actually makes "one bounded
+#: re-dispatch, then page" durable.
+OPEN_PR_STALL_REDISPATCH_EVENT = "open_pr_stall_redispatched"
+
+#: How far back :func:`_open_pr_stall_already_redispatched` looks for a
+#: prior :data:`OPEN_PR_STALL_REDISPATCH_EVENT` on the SAME (repo, issue)
+#: before concluding this entry's one bounded re-dispatch is already
+#: spent. Bounded, rather than forever, so a genuinely NEW episode for the
+#: same issue number — the PR this fired for eventually merged or closed,
+#: and a later, unrelated attempt opens a fresh PR for the same issue
+#: number — is not permanently locked out of its own chance at the one
+#: bounded re-dispatch by an old, unrelated event. 72h comfortably covers
+#: the shape this sweep exists for (a re-dispatched work/test leg failing
+#: again, which routinely takes hours, never weeks) while being far
+#: longer than the hourly cadence that would otherwise wipe a same-table
+#: counter.
+OPEN_PR_STALL_REDISPATCH_MEMORY_HOURS = 72.0
+
+
+def _open_pr_stall_already_redispatched(
+    repo_name: str, issue_number: int, *, since: float,
+    event_type: str = OPEN_PR_STALL_REDISPATCH_EVENT,
+) -> bool:
+    """Whether :func:`_default_open_pr_stall_redispatch` already recorded a
+    CONFIRMED auto re-dispatch for *repo_name*/*issue_number* at or after
+    *since* (an epoch-seconds cutoff — see
+    :data:`OPEN_PR_STALL_REDISPATCH_MEMORY_HOURS`).
+
+    *event_type* defaults to :data:`OPEN_PR_STALL_REDISPATCH_EVENT` — the
+    work/test cause's own marker — but
+    :func:`_default_open_pr_stall_review_redispatch` reuses this SAME
+    function with :data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT` instead, so
+    the two causes' one-bounded-chance bookkeeping shares one
+    implementation and never drifts apart while still keeping separate
+    ledgers per (repo, issue).
+
+    Reads :func:`coord.audit.query_audit_log` directly — a durable table
+    :func:`sweep`'s own ``clear_absent_rows`` housekeeping never reads or
+    writes — rather than the generic board-doctor convergence counter
+    every other cause in this module relies on, because this specific
+    decision must survive the hourly sweep clearing that counter out from
+    under a row that spends the whole window between its re-dispatch and
+    its next failure sitting in a non-stuck state. See
+    :data:`OPEN_PR_STALL_REDISPATCH_EVENT`'s docstring for the full
+    repro this closes.
+    """
+    from coord.audit import query_audit_log  # noqa: PLC0415
+
+    result = query_audit_log(
+        event_type=event_type,
+        repo=repo_name,
+        issue=issue_number,
+        since=since,
+        limit=1,
+    )
+    return bool(result.get("entries"))
+
+
+def _open_pr_stall_branch_issue_number(branch: str) -> int | None:
+    """N from an ``issue-{N}-*`` branch name, or ``None`` for anything else.
+
+    Delegates to :func:`coord.reconcile._extract_issue_number` — the same
+    regex the stale-PR sweep already uses to answer "is this a coord-
+    managed branch" — so the two sweeps that both walk
+    ``github_ops.list_open_prs`` never disagree about which PRs are
+    theirs to look at.
+    """
+    from coord.reconcile import _extract_issue_number  # noqa: PLC0415
+
+    return _extract_issue_number(branch)
+
+
+def _open_pr_stall_merge_checks_pending(
+    repo_name: str, issue_number: int, *, queue_items: Sequence[Any],
+) -> bool:
+    """Whether *repo_name*/*issue_number* already has a LIVE merge-queue
+    entry — one in :data:`coord.merge_queue.LIVE_QUEUE_STATES` (``pending``,
+    ``merging``, or ``conflict``).
+
+    These are exactly the states the daemon's own ``_auto_drain_tick``
+    reads and mutates on every tick (``pending`` is the set it evaluates
+    for ``READY``; ``conflict`` is what its own reconcile step re-tests).
+    :func:`open_pr_stall_rows` skips any row this is true for, so the two
+    sweeps never act on the same row in the same window.
+    """
+    from coord.merge_queue import LIVE_QUEUE_STATES  # noqa: PLC0415
+
+    return any(
+        item.repo_name == repo_name
+        and item.issue_number == issue_number
+        and item.state in LIVE_QUEUE_STATES
+        for item in queue_items
+    )
+
+
+def _open_pr_stall_dead_review(
+    repo_name: str, issue_number: int, *, board: Board,
+) -> Assignment | None:
+    """The MOST RECENTLY dispatched ``type="review"`` assignment for
+    (*repo_name*, *issue_number*), when it is the exact dead shape
+    :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR` exists to catch:
+    finished ``status="failed"`` with no verdict ever captured.
+
+    Picking the most recent one (by ``dispatched_at``) matters — an issue
+    can carry several review assignments across its own fix-round history,
+    and only the newest tells us whether the PR is CURRENTLY stalled
+    behind a dead review. An older dead review a later one has already
+    superseded (that later one approved, requested changes, or is still
+    running) must never re-trigger this cause.
+
+    ``None`` for an issue with no review assignment at all, or whose most
+    recent one is not this exact dead shape (approved, rejected, still
+    running, or already waiting to be picked up).
+    """
+    candidates = [
+        a
+        for a in (*board.active, *board.completed)
+        if a.repo_name == repo_name
+        and a.issue_number == issue_number
+        and a.type == "review"
+    ]
+    if not candidates:
+        return None
+    latest = max(candidates, key=lambda a: a.dispatched_at or 0.0)
+    if latest.status != "failed" or latest.review_verdict is not None:
+        return None
+    return latest
+
+
+def _open_pr_stall_unresolved_work(
+    repo_name: str, issue_number: int, *, board: Board,
+) -> Assignment | None:
+    """The MOST RECENTLY dispatched ``type="work"`` assignment for
+    (*repo_name*, *issue_number*), when it is still UNRESOLVED: finished
+    ``status="done"`` with no verdict ever propagated onto it
+    (``review_verdict is None`` — :func:`coord.auto_loop.
+    propagate_review_verdict` is what stamps this field onto the work row
+    once ANY review for it actually reaches a verdict, approve or
+    request-changes).
+
+    :func:`_open_pr_stall_review_infra_row` needs this as a SEPARATE
+    precondition from :func:`_open_pr_stall_dead_review` — the dead review
+    alone only proves the most recent review attempt died; this proves the
+    pipeline's current head is still sitting on that unresolved work leg,
+    rather than having already moved on (a later fix round's own work leg
+    superseding it, or a verdict landing by some other path while an older
+    review assignment's row still reads ``failed``).
+
+    Taking the most recent work assignment (by ``dispatched_at``) matters
+    for the same reason :func:`_open_pr_stall_dead_review` takes the most
+    recent review — only the newest reflects the pipeline's CURRENT
+    position. ``None`` for an issue with no work assignment at all, one
+    whose latest is not yet ``done``, or one a review has already resolved.
+    """
+    candidates = [
+        a
+        for a in (*board.active, *board.completed)
+        if a.repo_name == repo_name
+        and a.issue_number == issue_number
+        and a.type == "work"
+    ]
+    if not candidates:
+        return None
+    latest = max(candidates, key=lambda a: a.dispatched_at or 0.0)
+    if latest.status != "done" or latest.review_verdict is not None:
+        return None
+    return latest
+
+
+def _open_pr_stall_review_infra_failure(reason: str | None) -> FailureClassification | None:
+    """Whether *reason* — a dead review assignment's own ``failure_reason``
+    — names an infra failure (disk exhaustion, a runner/worker killed
+    before it could report, a rate limit, ...) rather than anything about
+    the diff under review.
+
+    Delegates to :func:`coord.failure_class.classify_failure` — the SAME
+    environmental-vs-work verdict the Test-stage liveness gate already
+    relies on — rather than inventing a second, board-doctor-local pattern
+    match (#2096: one question, one answer).
+
+    A usage-limit kill classifies ``is_environmental`` too but is
+    deliberately excluded: re-dispatching into an account-wide exhausted
+    budget only produces another corpse — the exact reasoning
+    ``coord.notify``'s own ``review_failed_no_verdict`` stall-dispatch
+    guard already applies before it will re-dispatch a dead review. That
+    one shape is left to the reset-driven recovery already in place, never
+    this sweep's bounded one-shot retry.
+
+    Returns the classification on a match, so the caller's evidence can
+    name the matched reason; ``None`` for a blank reason or a plain work
+    failure (a real request-changes verdict the reviewer never managed to
+    post, or no reason at all).
+    """
+    from coord.failure_class import KIND_USAGE_LIMIT, classify_failure  # noqa: PLC0415
+
+    if not reason:
+        return None
+    classification = classify_failure(failure_reason=reason)
+    if not classification.is_environmental or classification.kind == KIND_USAGE_LIMIT:
+        return None
+    return classification
+
+
+def _open_pr_stall_review_infra_row(
+    repo_name: str,
+    issue_number: int,
+    *,
+    pr_number: Any,
+    entry: QueueEntry,
+    key: str,
+    board: Board,
+    already_redispatched: Callable[[str, int], bool],
+) -> StuckRow | None:
+    """The review-infra-error branch of :func:`open_pr_stall_rows`'s
+    per-PR walk — see :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR`.
+
+    Excludes only ``entry.state == STATE_DONE`` — the SAME terminal
+    exclusion :func:`coord.drive_queue.may_dispatch_rework` applies before
+    any rework dispatch. ``STATE_DONE`` is written exclusively by
+    :mod:`coord.drive_queue`'s merge-landed path (a PR actually merged, or
+    its issue closed) — never by a work leg merely finishing — so a row
+    this sweep enumerates at all (every candidate here already has an
+    OPEN PR, from :func:`open_pr_stall_rows`'s own ``list_open_prs`` walk)
+    is essentially never ``STATE_DONE`` in practice; excluding it anyway
+    keeps this classifier's own notion of "terminal" aligned with the
+    dispatch path's, so the two can never disagree about whether a given
+    row is reachable. Every OTHER entry state (``waiting``, ``running``,
+    ``blocked``, ``failed``, ...) is eligible: the actual signal this
+    branch classifies on comes from the board's own assignment history
+    (:func:`_open_pr_stall_unresolved_work` and
+    :func:`_open_pr_stall_dead_review`), not from this row's own ``state``
+    column, which the work/test/review pipeline can leave sitting
+    anywhere while the dead review itself is what is actually stuck.
+    Returns ``None`` for anything that doesn't match, so the caller falls
+    through to its existing checks unchanged.
+    """
+    from coord.drive_queue import STATE_DONE  # noqa: PLC0415
+
+    if entry.state == STATE_DONE:
+        return None
+    if _open_pr_stall_unresolved_work(repo_name, issue_number, board=board) is None:
+        return None
+    dead_review = _open_pr_stall_dead_review(repo_name, issue_number, board=board)
+    if dead_review is None:
+        return None
+    classification = _open_pr_stall_review_infra_failure(dead_review.failure_reason)
+    if classification is None:
+        return None
+    exhausted = already_redispatched(repo_name, issue_number)
+    cause = (
+        CAUSE_OPEN_PR_STALL_REVIEW_REDISPATCH_EXHAUSTED
+        if exhausted
+        else CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR
+    )
+    evidence = (
+        f"pr=#{pr_number}",
+        f"review {dead_review.assignment_id} failed: {classification.reason}",
+    ) + (
+        (
+            "already auto-redispatched this review once with no verdict "
+            "recovered — not redispatching again",
+        )
+        if exhausted
+        else ()
+    )
+    return StuckRow(
+        queue="drive-queue",
+        key=key,
+        state=entry.state,
+        cause=cause,
+        confidence=queue_diagnose.CONFIDENCE_HIGH,
+        evidence=evidence,
+        fresh=True,
+    )
+
+
+def _open_pr_stall_ci_rerun_row(
+    repo_name: str,
+    issue_number: int,
+    *,
+    pr_number: Any,
+    entry: QueueEntry,
+    key: str,
+    already_redispatched: Callable[[str, int], bool],
+) -> StuckRow | None:
+    """The CI-rerun branch of :func:`open_pr_stall_rows`'s per-PR walk —
+    see :data:`CAUSE_OPEN_PR_STALL_CI_RERUN`.
+
+    Only ever asked about a row :func:`open_pr_stall_rows` already knows
+    is :data:`~coord.drive_queue.STATE_FAILED` (this function does not
+    re-check *entry.state* itself — same division of labour as
+    :func:`_open_pr_stall_review_infra_row`, whose caller owns that
+    precondition). Classifies on *entry.last_reason* alone: ``None`` for
+    a blank reason (:data:`CAUSE_OPEN_PR_STALL_NO_REASON`'s own shape) or
+    one that names a work/test-leg failure rather than a CI-gate reading
+    — the caller falls through to its existing
+    :data:`CAUSE_OPEN_PR_STALL_WITH_REASON` handling for both.
+
+    A match on :func:`coord.merge_queue.is_ci_rerun_candidate_reason` — a
+    check the merge gate's own #1892 classifier already found verdictless
+    (says nothing about the code under review), or a plain terminal
+    ``checks failed`` reading — mints
+    :data:`CAUSE_OPEN_PR_STALL_CI_RERUN`, UNLESS *already_redispatched*
+    reports this exact (repo, issue) already spent its one bounded CI
+    rerun, in which case it mints
+    :data:`CAUSE_OPEN_PR_STALL_CI_RERUN_EXHAUSTED` instead — the same
+    reclassify-to-the-``-exhausted``-sibling posture
+    :func:`_open_pr_stall_review_infra_row` already uses.
+    """
+    from coord.merge_queue import is_ci_rerun_candidate_reason  # noqa: PLC0415
+
+    reason = entry.last_reason
+    if not reason or not is_ci_rerun_candidate_reason(reason):
+        return None
+    exhausted = already_redispatched(repo_name, issue_number)
+    cause = (
+        CAUSE_OPEN_PR_STALL_CI_RERUN_EXHAUSTED
+        if exhausted
+        else CAUSE_OPEN_PR_STALL_CI_RERUN
+    )
+    evidence = (f"pr=#{pr_number}", reason) + (
+        (
+            "already auto-reran CI once for this exact reason — not "
+            "rerunning again",
+        )
+        if exhausted
+        else ()
+    )
+    return StuckRow(
+        queue="drive-queue",
+        key=key,
+        state=entry.state,
+        cause=cause,
+        confidence=queue_diagnose.CONFIDENCE_HIGH,
+        evidence=evidence,
+        fresh=True,
+    )
+
+
+def _default_open_pr_stall_already_redispatched_check(
+    event_type: str = OPEN_PR_STALL_REDISPATCH_EVENT,
+) -> Callable[[str, int], bool]:
+    """The production *already_redispatched* for :func:`open_pr_stall_rows`:
+    a single cutoff (:data:`OPEN_PR_STALL_REDISPATCH_MEMORY_HOURS` ago,
+    computed ONCE up front so every repo's walk is judged against the SAME
+    "now" rather than one that drifts mid-walk) bound into
+    :func:`_open_pr_stall_already_redispatched`.
+
+    *event_type* is forwarded straight through to
+    :func:`_open_pr_stall_already_redispatched` — ``open_pr_stall_rows``
+    calls this once for the work/test cause (the default
+    :data:`OPEN_PR_STALL_REDISPATCH_EVENT`) and once for the review-infra
+    cause (:data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT`), so both share
+    this one builder instead of two near-identical copies.
+    """
+    cutoff = _time.time() - OPEN_PR_STALL_REDISPATCH_MEMORY_HOURS * 3600
+
+    def _check(repo_name: str, issue_number: int) -> bool:
+        return _open_pr_stall_already_redispatched(
+            repo_name, issue_number, since=cutoff, event_type=event_type,
+        )
+
+    return _check
+
+
+def open_pr_stall_rows(
+    config: Any,
+    *,
+    list_open_prs: Callable[[str], list[dict]] | None = None,
+    get_drive_queue_entry: Callable[[str, int], dict | None] | None = None,
+    queue_items: Sequence[Any] | None = None,
+    already_redispatched: Callable[[str, int], bool] | None = None,
+    board: Board | None = None,
+    review_already_redispatched: Callable[[str, int], bool] | None = None,
+    ci_already_redispatched: Callable[[str, int], bool] | None = None,
+) -> list[StuckRow]:
+    """The impure collector for :func:`run_open_pr_stall_sweep`: every open
+    PR on an ``issue-{N}-*`` branch, across every configured repo, whose
+    drive-queue row is both NOT already live in the merge queue (see
+    :func:`_open_pr_stall_merge_checks_pending`) and classifies as one of
+    this sweep's known shapes:
+
+    * a terminally ``failed`` row whose frozen ``last_reason`` is a
+      CI-gate reading — see :data:`CAUSE_OPEN_PR_STALL_CI_RERUN` and
+      :func:`_open_pr_stall_ci_rerun_row`;
+    * any OTHER terminally ``failed`` row, with or without a recorded
+      reason;
+    * a row that is NOT already terminally ``done`` (merged/issue-closed),
+      whose latest completed ``type="work"`` leg has no verdict ever
+      propagated onto it, and whose most recent review died to an infra
+      failure rather than a real verdict — see
+      :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR` and
+      :func:`_open_pr_stall_review_infra_row`.
+
+    A PR with no drive-queue row at all is left out entirely: it has no
+    `coord` assignment to classify or act on, which is a different sweep's
+    job. Likewise a drive-queue row in ``STATE_DONE``, or one with neither
+    a terminal failure nor a dead review behind it — this sweep adds
+    classifications incrementally, one shape at a time.
+
+    A reason-less terminal failure that *already_redispatched* reports as
+    already having spent its one bounded re-dispatch (see
+    :data:`OPEN_PR_STALL_REDISPATCH_EVENT`) is classified
+    :data:`CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED` instead of
+    :data:`CAUSE_OPEN_PR_STALL_NO_REASON` — :func:`run_open_pr_stall_sweep`
+    pages that cause rather than auto-dispatching it, regardless of what
+    its own convergence counter (which the hourly sweep's
+    ``clear_absent_rows`` can wipe while this row sits ``running``/
+    ``waiting`` between its re-dispatch and its next failure) currently
+    reads. *review_already_redispatched* is the SAME bound, independently
+    tracked, for the review-infra-error cause — see
+    :data:`CAUSE_OPEN_PR_STALL_REVIEW_REDISPATCH_EXHAUSTED`.
+    *ci_already_redispatched* is the SAME bound again, independently
+    tracked a third time, for the CI-rerun cause — see
+    :data:`CAUSE_OPEN_PR_STALL_CI_RERUN_EXHAUSTED`.
+
+    *list_open_prs* defaults to :func:`coord.github_ops.list_open_prs`;
+    *get_drive_queue_entry* to :func:`coord.state.get_drive_queue_entry`;
+    *queue_items* to a fresh :func:`coord.merge_queue.load_queue` read done
+    once up front, so every repo's rows are checked against the SAME
+    merge-queue snapshot rather than one that can change mid-walk;
+    *already_redispatched* to
+    :func:`_default_open_pr_stall_already_redispatched_check`'s
+    audit-log-backed check keyed to :data:`OPEN_PR_STALL_REDISPATCH_EVENT`;
+    *board* to a fresh :func:`coord.state.build_board` read, done once up
+    front for the same "same snapshot for every repo's walk" reason as
+    *queue_items*; *review_already_redispatched* to the same builder keyed
+    to :data:`OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT` instead;
+    *ci_already_redispatched* to the same builder keyed to
+    :data:`OPEN_PR_STALL_CI_RERUN_EVENT`. All seven are injectable so a
+    test never needs a live `gh` call or a real DB.
+
+    A repo whose PR listing raises (unreachable, renamed, rate-limited) is
+    skipped for this call — a transient `gh` failure for one repo must not
+    sink every other repo's walk.
+    """
+    from coord import github_ops  # noqa: PLC0415
+    from coord.drive_queue import STATE_FAILED, QueueEntry, entry_key  # noqa: PLC0415
+    from coord.merge_queue import load_queue  # noqa: PLC0415
+    from coord.state import build_board  # noqa: PLC0415
+    from coord.state import get_drive_queue_entry as _state_get_entry  # noqa: PLC0415
+
+    _list_open_prs = list_open_prs or github_ops.list_open_prs
+    _get_entry = get_drive_queue_entry or _state_get_entry
+    _queue_items = load_queue() if queue_items is None else queue_items
+    _board = board if board is not None else build_board()
+    _already_redispatched = (
+        already_redispatched or _default_open_pr_stall_already_redispatched_check()
+    )
+    _review_already_redispatched = (
+        review_already_redispatched
+        or _default_open_pr_stall_already_redispatched_check(
+            OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT,
+        )
+    )
+    _ci_already_redispatched = (
+        ci_already_redispatched
+        or _default_open_pr_stall_already_redispatched_check(
+            OPEN_PR_STALL_CI_RERUN_EVENT,
+        )
+    )
+
+    rows: list[StuckRow] = []
+    for repo_cfg in getattr(config, "repos", None) or []:
+        repo_name = getattr(repo_cfg, "name", None)
+        github_repo = getattr(repo_cfg, "github", None)
+        if not repo_name or not github_repo:
+            continue
+        try:
+            prs = _list_open_prs(github_repo)
+        except Exception:  # noqa: BLE001 — an unreachable repo is skipped, not fatal
+            _log.debug(
+                "open-pr-stall: could not list open PRs for %s", repo_name,
+                exc_info=True,
+            )
+            continue
+        for pr in prs:
+            branch = pr.get("headRefName") or ""
+            pr_number = pr.get("number")
+            issue_number = _open_pr_stall_branch_issue_number(branch)
+            if issue_number is None:
+                continue
+            if _open_pr_stall_merge_checks_pending(
+                repo_name, issue_number, queue_items=_queue_items,
+            ):
+                continue
+            raw = _get_entry(repo_name, issue_number)
+            if raw is None:
+                continue
+            entry = QueueEntry.from_row(raw)
+            key = entry_key(repo_name, issue_number)
+            review_row = _open_pr_stall_review_infra_row(
+                repo_name,
+                issue_number,
+                pr_number=pr_number,
+                entry=entry,
+                key=key,
+                board=_board,
+                already_redispatched=_review_already_redispatched,
+            )
+            if review_row is not None:
+                rows.append(review_row)
+                continue
+            if entry.state != STATE_FAILED:
+                continue
+            ci_row = _open_pr_stall_ci_rerun_row(
+                repo_name,
+                issue_number,
+                pr_number=pr_number,
+                entry=entry,
+                key=key,
+                already_redispatched=_ci_already_redispatched,
+            )
+            if ci_row is not None:
+                rows.append(ci_row)
+                continue
+            exhausted = (
+                not entry.last_reason
+                and _already_redispatched(repo_name, issue_number)
+            )
+            evidence = (f"pr=#{pr_number}",) + (
+                (entry.last_reason,) if entry.last_reason
+                else (
+                    (
+                        "already auto-redispatched once with no reason "
+                        "recorded — not redispatching again",
+                    )
+                    if exhausted else ()
+                )
+            )
+            cause = (
+                CAUSE_OPEN_PR_STALL_WITH_REASON if entry.last_reason
+                else (
+                    CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED if exhausted
+                    else CAUSE_OPEN_PR_STALL_NO_REASON
+                )
+            )
+            rows.append(
+                StuckRow(
+                    queue="drive-queue",
+                    key=key,
+                    state=entry.state,
+                    cause=cause,
+                    confidence=queue_diagnose.CONFIDENCE_HIGH,
+                    evidence=evidence,
+                    fresh=True,
+                )
+            )
+    return rows
+
+
+#: Causes :func:`open_pr_stall_rows` mints that are auto-actionable — i.e.
+#: have never yet spent their own one bounded re-dispatch. Every other
+#: cause this sweep mints (a recorded reason, or either cause's own
+#: ``-exhausted`` reclassification) is a human's to read.
+_OPEN_PR_STALL_AUTO_CAUSES = frozenset(
+    {
+        CAUSE_OPEN_PR_STALL_NO_REASON,
+        CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR,
+        CAUSE_OPEN_PR_STALL_CI_RERUN,
+    }
+)
+
+
+def _open_pr_stall_tier_of(cause: str) -> str:
+    """The tier decision :func:`run_open_pr_stall_sweep` needs: a
+    reason-less terminal failure, a review-infra-error, or a CI-rerun
+    candidate is auto-actionable, UNLESS :func:`open_pr_stall_rows`
+    already reclassified it to its cause's own ``-exhausted`` sibling (its
+    one bounded re-dispatch already spent) — that, and any of those three
+    causes WITH a recorded/matched reason that failed to match instead,
+    are both a human's to read.
+    """
+    return TIER_AUTO if cause in _OPEN_PR_STALL_AUTO_CAUSES else TIER_ALERT
+
+
+def _default_open_pr_stall_redispatch(row: StuckRow) -> bool:
+    """Bounded re-dispatch for a terminally-failed, reason-less row: put it
+    back on the drive queue at its declared position so the ordinary tick
+    relaunches its work leg from scratch.
+
+    Delegates to :func:`coord.board_doctor_permissions.sweep_drive_queue_requeue`
+    — the same sweep-authorized remove-then-re-add primitive
+    :func:`coord.drive_queue.requeue_after_conflict_fix` already uses for
+    its own CI-green case — rather than writing the row's columns
+    directly. Returns ``False`` (never raises) for a row already gone from
+    the queue, a deploy-gate hold that cannot be reset, or any other
+    refusal :func:`coord.board_doctor_permissions.sweep_drive_queue_requeue`
+    raises for — :func:`sweep` does not wrap this call itself, so this
+    function owns catching its own failures and reporting them as a no-op
+    rather than a crashed sweep.
+
+    On a CONFIRMED requeue, also records :data:`OPEN_PR_STALL_REDISPATCH_
+    EVENT` to the audit log — the durable marker
+    :func:`_open_pr_stall_already_redispatched` reads back on a later
+    sweep to recognise this row's one bounded re-dispatch as already
+    spent, independent of (and immune to the hourly sweep clearing) the
+    generic board-doctor convergence counter. A refused/no-op requeue
+    records nothing: this row's one chance has not actually been used yet,
+    so the next sweep should still see it as eligible.
+    """
+    from coord.board_doctor_permissions import sweep_drive_queue_requeue  # noqa: PLC0415
+    from coord.drive_queue import parse_key  # noqa: PLC0415
+
+    parsed = parse_key(row.key)
+    if parsed is None:
+        return False
+    repo_name, issue_number = parsed
+    try:
+        result = sweep_drive_queue_requeue(repo_name, issue_number)
+    except Exception:  # noqa: BLE001 — unconfirmed write, not a sweep crash
+        _log.warning(
+            "open-pr-stall: requeue failed for %s#%s", repo_name, issue_number,
+            exc_info=True,
+        )
+        return False
+    requeued = bool(result.get("requeued"))
+    if requeued:
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="operational",
+            category="merge",
+            event_type=OPEN_PR_STALL_REDISPATCH_EVENT,
+            actor="board-doctor",
+            summary=(
+                f"open PR stall: auto re-dispatched {row.key} "
+                "(terminal failure, no reason recorded)"
+            ),
+            repo=repo_name,
+            issue=issue_number,
+            details={"cause": row.cause, "evidence": list(row.evidence)},
+        )
+    return requeued
+
+
+def _default_open_pr_stall_review_redispatch(row: StuckRow) -> bool:
+    """Bounded re-dispatch for :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_
+    ERROR`: re-run the review that died to an infra failure, once.
+
+    Delegates to :func:`coord.board_doctor_permissions.sweep_restage`
+    with ``stage="review"`` — the SAME sweep-authorized primitive
+    ``coord investigate restage`` already uses to re-dispatch a missing/
+    unreadable review (it re-derives the issue's own completed work
+    assignment, re-checks the Test-precedes-Review gate, and calls
+    :func:`coord.review.dispatch_review` itself) — rather than a bespoke
+    review-dispatch call of its own. *config*/*board* are resolved fresh
+    here via :func:`coord.board_doctor_policy.
+    _resolve_board_and_config_for_mechanical_action` — the SAME
+    deferred-import, fail-soft resolution
+    :func:`coord.board_doctor_policy._restage_stale_gate_row` already uses
+    for the identical reason: :func:`run_open_pr_stall_sweep`'s dispatcher
+    signature (``Callable[[StuckRow], bool]``) carries neither.
+
+    Returns ``False`` (never raises) for a row with nothing left to
+    restage, a config/board load failure, a refused restage (e.g. Test
+    hasn't passed/skipped yet), or any other decline
+    :func:`coord.board_doctor_permissions.sweep_restage` reports — this
+    function owns catching its own failures and reporting them as a no-op
+    rather than a crashed sweep.
+
+    On a CONFIRMED restage, records :data:`OPEN_PR_STALL_REVIEW_
+    REDISPATCH_EVENT` to the audit log — the review-cause sibling of
+    :data:`OPEN_PR_STALL_REDISPATCH_EVENT`'s own durable marker, read back
+    by :func:`_open_pr_stall_dead_review`'s caller
+    (:func:`_open_pr_stall_review_infra_row`, via *review_already_
+    redispatched*) to recognise this row's one bounded re-dispatch as
+    already spent. A refused/no-op restage records nothing: this row's one
+    chance has not actually been used yet, so the next sweep should still
+    see it as eligible.
+    """
+    from coord.board_doctor_permissions import sweep_restage  # noqa: PLC0415
+    from coord.board_doctor_policy import (  # noqa: PLC0415
+        _resolve_board_and_config_for_mechanical_action,
+    )
+    from coord.drive_queue import parse_key  # noqa: PLC0415
+
+    parsed = parse_key(row.key)
+    if parsed is None:
+        return False
+    repo_name, issue_number = parsed
+    resolved = _resolve_board_and_config_for_mechanical_action(
+        repo_name, issue_number, action="restage",
+    )
+    if resolved is None:
+        return False
+    board, config = resolved
+    try:
+        result = sweep_restage(repo_name, issue_number, board, config, stage="review")
+    except Exception:  # noqa: BLE001 — unconfirmed write, not a sweep crash
+        _log.warning(
+            "open-pr-stall: review restage failed for %s#%s", repo_name, issue_number,
+            exc_info=True,
+        )
+        return False
+    restaged = bool(result.get("restaged"))
+    if restaged:
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="operational",
+            category="merge",
+            event_type=OPEN_PR_STALL_REVIEW_REDISPATCH_EVENT,
+            actor="board-doctor",
+            summary=(
+                f"open PR stall: auto re-dispatched the review for {row.key} "
+                "(infra failure, no verdict recorded)"
+            ),
+            repo=repo_name,
+            issue=issue_number,
+            details={"cause": row.cause, "evidence": list(row.evidence)},
+        )
+    return restaged
+
+
+def _open_pr_stall_row_pr_number(row: StuckRow) -> int | None:
+    """The PR number :func:`_open_pr_stall_ci_rerun_row` stamped into
+    *row.evidence* as ``"pr=#{pr_number}"`` (every :func:`open_pr_stall_rows`
+    branch stamps this same first-evidence-entry convention —
+    :func:`_default_open_pr_stall_pager` already relies on it to skip past
+    this entry when picking out the human-readable reason). ``None`` when
+    no such entry is present or it doesn't parse, so a caller treats that
+    as "nothing to act on" rather than guessing a PR number.
+    """
+    for entry in row.evidence:
+        if entry.startswith("pr=#"):
+            try:
+                return int(entry[len("pr=#"):])
+            except ValueError:
+                return None
+    return None
+
+
+def _default_open_pr_stall_ci_rerun(row: StuckRow) -> bool:
+    """Bounded one-shot `rerun --failed`-equivalent for
+    :data:`CAUSE_OPEN_PR_STALL_CI_RERUN` (#4454): re-run only the
+    currently-failing check(s) on the open PR behind *row*, via
+    :meth:`coord.ci_store.CiStore.rerun_failed_for_pr` — the SAME
+    narrower-than-``rerun_for_pr`` primitive #2252's one-shot flake
+    re-check already uses, so a passing check from the PR's first CI pass
+    is never re-triggered for nothing.
+
+    *config*/*ci_store* are resolved fresh here via
+    :func:`coord.board_doctor_policy._resolve_board_and_config_for_
+    mechanical_action` and :func:`coord.ci_store.build_ci_store` — the
+    SAME deferred-import, fail-soft resolution
+    :func:`_default_open_pr_stall_review_redispatch` already uses for its
+    own config/board, and the same `CiStore` construction
+    :func:`_confirm_merge_pending_stuck` already uses for its own live CI
+    read — for the identical reason: :func:`run_open_pr_stall_sweep`'s
+    dispatcher signature (``Callable[[StuckRow], bool]``) carries none of
+    these.
+
+    Returns ``False`` (never raises) for a row with no parseable PR number
+    (see :func:`_open_pr_stall_row_pr_number`), an unresolvable repo/config,
+    a `CiStore` that declines or has no `rerun_failed_for_pr` to offer (a
+    stand-in that predates #2252, or ``ci_store: {type: none}``), or any
+    other refusal the backend reports — this function owns catching its
+    own failures and reporting them as a no-op rather than a crashed
+    sweep.
+
+    On a CONFIRMED rerun, records :data:`OPEN_PR_STALL_CI_RERUN_EVENT` to
+    the audit log — the durable marker
+    :func:`_open_pr_stall_ci_rerun_row` reads back (via
+    *ci_already_redispatched*) to recognise this row's one bounded CI
+    rerun as already spent — and best-effort requeues the drive-queue row
+    (:func:`coord.board_doctor_permissions.sweep_drive_queue_requeue`, the
+    SAME primitive :func:`_default_open_pr_stall_redispatch` uses) so the
+    ordinary tick notices the PR already exists and re-evaluates it once
+    the re-run checks report back, rather than leaving a GitHub-side rerun
+    with nothing in `coord` left to notice it. The requeue is best-effort
+    and never gates whether the rerun itself counts as spent — a declined
+    requeue (e.g. a deploy gate mid-flight) is a DIFFERENT precondition a
+    second CI rerun could never fix either, so retrying only the requeue
+    half is left to a later, ordinary sweep rather than spending a second
+    `gh run rerun` on it.
+    """
+    from coord.board_doctor_permissions import sweep_drive_queue_requeue  # noqa: PLC0415
+    from coord.board_doctor_policy import (  # noqa: PLC0415
+        _resolve_board_and_config_for_mechanical_action,
+    )
+    from coord.ci_store import build_ci_store  # noqa: PLC0415
+    from coord.drive_queue import parse_key  # noqa: PLC0415
+
+    parsed = parse_key(row.key)
+    if parsed is None:
+        return False
+    repo_name, issue_number = parsed
+    pr_number = _open_pr_stall_row_pr_number(row)
+    if pr_number is None:
+        return False
+    resolved = _resolve_board_and_config_for_mechanical_action(
+        repo_name, issue_number, action="ci-rerun",
+    )
+    if resolved is None:
+        return False
+    _board, config = resolved
+    repo_cfg = next(
+        (
+            r for r in getattr(config, "repos", None) or []
+            if getattr(r, "name", None) == repo_name
+        ),
+        None,
+    )
+    github_repo = getattr(repo_cfg, "github", None)
+    if not github_repo:
+        return False
+    try:
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        rerun = getattr(ci_store, "rerun_failed_for_pr", None)
+        if rerun is None:
+            return False
+        reran = bool(rerun(github_repo, pr_number))
+    except Exception:  # noqa: BLE001 — unconfirmed write, not a sweep crash
+        _log.warning(
+            "open-pr-stall: CI rerun failed for %s#%s", repo_name, issue_number,
+            exc_info=True,
+        )
+        return False
+    if not reran:
+        return False
+    from coord.audit import record_audit  # noqa: PLC0415
+
+    record_audit(
+        tier="operational",
+        category="merge",
+        event_type=OPEN_PR_STALL_CI_RERUN_EVENT,
+        actor="board-doctor",
+        summary=(
+            f"open PR stall: auto re-ran failed CI checks for {row.key} "
+            "(terminal CI failure, bounded one-shot rerun)"
+        ),
+        repo=repo_name,
+        issue=issue_number,
+        details={"cause": row.cause, "evidence": list(row.evidence)},
+    )
+    try:
+        sweep_drive_queue_requeue(repo_name, issue_number)
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        _log.warning(
+            "open-pr-stall: requeue after CI rerun failed for %s#%s",
+            repo_name, issue_number, exc_info=True,
+        )
+    return True
+
+
+def _default_open_pr_stall_pager(row: StuckRow) -> bool:
+    """Default *alert_dispatcher* for :func:`run_open_pr_stall_sweep`:
+    one operational audit row per paged stall, naming the recorded reason
+    so an operator reading ``coord audit`` sees why the row was left alone
+    instead of auto-retried.
+
+    *row.state* (not a hardcoded "terminally failed") names the drive-queue
+    state in the summary — :data:`CAUSE_OPEN_PR_STALL_WITH_REASON`/
+    :data:`CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED` rows are ``failed``,
+    but :data:`CAUSE_OPEN_PR_STALL_REVIEW_REDISPATCH_EXHAUSTED` rows are
+    ``done`` — only the review attached to them died, so stamping every
+    paged row "failed" would misreport that shape's own underlying state.
+
+    Returns ``True`` unconditionally — the audit write is local and
+    best-effort by `coord.audit.record_audit`'s own contract, so there is
+    nothing here that can report an unconfirmed delivery as confirmed.
+    """
+    from coord.audit import record_audit  # noqa: PLC0415
+    from coord.drive_queue import parse_key  # noqa: PLC0415
+
+    parsed = parse_key(row.key)
+    repo_name, issue_number = parsed if parsed is not None else (None, None)
+    reason = next(
+        (e for e in row.evidence if not e.startswith("pr=")), "no reason recorded",
+    )
+    record_audit(
+        tier="operational",
+        category="merge",
+        event_type="open_pr_stall_paged",
+        actor="board-doctor",
+        summary=(
+            f"open PR stall: {row.key} is {row.state} and not "
+            f"progressing — {reason}"
+        ),
+        repo=repo_name,
+        issue=issue_number,
+        details={"cause": row.cause, "evidence": list(row.evidence)},
+    )
+    return True
+
+
+def run_open_pr_stall_sweep(
+    rows: Sequence[StuckRow],
+    *,
+    auto_dispatchers: Mapping[str, Callable[[StuckRow], bool]] | None = None,
+    alert_dispatcher: Callable[[StuckRow], bool | str] | None = None,
+    dry_run: bool = False,
+    convergence_limit: int = 2,
+    sweep_id: str | None = None,
+) -> SweepReport:
+    """The dispatch half of the open-PR stall sweep: hand *rows* (built by
+    :func:`open_pr_stall_rows`) to the generic :func:`sweep` harness with
+    this sweep's own tier/dispatcher wiring.
+
+    *convergence_limit* defaults to ``2`` — not :data:`CONVERGENCE_LIMIT`
+    — as a SECOND, belt-and-suspenders bound on top of the real one: if
+    *rows* somehow classifies the SAME cause for the SAME row across two
+    CONSECUTIVE calls of this function with no intervening re-dispatch
+    (e.g. a test driving it directly, or a dry run), ``count < convergence_
+    limit`` still caps the auto path at exactly one. In production the
+    actual bound is :func:`open_pr_stall_rows`'s own
+    :data:`CAUSE_OPEN_PR_STALL_REDISPATCH_EXHAUSTED` reclassification
+    (backed by the audit-log marker :data:`OPEN_PR_STALL_REDISPATCH_EVENT`,
+    not this convergence counter) — that one survives the hourly sweep's
+    ``clear_absent_rows`` wiping this counter while the re-dispatched row
+    sits ``running``/``waiting`` (not stuck) for however long its leg
+    takes, which this counter alone cannot.
+
+    *auto_dispatchers*/*alert_dispatcher* default to
+    :func:`_default_open_pr_stall_redispatch` (keyed to
+    :data:`CAUSE_OPEN_PR_STALL_NO_REASON`),
+    :func:`_default_open_pr_stall_review_redispatch` (keyed to
+    :data:`CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR`),
+    :func:`_default_open_pr_stall_ci_rerun` (keyed to
+    :data:`CAUSE_OPEN_PR_STALL_CI_RERUN`), and
+    :func:`_default_open_pr_stall_pager`; all four injectable for a test
+    that wants to assert on calls rather than real requeue/restage/rerun/
+    audit I/O.
+
+    ``clear_absent_rows=False`` and :data:`OPEN_PR_STALL_COUNTER_NAMESPACE`
+    are forced, the same reasons :func:`run_test_failure_edge_sweep` forces
+    its own: *rows* is a deliberately narrow walk (open PRs only, a
+    handful of cause shapes), so a row outside it must never read as
+    "resolved," and this sweep's own cadence must not share a convergence
+    counter with the hourly :func:`run_sweep` call.
+    """
+    return sweep(
+        rows,
+        tier_of=_open_pr_stall_tier_of,
+        auto_dispatchers=(
+            auto_dispatchers
+            if auto_dispatchers is not None
+            else {
+                CAUSE_OPEN_PR_STALL_NO_REASON: _default_open_pr_stall_redispatch,
+                CAUSE_OPEN_PR_STALL_REVIEW_INFRA_ERROR: (
+                    _default_open_pr_stall_review_redispatch
+                ),
+                CAUSE_OPEN_PR_STALL_CI_RERUN: _default_open_pr_stall_ci_rerun,
+            }
+        ),
+        alert_dispatcher=(
+            alert_dispatcher if alert_dispatcher is not None
+            else _default_open_pr_stall_pager
+        ),
+        dry_run=dry_run,
+        convergence_limit=convergence_limit,
+        sweep_id=sweep_id,
+        clear_absent_rows=False,
+        counter_namespace=OPEN_PR_STALL_COUNTER_NAMESPACE,
+    )
 
 
 def _utcnow() -> datetime:

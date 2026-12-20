@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-django-filter
-Version: 26.2.0.20261107
+Version: 26.2.0.20261220
 Summary: Typing stubs for django-filter
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -14,6 +14,10 @@ Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: django-stubs>=6.0.8
+Provides-Extra: all
+Requires-Dist: djangorestframework-stubs; extra == "all"
+Provides-Extra: djangorestframework
+Requires-Dist: djangorestframework-stubs; extra == "djangorestframework"
 Dynamic: license-file
 
 ## Typing stubs for django-filter
@@ -33,9 +37,19 @@ directory.
 
 This package was tested with the following type checkers:
 * [mypy](https://www.mypy-lang.org/) 2.4.1
-* [pyrefly](https://pyrefly.org/) 1.4.0
+* [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 0.0.95
+* [ty](https://docs.astral.sh/ty/) 1.4.0
 
 It was generated from typeshed commit
-[`13ffe24f8b9d0069a7a45c42eed3f5513e1472a1`](https://github.com/python/typeshed/commit/13ffe24f8b9d0069a7a45c42eed3f5513e1472a1).
+[`d121a9d399c51811ddff03efb3bdeba119191ad6`](https://github.com/python/typeshed/commit/d121a9d399c51811ddff03efb3bdeba119191ad6).
+
+## Optional dependencies
+
+Some stubs depend on third-party libraries that are not required by every user.
+The following extras are available:
+
+```console
+pip install 'types-django-filter[all]' # installs all optional dependencies
+pip install 'types-django-filter[djangorestframework]' # installs djangorestframework-stubs
+```

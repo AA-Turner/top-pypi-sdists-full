@@ -110,113 +110,156 @@ def _identifier(
     return pb.SandboxIdentifier(org=org, project=project, domain=domain, name=name)
 
 
+@dataclass(frozen=True)
+class SandboxBaseDisk:
+    """Base disk recorded when a sandbox was created.
+
+    Holds the committed disk's ``uri`` (volume locator) and, if it was
+    published as an artifact, its ``artifact`` name and ``artifact_version``.
+    """
+
+    #: Locator URI of the committed base disk.
+    uri: str
+    #: Artifact name if the base disk was loaded from an artifact, else empty.
+    artifact: str = ""
+    #: Artifact version if the base disk was loaded from an artifact, else empty.
+    artifact_version: str = ""
+
+    def describe(self) -> str:
+        """Return ``"artifact:version"`` when published as an artifact, otherwise ``uri``."""
+        if self.artifact and self.artifact_version:
+            return f"{self.artifact}:{self.artifact_version}"
+        return self.artifact or self.uri
+
+    def to_pb(self) -> pb.SandboxBaseVolume:
+        return pb.SandboxBaseVolume(uri=self.uri, artifact=self.artifact, artifact_version=self.artifact_version)
+
+
 @dataclass
 class Sandbox(ToJSONMixin):
-    """A sandbox session, as the platform has it.
+    """Remote record for a standalone sandbox on Union.
 
-    Example:
+    Use this class to inspect, watch, list, or delete sandboxes without
+    connecting to them. To run commands and access files, use
+    :mod:`flyteplugins.union.sandbox`.
+
+    Example::
+
         from flyteplugins.union.remote import Sandbox
 
-        sb = Sandbox.get("chat-1f3a9c2e")
+        sb = Sandbox.get("agent-7")
         print(sb.phase, sb.is_ended)
 
-        sb = Sandbox.current("chat-1f3a9c2e")  # ready, and where, as it is now
-        print(sb.state, sb.address)
+        sb = Sandbox.current("agent-7")
+        print(sb.state, sb.is_ready)
 
-        async for sb in Sandbox.watch.aio("chat-1f3a9c2e"):
+        async for sb in Sandbox.watch.aio("agent-7"):
             if sb.is_ready:
                 break
 
-        Sandbox.delete("chat-1f3a9c2e", reason="done")
+        Sandbox.delete("agent-7", reason="done")
     """
 
     pb2: pb.Sandbox
-    #: Set by :meth:`create`: a sandbox of that name existed, and this is it
-    #: (nothing was started).
+    #: ``True`` when :meth:`create` returned an existing sandbox without starting a new one.
     already_exists: bool = field(default=False, compare=False)
-    #: Set by :meth:`resume`: the call started a new run of the sandbox.
+    #: ``True`` when :meth:`resume` started a new run for the sandbox.
     started: bool = field(default=False, compare=False)
 
     @property
     def name(self) -> str:
+        """Sandbox name."""
         return self.pb2.id.name
 
     @property
     def project(self) -> str:
+        """Project containing the sandbox."""
         return self.pb2.id.project
 
     @property
     def domain(self) -> str:
+        """Domain containing the sandbox."""
         return self.pb2.id.domain
 
     @property
     def org(self) -> str:
+        """Organization containing the sandbox."""
         return self.pb2.id.org
 
     @property
     def state(self) -> str:
-        """``pending`` (no address yet), ``ready`` (reachable) or ``ended``, as
-        a watch (:meth:`watch`, :meth:`current`) says it. A get, list or create
-        answer carries no state: it is ``ended`` if its run's phase is one
-        that ended, and ``""`` (not known) otherwise."""
+        """Live state (``"pending"``, ``"ready"``, or ``"ended"``) from :meth:`watch` or :meth:`current`.
+
+        Results from :meth:`get`, :meth:`listall`, or :meth:`create` return
+        ``"ended"`` if the run has terminated, or ``""`` otherwise.
+        """
         return state_of(self.pb2)
 
     @property
     def is_ready(self) -> bool:
-        """Whether it is reachable. Only a watch says so (:meth:`watch`,
-        :meth:`current`): never true of a get, list or create answer."""
+        """``True`` if the sandbox is ready to accept connections (set by
+        :meth:`watch` and :meth:`current` only)."""
         return self.pb2.state == pb.SANDBOX_STATE_READY
 
     @property
     def is_ended(self) -> bool:
-        """Whether its run has ended: as its state says it, where it has one
-        (a watch's, a resume's answer), else as its run's phase says it
-        (``succeeded``, ``failed``, ``aborted``, ``timed_out``)."""
+        """``True`` if the sandbox's current run has ended (``succeeded``,
+        ``failed``, ``aborted``, or ``timed_out``)."""
         return has_ended(self.pb2)
 
     @property
     def phase(self) -> str:
-        """The phase of the run that backs it: ``running``, ``succeeded``, ``aborted``, ..."""
+        """Current run phase (for example ``"queued"``, ``"running"``, ``"succeeded"``, or ``"aborted"``)."""
         return phase_pb2.ActionPhase.Name(self.pb2.phase).removeprefix("ACTION_PHASE_").lower()
 
     @property
     def address(self) -> Any:
-        """Where its worker serves it (an ``ActionAddress``), once it is ready.
-        Only a watch's answer carries it (:meth:`watch`, :meth:`current`)."""
+        """Address of the running sandbox once ready (populated by :meth:`watch` and :meth:`current` only)."""
         return self.pb2.address
 
     @property
     def error(self) -> Optional[str]:
-        """Why it failed, if it did."""
+        """Error message if the sandbox run failed, else ``None``."""
         return self.pb2.error.message if self.pb2.HasField("error") else None
 
     @property
     def created_at(self) -> Optional[datetime]:
+        """Timestamp when the sandbox was created, or ``None`` if unset."""
         return self.pb2.created_at.ToDatetime() if self.pb2.HasField("created_at") else None
 
     @property
     def run(self) -> str:
-        """The run that is the sandbox now, which the data proxy routes by: its
-        own name for its first run, and one derived from it for each run a
-        resume starts. Its name where the service doesn't say."""
+        """Name of the sandbox's current run."""
         return self.pb2.run or self.name
 
     @property
     def generation(self) -> int:
-        """Which of the sandbox's runs :attr:`run` is: 0 for the first, one
-        more for each resume that started one."""
+        """Run generation number: ``0`` for the first run, incrementing each time the sandbox is restored."""
         return int(self.pb2.generation)
 
     @property
     def resumable(self) -> bool:
-        """Whether a resume can start the sandbox again once its run has ended."""
+        """``True`` if the sandbox can be started again on a new run after its current run ends."""
         return bool(self.pb2.resumable)
+
+    @property
+    def base_disk(self) -> Optional[SandboxBaseDisk]:
+        """The :class:`SandboxBaseDisk` this sandbox was created from, or ``None`` if created on a fresh disk.
+
+        Stays fixed across resumes; an existing sandbox is never switched to a
+        different base disk.
+        """
+        if not self.pb2.HasField("base_volume") or not self.pb2.base_volume.uri:
+            return None
+        base = self.pb2.base_volume
+        return SandboxBaseDisk(uri=base.uri, artifact=base.artifact, artifact_version=base.artifact_version)
 
     def __rich_repr__(self):
         yield "name", self.name
         yield "phase", self.phase
         yield "run", self.run
         yield "generation", self.generation
+        yield "base", self.base_disk.describe() if self.base_disk else ""
         yield "created", self.created_at.isoformat(timespec="seconds") if self.created_at else ""
 
     @syncify
@@ -229,6 +272,7 @@ class Sandbox(ToJSONMixin):
         queue: str = "",
         labels: Optional[Mapping[str, str]] = None,
         resumable: bool = False,
+        base_disk: Optional[SandboxBaseDisk] = None,
         project: Optional[str] = None,
         domain: Optional[str] = None,
         org: Optional[str] = None,
@@ -243,7 +287,10 @@ class Sandbox(ToJSONMixin):
         not used. ``resumable`` has the service keep the sandbox's disk when
         each of its runs ends, published as the artifact named after it, for
         :meth:`resume`: ``task_spec`` must then keep a disk that can be
-        committed (not a scratch one) and name the artifact's type."""
+        committed (not a scratch one) and name the artifact's type.
+        ``base_disk`` is recorded with the sandbox as the disk it
+        starts from (:attr:`base_disk`), for whoever finds it later to tell
+        which base it is on; one that exists already keeps its own."""
         request = pb.CreateSandboxRequest(
             id=_identifier(name, project=project, domain=domain, org=org),
             task_spec=task_spec,
@@ -251,6 +298,8 @@ class Sandbox(ToJSONMixin):
             labels=dict(labels or {}),
             resumable=resumable,
         )
+        if base_disk is not None:
+            request.base_volume.CopyFrom(base_disk.to_pb())
         response = await call(_client().create_sandbox(request))
         return cls(pb2=response.sandbox, already_exists=response.already_exists)
 

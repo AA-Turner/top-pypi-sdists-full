@@ -20,6 +20,8 @@ use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
@@ -156,10 +158,34 @@ pub(super) fn spawn_drain(
         // the per-notification check allocates nothing (QA-004).
         pane_guard_buf: String::new(),
     };
+    let terminal = Arc::downgrade(&drain.link.terminal);
     std::thread::spawn(move || {
         drain.run();
         drain.finish();
+        return_freed_memory(&terminal);
     });
+}
+
+/// How long a finished drain waits for the session to let go of the
+/// mirror's terminal before it trims anyway.
+const TERMINAL_RELEASE_WAIT: Duration = Duration::from_secs(2);
+
+/// Hand a closed mirror's memory back to the system (ST-001). The mirror's
+/// terminal (scrollback and screen, tens of MB on a busy pane) is freed
+/// piecemeal into glibc's arenas, which keep the pages until asked: without
+/// this, every viewer that connects and leaves ratchets the process RSS up
+/// by a terminal's worth. The terminal is shared with the session state, so
+/// the trim waits, bounded, until both owners are gone. Returns whether the
+/// terminal was gone when it trimmed.
+fn return_freed_memory(
+    terminal: &std::sync::Weak<parking_lot::RwLock<crate::terminal::Terminal>>,
+) -> bool {
+    let deadline = Instant::now() + TERMINAL_RELEASE_WAIT;
+    while terminal.strong_count() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    crate::mux::allocator::trim_memory();
+    terminal.strong_count() == 0
 }
 
 /// What one wait for daemon lines produced.
@@ -414,17 +440,22 @@ impl Drain {
         let damage = take_adjacent_damage(&mut self.parser, queue, id, |timeout| {
             rx.recv_timeout(timeout)
         });
-        let (dispatch_batch, events) = {
+        let (dispatch_batch, events, chunk) = {
             let mut term = self.link.terminal.write();
             let batch = term.process_deferred(data);
             term.drain_responses();
+            // The chunk is cut and counted under the same lock that
+            // applied it, so a viewer's snapshot read under the lock sees
+            // an exact offset into the stream (ST-022). The send itself
+            // stays outside: a full channel parks it.
+            let chunk = chunk_for(&self.link, data, damage);
             // The events the batch raised drain under the same
             // lock: a GraphicsAdded fetches its pixels here,
             // once, never per subscriber.
-            (batch, term.poll_events())
+            (batch, term.poll_events(), chunk)
         };
         dispatch_batch.deliver();
-        forward(&self.link, data, damage);
+        send_chunk(&self.link, chunk);
         forward_pane_events(&self.link, &self.server, &self.session_id, events);
     }
 
@@ -464,10 +495,10 @@ impl Drain {
         let link = &self.link;
         let tail = std::mem::take(&mut *link.pending_utf8.lock());
         if !tail.is_empty() {
-            send_chunk(
-                link,
-                OutputChunk::plain(String::from_utf8_lossy(&tail).into_owned()),
-            );
+            let text = String::from_utf8_lossy(&tail).into_owned();
+            link.output_applied
+                .fetch_add(text.len() as u64, Ordering::Release);
+            send_chunk(link, OutputChunk::plain(text));
         }
         link.alive.store(false, Ordering::Relaxed);
         link.writer.lock().take();
@@ -676,6 +707,17 @@ fn take_streaming_utf8(pending: &mut Vec<u8>, data: &[u8]) -> String {
 /// for these bytes (`None` = not supplied - the chunk goes out without
 /// damage fields, which every client reads as "full scan").
 pub(super) fn forward(link: &MirrorLink, data: &[u8], damage: Option<(u64, Vec<(u32, u32)>)>) {
+    send_chunk(link, chunk_for(link, data, damage));
+}
+
+/// Decode `data` into the chunk `forward` sends and count its text into
+/// the link's `output_applied` offset. Callers that apply the bytes to the
+/// terminal call this under its write lock.
+fn chunk_for(
+    link: &MirrorLink,
+    data: &[u8],
+    damage: Option<(u64, Vec<(u32, u32)>)>,
+) -> OutputChunk {
     let text = {
         let mut pending = link.pending_utf8.lock();
         if pending.is_empty() && std::str::from_utf8(data).is_ok() {
@@ -684,11 +726,12 @@ pub(super) fn forward(link: &MirrorLink, data: &[u8], damage: Option<(u64, Vec<(
             take_streaming_utf8(&mut pending, data)
         }
     };
-    let chunk = match damage {
+    link.output_applied
+        .fetch_add(text.len() as u64, Ordering::Release);
+    match damage {
         Some((generation, ranges)) => OutputChunk::with_damage(text, generation, ranges),
         None => OutputChunk::plain(text),
-    };
-    send_chunk(link, chunk);
+    }
 }
 
 /// Deliver one finished chunk: buffer it while no broadcaster is
@@ -808,6 +851,7 @@ mod tests {
             graphics_panes: Arc::new(Mutex::new(HashMap::new())),
             session: RwLock::new(None),
             output_fence: Mutex::new(None),
+            output_applied: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -979,6 +1023,7 @@ mod tests {
             sent_images: Mutex::new(HashSet::new()),
             graphics_panes: Arc::new(Mutex::new(HashMap::new())),
             output_fence: Mutex::new(None),
+            output_applied: Arc::new(AtomicU64::new(0)),
             session: RwLock::new(None),
         });
         let (tx, mut rx) = tokio::sync::mpsc::channel(2);
@@ -1290,6 +1335,68 @@ mod tests {
     }
 
     // --- the replay fence (card 01a20beb) -------------------------------
+
+    /// ST-001: the memory trim waits for the session to let go of the
+    /// mirror's terminal, so it runs after the last owner is gone.
+    #[test]
+    fn the_freed_memory_trim_waits_for_the_terminal_owners_to_leave() {
+        let terminal = Arc::new(parking_lot::RwLock::new(crate::terminal::Terminal::new(
+            80, 24,
+        )));
+        let weak = Arc::downgrade(&terminal);
+        let started = Instant::now();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(terminal);
+        });
+        assert!(
+            return_freed_memory(&weak),
+            "the terminal was gone at the trim"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(140),
+            "the trim waited for the second owner: {:?}",
+            started.elapsed()
+        );
+        holder.join().expect("holder");
+    }
+
+    /// ST-001: closing a mirror ends its drain at once. A drain parked in
+    /// its once-a-second status wait kept the whole mirror terminal alive
+    /// until the next poll, so viewers reconnecting faster than that stacked
+    /// one dead mirror per poll interval.
+    #[test]
+    fn teardown_ends_a_parked_drain_without_waiting_for_the_status_poll() {
+        let h = DrainHarness::start();
+        // A daemon that answers every query line the drain writes.
+        use interprocess::TryClone as _;
+        let mut peer = h.status_peer.try_clone().expect("peer clone");
+        let mut daemon = h.daemon.try_clone().expect("daemon clone");
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut lines = std::io::BufReader::new(&mut peer).lines();
+            while let Some(Ok(_)) = lines.next() {
+                if writeln!(daemon, "%noop")
+                    .and_then(|()| daemon.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        // Let the first poll go by so the drain is parked for the next second.
+        std::thread::sleep(Duration::from_millis(150));
+        h.link.closed.store(true, Ordering::Relaxed);
+        h.link.wake_drain();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while h.link.alive.load(Ordering::Relaxed) {
+            assert!(
+                Instant::now() < deadline,
+                "the drain outlived its closed link past 500 ms"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     /// The mixed-era leak the fence exists for: the seed reply covers gen N
     /// and a chunk the daemon stamped gen <= N can be DISPATCHED after the

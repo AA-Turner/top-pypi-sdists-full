@@ -55,7 +55,9 @@ class SiteDeletion:
                 judgement about how bad a failure looked.
             can_cancel (bool): ⛔ **Its own field, and never recomputed as `state == "scheduled"`.** Once the teardown
                 starts, the request row still says scheduled while the site is already being deleted; a client doing its own
-                arithmetic would offer the cancel button at the exact moment it can only fail.
+                arithmetic would offer the cancel button at the exact moment it can only fail. Also `false` while scheduled when
+                the server the site ran on has been removed (a cancelled cloud server): keeping the site would leave it active
+                on nothing, and the cancel is refused with `refusal.sites.deletionServerGone`.
     """
 
     site_id: UUID

@@ -1,12 +1,12 @@
 Metadata-Version: 2.4
 Name: webvtt-py
-Version: 0.9.0
+Version: 1.0.0
 Summary: WebVTT reader, writer and segmenter
 Author-email: Alejandro Mendez <amendez23@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/glut23/webvtt-py
 Keywords: webvtt,captions
-Classifier: Development Status :: 4 - Beta
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
@@ -31,6 +31,9 @@ webvtt-py
 ``webvtt-py`` is a Python library for reading, writing and converting WebVTT_ caption files. It also features caption segmentation useful when captioning `HLS videos`_.
 
 Documentation is available at https://webvtt-py.readthedocs.io.
+See the `stability policy`_ for compatibility from version 1.0 onward.
+
+.. _`stability policy`: https://webvtt-py.readthedocs.io/en/latest/stability.html
 
 .. _`WebVTT`: https://www.w3.org/TR/webvtt1/
 .. _`HLS videos`: https://datatracker.ietf.org/doc/html/draft-pantos-hls-rfc8216bis
@@ -219,14 +222,14 @@ License
 
 Licensed under the MIT License.
 
-.. |pypi| image:: https://img.shields.io/pypi/v/webvtt-py.svg
+.. |pypi| image:: https://img.shields.io/pypi/v/webvtt-py
     :target: https://pypi.org/project/webvtt-py/
 
-.. |pyversions| image:: https://img.shields.io/pypi/pyversions/webvtt-py.svg
+.. |pyversions| image:: https://img.shields.io/pypi/pyversions/webvtt-py
     :alt: Supported Python versions
     :target: https://pypi.org/project/webvtt-py/
 
-.. |license| image:: https://img.shields.io/pypi/l/webvtt-py.svg
+.. |license| image:: https://img.shields.io/pypi/l/webvtt-py
     :alt: MIT License
     :target: https://opensource.org/licenses/MIT
 

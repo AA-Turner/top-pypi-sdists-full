@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::platform::constants::{PLAN_DIFF_BYTES, PLAN_DIFF_INSERT_ROWS};
-use crate::platform::models::{LocationWorkOutcome, LocationWorkResult, PlanModelDiff};
-use crate::store::errors::ControlError;
-use crate::store::main::query::query;
-use crate::store::models::{ControlTransaction, Parameter};
+use crate::plan_reads::models::PlanModelDiff;
+use crate::platform::constants::PLAN_DIFF_INSERT_ROWS;
+use crate::platform::models::{LocationWorkOutcome, LocationWorkResult};
+use dagnet_store::store::errors::ControlError;
+use dagnet_store::store::main::query::query;
+use dagnet_store::store::models::{ControlTransaction, Parameter};
 
 /// Store each model's diff of the plan, a batch of rows per statement.
 pub(crate) async fn store_plan_diffs(
@@ -70,11 +71,4 @@ pub(crate) fn split_plan_diffs(
         _ => BTreeMap::new(),
     };
     (result, diffs)
-}
-
-/// Every diff names its model and has text, and all of them fit the stored bound.
-pub(crate) fn valid_plan_diffs(diffs: &BTreeMap<String, PlanModelDiff>) -> bool {
-    diffs.iter().all(|(model, diff)| {
-        !model.trim().is_empty() && (diff.query_diff.is_some() || diff.config_diff.is_some())
-    }) && serde_json::to_vec(diffs).is_ok_and(|bytes| bytes.len() <= PLAN_DIFF_BYTES)
 }

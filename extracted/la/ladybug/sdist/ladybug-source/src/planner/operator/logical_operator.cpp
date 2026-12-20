@@ -1,6 +1,7 @@
 #include "planner/operator/logical_operator.h"
 
 #include "common/exception/runtime.h"
+#include "planner/operator/operator_properties.h"
 
 using namespace lbug::common;
 
@@ -149,15 +150,9 @@ std::string LogicalOperatorUtils::logicalOperatorTypeToString(LogicalOperatorTyp
 // LCOV_EXCL_STOP
 
 bool LogicalOperatorUtils::isUpdate(LogicalOperatorType type) {
-    switch (type) {
-    case LogicalOperatorType::INSERT:
-    case LogicalOperatorType::DELETE:
-    case LogicalOperatorType::SET_PROPERTY:
-    case LogicalOperatorType::MERGE:
-        return true;
-    default:
-        return false;
-    }
+    // COPY_FROM writes data too, but as a load statement rather than a Cypher updating clause.
+    return getStaticOperatorTraits(type).sideEffect == SideEffectClass::DATA_WRITE &&
+           type != LogicalOperatorType::COPY_FROM;
 }
 
 bool LogicalOperatorUtils::isAccHashJoin(const LogicalOperator& op) {

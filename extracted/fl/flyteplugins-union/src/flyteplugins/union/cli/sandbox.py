@@ -76,6 +76,7 @@ def _summary(sb: Any) -> List[Tuple[str, Any]]:
         ("phase", sb.phase),
         ("run", sb.run),
         ("generation", sb.generation),
+        ("base", sb.base_disk.describe() if sb.base_disk else ""),
         ("created", _when(sb.created_at)),
     ]
     if sb.error:
@@ -147,7 +148,8 @@ def get_sandbox(
 
 # --- flyte suspend sandbox ---------------------------------------------------------------------
 
-#: The longest a node keeps a suspended sandbox paused (its MAX_KEEP), seconds.
+#: The longest a suspended sandbox stays paused, seconds: the library's own
+#: limit (sandbox._sandbox.MAX_KEEP_S), kept here so the CLI loads without it.
 MAX_KEEP_S = 3600
 #: How long a suspended SOURCE is kept after `flyte fork sandbox` resumed it to take the snapshot.
 SUSPENDED_SOURCE_KEEP_S = 600.0
@@ -212,7 +214,7 @@ def suspend_sandbox(
     if not now.is_ready:
         raise click.ClickException(f"Sandbox {name} is {now.state or 'starting'}: suspend it once it is running.")
     # Its own settings stand (it exists): these only make an environment to reach it with.
-    env = _default_env(name, None, None, None, None, "microvm", "none")
+    env = _default_env(name, None, None, None, "microvm", "none")
     try:
         asyncio.run(_suspend(env, name, keep_s, timeout_s))
     except click.ClickException:
@@ -333,7 +335,6 @@ def _load_env(ref: str) -> Any:
 
 def _default_env(
     name: str,
-    image: Optional[str],
     cpu: Optional[str],
     memory: Optional[str],
     max_duration: Optional[float],
@@ -360,8 +361,6 @@ def _default_env(
         "network": {"none": Network.blocked, "pypi": Network.pypi, "internet": Network.internet}[network](),
         "runtime_class": runtime,
     }
-    if image is not None:
-        kwargs["image"] = image
     if resources is not None:
         kwargs["resources"] = resources
     if max_duration is not None:
@@ -384,12 +383,12 @@ async def open_shell(sb: Any, shell: str, shell_id: str, new_shell: bool, rows: 
     hand back the old one."""
     import signal
 
-    from flyteplugins.union.sandbox import ProcessError, Tty
+    from flyteplugins.union.sandbox import SandboxProcessError, Tty
 
     found = None
     try:
         found = await sb.process(shell_id)
-    except ProcessError:
+    except SandboxProcessError:
         found = None
     if found is not None:
         try:
@@ -579,7 +578,7 @@ class _Progress:
 
 
 def _with_volumes(specs: Tuple[str, ...]) -> List[Tuple[str, str]]:
-    """``--with-volume PATH=VOLUME`` values: each mount's path and its volume's
+    """``--mount PATH=VOLUME`` values: each mount's path and its volume's
     locator, split at the first ``=`` (a locator may hold more)."""
     out: List[Tuple[str, str]] = []
     for spec in specs:
@@ -587,16 +586,16 @@ def _with_volumes(specs: Tuple[str, ...]) -> List[Tuple[str, str]]:
         if "://" in path:
             # A bare locator: the mount path was left out (its '=' is the locator's own, if any).
             raise click.BadParameter(
-                f"give the path to mount it at, then '=': for example --with-volume /data={spec}",
-                param_hint="--with-volume",
+                f"give the path to mount it at, then '=': for example --mount /data={spec}",
+                param_hint="--mount",
             )
         if not sep or not path or not locator:
             raise click.BadParameter(
                 f"{spec!r} is not PATH=VOLUME (a path in the sandbox, '=', and a block volume's locator)",
-                param_hint="--with-volume",
+                param_hint="--mount",
             )
         if any(p == path for p, _ in out):
-            raise click.BadParameter(f"{path} is given twice", param_hint="--with-volume")
+            raise click.BadParameter(f"{path} is given twice", param_hint="--mount")
         out.append((path, locator))
     return out
 
@@ -625,7 +624,7 @@ def _load_error(e: Exception) -> str:
 
 
 async def _load_volumes(mounts: List[Tuple[str, str]]) -> Tuple[Optional[dict], Optional[str]]:
-    """The volumes ``--with-volume`` names, by path, each mounted read-only,
+    """The volumes ``--mount`` names, by path, each mounted read-only,
     checked as a session's create checks them; or, for one that can't be
     loaded or mounted, why not, naming the flag and its locator."""
     if not mounts:
@@ -638,11 +637,11 @@ async def _load_volumes(mounts: List[Tuple[str, str]]) -> Tuple[Optional[dict], 
         try:
             volumes[path] = await Volume.from_locator(locator)
         except Exception as e:
-            return None, f"--with-volume {path}={locator}: could not load the volume: {_load_error(e)}"
+            return None, f"--mount {path}={locator}: could not load the volume: {_load_error(e)}"
     try:
         mount_fields(volumes)
     except Exception as e:
-        return None, f"--with-volume: {e}"
+        return None, f"--mount: {e}"
     return volumes, None
 
 
@@ -658,7 +657,7 @@ async def _connect(
     progress = progress or _Progress(name, live=False)
     ticker = asyncio.ensure_future(progress.ticking())
     try:
-        kw: dict = {"volumes": volumes} if create else {"create": False}
+        kw: dict = {"mounts": volumes} if create else {"create": False}
         async with env.connect(
             name,
             ready_timeout=opts["ready_timeout"],
@@ -718,7 +717,6 @@ async def _connected(sb: Any, opts: dict, overridden: List[str]) -> None:
 @connect.command("sandbox", cls=common.CommandBase)
 @click.argument("name", type=str)
 @click.option("--env", "env_ref", help="A SandboxEnvironment to create the sandbox from: module:var or file.py:var.")
-@click.option("--image", help="The sandbox's image, for one this creates (sandboxes run the platform's base today).")
 @click.option("--cpu", help="vCPUs, for a sandbox this creates.")
 @click.option("--memory", help="Memory (e.g. 4Gi), for a sandbox this creates.")
 @click.option("--max-duration", help="The longest each run of a sandbox this creates lives (e.g. 2h).")
@@ -735,7 +733,7 @@ async def _connected(sb: Any, opts: dict, overridden: List[str]) -> None:
     help="Outbound network of a sandbox this creates. [default: none]",
 )
 @click.option(
-    "--with-volume",
+    "--mount",
     "with_volumes",
     multiple=True,
     metavar="PATH=VOLUME",
@@ -770,7 +768,6 @@ def connect_sandbox(
     cfg: common.CLIConfig,
     name: str,
     env_ref: Optional[str],
-    image: Optional[str],
     cpu: Optional[str],
     memory: Optional[str],
     max_duration: Optional[str],
@@ -799,7 +796,7 @@ def connect_sandbox(
 
     A sandbox this creates is made from --env, or from --cpu, --memory,
     --max-duration, --runtime and --network. One that exists keeps its own
-    settings, and these are ignored. --with-volume PATH=VOLUME mounts a block
+    settings, and these are ignored. --mount PATH=VOLUME mounts a block
     volume, by its locator, read-only at PATH in a sandbox this creates (with
     --env too); one that exists keeps the volumes it has.
 
@@ -809,7 +806,7 @@ def connect_sandbox(
 
         $ flyte connect sandbox my-agent --cpu 2 --memory 4Gi --network internet
 
-        $ flyte connect sandbox my-agent --with-volume /data=s3://bucket/volumes/abc.metadata.json
+        $ flyte connect sandbox my-agent --mount /data=s3://bucket/volumes/abc.metadata.json
 
         $ flyte connect sandbox my-agent --env agents/env.py:sandbox_env --on-exit detach
     """
@@ -826,7 +823,6 @@ def connect_sandbox(
         # The node keeps a suspended sandbox at most this long, and would cut it silently.
         raise click.BadParameter(f"at most 1h, got {keep}", param_hint="--keep")
     flags = {
-        "--image": image,
         "--cpu": cpu,
         "--memory": memory,
         "--max-duration": max_duration,
@@ -846,7 +842,6 @@ def connect_sandbox(
     else:
         env = _default_env(
             name,
-            image,
             cpu,
             memory,
             _duration(max_duration, "--max-duration") if max_duration else None,
@@ -860,8 +855,8 @@ def connect_sandbox(
     progress = _Progress(name)
     progress.start()
     try:
-        # --with-volume is a creation flag too, which a sandbox that exists ignores.
-        overridden = given + (["--with-volume"] if mounts else [])
+        # --mount is a creation flag too, which a sandbox that exists ignores.
+        overridden = given + (["--mount"] if mounts else [])
         if unmountable is None:
             asyncio.run(_connect(env, name, opts, overridden, progress, volumes))
         else:
@@ -1041,7 +1036,7 @@ async def _fork(source: str, name: str, opts: dict, network: str, max_duration: 
     from flyteplugins.union.sandbox._sandbox import keep_seconds
 
     # SOURCE's own settings stand (it exists): this environment only reaches it.
-    lookup = _default_env(source, None, None, None, None, "microvm", "none")
+    lookup = _default_env(source, None, None, None, "microvm", "none")
     async with lookup.connect(source, create=False, on_exit="detach", ready_timeout=opts["ready_timeout"]) as sb:
         click.echo(f"Snapshotting sandbox {source}...", err=True)
         snap = await sb.snapshot()
@@ -1066,7 +1061,7 @@ async def _fork(source: str, name: str, opts: dict, network: str, max_duration: 
     )
     # A restore needs the snapshot's cpu and memory. Snapshots are microVM memory snapshots:
     # only a microVM restores one.
-    env = _default_env(name, None, str(snap.vcpus), f"{snap.mem_mib}Mi", max_duration, "microvm", network)
+    env = _default_env(name, str(snap.vcpus), f"{snap.mem_mib}Mi", max_duration, "microvm", network)
     progress = _Progress(name)
     progress.start()
     ticker = asyncio.ensure_future(progress.ticking())

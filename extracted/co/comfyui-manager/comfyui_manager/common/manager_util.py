@@ -22,6 +22,7 @@ import codecs
 import logging
 import platform
 import shlex
+import stat
 import time
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
@@ -103,7 +104,7 @@ def get_pip_cmd(force_uv=False):
     Get the base pip command, with automatic fallback to uv if pip is unavailable.
 
     Args:
-        force_uv (bool): If True, use uv directly without trying pip
+        force_uv (bool): If True, try uv first and fall back to pip
 
     Returns:
         list: Base command for pip operations
@@ -135,6 +136,15 @@ def get_pip_cmd(force_uv=False):
     if shutil.which('uv'):
         logging.info("[ComfyUI-Manager] Using standalone uv for pip operations.")
         return ['uv', 'pip']
+
+    if force_uv:
+        pip_cmd = [sys.executable] + (['-s'] if embedded else []) + ['-m', 'pip']
+        try:
+            subprocess.check_output(pip_cmd + ['--version'], stderr=subprocess.DEVNULL, timeout=5)
+            logging.warning("[ComfyUI-Manager] uv not available. Falling back to python -m pip.")
+            return pip_cmd
+        except Exception:
+            pass
 
     # Nothing worked
     logging.error("[ComfyUI-Manager] Neither python -m pip nor uv are available. Cannot proceed with package operations.")
@@ -366,6 +376,23 @@ async def get_data_with_cache(uri, silent=False, cache_mode=True, dont_wait=Fals
 
 def sanitize_tag(x):
     return x.replace('<', '&lt;').replace('>', '&gt;')
+
+
+def _clear_read_only(func, path, _):
+    if func not in (os.unlink, os.rmdir):
+        raise
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def force_rmtree(path):
+    """Git makes the pack files of a clone read-only, and Windows refuses to delete a read-only file."""
+    if platform.system() != "Windows":
+        shutil.rmtree(path)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_read_only)
+    else:
+        shutil.rmtree(path, onerror=_clear_read_only)
 
 
 def extract_package_as_zip(file_path, extract_path):
@@ -928,7 +955,7 @@ def get_installed_packages(renew=False):
                 x = line.strip()
                 if x:
                     y = line.split()
-                    if y[0] == 'Package' or y[0].startswith('-'):
+                    if len(y) < 2 or y[0] == 'Package' or y[0].startswith('-'):
                         continue
 
                     pip_map[normalize_pip_name(y[0])] = y[1]

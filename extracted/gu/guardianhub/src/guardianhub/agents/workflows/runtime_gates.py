@@ -1,6 +1,6 @@
 """
 Runtime gates: a mission can be held for a person during execution, not only at preflight. Plan:
-docs/plans/active/mission-gates-purpose-and-runtime.md (guardianhub), part 2.
+docs/plans/completed/mission-gates-purpose-and-runtime.md (guardianhub), part 2.
 
 Step 1, the tactical audit. Its HALT used to end the mission whatever the reason, with no one able to look and allow
 it: a plan scored 0.71 against a 0.7 threshold died the same way as one scored 0.99, and so did every run while the
@@ -13,7 +13,10 @@ audit's model was rate-limited (10 Dec). Now the audit's answer falls in a band:
               risk_review_hours (24); no decision is a rejection
     halt      risk at or above the halt threshold: the mission ends, as before
 
-A mission sets risk_review_mode="halt" in its metadata to keep the old behaviour (every HALT ends it).
+The thresholds, the approver and the review time come from the mission's runtime policy (agents/governance.py: its
+gateway profile, tightened by its DNA, else the legacy metadata keys risk_threshold / risk_halt_at /
+risk_review_hours, else these defaults); risk.on_halt="halt" (or risk_review_mode="halt") keeps the old behaviour
+(every HALT ends it). The risk review holds in either mode: it did before the policy existed.
 Pure functions: the workflow (mission_skeleton) is deterministic and these are unit-tested.
 """
 from __future__ import annotations
@@ -35,12 +38,15 @@ def _num(value: Any, default: float) -> float:
         return default
 
 
-def thresholds(metadata: Optional[Dict[str, Any]]) -> Dict[str, float]:
-    meta = metadata or {}
-    hold_at = _num(meta.get("risk_threshold"), DEFAULT_HOLD_AT)
-    halt_at = max(_num(meta.get("risk_halt_at"), DEFAULT_HALT_AT), hold_at)
-    hours = _num(meta.get("risk_review_hours"), DEFAULT_REVIEW_HOURS)
-    return {"hold_at": hold_at, "halt_at": halt_at, "review_hours": hours if hours > 0 else DEFAULT_REVIEW_HOURS}
+def thresholds(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    from guardianhub.agents import governance
+    pol = governance.policy(metadata)["policy"]
+    risk, review = pol.get("risk") or {}, pol.get("review") or {}
+    hold_at = _num(risk.get("hold_at"), DEFAULT_HOLD_AT)
+    halt_at = max(_num(risk.get("halt_at"), DEFAULT_HALT_AT), hold_at)
+    hours = _num(review.get("timeout_hours"), DEFAULT_REVIEW_HOURS)
+    return {"hold_at": hold_at, "halt_at": halt_at, "review_hours": hours if hours > 0 else DEFAULT_REVIEW_HOURS,
+            "on_halt": risk.get("on_halt") or "review", "approver": review.get("approver")}
 
 
 def audit_failed(error_message: Any) -> bool:
@@ -49,13 +55,12 @@ def audit_failed(error_message: Any) -> bool:
 
 def audit_band(decision: Any, risk_score: Any, error_message: Any, metadata: Optional[Dict[str, Any]]) -> str:
     """proceed, hold or halt for the tactical audit's answer."""
-    meta = metadata or {}
     said_halt = str(decision or "").upper() == "HALT"
-    if str(meta.get("risk_review_mode") or "").lower() == "halt":
+    t = thresholds(metadata)
+    if t["on_halt"] == "halt":
         return "halt" if said_halt else "proceed"
     if audit_failed(error_message):
         return "hold"
-    t = thresholds(meta)
     risk = _num(risk_score, 1.0)
     if risk >= t["halt_at"]:
         return "halt"
@@ -80,7 +85,8 @@ def risk_review_gate(decision: Any, risk_score: Any, justification: Any, error_m
         "status": "PENDING",
         "phase": "RUNTIME",
         "actor": approver.get("actor"),
-        "actor_expression": approver.get("actor_expression") or (None if approver.get("actor") else TENANT_ADMIN),
+        "actor_expression": approver.get("actor_expression") or (
+            None if approver.get("actor") else (t.get("approver") or TENANT_ADMIN)),
         "insert_decision": False,
         "message": f"Held for review: {why}. Approve to run the plan, or reject to stop the mission.",
         "evidence": {
@@ -109,10 +115,11 @@ def timeline_event(item: Dict[str, Any], status: str, actor: Optional[str] = Non
     with approve and reject while it is pending, then who decided."""
     status = str(status or "PENDING").upper()
     ev = item.get("evidence") or {}
-    title = {"PENDING": "Held for risk review",
-             "APPROVED": f"Risk review approved{f' by {actor}' if actor else ''}",
-             "COMPLETED": f"Risk review approved{f' by {actor}' if actor else ''}",
-             "REJECTED": f"Risk review rejected{f' by {actor}' if actor else ''}"}.get(status, "Risk review")
+    what = _TITLES.get(str(item.get("gateway") or RISK_GATE).upper(), "review")
+    title = {"PENDING": f"Held for {what}",
+             "APPROVED": f"{what.capitalize()} approved{f' by {actor}' if actor else ''}",
+             "COMPLETED": f"{what.capitalize()} approved{f' by {actor}' if actor else ''}",
+             "REJECTED": f"{what.capitalize()} rejected{f' by {actor}' if actor else ''}"}.get(status, what.capitalize())
     return {
         "kind": "card",
         "status": "info" if status == "PENDING" else ("failed" if status == "REJECTED" else "done"),
@@ -143,7 +150,7 @@ def audit_score(decision: Any, risk_score: Any, error_message: Any, metadata: Op
                         + f" (hold at {t['hold_at']:g}, halt at {t['halt_at']:g})"),
             "metadata": {"band": band, "audit_decision": str(decision or ""), "audit_failed": failed,
                          "hold_at": t["hold_at"], "halt_at": t["halt_at"],
-                         "mode": str((metadata or {}).get("risk_review_mode") or "review")}}
+                         "mode": t["on_halt"]}}
 
 
 def decision_score(status: str, actor: Optional[str] = None, reason: Optional[str] = None,
@@ -155,3 +162,44 @@ def decision_score(status: str, actor: Optional[str] = None, reason: Optional[st
             "comment": (f"{value.lower().replace('_', ' ')}" + (f" by {actor}" if actor else "")
                         + (f": {reason}" if reason else ""))[:1000],
             "metadata": {"decided_by": actor, "reason": reason}}
+
+
+# ---------------------------------------------------------------- other runtime holds (budget, plan)
+# The same mechanism as RISK_REVIEW: a gate item in the workflow, cleared by gate_update_signal through
+# consent-management's clearance, a timeline card per state, a rejection when nobody decides in time.
+BUDGET_GATE = "RUNTIME_BUDGET"
+PLAN_GATE = "RUNTIME_PLAN"
+RUNTIME_GATES = (RISK_GATE, BUDGET_GATE, PLAN_GATE)
+_TITLES = {RISK_GATE: "risk review", BUDGET_GATE: "budget review", PLAN_GATE: "plan review"}
+
+
+def is_runtime_gate(gate: Any) -> bool:
+    return str(gate or "").upper() in RUNTIME_GATES
+
+
+def runtime_hold_gate(gateway: str, message: str, evidence: Dict[str, Any], metadata: Optional[Dict[str, Any]],
+                      approver: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    t = thresholds(metadata)
+    approver = approver or {}
+    return {
+        "gateway": gateway,
+        "status": "PENDING",
+        "phase": "RUNTIME",
+        "actor": approver.get("actor"),
+        "actor_expression": approver.get("actor_expression") or (
+            None if approver.get("actor") else (t.get("approver") or TENANT_ADMIN)),
+        "insert_decision": False,
+        "message": message,
+        "evidence": {**evidence, "review_hours": t["review_hours"]},
+    }
+
+
+def plan_band(confidence: Any, metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The plan's confidence against the policy's plan.min_confidence: proceed, or hold (shadow: 'would hold')."""
+    from guardianhub.agents import governance
+    resolved = governance.policy(metadata)
+    floor = _num((resolved["policy"].get("plan") or {}).get("min_confidence"), 0.0)
+    conf = _num(confidence, None)
+    low = conf is not None and floor > 0 and conf < floor
+    return {"band": "hold" if low else "proceed", "confidence": conf, "min_confidence": floor,
+            "enforce": governance.enforced(resolved)}

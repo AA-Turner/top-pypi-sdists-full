@@ -24,6 +24,9 @@ class Mailbox:
         address (str): The full address.
         local (str): The part before the `@`.
         quota_mb (int): This mailbox's size in MB. `0` means no cap.
+        quota_ceiling_mb (int): The largest size, in MB, `updateMailbox` will accept for this mailbox: the plan's size,
+            lifted by a 25 GB or 50 GB size bought for this mailbox while it is paid for. `0` means no cap. A larger
+            `quota_mb` is refused.
         used_mb (int): How much of it is used, as the mail backend last reported it. Refreshed by the hourly reconcile,
             so it is a recent figure rather than a live one.
         percent_used (int): How full, 0-100. Always `0` for an uncapped mailbox — a percentage of "no limit" is
@@ -67,6 +70,7 @@ class Mailbox:
     address: str
     local: str
     quota_mb: int
+    quota_ceiling_mb: int
     used_mb: int
     percent_used: int
     send_enabled: bool
@@ -95,6 +99,8 @@ class Mailbox:
         local = self.local
 
         quota_mb = self.quota_mb
+
+        quota_ceiling_mb = self.quota_ceiling_mb
 
         used_mb = self.used_mb
 
@@ -170,6 +176,7 @@ class Mailbox:
                 "address": address,
                 "local": local,
                 "quota_mb": quota_mb,
+                "quota_ceiling_mb": quota_ceiling_mb,
                 "used_mb": used_mb,
                 "percent_used": percent_used,
                 "send_enabled": send_enabled,
@@ -212,6 +219,8 @@ class Mailbox:
         local = d.pop("local")
 
         quota_mb = d.pop("quota_mb")
+
+        quota_ceiling_mb = d.pop("quota_ceiling_mb")
 
         used_mb = d.pop("used_mb")
 
@@ -329,6 +338,7 @@ class Mailbox:
             address=address,
             local=local,
             quota_mb=quota_mb,
+            quota_ceiling_mb=quota_ceiling_mb,
             used_mb=used_mb,
             percent_used=percent_used,
             send_enabled=send_enabled,

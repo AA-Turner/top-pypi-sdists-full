@@ -4785,7 +4785,6 @@ class Volume(BaseModel):
         )
         try:
             import flyte.artifacts as flyte_artifacts
-            from flyte.remote import Artifact as RemoteArtifact
 
             card = await self._build_artifact_card(v, mount_path)
             kwargs: Dict[str, Any] = {}
@@ -4805,16 +4804,13 @@ class Volume(BaseModel):
             v.published_artifact_version = ver
             v.last_published_artifact_name = intent.name
             v.last_published_artifact_version = ver
-            await RemoteArtifact.create.aio(
+            await create_volume_artifact(
                 v,
                 name=intent.name,
                 version=ver,
                 description=intent.description,
                 attrs=v._artifact_attrs(intent),
-                # Any: flyte's Kind literal names its own three kinds only.
-                kind=cast(Any, VOLUME_ARTIFACT_KIND),
                 card=card,
-                python_type=Volume,
                 **kwargs,
             )
         except Exception as e:
@@ -5214,6 +5210,24 @@ def _require_task_context(purpose: str):
             "Volume versions.",
         )
     return tctx
+
+
+async def create_volume_artifact(v: "Volume", *, name: str, version: str, **kwargs: Any) -> Any:
+    """Register the sealed ``v`` in the artifact service as artifact ``name`` version ``version``, kind
+    :data:`VOLUME_ARTIFACT_KIND`. ``kwargs`` are ``flyte.remote.Artifact.create``'s (description, attrs,
+    card, parents). Raises what the service raises, ``AlreadyExists`` included (see :func:`_is_already_exists`).
+    """
+    from flyte.remote import Artifact as RemoteArtifact
+
+    return await RemoteArtifact.create.aio(
+        v,
+        name=name,
+        version=version,
+        # Any: flyte's Kind literal names its own three kinds only.
+        kind=cast(Any, VOLUME_ARTIFACT_KIND),
+        python_type=Volume,
+        **kwargs,
+    )
 
 
 def _volume_identity_hash(v: "Volume") -> str:

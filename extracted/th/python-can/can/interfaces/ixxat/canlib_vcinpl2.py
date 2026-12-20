@@ -15,8 +15,7 @@ import logging
 import sys
 import time
 import warnings
-from collections.abc import Sequence
-from typing import Callable, Optional, Union
+from collections.abc import Callable, Sequence
 
 from can import (
     BusABC,
@@ -54,7 +53,7 @@ _canlib = None
 if sys.platform == "win32" or sys.platform == "cygwin":
     try:
         _canlib = CLibrary("vcinpl2.dll")
-    except Exception as e:
+    except OSError as e:
         log.warning("Cannot load IXXAT vcinpl library: %s", e)
 else:
     # Will not work on other systems, but have it importable anyway for
@@ -377,7 +376,7 @@ try:
 except AttributeError:
     # In case _canlib == None meaning we're not on win32/no lib found
     pass
-except Exception as e:
+except Exception as e:  # noqa: BLE001
     log.warning("Could not initialize IXXAT VCI library: %s", e)
 # ---------------------------------------------------------------------------
 
@@ -431,19 +430,19 @@ class IXXATBus(BusABC):
         channel: int,
         can_filters=None,
         receive_own_messages: int = False,
-        unique_hardware_id: Optional[int] = None,
+        unique_hardware_id: int | None = None,
         extended: bool = True,
         rx_fifo_size: int = 1024,
         tx_fifo_size: int = 128,
         bitrate: int = 500000,
         data_bitrate: int = 2000000,
-        sjw_abr: Optional[int] = None,
-        tseg1_abr: Optional[int] = None,
-        tseg2_abr: Optional[int] = None,
-        sjw_dbr: Optional[int] = None,
-        tseg1_dbr: Optional[int] = None,
-        tseg2_dbr: Optional[int] = None,
-        ssp_dbr: Optional[int] = None,
+        sjw_abr: int | None = None,
+        tseg1_abr: int | None = None,
+        tseg2_abr: int | None = None,
+        sjw_dbr: int | None = None,
+        tseg1_dbr: int | None = None,
+        tseg2_dbr: int | None = None,
+        ssp_dbr: int | None = None,
         **kwargs,
     ):
         """
@@ -656,7 +655,7 @@ class IXXATBus(BusABC):
             if extended:  # parameter from configuration
                 bOpMode |= constants.CAN_OPMODE_EXTENDED  # enable 29 bits reception
         elif (
-            self._channel_capabilities.dwFeatures & constants.CAN_FEATURE_STDANDEXT
+            self._channel_capabilities.dwFeatures & constants.CAN_FEATURE_STDOREXT
         ) != 0:
             log.warning(
                 "Channel %d capabilities allow either basic or extended IDs, but not both. using %s according to parameter [extended=%s]",
@@ -733,7 +732,7 @@ class IXXATBus(BusABC):
 
         # Calculate an offset to make them relative to epoch
         # Assume that the time offset is in the middle of the start command
-        self._timeoffset = start_begin + (start_end - start_begin / 2)
+        self._timeoffset = start_begin + (start_end - start_begin) / 2
         self._overrunticks = 0
         self._starttickoffset = 0
 
@@ -749,10 +748,20 @@ class IXXATBus(BusABC):
                 _canlib.canChannelReadMessage(
                     self._channel_handle, 0, ctypes.byref(self._message)
                 )
+                self._update_timestamp()
             except (VCITimeout, VCIRxQueueEmptyError):
                 break
 
         super().__init__(channel=channel, can_filters=None, **kwargs)
+
+    def _update_timestamp(self):
+        """Retain clock metadata even when startup messages are discarded."""
+        message_type = self._message.uMsgInfo.Bits.type
+        if message_type == constants.CAN_MSGTYPE_INFO:
+            if self._message.abData[0] == constants.CAN_INFO_START:
+                self._starttickoffset = self._message.dwTime
+        elif message_type == constants.CAN_MSGTYPE_TIMEOVR:
+            self._overrunticks += self._message.dwMsgId << 32
 
     @staticmethod
     def _canptb_build(defaults, bitrate, tseg1, tseg2, sjw, ssp):
@@ -808,6 +817,7 @@ class IXXATBus(BusABC):
                 # VCIError means no frame available (canChannelPeekMessage returned different from zero)
                 return None, True
             else:
+                self._update_timestamp()
                 if self._message.uMsgInfo.Bits.type == constants.CAN_MSGTYPE_DATA:
                     data_received = True
         else:
@@ -840,9 +850,7 @@ class IXXATBus(BusABC):
                                 f"Unknown CAN info message code {self._message.abData[0]}",
                             )
                         )
-                    # Handle CAN start info message
-                    elif self._message.abData[0] == constants.CAN_INFO_START:
-                        self._starttickoffset = self._message.dwTime
+                        self._update_timestamp()
                     elif (
                         self._message.uMsgInfo.Bits.type == constants.CAN_MSGTYPE_ERROR
                     ):
@@ -858,14 +866,14 @@ class IXXATBus(BusABC):
                     ):
                         log.info(_format_can_status(self._message.abData[0]))
                         if self._message.abData[0] & constants.CAN_STATUS_BUSOFF:
-                            raise VCIBusOffError()
+                            raise VCIBusOffError("Controller is in BUSOFF state")
 
                     elif (
                         self._message.uMsgInfo.Bits.type
                         == constants.CAN_MSGTYPE_TIMEOVR
                     ):
                         # Add the number of timestamp overruns to the high word
-                        self._overrunticks += self._message.dwMsgId << 32
+                        self._update_timestamp()
                     else:
                         log.warning("Unexpected message info type")
 
@@ -902,7 +910,7 @@ class IXXATBus(BusABC):
 
         return rx_msg, True
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         """
         Sends a message on the bus. The interface may buffer the message.
 
@@ -947,11 +955,11 @@ class IXXATBus(BusABC):
 
     def _send_periodic_internal(
         self,
-        msgs: Union[Sequence[Message], Message],
+        msgs: Sequence[Message] | Message,
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         autostart: bool = True,
-        modifier_callback: Optional[Callable[[Message], None]] = None,
+        modifier_callback: Callable[[Message], None] | None = None,
     ) -> CyclicSendTaskABC:
         """Send a message using built-in cyclic transmit list functionality."""
         if modifier_callback is None:

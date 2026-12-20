@@ -972,7 +972,7 @@ class PCANBasic:
 
             elif (
                 Parameter == PCAN_ACCEPTANCE_FILTER_11BIT
-                or PCAN_ACCEPTANCE_FILTER_29BIT
+                or Parameter == PCAN_ACCEPTANCE_FILTER_29BIT
             ):
                 mybuffer = c_int64(0)
 
@@ -990,12 +990,10 @@ class PCANBasic:
             logger.error("Exception on PCANBasic.GetValue")
             raise
 
-    # Returns a descriptive text of a given TPCANStatus
-    # error code, in any desired language
+    # Configures or sets a PCAN Channel value
     #
     def SetValue(self, Channel, Parameter, Buffer):
-        """Returns a descriptive text of a given TPCANStatus error
-        code, in any desired language
+        """Configures or sets a PCAN Channel value
 
         Remarks:
           Parameters can be present or not according with the kind
@@ -1020,7 +1018,7 @@ class PCANBasic:
                 mybuffer = create_string_buffer(256)
             elif (
                 Parameter == PCAN_ACCEPTANCE_FILTER_11BIT
-                or PCAN_ACCEPTANCE_FILTER_29BIT
+                or Parameter == PCAN_ACCEPTANCE_FILTER_29BIT
             ):
                 mybuffer = c_int64(0)
             else:
@@ -1036,7 +1034,8 @@ class PCANBasic:
             raise
 
     def GetErrorText(self, Error, Language=0):
-        """Configures or sets a PCAN Channel value
+        """Returns a descriptive text of a given TPCANStatus error
+        code, in any desired language
 
         Remarks:
 

@@ -14,12 +14,15 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     *,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["currency"] = currency
+
+    params["locale"] = locale
 
     json_org_id: str | Unset = UNSET
     if not isinstance(org_id, Unset):
@@ -86,6 +89,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ResellerExtraPriceList]:
     """Your SEO and AI product price list — what YOUR clients pay.
@@ -99,6 +103,7 @@ def sync_detailed(
 
     Args:
         currency (str | Unset):
+        locale (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
@@ -112,6 +117,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         currency=currency,
+        locale=locale,
         org_id=org_id,
     )
 
@@ -126,6 +132,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ResellerExtraPriceList | None:
     """Your SEO and AI product price list — what YOUR clients pay.
@@ -139,6 +146,7 @@ def sync(
 
     Args:
         currency (str | Unset):
+        locale (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
@@ -153,6 +161,7 @@ def sync(
     return sync_detailed(
         client=client,
         currency=currency,
+        locale=locale,
         org_id=org_id,
     ).parsed
 
@@ -161,6 +170,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | ResellerExtraPriceList]:
     """Your SEO and AI product price list — what YOUR clients pay.
@@ -174,6 +184,7 @@ async def asyncio_detailed(
 
     Args:
         currency (str | Unset):
+        locale (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
@@ -187,6 +198,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         currency=currency,
+        locale=locale,
         org_id=org_id,
     )
 
@@ -199,6 +211,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     currency: str | Unset = UNSET,
+    locale: str | Unset = UNSET,
     org_id: UUID | Unset = UNSET,
 ) -> Error | ResellerExtraPriceList | None:
     """Your SEO and AI product price list — what YOUR clients pay.
@@ -212,6 +225,7 @@ async def asyncio(
 
     Args:
         currency (str | Unset):
+        locale (str | Unset):
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
 
@@ -227,6 +241,7 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             currency=currency,
+            locale=locale,
             org_id=org_id,
         )
     ).parsed

@@ -68,6 +68,9 @@ constexpr int kIndexL0Bins = 1 << 11;
 // Bytes of one int8 key slot (TqIndexScoreArgs::key_fmt 2): 128 codes, then
 // four float32 scales, one per 32 channels.
 constexpr int kIndexS8Slot = 128 + 4 * 4;
+// Shared-memory stride in bytes of one FP8 E4M3FN key slot (key_fmt 3,
+// D = 128, key_group = 128): 128 code bytes, one fp32 scale, 4 bytes pad.
+constexpr int kIndexFp8SmemStride = 128 + 4 + 4;
 
 struct TqIndexScoreArgs {
     // Index queries (T, H, D), last dim contiguous; dtype 0 fp32, 1 bf16, 2 fp16.
@@ -81,6 +84,9 @@ struct TqIndexScoreArgs {
     // key_fmt 2: int8 slots (P, bytes) of D = 128 codes, then D / 32 fp32
     // scales, each key rotated at its position and through the normalised
     // Hadamard when stored (sparse_index_key_store), so no key RoPE is given.
+    // key_fmt 3: FP8 E4M3FN slots (P, bytes) of D code bytes, then
+    // D / key_group float32 scales (e.g. 132-byte slots for D = 128,
+    // key_group = 128, matching Mistral 5 / DeepSeek-V3.2 FP8 index keys).
     const void* keys;
     int64_t key_s0;
     int key_fmt;

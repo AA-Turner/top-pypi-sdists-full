@@ -1343,6 +1343,7 @@ class TestCueSelectors(unittest.TestCase):
             ::cue(.naïve) { color: green; }
             ::cue(.a\.b) { color: gray; }
             ::cue(.x\,y) { color: navy; }
+            ::cue(.x\{y\}) { color: purple; }
             ::cue(.\1F600) { color: gold; }
             ''')
 
@@ -1350,6 +1351,7 @@ class TestCueSelectors(unittest.TestCase):
                              ('<c.1st>t</c>', 'blue'),
                              ('<c.naïve>t</c>', 'green'),
                              ('<c.x,y>t</c>', 'navy'),
+                             ('<c.x{y}>t</c>', 'purple'),
                              ('<c.😀>t</c>', 'gold')):
             with self.subTest(text=text):
                 self.assertEqual(self.format(css, text),
@@ -1399,6 +1401,9 @@ class TestCueSelectors(unittest.TestCase):
                 # more classes win over a later rule
                 ('::cue(.a.b) { color: red; } ::cue(.a) { color: blue; }',
                  '<c.a.b>t</c>', 'red'),
+                # a repeated class wins over a class with a type
+                ('::cue(.a.a) { color: red; } ::cue(c.a) { color: blue; }',
+                 '<c.a>t</c>', 'red'),
                 # a class wins over a type
                 ('::cue(.a) { color: red; } ::cue(c) { color: blue; }',
                  '<c.a>t</c>', 'red'),

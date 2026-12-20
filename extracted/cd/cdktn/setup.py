@@ -5,7 +5,7 @@ kwargs = json.loads(
     """
 {
     "name": "cdktn",
-    "version": "0.25.2",
+    "version": "0.25.3",
     "description": "Cloud Development Kit for Terraform",
     "license": "MPL-2.0",
     "url": "https://github.com/open-constructs/cdk-terrain",
@@ -27,7 +27,7 @@ kwargs = json.loads(
     ],
     "package_data": {
         "cdktn._jsii": [
-            "cdktn@0.25.2.jsii.tgz"
+            "cdktn@0.25.3.jsii.tgz"
         ],
         "cdktn": [
             "py.typed"

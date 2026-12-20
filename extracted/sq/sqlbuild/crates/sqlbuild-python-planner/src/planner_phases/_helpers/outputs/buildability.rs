@@ -4,7 +4,7 @@ use crate::planner_phases::_helpers::inputs::contexts::class_field;
 use crate::planner_phases::_helpers::inputs::runtime::runtime_field;
 use crate::planner_phases::_helpers::inputs::runtime::warehouse_field;
 use crate::planner_phases::_helpers::outputs::group_upstream::upstream;
-use crate::planner_phases::constants::{AUDIT_KIND, MISSING_UPSTREAM_CODE};
+use crate::planner_phases::constants::{AUDIT_KIND, MISSING_UPSTREAM_CODE, SINK_KIND};
 use crate::planner_phases::main::inputs::runtime_dialect::runtime_dialect;
 use crate::planner_phases::main::inputs::runtime_reads::runtime_reads;
 use crate::planner_strategy::main::audit_entries::audit_is_selected::audit_is_selected;
@@ -19,11 +19,15 @@ use sqlbuild_analysis::planner_identity::models::{
 use sqlbuild_python_base::records::main::construct::new_error_with_fields::new_error_with_fields;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
 use sqlbuild_python_base::records::types::ErrorId;
+use sqlbuild_python_front::compile_driver::main::configured_target_sinks::configured_target_sinks;
 use sqlbuild_python_front::contracts::main::resolve_target_config::resolve_target_config;
 use sqlbuild_python_front::contracts::main::resolve_target_name::resolve_target_name;
+use sqlbuild_python_front::declared_targets::main::sink_off_reason::sink_off_reason;
 use sqlbuild_python_project::compiled_views::main::project::audits::audits;
+use sqlbuild_python_project::compiled_views::main::project::compiled_models::compiled_models;
 use sqlbuild_python_project::compiled_views::main::project::seeds::seeds;
 use sqlbuild_python_project::graph::main::nodes::native_key::native_key;
+use sqlbuild_python_project::graph::main::project::model_sinks::model_sinks;
 use sqlbuild_python_project::planner_identity::main::execution_origins::execution_origins;
 use sqlbuild_python_project::planner_scope::main::scope_data::scope_data;
 use sqlbuild_python_project::planner_scope::models::PlannerScopeResolution;
@@ -66,12 +70,19 @@ pub(crate) fn check_selected_scope_buildability<'py>(
     let names = |value: Bound<'py, PyAny>| -> PyResult<std::collections::HashSet<String>> {
         value.try_iter()?.map(|value| value?.extract()).collect()
     };
+    let existing_relations = names(native_field(&snapshot, "existing_relations")?)?;
     let available = AvailableUpstreams {
         satisfied_keys,
-        existing_relations: names(native_field(&snapshot, "existing_relations")?)?,
-        deferred_relations: deferred_model_names(deferral)?,
+        deferred_relations: deferred_model_names(deferral, &existing_relations)?,
+        existing_relations,
     };
-    let selected: Vec<_> = scope.selected.iter().map(GraphKey::from).collect();
+    let off_sinks: std::collections::HashSet<GraphKey> = off_target_sinks(runtime, &project)?;
+    let selected: Vec<_> = scope
+        .selected
+        .iter()
+        .map(GraphKey::from)
+        .filter(|key| !off_sinks.contains(key))
+        .collect();
     let deps: std::collections::HashMap<GraphKey, Vec<GraphKey>> = scope
         .upstream
         .iter()
@@ -138,6 +149,34 @@ pub(crate) fn check_selected_scope_buildability<'py>(
     Ok(not_run)
 }
 
+/// The project's model sinks that are off on its target: they deliver nothing, so they read nothing.
+fn off_target_sinks(
+    runtime: &Bound<'_, PyAny>,
+    project: &Bound<'_, PyAny>,
+) -> PyResult<std::collections::HashSet<GraphKey>> {
+    let mut off: std::collections::HashSet<GraphKey> = std::collections::HashSet::new();
+    let configs = (
+        runtime_field(runtime, |runtime| &runtime.project_config)?,
+        runtime_field(runtime, |runtime| &runtime.local_config)?,
+    );
+    if configs.0.is_none() || configs.1.is_none() {
+        return Ok(off);
+    }
+    let target: Option<String> = native_field(project, "effective_target_name")?.extract()?;
+    let configured = configured_target_sinks((&configs.0, &configs.1))?;
+    for model in compiled_models(project)?.try_iter()? {
+        for (model, entry) in model_sinks(&model?)? {
+            if sink_off_reason(&entry, &configured, target.as_deref()).is_some() {
+                off.insert(GraphKey {
+                    kind: SINK_KIND.to_owned(),
+                    name: format!("{model}.{}", entry.sink),
+                });
+            }
+        }
+    }
+    Ok(off)
+}
+
 /// An audit that runs after the build, with what it reads and whether it was selected by name.
 pub(crate) struct EndAudit {
     key: GraphKey,
@@ -186,9 +225,10 @@ pub(crate) fn end_audits(project: &Bound<'_, PyAny>, scope: &ScopeData) -> PyRes
     Ok(out)
 }
 
-/// The models and seeds whose deferred location, under an alias or a `migrate_from` origin, the deferred target lists.
+/// The models and seeds that exist where the plan reads them: at their deferred location, under an alias or a `migrate_from` origin, when the deferred target lists it, else on the own target when the deferral leaves them out.
 fn deferred_model_names(
     deferral: &Bound<'_, PyAny>,
+    existing: &std::collections::HashSet<String>,
 ) -> PyResult<Option<std::collections::HashSet<String>>> {
     let relations = native_field(deferral, "deferred_relations")?;
     let locations = native_field(deferral, "deferred_locations")?;
@@ -199,8 +239,14 @@ fn deferred_model_names(
     for relation in relations.cast::<PyDict>()?.values() {
         listed.push(relation_place(&relation)?);
     }
+    let locations = locations.cast::<PyDict>()?;
     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (name, location) in locations.cast::<PyDict>()? {
+    for name in existing {
+        if !locations.contains(name)? {
+            names.insert(name.clone());
+        }
+    }
+    for (name, location) in locations {
         let place: RelationPlace = relation_place(&location)?;
         if listed.iter().any(|relation| same_place(relation, &place)) {
             names.insert(name.extract()?);

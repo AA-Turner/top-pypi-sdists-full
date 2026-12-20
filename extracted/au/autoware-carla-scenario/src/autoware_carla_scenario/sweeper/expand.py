@@ -55,8 +55,21 @@ from __future__ import annotations
 import difflib
 import logging
 import math
+import numbers
 import random
-from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence, cast
+import re
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Collection,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    cast,
+)
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -72,9 +85,9 @@ from .case_choice import choose_cases as _choose_cases
 from .case_choice import fits as _fits
 from .case_choice import override_key as _override_key
 from .case_choice import write_override as _write_override
+from ..route.geometry import map_features
 from .constraints import (
     Constraint,
-    create_routing_graph,
     find_matching_lanelets,
     parse_constraint,
 )
@@ -135,6 +148,50 @@ def _override_value(value: Any) -> str:
     return str(value)
 
 
+def hydra_sweep_overrides(overrides: Sequence[str]) -> list[str]:
+    """Those of *overrides* Hydra reads as a sweep of values (``seed=1,2``,
+    ``seed=range(0,8)``, ...), in their order.  One that does not parse is
+    not: composing reports it.
+
+    No case of a scenario's sweep takes one: added to a case, it is the
+    value of one run, which Hydra refuses to compose ("Ambiguous value"),
+    and a sweep's cases are not the product of its values (#3493, #3740).
+    """
+    if not overrides:
+        return []
+    from hydra.core.override_parser.overrides_parser import (  # noqa: PLC0415
+        OverridesParser,
+    )
+
+    parser = OverridesParser.create()
+    swept: list[str] = []
+    for override in overrides:
+        try:
+            parsed = parser.parse_override(override)
+        except Exception:  # noqa: BLE001 -- reported when it is composed
+            continue
+        if parsed.is_sweep_override():
+            swept.append(override)
+    return swept
+
+
+def _refuse_hydra_sweep_overrides(overrides: Sequence[str]) -> None:
+    """Refuse *overrides* holding a Hydra sweep (:func:`hydra_sweep_overrides`),
+    which every case would be given, and none would compose with.
+
+    Raises:
+        ValueError: Naming them.
+    """
+    swept = hydra_sweep_overrides(overrides)
+    if swept:
+        raise ValueError(
+            f"a sweep's cases take no Hydra sweep override ({', '.join(swept)}): "
+            "enumerate the values in the scenario's sweep "
+            "(sweep.constraints: {<key>: [{type: values, values: [...]}]}) "
+            "or run each value with its own command"
+        )
+
+
 def _case_index(value: Any) -> int | None:
     """``sweep.case_index``, checked before anything is drawn or searched:
     a whole number >= 0, or ``None`` when unset.  Not ``int()``, which reads
@@ -165,8 +222,13 @@ def expand_sweep(
     composed: Sequence[str] = (),
     scenario: str = "",
     config_value: Callable[[str], Any] | None = None,
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """The override list of every concrete scenario ``sweep`` describes on ``lanelet_map``.
+
+    *lanelet2_path* is the file the map was read from: what a route search's
+    sight distances read the map's point cloud map by
+    (:func:`~autoware_carla_scenario.route.search.find_route_matches`).
 
     ``arguments`` are appended to every list, so they win. A lanelet whose
     binding cannot be resolved is skipped (and logged).
@@ -231,8 +293,14 @@ def expand_sweep(
             route search and bindings, or constraints for more than one
             target key, or a ``case_index``
             that is not a non-negative whole number or is past the cases it
-            expands to, or an argument sets a key a drawn case sets.
+            expands to, or an argument sets a key a drawn case sets, or one
+            of *arguments* or *composed* is a Hydra sweep (``seed=1,2``,
+            :func:`hydra_sweep_overrides`), which every case would be given
+            and none composes with (#3740).
     """
+    # Before anything is searched or drawn: a case holding one would not
+    # compose.
+    _refuse_hydra_sweep_overrides([*arguments, *composed])
     lanelet_constraints, distributions = check_constraint_keys(sweep)
     grid = parse_grid(sweep, distributions)
     # The keys enumerated (type: values) are the grid's; the others are drawn.
@@ -276,6 +344,7 @@ def expand_sweep(
             run_overrides,
             config_value,
             distributions,
+            lanelet2_path,
         )
         route_cases = base_cases
         # A route case is on its spawn.
@@ -438,6 +507,7 @@ def _route_cases(
     arguments: Sequence[str],
     config_value: Callable[[str], Any] | None,
     drawn: Mapping[str, Any],
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """Every combination of the grid on every route match of the map:
     combinations outer, each followed by its matches.  Every case says how
@@ -469,7 +539,9 @@ def _route_cases(
     route = sweep["route"]
     exclude = sweep.get("exclude")
     if not has_expression(route):
-        matches = expand_route(route, lanelet_map, exclude=exclude)
+        matches = expand_route(
+            route, lanelet_map, exclude=exclude, lanelet2_path=lanelet2_path
+        )
         searches = [matches for _ in combos]
     else:
         names = sorted(expression_names(route))
@@ -507,7 +579,9 @@ def _route_cases(
                 raise ValueError(f"sweep.route at {where}: {exc}") from None
             identity = repr(sorted(resolved.items(), key=lambda item: item[0]))
             if identity not in found:
-                found[identity] = expand_route(resolved, lanelet_map, exclude=exclude)
+                found[identity] = expand_route(
+                    resolved, lanelet_map, exclude=exclude, lanelet2_path=lanelet2_path
+                )
             searches.append(found[identity])
         logger.info(
             "sweep.route: %d combination(s) searched as %d distinct route search(es).",
@@ -940,7 +1014,7 @@ def _case_readings(
     given by id (*lanelets*: a lanelet case's pick, a route case's spawn)."""
     from ..odd.route import lanelet_readings  # noqa: PLC0415
 
-    graph = create_routing_graph(lanelet_map)
+    graph = map_features(lanelet_map).graph
     found: list[dict[str, tuple[str, Any]]] = []
     for lanelet_id in lanelets:
         if lanelet_id is None:
@@ -1689,7 +1763,9 @@ def _lanelet_cases(
     if not constraints or target_key is None:
         raise ValueError("sweep.constraints is empty; nothing to expand.")
 
-    routing_graph = create_routing_graph(lanelet_map)
+    # The map's shared features' graph: the constraints and the bindings
+    # read the same features (its stop lines, its traffic side) through it.
+    routing_graph = map_features(lanelet_map).graph
     matched_ids = find_matching_lanelets(constraints, lanelet_map, routing_graph)
     if not matched_ids:
         logger.warning("No lanelets match the given constraints.")
@@ -1856,15 +1932,46 @@ def _distinct_cases(
     return kept, kept_picks
 
 
+#: A plain decimal number literal (``10``, ``-2.5``, ``1e3``), which a quoted
+#: ``sweep.exclude`` value or a case's string may hold; no ``nan``, ``inf``,
+#: ``_`` or surrounding spaces.
+_DECIMAL_NUMBER = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _exclusion_value(value: Any) -> str:
+    """*value* rendered for ``sweep.exclude`` to compare (#3795): as
+    :func:`_override_value` renders it, but with numbers compared by value.
+    A real number that holds an integer (``10.0``, ``numpy.float32(10)``)
+    reads as that integer, so ``10`` and ``10.0`` match (a route match's
+    ``ego.spawn_s`` is always a float), and a string holding a plain decimal
+    number (a quoted ``"10.0"``) reads as that number. A bool stays
+    ``true``/``false``, apart from ``1``/``0``.
+    """
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_exclusion_value(v) for v in value) + "]"
+    if isinstance(value, str) and _DECIMAL_NUMBER.fullmatch(value):
+        is_int = not any(c in value for c in ".eE")
+        value = int(value) if is_int else float(value)
+    if isinstance(value, bool):
+        return _override_value(value)
+    if isinstance(value, numbers.Integral):
+        return str(int(value))
+    if isinstance(value, numbers.Real):
+        number = float(value)
+        if math.isfinite(number) and number.is_integer():
+            return str(int(number))
+    return _override_value(value)
+
+
 def _excluded_overrides(sweep: Mapping[Any, Any]) -> dict[str, frozenset[str]]:
     """``sweep.exclude``, each key's values rendered as the case's overrides
-    hold them (:func:`_override_value`), so a case is checked on what it runs.
+    hold them (:func:`_exclusion_value`), so a case is checked on what it runs.
 
     Its shape -- a mapping of lists -- is checked by :func:`check_constraint_keys`,
     which :func:`expand_sweep` runs first.
     """
     return {
-        str(key): frozenset(_override_value(v) for v in (values or ()))
+        str(key): frozenset(_exclusion_value(v) for v in (values or ()))
         for key, values in (sweep.get("exclude") or {}).items()
     }
 
@@ -1884,10 +1991,10 @@ def _excluded_key(
         names = excluded.get(key)
         if not names:
             continue
-        if _override_value(value) in names:
+        if _exclusion_value(value) in names:
             return key
         if isinstance(value, (list, tuple)) and any(
-            _override_value(element) in names for element in value
+            _exclusion_value(element) in names for element in value
         ):
             return key
     return None
@@ -1899,6 +2006,7 @@ def expand_route(
     arguments: Sequence[str] = (),
     *,
     exclude: Mapping[Any, Any] | None = None,
+    lanelet2_path: Optional[Path] = None,
 ) -> list[list[str]]:
     """The override list of every route of ``lanelet_map`` a route search matches.
 
@@ -1918,18 +2026,21 @@ def expand_route(
     """
     from ..route.frame import RouteFrame, ego_placement  # noqa: PLC0415
     from ..route.model import parse_route_search  # noqa: PLC0415
-    from ..route.search import find_route_matches  # noqa: PLC0415
+    from ..route.search import find_route_matches, search_features  # noqa: PLC0415
 
     spec = parse_route_search(route)
-    routing_graph = create_routing_graph(lanelet_map)
-    matches = find_route_matches(spec, lanelet_map, routing_graph)
+    # The map's shared features, for the search and every match's frame, so
+    # the map's stop lines are read once.
+    features = search_features(spec, lanelet_map, lanelet2_path=lanelet2_path)
+    routing_graph = features.graph
+    matches = find_route_matches(spec, lanelet_map, routing_graph, features=features)
     if not matches:
         logger.warning("No route of the map matches the route search.")
         return []
     excluded = _excluded_overrides({"exclude": exclude})
     cases: list[list[str]] = []
     for match in matches:
-        frame = RouteFrame(match, lanelet_map, routing_graph)
+        frame = RouteFrame(match, lanelet_map, routing_graph, features=features)
         try:
             (spawn_id, spawn_s), goal = ego_placement(
                 frame,
@@ -1937,6 +2048,7 @@ def expand_route(
                 spec.ego_goal,
                 spec.ego_goal_margin,
                 d_lane=spec.ego_spawn_d_lane,
+                side=spec.ego_spawn_side,
             )
         except ValueError:
             logger.warning(
@@ -2016,8 +2128,13 @@ def expand_config(
             route sweep needs is not named, is missing, or cannot be read,
             whether ``map.lanelet2_path``, ``map.directory`` or ``map.source``
             names it (a map that cannot be resolved or fetched;
-            :func:`load_sweep_map`).
+            :func:`load_sweep_map`) -- or, first, when one of *arguments* or
+            *composed* is a Hydra sweep (``seed=1,2``), which every case would
+            be given (:func:`expand_sweep`).
     """
+    # A Hydra sweep among the overrides, which every case would be given and
+    # none composes with, a concrete config's one case too (#3740).
+    _refuse_hydra_sweep_overrides([*arguments, *composed])
     # Checked before anything else, a concrete config's too: the check needs
     # only the config, no map, ODD or CARLA.
     controls = scenario_controls(cfg)
@@ -2061,10 +2178,10 @@ def expand_config(
             config_value=config_lookup(cfg),
         )
 
-    lanelet_map = load_sweep_map(OmegaConf.select(cfg, "map"))
+    loaded = load_sweep_map(OmegaConf.select(cfg, "map"))
     return expand_sweep(
         sweep,
-        lanelet_map,
+        loaded.lanelet_map,
         arguments,
         odd=odd,
         controls=controls,
@@ -2075,10 +2192,21 @@ def expand_config(
         composed=composed,
         scenario=scenario,
         config_value=config_lookup(cfg),
+        lanelet2_path=loaded.lanelet2_path,
     )
 
 
-def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
+class SweepMap(NamedTuple):
+    """A sweep's map (:func:`load_sweep_map`)."""
+
+    lanelet_map: Any
+    """The Lanelet2 map read."""
+    lanelet2_path: Optional[Path]
+    """The file it was read from; ``None`` for one converted from an
+    OpenDRIVE file."""
+
+
+def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> SweepMap:
     """Resolve and load the Lanelet2 map a sweep's ``map`` config names.
 
     ``scenario-expand``, a ``--multirun`` batch (:func:`expand_config`) and
@@ -2137,7 +2265,7 @@ def load_sweep_map(map_cfg: Any, *, prefix: str = "") -> Any:
             f"{prefix}Could not resolve the map{_map_label(map_cfg)}: {exc}"
         ) from exc
     try:
-        return load_map(paths)
+        return SweepMap(load_map(paths), paths.lanelet2_path)
     except FileNotFoundError as exc:  # names the file, or says none is named
         raise ValueError(f"{prefix}{exc}") from exc
     except ValueError as exc:  # a bad map_origin (#3311) or geoReference
@@ -2240,12 +2368,14 @@ def environment_rules(cfg: DictConfig) -> Any:
 __all__ = [
     "EMPTY_SWEEP_MESSAGE",
     "SWEEP_KEYS",
+    "SweepMap",
     "check_constraint_keys",
     "check_sweep_keys",
     "environment_rules",
     "expand_config",
     "expand_route",
     "expand_sweep",
+    "hydra_sweep_overrides",
     "scenario_controls",
     "scenario_name",
     "check_sweep_shape",

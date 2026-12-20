@@ -48,7 +48,7 @@ class SovereignContextProcessor(SpanProcessor):
     Principled Observer: Stays 'dumb' to logic, only maps 'Spirit World' (OTel)
     values to 'Physical' attributes for Langfuse visibility.
     """
-    PROPAGATION_KEYS = ("user_id", "tenant_id", "access_token", "mission_id", "session_id")
+    PROPAGATION_KEYS = ("user_id", "tenant_id", "access_token", "mission_id", "session_id", "gh_mission")
 
     def on_start(self, span: Span, parent_context: Optional[Context] = None) -> None:
         # 🎯 FIX 1: Use the parent_context explicitly if provided, fallback to current.
@@ -69,6 +69,10 @@ class SovereignContextProcessor(SpanProcessor):
                     span.set_attribute("langfuse.user.id", str(value))
                 elif key == "session_id":
                     span.set_attribute("langfuse.session.id", str(value))
+                elif key == "gh_mission":
+                    # The run (context_utils.MISSION_BAGGAGE): its Langfuse session is the mission key
+                    from guardianhub.observability.context_utils import run_session
+                    span.set_attribute("langfuse.session.id", str(run_session(str(value))))
                 elif key == "tenant_id":
                     # For Vault integration: this ensures every span knows its owner
                     span.set_attribute("langfuse.trace.metadata.tenant", str(value))

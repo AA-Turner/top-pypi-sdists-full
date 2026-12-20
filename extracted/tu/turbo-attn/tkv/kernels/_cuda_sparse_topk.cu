@@ -38,6 +38,7 @@
 #endif
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
+#include <cuda_fp8.h>
 #include <cuda_runtime.h>
 #include <mma.h>
 
@@ -1003,6 +1004,54 @@ __device__ __forceinline__ void hadamard_queries(__nv_bfloat16* qs, int rows_pad
     __syncthreads();
 }
 
+// Stage queries directly into int8 slots (rows_pad x TQ_INDEX_S8_SLOT bytes)
+// via the normalised 128-point Hadamard, one warp per row, without needing a
+// bf16 qs staging buffer in shared memory. Also fills q_hw[r] for fused H=4.
+__device__ __forceinline__ void stage_queries_s8(const TqIndexScoreArgs& a, unsigned char* q8,
+                                                 float* q_hw, int start, int rows, int rows_pad)
+{
+    const int H = a.heads;
+    const int lane = threadIdx.x & 31;
+    for (int r = threadIdx.x >> 5; r < rows_pad; r += TQ_TOPK_WARPS) {
+        float x[4] = {0.f, 0.f, 0.f, 0.f};
+        if (r < rows) {
+            const int j = r / H;
+            const int h = r - j * H;
+            const int t = start + j;
+            const size_t qb = (size_t)t * (size_t)a.q_s0 + (size_t)h * (size_t)a.q_s1;
+            const size_t pos =
+                a.q_pos == nullptr ? (size_t)t
+                : a.q_pos_is_i64   ? (size_t)((const int64_t*)a.q_pos)[t]
+                                   : (size_t)((const int*)a.q_pos)[t];
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const float v = rotate([&](int e) { return load_q(a, qb + e); }, 4 * lane + i,
+                                       a.rot, a.q_cos, a.q_sin, a.rope_is_bf16,
+                                       pos * (size_t)a.qr_s0);
+                x[i] = __bfloat162float(__float2bfloat16(v));
+            }
+        }
+        tkv::tq_had128_warp(x, lane);
+        tkv::tq_had128_warp_normalize(x);
+        float scale;
+        unsigned char* slot = q8 + (size_t)r * TQ_INDEX_S8_SLOT;
+        *(uint32_t*)(slot + 4 * lane) = s8_group_codes(x, scale);
+        if ((lane & (TQ_INDEX_S8_GROUP / 4 - 1)) == 0) {
+            ((float*)(slot + TQ_INDEX_MAX_DIM))[lane / (TQ_INDEX_S8_GROUP / 4)] = scale;
+        }
+        if (lane == 0 && q_hw != nullptr) {
+            float hw = 1.f;
+            if (a.head_weights != nullptr && r < rows) {
+                const int j = r / H;
+                const int h = r - j * H;
+                hw = a.head_weights[(size_t)(start + j) * (size_t)a.hw_s0 + h];
+            }
+            q_hw[r] = hw;
+        }
+    }
+    __syncthreads();
+}
+
 // Threads per key column when keys stage in 16-byte runs: a thread stages
 // runs of one column, so it needs that column's page alone.
 #define TQ_INDEX_THREADS_PER_COL (TQ_TOPK_THREADS / TQ_INDEX_COLS)
@@ -1036,12 +1085,87 @@ __device__ __forceinline__ int tile_page(const TqIndexScoreArgs& a, int row, int
     return clamp_page(a, tile_page_raw(a, row, t, tile, max_live));
 }
 
+__device__ __forceinline__ float e4m3fn_to_float(unsigned int b)
+{
+    const unsigned int sign = (b & 0x80u) << 24;
+    const unsigned int exp = (b >> 3) & 0xFu;
+    const unsigned int mant = b & 0x7u;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            return __uint_as_float(sign);
+        }
+        const float mag = (float)mant * (1.0f / 512.0f);
+        return sign ? -mag : mag;
+    }
+    if (exp == 15u && mant == 7u) {
+        return __uint_as_float(0x7FC00000u);
+    }
+    return __uint_as_float(sign | ((exp + 120u) << 23) | (mant << 20));
+}
+
 // Key tile `tile` (TQ_INDEX_COLS columns of the row), each key rotated at its
 // column's position. `page` is tile_page() of this thread's column.
 __device__ __forceinline__ void stage_keys(const TqIndexScoreArgs& a, __nv_bfloat16* ks, int row,
                                            int t, int tile, int max_live, int ld, int page)
 {
     const int D = a.dim;
+    if (a.key_fmt == 3) {
+        // FP8 E4M3FN slots: D code bytes then D / key_group float32 scales.
+        // 4-byte aligned (e.g. 132 bytes for D = 128, key_group = 128), so load
+        // two uint32_t words per 8 channels. Kept rolled to stay within the
+        // 128-register budget on sm_89.
+        const unsigned char* slots = (const unsigned char*)a.keys;
+        const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+        const int w = tile * TQ_INDEX_COLS + n;
+        const size_t kb = (size_t)page * (size_t)a.key_s0;
+        const bool single_group = a.key_group >= D;
+        const float scale0 =
+            (w < max_live && single_group) ? __ldg((const float*)(slots + kb + D)) : 0.f;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 890
+        const __half2 hscale0 = __float2half2_rn(scale0);
+#endif
+#pragma unroll 1
+        for (int d0 = ((int)threadIdx.x % TQ_INDEX_THREADS_PER_COL) << 3; d0 < D;
+             d0 += TQ_INDEX_THREADS_PER_COL << 3) {
+            uint4 u = make_uint4(0u, 0u, 0u, 0u);
+            if (w < max_live) {
+                const uint32_t w0 = __ldg((const uint32_t*)(slots + kb + d0));
+                const uint32_t w1 = __ldg((const uint32_t*)(slots + kb + d0 + 4));
+                __nv_bfloat162* out = (__nv_bfloat162*)&u;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 890
+                const __half2 hscale =
+                    single_group
+                        ? hscale0
+                        : __float2half2_rn(
+                              __ldg((const float*)(slots + kb + D) + d0 / a.key_group));
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t word = i < 2 ? w0 : w1;
+                    const __nv_fp8x2_storage_t pair =
+                        (__nv_fp8x2_storage_t)((word >> (16 * (i & 1))) & 0xFFFFu);
+                    const __half2 h = __half2(__nv_cvt_fp8x2_to_halfraw2(pair, __NV_E4M3));
+                    const float2 f = __half22float2(__hmul2(h, hscale));
+                    out[i] = __float22bfloat162_rn(f);
+                }
+#else
+                const float scale =
+                    single_group
+                        ? scale0
+                        : __ldg((const float*)(slots + kb + D) + d0 / a.key_group);
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t word = i < 2 ? w0 : w1;
+                    const int sh = 16 * (i & 1);
+                    const float x0 = e4m3fn_to_float((word >> sh) & 0xFFu) * scale;
+                    const float x1 = e4m3fn_to_float((word >> (sh + 8)) & 0xFFu) * scale;
+                    out[i] = __floats2bfloat162_rn(x0, x1);
+                }
+#endif
+            }
+            *(uint4*)(ks + (size_t)n * ld + d0) = u;
+        }
+        return;
+    }
     if (a.key_fmt == 2) {
         // int8 codes widened on their group's scale. Kept rolled: the
         // synchronous score kernel sits at its 128-register cap on sm_89
@@ -1187,48 +1311,323 @@ __device__ __forceinline__ void fetch_keys_s8(const TqIndexScoreArgs& a, unsigne
     }
 }
 
+__device__ __forceinline__ float ring_head_act(float v, float hw, int round_bf16)
+{
+    if (round_bf16) {
+        v = __bfloat162float(__float2bfloat16(v));
+    }
+    v = v > 0.f ? v * hw : 0.f;
+    return round_bf16 ? __bfloat162float(__float2bfloat16(v)) : v;
+}
+
+__device__ __forceinline__ float ring_h4_reduce(float v, float scale, int round_bf16)
+{
+    v += __shfl_xor_sync(0xFFFFFFFFu, v, 4);
+    v += __shfl_xor_sync(0xFFFFFFFFu, v, 8);
+    v *= scale;
+    return round_bf16 ? __bfloat162float(__float2bfloat16(v)) : v;
+}
+
 // (rows_pad x D) . (D x TQ_INDEX_COLS) on the s8 tensor cores: each group of
 // TQ_INDEX_S8_GROUP channels is one m16n8k32 step summed exactly in int32,
 // then scaled by its query and key scales and added in fp32 in group order.
-// Stored to `acc_s`, which nothing being scored overlaps, so no barrier
-// separates the products from the stores.
-__device__ __forceinline__ void score_tile_s8(const unsigned char* q8, const unsigned char* ks,
-                                              float* acc_s, int rows_pad)
+// Pairs two 8-column tiles per warp item to reuse Q fragments 2x, and fuses
+// the H = 4 head reduction in registers when a.heads == 4.
+__device__ __forceinline__ void score_tile_s8(const TqIndexScoreArgs& a, const unsigned char* q8,
+                                              const float* q_hw, const unsigned char* ks,
+                                              float* acc_s, int n_tok, int rows_pad)
 {
-    constexpr int kNTiles = TQ_INDEX_COLS / 8;
+    constexpr int kNPairs = TQ_INDEX_COLS / 16;
     constexpr int kGroups = TQ_INDEX_MAX_DIM / TQ_INDEX_S8_GROUP;
     const int lane = threadIdx.x & 31;
     const int gid = lane >> 2;
     const int t4 = lane & 3;
-    const int items = (rows_pad / 16) * kNTiles;
+    const int items = (rows_pad / 16) * kNPairs;
+    const bool fused_h4 = a.heads == 4;
     for (int f = threadIdx.x >> 5; f < items; f += TQ_TOPK_WARPS) {
-        const int m = f / kNTiles;
-        const int nt = f - m * kNTiles;
+        const int m = f / kNPairs;
+        const int np = f - m * kNPairs;
+        const int nt0 = np * 2;
+        const int nt1 = nt0 + 1;
         const unsigned char* qa = q8 + (size_t)(m * 16 + gid) * TQ_INDEX_S8_SLOT;
         const unsigned char* qb = qa + 8 * TQ_INDEX_S8_SLOT;
-        const unsigned char* kc = ks + (size_t)(nt * 8 + gid) * TQ_INDEX_S8_SLOT;
-        const unsigned char* k0 = ks + (size_t)(nt * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
-        const unsigned char* k1 = k0 + TQ_INDEX_S8_SLOT;
-        float out[4] = {0.f, 0.f, 0.f, 0.f};
+        const unsigned char* kc0 = ks + (size_t)(nt0 * 8 + gid) * TQ_INDEX_S8_SLOT;
+        const unsigned char* kc1 = ks + (size_t)(nt1 * 8 + gid) * TQ_INDEX_S8_SLOT;
+        const unsigned char* k00 = ks + (size_t)(nt0 * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
+        const unsigned char* k01 = k00 + TQ_INDEX_S8_SLOT;
+        const unsigned char* k10 = ks + (size_t)(nt1 * 8 + 2 * t4) * TQ_INDEX_S8_SLOT;
+        const unsigned char* k11 = k10 + TQ_INDEX_S8_SLOT;
+        const float4 sa4 = *(const float4*)(qa + TQ_INDEX_MAX_DIM);
+        const float4 sb4 = *(const float4*)(qb + TQ_INDEX_MAX_DIM);
+        const float4 s00_4 = *(const float4*)(k00 + TQ_INDEX_MAX_DIM);
+        const float4 s01_4 = *(const float4*)(k01 + TQ_INDEX_MAX_DIM);
+        const float4 s10_4 = *(const float4*)(k10 + TQ_INDEX_MAX_DIM);
+        const float4 s11_4 = *(const float4*)(k11 + TQ_INDEX_MAX_DIM);
+        const float sa_a[4] = {sa4.x, sa4.y, sa4.z, sa4.w};
+        const float sb_a[4] = {sb4.x, sb4.y, sb4.z, sb4.w};
+        const float s00_a[4] = {s00_4.x, s00_4.y, s00_4.z, s00_4.w};
+        const float s01_a[4] = {s01_4.x, s01_4.y, s01_4.z, s01_4.w};
+        const float s10_a[4] = {s10_4.x, s10_4.y, s10_4.z, s10_4.w};
+        const float s11_a[4] = {s11_4.x, s11_4.y, s11_4.z, s11_4.w};
+        float d0[4] = {0.f, 0.f, 0.f, 0.f};
+        float d1[4] = {0.f, 0.f, 0.f, 0.f};
 #pragma unroll
         for (int g = 0; g < kGroups; ++g) {
             const int o = g * TQ_INDEX_S8_GROUP + 4 * t4;
-            int32_t c[4] = {0, 0, 0, 0};
-            tq_mma::mma_16832_s8(c, *(const uint32_t*)(qa + o), *(const uint32_t*)(qb + o),
-                                 *(const uint32_t*)(qa + o + 16), *(const uint32_t*)(qb + o + 16),
-                                 *(const uint32_t*)(kc + o), *(const uint32_t*)(kc + o + 16));
-            const float sa = ((const float*)(qa + TQ_INDEX_MAX_DIM))[g];
-            const float sb = ((const float*)(qb + TQ_INDEX_MAX_DIM))[g];
-            const float s0 = ((const float*)(k0 + TQ_INDEX_MAX_DIM))[g];
-            const float s1 = ((const float*)(k1 + TQ_INDEX_MAX_DIM))[g];
-            out[0] = fmaf(sa * s0, (float)c[0], out[0]);
-            out[1] = fmaf(sa * s1, (float)c[1], out[1]);
-            out[2] = fmaf(sb * s0, (float)c[2], out[2]);
-            out[3] = fmaf(sb * s1, (float)c[3], out[3]);
+            const uint32_t a0 = *(const uint32_t*)(qa + o);
+            const uint32_t a1 = *(const uint32_t*)(qb + o);
+            const uint32_t a2 = *(const uint32_t*)(qa + o + 16);
+            const uint32_t a3 = *(const uint32_t*)(qb + o + 16);
+            int32_t c0[4] = {0, 0, 0, 0};
+            tq_mma::mma_16832_s8(c0, a0, a1, a2, a3, *(const uint32_t*)(kc0 + o),
+                                 *(const uint32_t*)(kc0 + o + 16));
+            int32_t c1[4] = {0, 0, 0, 0};
+            tq_mma::mma_16832_s8(c1, a0, a1, a2, a3, *(const uint32_t*)(kc1 + o),
+                                 *(const uint32_t*)(kc1 + o + 16));
+            const float sa = sa_a[g];
+            const float sb = sb_a[g];
+            const float s00 = s00_a[g];
+            const float s01 = s01_a[g];
+            const float s10 = s10_a[g];
+            const float s11 = s11_a[g];
+            d0[0] = fmaf(sa * s00, (float)c0[0], d0[0]);
+            d0[1] = fmaf(sa * s01, (float)c0[1], d0[1]);
+            d0[2] = fmaf(sb * s00, (float)c0[2], d0[2]);
+            d0[3] = fmaf(sb * s01, (float)c0[3], d0[3]);
+            d1[0] = fmaf(sa * s10, (float)c1[0], d1[0]);
+            d1[1] = fmaf(sa * s11, (float)c1[1], d1[1]);
+            d1[2] = fmaf(sb * s10, (float)c1[2], d1[2]);
+            d1[3] = fmaf(sb * s11, (float)c1[3], d1[3]);
         }
-        float* r0 = acc_s + (size_t)(m * 16 + gid) * TQ_INDEX_ACC_LD + nt * 8 + 2 * t4;
-        *(float2*)r0 = make_float2(out[0], out[1]);
-        *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD) = make_float2(out[2], out[3]);
+        if (fused_h4) {
+            const float hwa = q_hw[m * 16 + gid];
+            const float hwb = q_hw[m * 16 + gid + 8];
+            const float s00 =
+                ring_h4_reduce(ring_head_act(d0[0], hwa, a.round_bf16), a.scale, a.round_bf16);
+            const float s01 =
+                ring_h4_reduce(ring_head_act(d0[1], hwa, a.round_bf16), a.scale, a.round_bf16);
+            const float s02 =
+                ring_h4_reduce(ring_head_act(d0[2], hwb, a.round_bf16), a.scale, a.round_bf16);
+            const float s03 =
+                ring_h4_reduce(ring_head_act(d0[3], hwb, a.round_bf16), a.scale, a.round_bf16);
+            const float s10 =
+                ring_h4_reduce(ring_head_act(d1[0], hwa, a.round_bf16), a.scale, a.round_bf16);
+            const float s11 =
+                ring_h4_reduce(ring_head_act(d1[1], hwa, a.round_bf16), a.scale, a.round_bf16);
+            const float s12 =
+                ring_h4_reduce(ring_head_act(d1[2], hwb, a.round_bf16), a.scale, a.round_bf16);
+            const float s13 =
+                ring_h4_reduce(ring_head_act(d1[3], hwb, a.round_bf16), a.scale, a.round_bf16);
+            if ((gid & 3) == 0) {
+                const int ja = m * 4 + (gid >> 2);
+                const int jb = ja + 2;
+                if (ja < n_tok) {
+                    float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    *(float2*)ra = make_float2(s00, s01);
+                    *(float2*)(ra + 8) = make_float2(s10, s11);
+                }
+                if (jb < n_tok) {
+                    float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    *(float2*)rb = make_float2(s02, s03);
+                    *(float2*)(rb + 8) = make_float2(s12, s13);
+                }
+            }
+        } else {
+            float* r0 = acc_s + (size_t)(m * 16 + gid) * TQ_INDEX_ACC_LD + nt0 * 8 + 2 * t4;
+            *(float2*)r0 = make_float2(d0[0], d0[1]);
+            *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD) = make_float2(d0[2], d0[3]);
+            *(float2*)(r0 + 8) = make_float2(d1[0], d1[1]);
+            *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD + 8) = make_float2(d1[2], d1[3]);
+        }
+    }
+}
+
+// ── FP8 E4M3FN keys (key_fmt 3, D = 128, key_group = 128) ──
+//
+// Raw 132-byte FP8 slots (128 E4M3FN codes + 1 fp32 scale) stage into SMEM
+// via cp.async at stride TQ_INDEX_FP8_STRIDE = 136 bytes (bank-conflict-free).
+// Queries are scaled once per CTA by a power of two into exact fp16 (every
+// bf16 significand is 7 bits <= fp16's 10 bits), and each 16x8 key tile is
+// unpacked in registers via hardware cvt.rn.f16x2.e4m3x2 (exact in fp16) into
+// mma.sync.m16n8k16.f32.f16.f16.f32, with q_unscale * key_scale applied once
+// after D = 128.
+#define TQ_INDEX_FP8_STRIDE kIndexFp8SmemStride
+static_assert(TQ_INDEX_FP8_STRIDE == 136, "FP8 SMEM slot stride must be 136 bytes");
+
+__device__ __forceinline__ void scale_queries_f16(const TqIndexScoreArgs& a, __nv_bfloat16* qs,
+                                                  float* q_unscale, float* q_hw, int start,
+                                                  int rows, int rows_pad, int ld)
+{
+    __syncthreads();
+    const int lane = threadIdx.x & 31;
+    for (int r = threadIdx.x >> 5; r < rows_pad; r += TQ_TOPK_WARPS) {
+        __nv_bfloat16* p = qs + (size_t)r * ld + 4 * lane;
+        const float2 lo = __bfloat1622float2(*(const __nv_bfloat162*)p);
+        const float2 hi = __bfloat1622float2(*(const __nv_bfloat162*)(p + 2));
+        float amax = fmaxf(fmaxf(fabsf(lo.x), fabsf(lo.y)), fmaxf(fabsf(hi.x), fabsf(hi.y)));
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, o));
+        }
+        float qs_f = 0.f;
+        float qu_f = 0.f;
+        if (amax > 0.f) {
+            const int ex = ((__float_as_int(amax) >> 23) & 0xFF) - 126;
+            const int e = max(-126, min(126, 15 - ex));
+            qs_f = __int_as_float((127 + e) << 23);
+            qu_f = __int_as_float((127 - e) << 23);
+        }
+        __half* hp = (__half*)p;
+        *(__half2*)hp = __floats2half2_rn(lo.x * qs_f, lo.y * qs_f);
+        *(__half2*)(hp + 2) = __floats2half2_rn(hi.x * qs_f, hi.y * qs_f);
+        if (lane == 0) {
+            q_unscale[r] = qu_f;
+            float hw = 1.f;
+            if (a.head_weights != nullptr && r < rows) {
+                const int j = r / a.heads;
+                const int h = r - j * a.heads;
+                hw = a.head_weights[(size_t)(start + j) * (size_t)a.hw_s0 + h];
+            }
+            q_hw[r] = hw;
+        }
+    }
+    __syncthreads();
+}
+
+__device__ __forceinline__ void fetch_keys_fp8(const TqIndexScoreArgs& a, unsigned char* ks,
+                                               int tile, int max_live, int page)
+{
+    const unsigned char* slots = (const unsigned char*)a.keys;
+    const int n = (int)threadIdx.x / TQ_INDEX_THREADS_PER_COL;
+    const int sub = (int)threadIdx.x & (TQ_INDEX_THREADS_PER_COL - 1);
+    const int w = tile * TQ_INDEX_COLS + n;
+    const int bytes = w < max_live ? 4 : 0;
+    const size_t kb = (size_t)page * (size_t)a.key_s0;
+    unsigned char* dst = ks + (size_t)n * TQ_INDEX_FP8_STRIDE;
+    const unsigned char* src = slots + kb;
+#pragma unroll
+    for (int i = sub; i < 32; i += TQ_INDEX_THREADS_PER_COL) {
+        tq_mma::cp_async_zfill<4>(dst + 4 * i, src + 4 * i, bytes);
+    }
+    if (sub == 0) {
+        tq_mma::cp_async_zfill<4>(dst + 128, src + 128, bytes);
+    }
+}
+
+__device__ __forceinline__ uint32_t fp8x2_to_f16x2_bits(uint16_t pair)
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 890
+    uint32_t out;
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(out) : "h"(pair));
+    return out;
+#else
+    const __half2 h = __floats2half2_rn(e4m3fn_to_float(pair & 0xFFu),
+                                        e4m3fn_to_float((pair >> 8) & 0xFFu));
+    return tq_mma::h2_bits(h);
+#endif
+}
+
+__device__ __forceinline__ float fp8_head_act(float v, float hw, int round_bf16)
+{
+    if (round_bf16) {
+        v = __bfloat162float(__float2bfloat16(v));
+    }
+    v = v > 0.f ? v * hw : 0.f;
+    return round_bf16 ? __bfloat162float(__float2bfloat16(v)) : v;
+}
+
+__device__ __forceinline__ float fp8_h4_reduce(float v, float scale, int round_bf16)
+{
+    v += __shfl_xor_sync(0xFFFFFFFFu, v, 4);
+    v += __shfl_xor_sync(0xFFFFFFFFu, v, 8);
+    v *= scale;
+    return round_bf16 ? __bfloat162float(__float2bfloat16(v)) : v;
+}
+
+__device__ __forceinline__ void score_tile_fp8(const TqIndexScoreArgs& a, const __half* qs,
+                                               const float* q_unscale, const float* q_hw,
+                                               const unsigned char* ks, float* acc_s,
+                                               int n_tok, int rows_pad, int ld)
+{
+    constexpr int kNPairs = TQ_INDEX_COLS / 16;
+    const int lane = threadIdx.x & 31;
+    const int gid = lane >> 2;
+    const int t4 = lane & 3;
+    const int items = (rows_pad / 16) * kNPairs;
+    const bool fused_h4 = a.heads == 4;
+    for (int f = threadIdx.x >> 5; f < items; f += TQ_TOPK_WARPS) {
+        const int m = f / kNPairs;
+        const int np = f - m * kNPairs;
+        const int nt0 = np * 2;
+        const int nt1 = nt0 + 1;
+        const __half* qp = qs + (size_t)(m * 16 + (lane & 15)) * ld + ((lane >> 4) << 3);
+        const unsigned char* kc0 = ks + (size_t)(nt0 * 8 + gid) * TQ_INDEX_FP8_STRIDE;
+        const unsigned char* kc1 = ks + (size_t)(nt1 * 8 + gid) * TQ_INDEX_FP8_STRIDE;
+        float d0[4] = {0.f, 0.f, 0.f, 0.f};
+        float d1[4] = {0.f, 0.f, 0.f, 0.f};
+#pragma unroll
+        for (int kk = 0; kk < 128; kk += 16) {
+            uint32_t a_f[4];
+            tq_mma::ldsm_x4(a_f, qp + kk);
+            const uint32_t b00 = fp8x2_to_f16x2_bits(*(const uint16_t*)(kc0 + kk + 2 * t4));
+            const uint32_t b01 = fp8x2_to_f16x2_bits(*(const uint16_t*)(kc0 + kk + 8 + 2 * t4));
+            tq_mma::mma_16816(d0, a_f[0], a_f[1], a_f[2], a_f[3], b00, b01);
+            const uint32_t b10 = fp8x2_to_f16x2_bits(*(const uint16_t*)(kc1 + kk + 2 * t4));
+            const uint32_t b11 = fp8x2_to_f16x2_bits(*(const uint16_t*)(kc1 + kk + 8 + 2 * t4));
+            tq_mma::mma_16816(d1, a_f[0], a_f[1], a_f[2], a_f[3], b10, b11);
+        }
+        const float sa = q_unscale[m * 16 + gid];
+        const float sb = q_unscale[m * 16 + gid + 8];
+        const float k00 =
+            *(const float*)(ks + (size_t)(nt0 * 8 + 2 * t4) * TQ_INDEX_FP8_STRIDE + 128);
+        const float k01 =
+            *(const float*)(ks + (size_t)(nt0 * 8 + 2 * t4 + 1) * TQ_INDEX_FP8_STRIDE + 128);
+        const float k10 =
+            *(const float*)(ks + (size_t)(nt1 * 8 + 2 * t4) * TQ_INDEX_FP8_STRIDE + 128);
+        const float k11 =
+            *(const float*)(ks + (size_t)(nt1 * 8 + 2 * t4 + 1) * TQ_INDEX_FP8_STRIDE + 128);
+        if (fused_h4) {
+            const float hwa = q_hw[m * 16 + gid];
+            const float hwb = q_hw[m * 16 + gid + 8];
+            const float s00 = fp8_h4_reduce(fp8_head_act(d0[0] * (sa * k00), hwa, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s01 = fp8_h4_reduce(fp8_head_act(d0[1] * (sa * k01), hwa, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s02 = fp8_h4_reduce(fp8_head_act(d0[2] * (sb * k00), hwb, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s03 = fp8_h4_reduce(fp8_head_act(d0[3] * (sb * k01), hwb, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s10 = fp8_h4_reduce(fp8_head_act(d1[0] * (sa * k10), hwa, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s11 = fp8_h4_reduce(fp8_head_act(d1[1] * (sa * k11), hwa, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s12 = fp8_h4_reduce(fp8_head_act(d1[2] * (sb * k10), hwb, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            const float s13 = fp8_h4_reduce(fp8_head_act(d1[3] * (sb * k11), hwb, a.round_bf16),
+                                            a.scale, a.round_bf16);
+            if ((gid & 3) == 0) {
+                const int ja = m * 4 + (gid >> 2);
+                const int jb = ja + 2;
+                if (ja < n_tok) {
+                    float* ra = acc_s + (size_t)ja * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    *(float2*)ra = make_float2(s00, s01);
+                    *(float2*)(ra + 8) = make_float2(s10, s11);
+                }
+                if (jb < n_tok) {
+                    float* rb = acc_s + (size_t)jb * TQ_INDEX_COLS + nt0 * 8 + 2 * t4;
+                    *(float2*)rb = make_float2(s02, s03);
+                    *(float2*)(rb + 8) = make_float2(s12, s13);
+                }
+            }
+        } else {
+            float* r0 = acc_s + (size_t)(m * 16 + gid) * TQ_INDEX_ACC_LD + nt0 * 8 + 2 * t4;
+            *(float2*)r0 = make_float2(d0[0] * (sa * k00), d0[1] * (sa * k01));
+            *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD) =
+                make_float2(d0[2] * (sb * k00), d0[3] * (sb * k01));
+            *(float2*)(r0 + 8) = make_float2(d1[0] * (sa * k10), d1[1] * (sa * k11));
+            *(float2*)(r0 + 8 * TQ_INDEX_ACC_LD + 8) =
+                make_float2(d1[2] * (sb * k10), d1[3] * (sb * k11));
+        }
     }
 }
 
@@ -1660,21 +2059,32 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
             l0[b] = 0u;
         }
     }
-    // int8 keys score on the s8 tensor cores from the queries' int8 codes,
-    // which follow the bf16 rows.
-    unsigned char* q8 = RING && a.key_fmt == 2 ? (unsigned char*)qs + (size_t)rows_pad * ld * 2
-                                               : nullptr;
+    // int8 keys score on the s8 tensor cores from the queries' int8 codes
+    // staged directly at qs (no bf16 qs buffer), followed by q_hw. FP8 keys
+    // (key_fmt 3) scale qs in place to exact fp16 with q_unscale + q_hw after.
+    unsigned char* q8 = RING && a.key_fmt == 2 ? (unsigned char*)qs : nullptr;
+    float* q_unscale =
+        RING && a.key_fmt == 3 ? (float*)((unsigned char*)qs + (size_t)rows_pad * ld * 2)
+                               : nullptr;
+    float* q_hw = q8 != nullptr        ? (float*)(q8 + (size_t)rows_pad * TQ_INDEX_S8_SLOT)
+                  : q_unscale != nullptr ? q_unscale + TQ_INDEX_MAX_ROWS
+                                         : nullptr;
     // With a ring, tile c + 1's raw keys are in flight while tile c is
     // rotated and scored; its page index is read a tile further ahead still.
-    // int8 keys ring through a.ring_n slots, a.ring_n - 1 tiles in flight,
+    // int8/fp8 keys ring through a.ring_n slots, a.ring_n - 1 tiles in flight,
     // and score into an accumulator area of their own past the slots.
     int page = 0;
     const int S = a.ring_n;
-    if (q8 != nullptr) {
+    if (q8 != nullptr || q_unscale != nullptr) {
         for (int i = 0; i < S - 1; ++i) {
             if (t0 + i < t1) {
-                fetch_keys_s8(a, tile_smem + (size_t)i * (size_t)a.ring, t0 + i, max_live,
-                              tile_page(a, row, start, t0 + i, max_live));
+                const int pg = tile_page(a, row, start, t0 + i, max_live);
+                unsigned char* dst = tile_smem + (size_t)i * (size_t)a.ring;
+                if (q8 != nullptr) {
+                    fetch_keys_s8(a, dst, t0 + i, max_live, pg);
+                } else {
+                    fetch_keys_fp8(a, dst, t0 + i, max_live, pg);
+                }
             }
             tq_mma::cp_async_commit();
         }
@@ -1689,15 +2099,26 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
     }
     // The first tiles' keys are in flight while the queries are staged.
     if (t0 < t1) {
-        stage_queries(a, qs, start, rows, rows_pad, ld, q8);
+        if (q8 != nullptr) {
+            stage_queries_s8(a, q8, q_hw, start, rows, rows_pad);
+        } else {
+            stage_queries(a, qs, start, rows, rows_pad, ld);
+            if (q_unscale != nullptr) {
+                scale_queries_f16(a, qs, q_unscale, q_hw, start, rows, rows_pad, ld);
+            }
+        }
     }
     for (int c = t0; c < t1; ++c) {
         __syncthreads();
-        if (q8 != nullptr) {
+        if (q8 != nullptr || q_unscale != nullptr) {
             const int nx = c + S - 1;
             if (nx < t1) {
-                fetch_keys_s8(a, tile_smem + (size_t)((nx - t0) % S) * (size_t)a.ring, nx,
-                              max_live, clamp_page(a, page));
+                unsigned char* dst = tile_smem + (size_t)((nx - t0) % S) * (size_t)a.ring;
+                if (q8 != nullptr) {
+                    fetch_keys_s8(a, dst, nx, max_live, clamp_page(a, page));
+                } else {
+                    fetch_keys_fp8(a, dst, nx, max_live, clamp_page(a, page));
+                }
             }
             tq_mma::cp_async_commit();
             page = nx + 1 < t1 ? tile_page_raw(a, row, start, nx + 1, max_live) : 0;
@@ -1709,8 +2130,13 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
                 tq_mma::cp_async_wait<3>();
             }
             __syncthreads();
-            score_tile_s8(q8, tile_smem + (size_t)((c - t0) % S) * (size_t)a.ring, acc_s,
-                          rows_pad);
+            const unsigned char* cur = tile_smem + (size_t)((c - t0) % S) * (size_t)a.ring;
+            if (q8 != nullptr) {
+                score_tile_s8(a, q8, q_hw, cur, acc_s, n_tok, rows_pad);
+            } else {
+                score_tile_fp8(a, (const __half*)qs, q_unscale, q_hw, cur, acc_s, n_tok, rows_pad,
+                               ld);
+            }
             __syncthreads();
         } else if constexpr (RING) {
             __nv_bfloat16* cur = (__nv_bfloat16*)(tile_smem + (size_t)((c - t0) & 1) * (size_t)a.ring);
@@ -1741,7 +2167,9 @@ __device__ void persist_group(const TqIndexScoreArgs& a, int g, int start, int r
             const bool on = lv > a.k && w < lv;
             float v = 0.f;
             if (on) {
-                v = tile_score(a, acc_s, j, t, n);
+                v = ((q8 != nullptr || q_unscale != nullptr) && a.heads == 4)
+                        ? acc_s[(size_t)j * TQ_INDEX_COLS + n]
+                        : tile_score(a, acc_s, j, t, n);
                 a.scores[(size_t)t * (size_t)a.sc_s0 + w] = v;
             }
             if (l0 != nullptr) {
@@ -1880,6 +2308,7 @@ __device__ __forceinline__ void index_score(const TqIndexScoreArgs& a)
     __shared__ int s_cnt[TQ_INDEX_MAX_ROWS];
     __shared__ unsigned int s_tau[TQ_INDEX_MAX_ROWS];
     __shared__ int s_on[TQ_INDEX_MAX_ROWS];
+    __shared__ int s_need_compact;
 
     const int g = blockIdx.x;
     const int c = blockIdx.y;
@@ -1920,13 +2349,15 @@ __device__ __forceinline__ void index_score(const TqIndexScoreArgs& a)
     const int ld = D + TQ_INDEX_PAD;
     const int rows = n_tok * a.heads;
     const int rows_pad = (rows + 15) & ~15;
-    // The queries come first (ringing int8 keys, their int8 codes after
-    // them); the key tile, its accumulators and the selection's histogram take
-    // turns after them.
+    // The queries come first (ringing int8 keys, their int8 codes + 256-byte
+    // head_weights table directly with no bf16 qs; ringing fp8 keys, their
+    // 512-byte unscale + head_weights tables after qs); the key tile, its
+    // accumulators and the selection's histogram take turns after them.
     __nv_bfloat16* qs = (__nv_bfloat16*)tq_index_smem;
     unsigned char* tile_smem =
-        tq_index_smem + (size_t)rows_pad * ld * 2
-        + (RING && a.key_fmt == 2 ? (size_t)rows_pad * TQ_INDEX_S8_SLOT : 0);
+        tq_index_smem
+        + (RING && a.key_fmt == 2 ? (size_t)rows_pad * TQ_INDEX_S8_SLOT + 256u
+           : (size_t)rows_pad * ld * 2 + (RING && a.key_fmt == 3 ? 512u : 0u));
     __nv_bfloat16* ks = (__nv_bfloat16*)tile_smem;
     float* acc_s = (float*)tile_smem;
     unsigned int* hist = (unsigned int*)tile_smem;
@@ -1940,9 +2371,10 @@ __device__ __forceinline__ void index_score(const TqIndexScoreArgs& a)
         return;
     }
     if constexpr (RING) {
-        return;
-    }
-    if (a.n_chunks == 0) {
+        if (a.n_chunks == 0) {
+            return;
+        }
+    } else if (a.n_chunks == 0) {
         // ── scores materialised ──
         if (c >= tiles) {
             return;
@@ -2096,82 +2528,232 @@ __device__ __forceinline__ void index_score(const TqIndexScoreArgs& a)
     const int cap = a.cand_cap;
     const int lane = threadIdx.x & 31;
     const int warp = threadIdx.x >> 5;
-    stage_queries(a, qs, start, rows, rows_pad, ld);
+    const bool is_s8 = RING && a.key_fmt == 2;
+    unsigned char* q8 = is_s8 ? (unsigned char*)qs : nullptr;
+    float* q_unscale =
+        (RING && !is_s8) ? (float*)((unsigned char*)qs + (size_t)rows_pad * ld * 2) : nullptr;
+    float* q_hw = is_s8 ? (float*)(q8 + (size_t)rows_pad * TQ_INDEX_S8_SLOT)
+                        : (RING ? q_unscale + TQ_INDEX_MAX_ROWS : nullptr);
+    const int S = RING ? a.ring_n : 0;
+    int page = 0;
+    if constexpr (RING) {
+        // Fill all S ring slots before staging queries so S tiles are in flight.
+        for (int i = 0; i < S; ++i) {
+            if (tile_lo + i < tile_hi) {
+                const int pg = tile_page(a, row, start, tile_lo + i, max_live);
+                unsigned char* dst = tile_smem + (size_t)i * (size_t)a.ring;
+                if (is_s8) {
+                    fetch_keys_s8(a, dst, tile_lo + i, max_live, pg);
+                } else {
+                    fetch_keys_fp8(a, dst, tile_lo + i, max_live, pg);
+                }
+            }
+            tq_mma::cp_async_commit();
+        }
+        page = tile_lo + S < tile_hi ? tile_page_raw(a, row, start, tile_lo + S, max_live) : 0;
+        acc_s = (float*)(tile_smem + (size_t)S * (size_t)a.ring);
+        hist = (unsigned int*)acc_s;
+    }
+    if (is_s8) {
+        stage_queries_s8(a, q8, q_hw, start, rows, rows_pad);
+    } else {
+        stage_queries(a, qs, start, rows, rows_pad, ld);
+        if constexpr (RING) {
+            scale_queries_f16(a, qs, q_unscale, q_hw, start, rows, rows_pad, ld);
+        }
+    }
     for (int j = threadIdx.x; j < n_tok; j += TQ_TOPK_THREADS) {
         s_cnt[j] = 0;
         s_tau[j] = 0u;
         s_on[j] = 0;
     }
-    int page = tile_page(a, row, start, tile_lo, max_live);
-    for (int tile = tile_lo; tile < tile_hi; ++tile) {
+    if (threadIdx.x == 0) {
+        s_need_compact = 0;
+    }
+    if constexpr (RING) {
+        if (S == 2) {
+            tq_mma::cp_async_wait<1>();
+        } else if (S == 3) {
+            tq_mma::cp_async_wait<2>();
+        } else {
+            tq_mma::cp_async_wait<3>();
+        }
         __syncthreads();
+    } else {
+        page = tile_page(a, row, start, tile_lo, max_live);
+    }
+    const bool ring_fused_h4 = RING && a.heads == 4;
+    const bool fast_append = ring_fused_h4 && a.unit == 1 && n_tok <= TQ_TOPK_WARPS;
+    const unsigned int below = (1u << lane) - 1u;
+    const int fast_lv = (fast_append && warp < n_tok) ? table_live(a, start + warp) : 0;
+    unsigned int* const fast_slot = (fast_append && warp < n_tok) ? slot_of(a, start + warp, c) : nullptr;
+    int fast_cnt = 0;
+    unsigned int fast_tau = 0u;
+    bool fast_on = false;
+    int slot_idx = 0;
+    for (int tile = tile_lo; tile < tile_hi; ++tile) {
+        if constexpr (!RING) {
+            __syncthreads();
+        }
         // Make room: a slot one more tile could overflow keeps its top k, and
         // the k-th key becomes the token's threshold.
-        for (int j = 0; j < n_tok; ++j) {
-            const int n = s_cnt[j];
-            if (n + TQ_INDEX_COLS > cap) {
-                const unsigned int tau =
-                    compact_slot(slot_of(a, start + j, c), cap, n, a.k, hist, sh, &s_min);
-                if (threadIdx.x == 0) {
-                    s_cnt[j] = a.k;
-                    s_tau[j] = tau;
-                    s_on[j] = 1;
+        if (s_need_compact) {
+            if (fast_append && warp < n_tok && lane == 0) {
+                s_cnt[warp] = fast_cnt;
+            }
+            __syncthreads();
+            for (int j = 0; j < n_tok; ++j) {
+                const int n = s_cnt[j];
+                if (n + TQ_INDEX_COLS > cap) {
+                    const unsigned int tau =
+                        compact_slot(slot_of(a, start + j, c), cap, n, a.k, hist, sh, &s_min);
+                    if (threadIdx.x == 0) {
+                        s_cnt[j] = a.k;
+                        s_tau[j] = tau;
+                        s_on[j] = 1;
+                    }
+                    __syncthreads();
                 }
-                __syncthreads();
+            }
+            if (threadIdx.x == 0) {
+                s_need_compact = 0;
+            }
+            __syncthreads();
+            if (fast_append && warp < n_tok) {
+                fast_cnt = s_cnt[warp];
+                fast_tau = s_tau[warp];
+                fast_on = s_on[warp] != 0;
             }
         }
-        stage_keys(a, ks, row, start, tile, max_live, ld, page);
-        __syncthreads();
-        page = tile_page(a, row, start, tile + 1, max_live);
-        score_tile(qs, ks, acc_s, rows_pad, D, ld);
+        if constexpr (RING) {
+            unsigned char* cur = tile_smem + (size_t)slot_idx * (size_t)a.ring;
+            if (++slot_idx == S) {
+                slot_idx = 0;
+            }
+            if (is_s8) {
+                score_tile_s8(a, q8, q_hw, cur, acc_s, n_tok, rows_pad);
+            } else {
+                score_tile_fp8(a, (const __half*)qs, q_unscale, q_hw, cur, acc_s, n_tok, rows_pad,
+                               ld);
+            }
+            __syncthreads();
+            // Slot `cur` is free: issue cp.async for `tile + S` while appending scores.
+            const int nx = tile + S;
+            if (nx < tile_hi) {
+                if (is_s8) {
+                    fetch_keys_s8(a, cur, nx, max_live, clamp_page(a, page));
+                } else {
+                    fetch_keys_fp8(a, cur, nx, max_live, clamp_page(a, page));
+                }
+            }
+            tq_mma::cp_async_commit();
+            page = nx + 1 < tile_hi ? tile_page_raw(a, row, start, nx + 1, max_live) : 0;
+        } else {
+            stage_keys(a, ks, row, start, tile, max_live, ld, page);
+            __syncthreads();
+            page = tile_page(a, row, start, tile + 1, max_live);
+            score_tile(qs, ks, acc_s, rows_pad, D, ld);
+        }
         // Append what can still reach the token's top k, in column order:
         // one warp per token, a ballot per 32 columns.
-        const unsigned int below = (1u << lane) - 1u;
-        for (int j = warp; j < n_tok; j += TQ_TOPK_WARPS) {
-            const int t = start + j;
-            const int lv = table_live(a, t);
-            const int lvu = units_of(a, lv);
-            if (lvu <= a.k) {
-                continue;
+        if (fast_append) {
+            if (warp < n_tok && fast_lv > a.k) {
+                const float* row_s = acc_s + (size_t)warp * TQ_INDEX_COLS;
+                const int w0 = tile * TQ_INDEX_COLS + lane;
+                const int w1 = w0 + 32;
+                const unsigned int k0 = w0 < fast_lv ? tq_select::key_of(row_s[lane]) : 0u;
+                const bool t0 = (w0 < fast_lv) && (!fast_on || k0 > fast_tau);
+                const unsigned int m0 = __ballot_sync(0xFFFFFFFFu, t0);
+                if (t0) {
+                    const int pos = fast_cnt + __popc(m0 & below);
+                    fast_slot[pos] = k0;
+                    fast_slot[cap + pos] = (unsigned int)w0;
+                }
+                fast_cnt += __popc(m0);
+                const unsigned int k1 = w1 < fast_lv ? tq_select::key_of(row_s[lane + 32]) : 0u;
+                const bool t1 = (w1 < fast_lv) && (!fast_on || k1 > fast_tau);
+                const unsigned int m1 = __ballot_sync(0xFFFFFFFFu, t1);
+                if (t1) {
+                    const int pos = fast_cnt + __popc(m1 & below);
+                    fast_slot[pos] = k1;
+                    fast_slot[cap + pos] = (unsigned int)w1;
+                }
+                fast_cnt += __popc(m1);
+                if (lane == 0 && fast_cnt + TQ_INDEX_COLS > cap) {
+                    s_cnt[warp] = fast_cnt;
+                    s_need_compact = 1;
+                }
             }
-            unsigned int* slot = slot_of(a, t, c);
-            int cnt = s_cnt[j];
-            const bool on = s_on[j] != 0;
-            const unsigned int tau = s_tau[j];
-            for (int half = 0; half < TQ_INDEX_COLS; half += 32) {
-                const int n = half + lane;
-                const int w = tile * TQ_INDEX_COLS + n;
-                bool take = false;
-                unsigned int key = 0u;
-                if (a.unit == 1) {
-                    if (w < lv) {
-                        key = tq_select::key_of(tile_score(a, acc_s, j, t, n));
-                        take = !on || key > tau;
+        } else {
+            for (int j = warp; j < n_tok; j += TQ_TOPK_WARPS) {
+                const int t = start + j;
+                const int lv = table_live(a, t);
+                const int lvu = units_of(a, lv);
+                if (lvu <= a.k) {
+                    continue;
+                }
+                unsigned int* slot = slot_of(a, t, c);
+                int cnt = s_cnt[j];
+                const bool on = s_on[j] != 0;
+                const unsigned int tau = s_tau[j];
+                for (int half = 0; half < TQ_INDEX_COLS; half += 32) {
+                    const int n = half + lane;
+                    const int w = tile * TQ_INDEX_COLS + n;
+                    bool take = false;
+                    unsigned int key = 0u;
+                    if (a.unit == 1) {
+                        if (w < lv) {
+                            const float v = ring_fused_h4 ? acc_s[(size_t)j * TQ_INDEX_COLS + n]
+                                                          : tile_score(a, acc_s, j, t, n);
+                            key = tq_select::key_of(v);
+                            take = !on || key > tau;
+                        }
+                    } else {
+                        // A unit's lanes reduce to its best live column; its first lane appends.
+                        float v = w < lv ? (ring_fused_h4 ? acc_s[(size_t)j * TQ_INDEX_COLS + n]
+                                                          : tile_score(a, acc_s, j, t, n))
+                                         : -INFINITY;
+                        for (int off = 1; off < a.unit; off <<= 1) {
+                            v = fmaxf(v, __shfl_xor_sync(0xFFFFFFFFu, v, off));
+                        }
+                        const int u = w / a.unit;
+                        if ((lane & (a.unit - 1)) == 0 && u < lvu) {
+                            key = tq_select::key_of(u == lvu - 1 ? INFINITY : v);
+                            take = !on || key > tau;
+                        }
                     }
-                } else {
-                    // A unit's lanes reduce to its best live column; its first lane appends.
-                    float v = w < lv ? tile_score(a, acc_s, j, t, n) : -INFINITY;
-                    for (int off = 1; off < a.unit; off <<= 1) {
-                        v = fmaxf(v, __shfl_xor_sync(0xFFFFFFFFu, v, off));
+                    const unsigned int mask = __ballot_sync(0xFFFFFFFFu, take);
+                    if (take) {
+                        const int pos = cnt + __popc(mask & below);
+                        slot[pos] = key;
+                        slot[cap + pos] = (unsigned int)(a.unit == 1 ? w : w / a.unit);
                     }
-                    const int u = w / a.unit;
-                    if ((lane & (a.unit - 1)) == 0 && u < lvu) {
-                        key = tq_select::key_of(u == lvu - 1 ? INFINITY : v);
-                        take = !on || key > tau;
+                    cnt += __popc(mask);
+                }
+                if (lane == 0) {
+                    s_cnt[j] = cnt;
+                    if (cnt + TQ_INDEX_COLS > cap) {
+                        s_need_compact = 1;
                     }
                 }
-                const unsigned int mask = __ballot_sync(0xFFFFFFFFu, take);
-                if (take) {
-                    const int pos = cnt + __popc(mask & below);
-                    slot[pos] = key;
-                    slot[cap + pos] = (unsigned int)(a.unit == 1 ? w : w / a.unit);
-                }
-                cnt += __popc(mask);
-            }
-            if (lane == 0) {
-                s_cnt[j] = cnt;
             }
         }
+        if constexpr (RING) {
+            if (S == 2) {
+                tq_mma::cp_async_wait<1>();
+            } else if (S == 3) {
+                tq_mma::cp_async_wait<2>();
+            } else {
+                tq_mma::cp_async_wait<3>();
+            }
+            __syncthreads();
+        }
+    }
+    if (fast_append && warp < n_tok && lane == 0) {
+        s_cnt[warp] = fast_cnt;
+    }
+    if constexpr (RING) {
+        tq_mma::cp_async_wait<0>();
     }
     __syncthreads();
 

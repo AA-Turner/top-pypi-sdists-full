@@ -16,6 +16,8 @@ from sarj_python_lint.rule_base import (
     Severity,
 )
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._project_index import ProjectIndexSet
+from sarj_python_lint.rules._suite_flow import previous_statements
 from sarj_python_lint.rules.no_erased_enum_argument import (
     _Argument,  # pyright: ignore[reportPrivateUsage] -- same resolved argument record.
     _ArgumentResolver,  # pyright: ignore[reportPrivateUsage] -- reuse the first-party call slot resolver.
@@ -40,12 +42,15 @@ if TYPE_CHECKING:
 
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rules._enum_resolver import ResolvedClass
-    from sarj_python_lint.rules._project_index import ProjectIndexSet, SourceUnit
+    from sarj_python_lint.rules._project_index import SourceUnit
     from sarj_python_lint.rules.no_erased_enum_argument import _Receiver  # pyright: ignore[reportPrivateUsage] -- the shared slot identity.
     from sarj_python_lint.rules.no_nominal_rebrand import _Brand  # pyright: ignore[reportPrivateUsage] -- the value resolver returns the shared brand.
 
 
 _ID_SLOT: Final = re.compile(r"(^|_)id$")
+_SAFE_METHOD_DECORATORS: Final = frozenset(
+    {"typing.final", "typing.override", "typing_extensions.final", "typing_extensions.override"}
+)
 _PLAIN: Final = "plain"
 _CONVERSION_DEPTH: Final = 2
 _WORD: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
@@ -121,15 +126,19 @@ class _Module:
     sources: _ValueSources
 
 
+_FULL_ASSIGN_SCAN_THRESHOLD: Final = 32
+
+
 @final
 class _Writers:
     def __init__(self, project: ProjectIndexSet) -> None:
         self.calls = _ProjectCalls(project)
-        self._assigns = _units_assigning(project.source_units)
+        self._assigns: Mapping[str, tuple[SourceUnit, ...]] | None = None
+        self._assigns_by_name: dict[str, tuple[SourceUnit, ...]] = {}
         self._modules: dict[Path, _Module | None] = {}
 
-    def called(self, context: PythonFileContext, name: str, receiver: _Receiver) -> Iterator[_Received]:
-        for site in self.calls.sites(context, name):
+    def called(self, context: PythonFileContext, slot: _Slot, receiver: _Receiver) -> Iterator[_Received]:
+        for site in self.calls.slot_sites(context, slot):
             if (module := self._module(site.resolver)) is None:
                 continue
             for found in _slots(site.call, site.resolver):
@@ -138,10 +147,22 @@ class _Writers:
 
     def assigned(self, context: PythonFileContext, receiver: _Receiver) -> Iterator[_Received]:
         here = context.path.resolve()
-        for unit in self._assigns.get(receiver.name, ()):
+        for unit in self._assigning_units(receiver.name):
             if unit.path.resolve() != here and (caller := self.calls.caller(unit, context)) is not None:
                 module = self._module(caller.resolver)
                 yield from _assigned(module, receiver) if module is not None else ()
+
+    def _assigning_units(self, name: str) -> tuple[SourceUnit, ...]:
+        if self._assigns is not None:
+            return self._assigns.get(name, ())
+        if (cached := self._assigns_by_name.get(name)) is not None:
+            return cached
+        if len(self._assigns_by_name) >= _FULL_ASSIGN_SCAN_THRESHOLD:
+            self._assigns = _units_assigning(self.calls.project.source_units)
+            return self._assigns.get(name, ())
+        found = _units_assigning_name(self.calls.project.source_units, name)
+        self._assigns_by_name[name] = found
+        return found
 
     def _module(self, resolver: _ArgumentResolver) -> _Module | None:
         path = resolver.local.context.path
@@ -215,9 +236,10 @@ class NoErasedNominalArgument(ProjectRule):
                 "to SARJ775. Tests and generated files are skipped."
             ),
             (
-                "A slot stays silent when another writer outside tests, a call anywhere in the project or an "
-                "assignment to the field, passes a different NewType, also through `str(x)` or `UUID(x)`: a generic "
-                "slot that callers feed several ID kinds cannot take any one of them. Raw values (literals, values "
+                "A slot stays silent when another writer outside tests, a call anywhere in the project (also of a "
+                "direct subclass of the declaring record) or an assignment to the field, passes a different "
+                "NewType, also through `str(x)` or `UUID(x)`: a generic slot that callers feed several ID kinds "
+                "cannot take any one of them. Raw values (literals, values "
                 "typed with the bare carrier, conversions of raw values) silence it when they come from the same "
                 "module, or when the slot's name does not name the NewType (`task_id` receiving `RunId`). A slot "
                 "named for its NewType (`run_id` receiving `RunId`, or `id`) keeps firing: its raw writers wrap the "
@@ -291,9 +313,7 @@ class NoErasedNominalArgument(ProjectRule):
         if self._writers is None or self._writers.calls.project is not project:
             self._writers = _Writers(project)
         writers = self._writers
-        values = chain(
-            writers.called(context, slot.owner, receiver), writers.assigned(context, receiver) if field else ()
-        )
+        values = chain(writers.called(context, slot, receiver), writers.assigned(context, receiver) if field else ())
         return _differs(values, item, tolerate_plain=_names(slot.name, erased))
 
     def _diagnostic(self, context: PythonFileContext, item: _Received, erased: _Erased) -> Diagnostic:
@@ -328,7 +348,7 @@ def _received(context: PythonFileContext, module: _Module) -> dict[int, list[_Re
 def _units_assigning(units: Iterable[SourceUnit]) -> Mapping[str, tuple[SourceUnit, ...]]:
     found: dict[str, list[SourceUnit]] = {}
     for unit in units:
-        if unit.tree is None or is_test_path(unit.path):
+        if is_test_path(unit.path) or not ProjectIndexSet.unit_may_contain_all(unit, (".", "=")) or unit.tree is None:
             continue
         names = {
             node.attr
@@ -338,6 +358,29 @@ def _units_assigning(units: Iterable[SourceUnit]) -> Mapping[str, tuple[SourceUn
         for name in names:
             found.setdefault(name, []).append(unit)
     return {name: tuple(writers) for name, writers in found.items()}
+
+
+def _units_assigning_name(units: Iterable[SourceUnit], target: str) -> tuple[SourceUnit, ...]:
+    pattern = re.compile(rf"\.\s*{re.escape(target)}\b") if target.isascii() else None
+    bytes_pattern = re.compile(rf"\.\s*{re.escape(target)}\b".encode("ascii")) if target.isascii() else None
+    found: list[SourceUnit] = []
+    tokens = (target, ".", "=")
+    for unit in units:
+        if is_test_path(unit.path) or not ProjectIndexSet.unit_may_contain_all(unit, tokens):
+            continue
+        matches_target = (
+            bytes_pattern is None
+            or pattern is None
+            or ProjectIndexSet.unit_may_match_regex(unit, bytes_pattern, pattern)
+        )
+        if not matches_target or unit.tree is None:
+            continue
+        if any(
+            isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and node.attr == target
+            for node in ast.walk(unit.tree)
+        ):
+            found.append(unit)
+    return tuple(found)
 
 
 def _module(resolver: _ArgumentResolver) -> _Module | None:
@@ -498,7 +541,12 @@ def _resolve_own_method(callee: ast.expr, resolver: _ArgumentResolver) -> _Metho
     if len(found) != 1:
         return None
     function = found[0]
-    match function.decorator_list:
+    remaining = [
+        decorator
+        for decorator in function.decorator_list
+        if resolver.local.qualified(decorator, decorator) not in _SAFE_METHOD_DECORATORS
+    ]
+    match remaining:
         case []:
             return _Method(function, 1)
         case [ast.Name() as decorator] if resolver.local.builtin(decorator, "staticmethod", decorator):
@@ -517,11 +565,9 @@ def _receiver_class(binding: ast.AST | None, resolver: _ArgumentResolver) -> ast
     caller = parents.get(arguments) if arguments is not None else None
     owner = parents.get(caller) if caller is not None else None
     match caller:
-        case (
-            ast.FunctionDef(args=ast.arguments(args=[first, *_]))
-            | ast.AsyncFunctionDef(args=ast.arguments(args=[first, *_]))
-        ) if first is binding and isinstance(owner, ast.ClassDef):
-            return owner
+        case ast.FunctionDef(args=args) | ast.AsyncFunctionDef(args=args) if isinstance(owner, ast.ClassDef):
+            positional = (*args.posonlyargs, *args.args)
+            return owner if positional and positional[0] is binding else None
         case _:
             return None
 
@@ -549,6 +595,8 @@ def _is_conversion(argument: ast.expr, resolver: _ArgumentResolver) -> bool:
     match argument:
         case ast.Call(func=ast.Name() as function):
             return any(resolver.local.builtin(function, name, argument) for name in ("str", "int"))
+        case ast.Call(func=function):
+            return resolver.local.qualified(function, argument) in {"builtins.str", "builtins.int"}
         case _:
             return False
 
@@ -567,21 +615,59 @@ def _slot_carrier(slot: _Slot) -> _Carrier | None:
     ):
         return _Carrier(f"builtins.{member.id}", optional)
     qualified = slot.facts.qualified(member, slot.annotation)
-    return _Carrier(qualified, optional) if qualified == "uuid.UUID" else None
+    return _Carrier(qualified, optional) if qualified in {"builtins.str", "builtins.int", "uuid.UUID"} else None
 
 
-def _guarded(node: ast.expr, resolver: _ArgumentResolver) -> bool:
+def _guarded(node: ast.expr, resolver: _ArgumentResolver, value: ast.expr | None = None) -> bool:
+    target = node if value is None else value
     parents = resolver.local.context.parents
     current: ast.AST = node
     while (parent := parents.get(current)) is not None:
-        match parent:
-            case ast.If(test=test, body=body) if current in body and _asserts_present(test, node):
-                return True
-            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda() | ast.ClassDef():
-                return False
-            case _:
-                current = parent
+        if _branch_guards_present(parent, current, target) or (
+            isinstance(current, ast.stmt)
+            and any(_guard_statement(statement, target) for statement in previous_statements(current, parent))
+        ):
+            return True
+        if isinstance(parent, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            return False
+        current = parent
     return False
+
+
+def _branch_guards_present(parent: ast.AST, current: ast.AST, target: ast.expr) -> bool:
+    match parent:
+        case ast.If(test=test, body=body) if current in body:
+            return _asserts_present(test, target)
+        case ast.If(test=test, orelse=orelse) if current in orelse:
+            return _asserts_absent(test, target)
+        case ast.IfExp(test=test, body=body) if current is body:
+            return _asserts_present(test, target)
+        case ast.IfExp(test=test, orelse=orelse) if current is orelse:
+            return _asserts_absent(test, target)
+        case _:
+            return False
+
+
+def _guard_statement(statement: ast.stmt, value: ast.expr) -> bool:
+    match statement:
+        case ast.Assert(test=test):
+            return _asserts_present(test, value)
+        case ast.If(test=test, body=[*_, ast.Return() | ast.Raise() | ast.Continue() | ast.Break()]):
+            return _asserts_absent(test, value)
+        case _:
+            return False
+
+
+def _asserts_absent(test: ast.expr, value: ast.expr) -> bool:
+    match test:
+        case ast.UnaryOp(op=ast.Not(), operand=operand):
+            return ast.compare(operand, value)
+        case ast.Compare(left=left, ops=[ast.Is()], comparators=[ast.Constant(value=None)]):
+            return ast.compare(left, value)
+        case ast.Compare(left=ast.Constant(value=None), ops=[ast.Is()], comparators=[right]):
+            return ast.compare(right, value)
+        case _:
+            return False
 
 
 def _asserts_present(test: ast.expr, value: ast.expr) -> bool:
@@ -590,5 +676,7 @@ def _asserts_present(test: ast.expr, value: ast.expr) -> bool:
             return any(_asserts_present(item, value) for item in values)
         case ast.Compare(left=left, ops=[ast.IsNot()], comparators=[ast.Constant(value=None)]):
             return ast.compare(left, value)
+        case ast.Compare(left=ast.Constant(value=None), ops=[ast.IsNot()], comparators=[right]):
+            return ast.compare(right, value)
         case _:
             return ast.compare(test, value)

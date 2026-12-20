@@ -237,7 +237,7 @@ class ConfirmationGate:
         confirm-tier ask is a tier question (an untrusted-content or trust
         escalation would re-fire whatever the tier says), and the YAML's
         ``never_always_allow`` keeps the high-blast-radius actions per-use."""
-        if pending.reason not in self._always_allow_reasons():
+        if pending.contract_action == "delete_transaction" or pending.reason not in self._always_allow_reasons():
             return False
         return pending.contract_action not in self._never_always_allow()
 
@@ -454,6 +454,9 @@ class ConfirmationGate:
         bucket = self._pending.setdefault(conversation_id, {})
         existing = bucket.get(contract_action)
         if existing is not None and not existing.consumed_turn:
+            if contract_action == "delete_transaction" and existing.summary != summary:
+                # Do not silently retarget an outstanding card, armed or otherwise.
+                return existing
             # Re-request refreshes the ask (new TTL window, latest summary)
             # but never re-arms a not-yet-armed record.
             existing.created_mono = time.monotonic()
@@ -594,7 +597,7 @@ class ConfirmationGate:
             return "voided", self.void_pending(conversation_id, via="chat")
         return None, []
 
-    def consume(self, conversation_id: str, contract_action: str) -> bool:
+    def consume(self, conversation_id: str, contract_action: str, *, archive_summary: str = "") -> bool:
         """One-shot approval check at tool-execution time.
 
         True when an armed approval exists for this action. The approval
@@ -610,6 +613,10 @@ class ConfirmationGate:
             return False
         pending = bucket.get(contract_action)
         if pending is None or not pending.armed:
+            return False
+        if contract_action == "delete_transaction" and (
+            not archive_summary or pending.summary != archive_summary
+        ):
             return False
         try:
             from agntspace.activity.decisions import current_correlation_id

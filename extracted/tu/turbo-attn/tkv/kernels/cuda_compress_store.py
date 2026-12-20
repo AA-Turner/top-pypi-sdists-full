@@ -315,7 +315,38 @@ void oscar_rotate_compress(
     c10::optional<torch::Tensor> ring_q,
     c10::optional<torch::Tensor> ring_s,
     c10::optional<torch::Tensor> ring_dst,
-    torch::Tensor counters);
+    torch::Tensor counters,
+    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
+    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
+    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
+    int64_t pre_norm_mode, double pre_eps,
+    c10::optional<torch::Tensor> pre_positions,
+    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
+    int64_t pre_rot_dim,
+    c10::optional<torch::Tensor> pre_q_rot_scale);
+void oscar_prefill_compress(
+    torch::Tensor key, torch::Tensor value,
+    c10::optional<torch::Tensor> k_mats, c10::optional<torch::Tensor> v_mats,
+    torch::Tensor kv_cache, torch::Tensor slot_mapping,
+    torch::Tensor k_boundaries, torch::Tensor v_boundaries,
+    torch::Tensor k_centroids, torch::Tensor v_centroids,
+    torch::Tensor k_scale_inv, torch::Tensor v_scale_inv,
+    int64_t slot_stride,
+    c10::optional<torch::Tensor> k_rot_out,
+    c10::optional<torch::Tensor> v_rot_out,
+    c10::optional<torch::Tensor> vq_k_centroids,
+    c10::optional<torch::Tensor> vq_v_centroids,
+    c10::optional<torch::Tensor> ring_q,
+    c10::optional<torch::Tensor> ring_s,
+    c10::optional<torch::Tensor> ring_dst,
+    c10::optional<torch::Tensor> pre_k_raw, c10::optional<torch::Tensor> pre_v_raw,
+    c10::optional<torch::Tensor> pre_q_raw, c10::optional<torch::Tensor> pre_q_out,
+    c10::optional<torch::Tensor> pre_q_norm_w, c10::optional<torch::Tensor> pre_k_norm_w,
+    int64_t pre_norm_mode, double pre_eps,
+    c10::optional<torch::Tensor> pre_positions,
+    c10::optional<torch::Tensor> pre_cos, c10::optional<torch::Tensor> pre_sin,
+    int64_t pre_rot_dim,
+    c10::optional<torch::Tensor> pre_q_rot_scale);
 void oscar_pretransform_kv(
     torch::Tensor key, torch::Tensor value, torch::Tensor k_out, torch::Tensor v_out,
     c10::optional<torch::Tensor> k_mats, c10::optional<torch::Tensor> v_mats,
@@ -346,7 +377,12 @@ void fused_compress_store(
     bool split_sides);
 """
 
-_EXPORTED = ["fused_compress_store", "oscar_pretransform_kv", "oscar_rotate_compress"]
+_EXPORTED = [
+    "fused_compress_store",
+    "oscar_pretransform_kv",
+    "oscar_rotate_compress",
+    "oscar_prefill_compress",
+]
 
 
 def _cs_defines(
@@ -809,8 +845,13 @@ def oscar_rotate_compress(
     ring_q: torch.Tensor | None = None,
     ring_s: torch.Tensor | None = None,
     ring_dst: torch.Tensor | None = None,
+    pre: CompressPrologue | None = None,
 ) -> torch.Tensor | None:
-    "Rotate K/V and compress them into the cache in one launch; optionally return rotated Q."
+    """Rotate K/V and compress them into the cache in one launch; optionally return rotated Q.
+
+    With ``pre`` the launch also runs the prologue: ``key``/``value`` (and the
+    query, which rides exactly when ``pre`` has one) are the rows it writes,
+    and the rotation reads them from the raw rows it writes them from."""
     if key.shape[0] > OSCAR_ROTATE_MAX_ROWS:
         raise ValueError(f"rotate+compress takes at most {OSCAR_ROTATE_MAX_ROWS} rows")
     # (It is correct at any row count up to that; the decode takes it only up
@@ -874,6 +915,7 @@ def oscar_rotate_compress(
         ring_s,
         ring_dst,
         counters,
+        *_pre_fields(pre),
     )
     return q_out
 
@@ -896,6 +938,146 @@ class CompressPrologue(NamedTuple):
     #: ``(D,)`` fp32 ``c``: Q leaves in the codec basis with ``c`` folded in,
     #: ``WHT(q * c) / sqrt(block)``; None leaves Q in the model basis.
     q_rot_scale: torch.Tensor | None = None
+
+
+def _pre_fields(pre: CompressPrologue | None) -> tuple:
+    "The prologue's entry arguments, in the order every entry takes them."
+    if pre is None:
+        return (None,) * 6 + (0, 0.0, None, None, None, 0, None)
+    return (
+        pre.k_raw,
+        pre.v_raw,
+        pre.q_raw,
+        pre.q_out,
+        pre.q_norm_w,
+        pre.k_norm_w,
+        int(pre.norm_mode),
+        float(pre.eps),
+        pre.positions,
+        pre.cos,
+        pre.sin,
+        int(pre.rot_dim),
+        pre.q_rot_scale,
+    )
+
+
+#: Rows per K/V tile and warps per CTA of the prefill rotate+compress
+#: (kCsPrcRows, kCsPrcWarps in _cuda_compress_store_meta.h).
+OSCAR_PREFILL_TILE_ROWS = 64
+_OSCAR_PREFILL_WARPS = 8
+
+
+def oscar_prefill_pack(mats: torch.Tensor) -> torch.Tensor:
+    """Per-head ``(H, D, D)`` bf16 pre-transform matrices in the prefill
+    rotate+compress's B-fragment order (see _oscar_prefill_compress.cuh)."""
+    h, d, d2 = mats.shape
+    if d != d2 or d % 64 or not 64 <= d <= 256 or mats.dtype != torch.bfloat16:
+        raise ValueError(f"oscar_prefill_pack: (H, D, D) bf16 with D in 64..256, got {mats.shape}")
+    nt = d // 64
+    # k = 16 ks + 8 r + 2 t + pair, n = (D/8) w + 8 nt + g, lane = 4 g + t.
+    v = mats.reshape(h, d // 16, 2, 4, 2, _OSCAR_PREFILL_WARPS, nt, 8)
+    return v.permute(0, 1, 5, 7, 3, 6, 2, 4).contiguous().reshape(h, d, d)
+
+
+def oscar_prefill_compress(
+    key: torch.Tensor,
+    value: torch.Tensor,
+    k_packed: torch.Tensor | None,
+    v_packed: torch.Tensor | None,
+    kv_cache: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    k_boundaries: torch.Tensor,
+    v_boundaries: torch.Tensor,
+    head_dim: int,
+    k_bit_width: int,
+    v_bit_width: int,
+    num_kv_heads: int,
+    *,
+    k_centroids: torch.Tensor | None = None,
+    v_centroids: torch.Tensor | None = None,
+    k_norm_correction: bool = False,
+    k_scale_inv: torch.Tensor | None = None,
+    v_scale_inv: torch.Tensor | None = None,
+    vq_mode_k: bool = False,
+    vq_mode_v: bool = False,
+    vq_k_centroids: torch.Tensor | None = None,
+    vq_v_centroids: torch.Tensor | None = None,
+    k_rot_out: torch.Tensor | None = None,
+    v_rot_out: torch.Tensor | None = None,
+    ring_q: torch.Tensor | None = None,
+    ring_s: torch.Tensor | None = None,
+    ring_dst: torch.Tensor | None = None,
+    pre: CompressPrologue | None = None,
+) -> None:
+    """Rotate a prefill chunk's K/V rows (on tensor cores for OSCAR sides, or
+    directly via in-register WHT when ``k_packed``/``v_packed`` is ``None``)
+    and compress them, in one launch.
+
+    ``k_packed``/``v_packed`` are :func:`oscar_prefill_pack` of the per-head
+    pre-transforms (or ``None`` for a Hadamard side). With ``pre`` the launch
+    also runs the prologue (``key``/``value`` are the rows it writes,
+    ``slot_mapping`` the compressed rows); without it ``key``/``value`` are the
+    rows to rotate."""
+    if vq_mode_k and k_bit_width in _VQ2_LUT_BIT_WIDTHS:
+        vq_k_centroids = _vq2_grid_lut_cached(vq_k_centroids, head_dim, "k")
+    if vq_mode_v and v_bit_width in _VQ2_LUT_BIT_WIDTHS:
+        vq_v_centroids = _vq2_grid_lut_cached(vq_v_centroids, head_dim, "v")
+    mod = _get_module(
+        head_dim,
+        k_bit_width,
+        v_bit_width,
+        num_kv_heads,
+        page_tail=cache_page_tail(kv_cache, num_kv_heads, head_dim, k_bit_width, v_bit_width),
+        k_norm_correction=k_norm_correction,
+        vq_mode_k=vq_mode_k,
+        vq_mode_v=vq_mode_v,
+    )
+    if pre is None:
+        key = (
+            key
+            if key.stride(-1) == 1
+            and key.stride(-2) == head_dim
+            and key.stride(0) % 8 == 0
+            and key.data_ptr() % 16 == 0
+            else key.contiguous()
+        )
+        value = (
+            value
+            if value.stride(-1) == 1
+            and value.stride(-2) == head_dim
+            and value.stride(0) % 8 == 0
+            and value.data_ptr() % 16 == 0
+            else value.contiguous()
+        )
+    pd = padded_dim(head_dim)
+    if k_scale_inv is None:
+        k_scale_inv = torch.ones(pd, dtype=torch.float32, device=key.device)
+    if v_scale_inv is None:
+        v_scale_inv = torch.ones(pd, dtype=torch.float32, device=key.device)
+    slot_stride = int(kv_cache.stride(1)) if kv_cache.dim() >= 2 else int(kv_cache.shape[-1])
+    mod.oscar_prefill_compress(
+        key,
+        value,
+        k_packed,
+        v_packed,
+        kv_cache,
+        slot_mapping.contiguous().to(torch.int64),
+        k_boundaries,
+        v_boundaries,
+        k_boundaries if k_centroids is None else k_centroids,
+        v_boundaries if v_centroids is None else v_centroids,
+        k_scale_inv,
+        v_scale_inv,
+        slot_stride,
+        k_rot_out,
+        v_rot_out,
+        vq_k_centroids,
+        vq_v_centroids,
+        ring_q,
+        ring_s,
+        ring_dst,
+        *_pre_fields(pre),
+    )
 
 
 def fused_compress_store(
@@ -1028,18 +1210,6 @@ def fused_compress_store(
         ring_q,
         ring_s,
         ring_dst,
-        None if pre is None else pre.k_raw,
-        None if pre is None else pre.v_raw,
-        None if pre is None else pre.q_raw,
-        None if pre is None else pre.q_out,
-        None if pre is None else pre.q_norm_w,
-        None if pre is None else pre.k_norm_w,
-        0 if pre is None else int(pre.norm_mode),
-        0.0 if pre is None else float(pre.eps),
-        None if pre is None else pre.positions,
-        None if pre is None else pre.cos,
-        None if pre is None else pre.sin,
-        0 if pre is None else int(pre.rot_dim),
-        None if pre is None else pre.q_rot_scale,
+        *_pre_fields(pre),
         pre is None and key_c.shape[0] <= COMPRESS_SPLIT_SIDES_MAX_ROWS,
     )

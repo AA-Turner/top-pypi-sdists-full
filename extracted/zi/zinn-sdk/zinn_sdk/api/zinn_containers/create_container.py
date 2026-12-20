@@ -107,7 +107,10 @@ def sync_detailed(
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
-    organisations excepted). The app gets a unique `slug` and the address `host`.
+    organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
+    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,7 +149,10 @@ def sync(
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
-    organisations excepted). The app gets a unique `slug` and the address `host`.
+    organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
+    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -180,7 +186,10 @@ async def asyncio_detailed(
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
-    organisations excepted). The app gets a unique `slug` and the address `host`.
+    organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
+    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -217,7 +226,10 @@ async def asyncio(
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
-    organisations excepted). The app gets a unique `slug` and the address `host`.
+    organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
+    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
+    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

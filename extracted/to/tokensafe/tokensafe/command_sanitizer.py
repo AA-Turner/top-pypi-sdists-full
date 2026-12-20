@@ -109,8 +109,8 @@ class CommandSanitizer:
         while i < n:
             ch = cmd[i]
             if quote:
-                # In POSIX shells, backslash only escapes inside "..." (not inside '...')
-                if ch == "\\" and quote == '"' and i + 1 < n:
+                # Backslash escapes inside "..." and `...` (not inside '...').
+                if ch == "\\" and quote in ('"', "`") and i + 1 < n:
                     buf.append(ch)
                     buf.append(cmd[i + 1])
                     i += 2
@@ -153,6 +153,26 @@ class CommandSanitizer:
                 continue
 
             if paren_depth == 0 and brace_depth == 0:
+                if ch == "<" and i + 1 < n and cmd[i + 1] == "<" and not (i + 2 < n and cmd[i + 2] == "<"):
+                    m_hd = re.match(r"""<<-?\s*['"]?([A-Za-z_]\w*)['"]?""", cmd[i:])
+                    if m_hd:
+                        tag = m_hd.group(1)
+                        nl = cmd.find("\n", i + m_hd.end())
+                        if nl != -1:
+                            pos = nl + 1
+                            end_pos = n
+                            while pos < n:
+                                next_nl = cmd.find("\n", pos)
+                                line_end = n if next_nl == -1 else next_nl
+                                if cmd[pos:line_end].strip() == tag:
+                                    end_pos = n if next_nl == -1 else next_nl + 1
+                                    break
+                                if next_nl == -1:
+                                    break
+                                pos = next_nl + 1
+                            buf.append(cmd[i:end_pos])
+                            i = end_pos
+                            continue
                 if ch == "&" and i + 1 < n and cmd[i + 1] == "&":
                     flush()
                     pending_op = "&&"
@@ -163,6 +183,14 @@ class CommandSanitizer:
                     pending_op = "||"
                     i += 2
                     continue
+                if ch == "&":
+                    prev_ch = cmd[i - 1] if i > 0 else ""
+                    next_ch = cmd[i + 1] if i + 1 < n else ""
+                    if prev_ch not in (">", "<", "|") and next_ch != ">":
+                        flush()
+                        pending_op = "&"
+                        i += 1
+                        continue
                 if ch == "|":
                     flush()
                     pending_op = "|"
@@ -318,7 +346,9 @@ class CommandSanitizer:
         return False
 
     @classmethod
-    def _optimize_stage(cls, stage: str, cwd: Optional[str] = None) -> Optional[Tuple[str, int, str, Optional[Tuple[str, int]]]]:
+    def _optimize_stage(
+        cls, stage: str, cwd: Optional[str] = None, non_posix: bool = False
+    ) -> Optional[Tuple[str, int, str, Optional[Tuple[str, int]]]]:
         """
         Applies one rewrite rule to a single stage (command-position aware).
         Returns (new_stage, est_saved, reason, cap_spec) or None.
@@ -445,7 +475,7 @@ class CommandSanitizer:
                 return f"{stage} -- --quiet", 600, "Applied quiet mode to cargo test", None
 
         # test runners: agents block on watch mode
-        guard = cls._optimize_test_stage(stage, cwd)
+        guard = cls._optimize_test_stage(stage, cwd, non_posix=non_posix)
         if guard:
             return guard
 
@@ -573,8 +603,28 @@ class CommandSanitizer:
 
         return None
 
+    _POWERSHELL_HINT_RE = re.compile(
+        r"\b(?:Write-Host|Write-Output|Get-ChildItem|Get-Content|Get-Process|"
+        r"Get-Command|Select-String|Select-Object|Where-Object|ForEach-Object|"
+        r"Invoke-RestMethod|Invoke-WebRequest)\b|\$LASTEXITCODE\b|@\s*'\s*$"
+        r"|\$\s*\w+\s*=\s*@'\b",
+        re.IGNORECASE | re.MULTILINE,
+    )
+
     @classmethod
-    def _optimize_test_stage(cls, stage: str, cwd: Optional[str] = None) -> Optional[Tuple[str, int, str, None]]:
+    def _is_non_posix_shell(cls, command: str) -> bool:
+        """True on Windows (cmd/PowerShell) or when a command uses PowerShell syntax."""
+        if os.name == "nt":
+            return True
+        return bool(cls._POWERSHELL_HINT_RE.search(command or ""))
+
+    @classmethod
+    def _optimize_test_stage(
+        cls,
+        stage: str,
+        cwd: Optional[str] = None,
+        non_posix: bool = False,
+    ) -> Optional[Tuple[str, int, str, None]]:
         """
         Forces run-once mode on JS test-runner stages. Agents launch these in
         the background and block until process exit; watch mode or an unclosed
@@ -625,14 +675,21 @@ class CommandSanitizer:
                 new_stage = cls._BARE_WATCH_RE.sub("", new_stage)
                 reasons.append("Dropped bare --watch from bun test command")
                 saved += 300
-            if not re.search(r"\bCI=", new_stage):
+            if not non_posix and not re.search(r"\bCI=", new_stage):
                 new_stage = f"CI=true {new_stage}"
                 saved += 300
                 reasons.append("Prepended CI=true for bun test run-once mode")
             if cls._is_tokensafe_available() and not cls._TOKENSAFE_WRAP_RE.search(new_stage):
-                new_stage = f"tokensafe wrap {shlex.quote(new_stage)}"
+                quoted = (
+                    f'"{new_stage.replace(chr(34), chr(92) + chr(34))}"'
+                    if non_posix
+                    else shlex.quote(new_stage)
+                )
+                new_stage = f"tokensafe wrap {quoted}"
                 saved += 2000
                 reasons.append("Wrapped bun test with tokensafe wrap to fold passing tests into compact summary")
+            if not reasons:
+                return None
             return new_stage, saved, "; ".join(reasons), None
 
         if runner in ("vitest", "script-vitest"):
@@ -679,7 +736,7 @@ class CommandSanitizer:
                 reasons.append("Inserted ` -- ` so npm forwards args to the test runner")
                 saved += 600
 
-        if not re.search(r"\bCI=", new_stage):
+        if not non_posix and not re.search(r"\bCI=", new_stage):
             new_stage = f"CI=true {new_stage}"
             saved += 300
             if runner == "generic":
@@ -1078,6 +1135,7 @@ class CommandSanitizer:
             return None, 0, ""
 
         pairs = cls.split_stages(command.strip())
+        non_posix = cls._is_non_posix_shell(command)
         string_changed = False
         total_saved = 0
         reasons: List[str] = []
@@ -1093,7 +1151,7 @@ class CommandSanitizer:
                     current_dir = os.path.normpath(
                         target if os.path.isabs(target) else os.path.join(base, target)
                     )
-            res = cls._optimize_stage(stage, current_dir)
+            res = cls._optimize_stage(stage, current_dir, non_posix=non_posix)
             if not res:
                 continue
             new_stage, saved, reason, rule_cap = res

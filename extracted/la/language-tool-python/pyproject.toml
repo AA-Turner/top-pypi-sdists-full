@@ -1,90 +1,193 @@
 [project]
 name = "language_tool_python"
-version = "3.4.0" # Keep in sync with docs/source/conf.py
-requires-python = ">=3.9"
+version = "4.0.0"
+requires-python = ">=3.10"
 description = "Checks grammar using LanguageTool."
-readme = { file = "README.md", content-type = "text/markdown" }
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
-authors = [
-    { name = "Jack Morris", email = "jxmorris12@gmail.com" }
-]
-maintainers = [
-    { name = "mdevolde", email = "martin.devolder2@gmail.com" }
-]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Text Processing :: Linguistic",
 ]
-keywords = ["python", "nlp", "grammar", "languagetool", "grammar-checker", "spellchecker", "grammar-parser"]
-
+keywords = [
+    "python",
+    "nlp",
+    "grammar",
+    "languagetool",
+    "grammar-checker",
+    "spellchecker",
+    "grammar-parser",
+]
 dependencies = [
     "requests",
     "tqdm",
-    "packaging",
     "psutil",
-    "toml"
+    "tomli; python_version < '3.11'",
 ]
+
+[project.readme]
+file = "README.md"
+content-type = "text/markdown"
+
+[[project.authors]]
+name = "Jack Morris"
+email = "jxmorris12@gmail.com"
+
+[[project.maintainers]]
+name = "mdevolde"
+email = "martin.devolder2@gmail.com"
 
 [project.urls]
 repository = "https://github.com/jxmorris12/language_tool_python.git"
 documentation = "https://language-tool-python.readthedocs.io/en/latest/"
 changelog = "https://github.com/jxmorris12/language_tool_python/blob/master/CHANGELOG.md"
 
+[project.scripts]
+language_tool_python = "language_tool_python.__main__:main"
+
 [dependency-groups]
 tests = [
     "pytest",
+    "pytest-benchmark",
     "pytest-cov",
+    "hypothesis",
 ]
-
 docs = [
-  "furo",
-  "sphinx",
-  "sphinx-design",
+    "furo",
+    "sphinx",
+    "sphinx-design",
 ]
-
 types = [
     "types-requests",
     "types-tqdm",
     "types-psutil",
-    "types-toml",
+]
+quality = [
+    "mypy==2.4.1",
+    "ruff==0.17.5",
+    "zizmor==1.32.0; python_version >= '3.11'",
+    "zizmor==1.29.0; python_version < '3.11'",
 ]
 
-
-[project.scripts]
-language_tool_python = "language_tool_python.__main__:main"
-
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
 
-[tool.setuptools]
-packages = { find = { include = ["language_tool_python*"] } }
+[tool.uv]
+exclude-newer = "7 days"
+required-version = ">=0.14.0,<0.15"
 
-[tool.setuptools.package-data]
-language_tool_python = ["py.typed", "integrity.toml", "logging.toml"]
+[tool.ruff]
+line-length = 88
+include = [
+    "src/**/*.py",
+    "tests/**/*.py",
+]
 
 [tool.ruff.lint]
-select = ["F", "W", "I", "B", "SIM", "RET", "Q", "N", "S", "BLE"]
+select = [
+    "A",
+    "ANN",
+    "ARG",
+    "ASYNC",
+    "B",
+    "BLE",
+    "COM",
+    "C4",
+    "C90",
+    "D",
+    "DTZ",
+    "E",
+    "EM",
+    "ERA",
+    "F",
+    "FA",
+    "FBT",
+    "FIX",
+    "FLY",
+    "FURB",
+    "G",
+    "I",
+    "ICN",
+    "INP",
+    "N",
+    "PERF",
+    "PGH",
+    "PIE",
+    "PL",
+    "PT",
+    "PTH",
+    "Q",
+    "RET",
+    "RSE",
+    "RUF",
+    "S",
+    "SLF",
+    "SLOT",
+    "SIM",
+    "TC",
+    "TCH",
+    "TID",
+    "TRY",
+    "T10",
+    "T20",
+    "UP",
+    "W",
+    "YTT",
+]
+ignore = [
+    "COM812",
+    "D203",
+    "D213",
+    "FBT001",
+    "FBT002",
+    "TRY301",
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["S101"]
+"tests/**/*.py" = [
+    "S101",
+    "SLF001",
+    "RUF001",
+]
+"src/language_tool_python/__main__.py" = ["T201"]
 
 [tool.mypy]
-files = ["language_tool_python", "tests"]
-strict = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unreachable = true
+files = [
+    "src",
+    "tests",
+]
+disallow_any_decorated = true
+disallow_any_explicit = true
+disallow_any_expr = true
+disallow_any_generics = true
+disallow_any_unimported = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_untyped_defs = true
+extra_checks = true
 no_implicit_optional = true
-show_error_codes = true
+no_implicit_reexport = true
 pretty = true
-disable_error_code = ["import-not-found", "import-untyped", "unused-ignore"]
+show_error_codes = true
+strict_equality = true
+strict_equality_for_none = true
+warn_redundant_casts = true
+warn_return_any = true
+warn_unreachable = true
+warn_unused_configs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["tests.property.*"]
+disallow_any_decorated = false
+disallow_any_expr = false

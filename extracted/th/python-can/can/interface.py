@@ -8,10 +8,10 @@ import concurrent.futures.thread
 import importlib
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Optional, Union, cast
+from typing import Any, cast
 
 from . import util
-from .bus import BusABC
+from .bus import BusABC, _accepts_listen_only
 from .exceptions import CanInterfaceNotImplementedError
 from .interfaces import BACKENDS
 from .typechecking import AutoDetectedConfig, Channel
@@ -40,7 +40,7 @@ def _get_class_for_interface(interface: str) -> type[BusABC]:
     # Import the correct interface module
     try:
         module = importlib.import_module(module_name)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         raise CanInterfaceNotImplementedError(
             f"Cannot import module {module_name} for CAN interface '{interface}': {e}"
         ) from None
@@ -48,7 +48,7 @@ def _get_class_for_interface(interface: str) -> type[BusABC]:
     # Get the correct class
     try:
         bus_class = getattr(module, class_name)
-    except Exception as e:
+    except AttributeError as e:
         raise CanInterfaceNotImplementedError(
             f"Cannot import class {class_name} from module {module_name} for CAN interface "
             f"'{interface}': {e}"
@@ -64,10 +64,11 @@ def _get_class_for_interface(interface: str) -> type[BusABC]:
     context="config_context",
 )
 def Bus(  # noqa: N802
-    channel: Optional[Channel] = None,
-    interface: Optional[str] = None,
-    config_context: Optional[str] = None,
+    channel: Channel | None = None,
+    interface: str | None = None,
+    config_context: str | None = None,
     ignore_config: bool = False,
+    listen_only: bool | None = None,
     **kwargs: Any,
 ) -> BusABC:
     """Create a new bus instance with configuration loading.
@@ -100,11 +101,19 @@ def Bus(  # noqa: N802
         If ``True``, only the given arguments will be used for the bus instantiation. Existing
         configuration sources will be ignored.
 
+    :param listen_only:
+        If ``True``, open the bus in :ref:`listen-only mode <listen_only>`.
+        Set to ``None`` to let it be resolved from the default
+        :ref:`configuration`; if the configuration does not set it either,
+        listen-only mode is not requested.
+        ``listen_only=False`` is accepted by every interface.
+
     :param kwargs:
         ``interface`` specific keyword arguments.
 
     :raises ~can.exceptions.CanInterfaceNotImplementedError:
-        if the ``interface`` isn't recognized or cannot be loaded
+        if the ``interface`` isn't recognized or cannot be loaded,
+        or if it does not support listen-only mode and ``listen_only`` is ``True``
 
     :raises ~can.exceptions.CanInitializationError:
         if the bus cannot be instantiated
@@ -118,12 +127,19 @@ def Bus(  # noqa: N802
         kwargs["interface"] = interface
     if channel is not None:
         kwargs["channel"] = channel
+    if listen_only is not None:
+        kwargs["listen_only"] = listen_only
 
     if not ignore_config:
         kwargs = util.load_config(config=kwargs, context=config_context)
 
     # resolve the bus class to use for that interface
     cls = _get_class_for_interface(kwargs["interface"])
+
+    # drop listen_only=False for interfaces that cannot take the argument,
+    # so that they keep working
+    if not kwargs.get("listen_only", True) and not _accepts_listen_only(cls):
+        del kwargs["listen_only"]
 
     # remove the "interface" key, so it doesn't get passed to the backend
     del kwargs["interface"]
@@ -140,7 +156,7 @@ def Bus(  # noqa: N802
 
 
 def detect_available_configs(
-    interfaces: Union[None, str, Iterable[str]] = None,
+    interfaces: str | Iterable[str] | None = None,
     timeout: float = 5.0,
 ) -> Sequence[AutoDetectedConfig]:
     """Detect all configurations/channels that the interfaces could

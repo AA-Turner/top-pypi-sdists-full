@@ -24,12 +24,19 @@ class ResellerTerms:
         lines (list[ResellerLineDiscount]):
         domains_discount_bps (int | Unset): The discount a reseller pays on its own domain registrations and renewals,
             in basis points. Transfers are not discounted; 0 when no rate is in force.
+        seo_data_discount_bps (int | Unset): The discount off list on SEO data tools (AI visibility, rank tracking,
+            backlink and brand monitoring, keyword research, audits), in basis points: the lowest rate across those
+            products, so it holds for every one of them (RS-5-03).
+        seo_done_for_you_discount_bps (int | Unset): The discount off list on done-for-you SEO (SEO Autopilot, SEO
+            audits and migrations), in basis points: the lowest rate across those products (RS-5-03).
     """
 
     standard_discount_bps: int
     ai_credits_discount_bps: int
     lines: list[ResellerLineDiscount]
     domains_discount_bps: int | Unset = UNSET
+    seo_data_discount_bps: int | Unset = UNSET
+    seo_done_for_you_discount_bps: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +51,10 @@ class ResellerTerms:
 
         domains_discount_bps = self.domains_discount_bps
 
+        seo_data_discount_bps = self.seo_data_discount_bps
+
+        seo_done_for_you_discount_bps = self.seo_done_for_you_discount_bps
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +66,10 @@ class ResellerTerms:
         )
         if domains_discount_bps is not UNSET:
             field_dict["domains_discount_bps"] = domains_discount_bps
+        if seo_data_discount_bps is not UNSET:
+            field_dict["seo_data_discount_bps"] = seo_data_discount_bps
+        if seo_done_for_you_discount_bps is not UNSET:
+            field_dict["seo_done_for_you_discount_bps"] = seo_done_for_you_discount_bps
 
         return field_dict
 
@@ -76,11 +91,17 @@ class ResellerTerms:
 
         domains_discount_bps = d.pop("domains_discount_bps", UNSET)
 
+        seo_data_discount_bps = d.pop("seo_data_discount_bps", UNSET)
+
+        seo_done_for_you_discount_bps = d.pop("seo_done_for_you_discount_bps", UNSET)
+
         reseller_terms = cls(
             standard_discount_bps=standard_discount_bps,
             ai_credits_discount_bps=ai_credits_discount_bps,
             lines=lines,
             domains_discount_bps=domains_discount_bps,
+            seo_data_discount_bps=seo_data_discount_bps,
+            seo_done_for_you_discount_bps=seo_done_for_you_discount_bps,
         )
 
         reseller_terms.additional_properties = d

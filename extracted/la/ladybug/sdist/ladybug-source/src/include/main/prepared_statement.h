@@ -11,6 +11,7 @@
 #include "common/arrow/arrow.h"
 #include "common/types/value/value.h"
 #include "query_summary.h"
+#include "transaction/storage_transaction.h"
 
 namespace lbug {
 namespace processor {
@@ -48,7 +49,8 @@ struct CachedPreparedStatement {
 
     // Cached physical plan for fast re-execution. When canReuseCachedPlanWith returns true,
     // this operator-tree template is cloned and its sink state is refreshed for each call,
-    // avoiding the PlanMapper::mapOperator recursion entirely.
+    // avoiding the PlanMapper::mapOperator recursion entirely. copy() shares operator states, so
+    // the template keeps what the last execution left in them; it is dropped after a failed one.
     std::unique_ptr<processor::PhysicalPlan> physicalPlanCache;
     // Cached ResultSetDescriptors of every pipeline-head sink, in preorder position order.
     // Operator::copy() does not propagate descriptors, and multi-pipeline plans (e.g.
@@ -69,21 +71,35 @@ struct CachedPreparedStatement {
     // re-execution and never populate or serve the physical-plan cache, since a cached
     // plan would keep serving the first execution's frozen values.
     bool hasBakedParameters = false;
-    // Catalog::getPlanVersion() the logical plan was bound against. If the catalog changed
-    // (e.g. ALTER TABLE ADD) or a checkpoint renumbered column IDs since prepare, the cached
-    // logical/physical plan is stale and must be rebound (see
-    // https://github.com/LadybugDB/ladybug/issues/1158).
+    // Database::getGlobalCatalogPlanVersion() the logical plan was bound against. Covers main,
+    // named-graph, and attached-DB DDL commits as well as checkpoint column renumberings (see
+    // https://github.com/LadybugDB/ladybug/issues/1158 and #1883).
     uint64_t planVersion = 0;
+    // Active graph and attached-DB identity when the logical plan was bound. Switching graphs
+    // (USE GRAPH) or default attached DB invalidates the cached logical/physical plan.
+    std::string activeGraphName;
+    std::string activeAttachedDBName;
     // Catalog versions advance at commit. A plan bound after transaction-local DDL (including
     // dynamic LIST partition creation) must also be rebound after later writes or rollback.
     bool hasUncommittedCatalogChanges = false;
+    // Set when an execution failed before a plan was bound for its parameter values, which the
+    // statement may already hold. The plan above is still the one bound for earlier values, so it
+    // must not serve an execution that passes the same values again. Guarded by
+    // ClientContext::mtx.
+    bool needsRebind = false;
+    // Multi-database write tracking & cache invalidation (DuckDB StatementProperties-style).
+    bool usesAttachedDatabase = false;
+    bool modifiesNativeDatabase = false;
+    std::vector<std::pair<std::string, transaction::DatabaseModificationType>>
+        modifiedAttachedDatabases;
 
     // Pool of cloned physical plans ready for reuse, keyed by executing thread.
     // Cloning the cached template per execution costs hundreds of small allocations
     // (operators, evaluators, print infos, schemas); pooled plans are reset via
     // prepareForReuse() and reused instead. Capped per thread: deeper reentrancy
     // (nested same-statement execution) falls back to fresh clones. Guarded by
-    // physicalPlanPoolMutex; entries are dropped with the statement.
+    // physicalPlanPoolMutex; entries are dropped with the statement, on rebind and after a
+    // failed execution.
     // Thread affinity is a perf hint only: plans are interchangeable across threads.
     // A stale entry from an exited thread is therefore safe to hand to a new thread
     // whose std::thread::id happens to compare equal, and empty per-thread vectors

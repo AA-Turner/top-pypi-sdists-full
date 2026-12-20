@@ -46,6 +46,7 @@ class SdkLocale(StrEnum):
     RU_RU = "ru-RU"
     ID_ID = "id-ID"
     NO_NO = "no-NO"
+    MR_IN = "mr-IN"
     MR_MR = "mr-MR"
     ZH_TW = "zh-TW"
     SV_SE = "sv-SE"

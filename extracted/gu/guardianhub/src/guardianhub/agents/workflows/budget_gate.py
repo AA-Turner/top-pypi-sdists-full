@@ -1,5 +1,5 @@
 """
-Mission budgets, step 1 (shadow). Plan: docs/plans/active/mission-gates-purpose-and-runtime.md (guardianhub), part 2
+Mission budgets, step 1 (shadow). Plan: docs/plans/completed/mission-gates-purpose-and-runtime.md (guardianhub), part 2
 step 5.
 
 Every LLM call made inside a mission phase or step is counted per mission (agents/mission_usage.py): its cost (LiteLLM's
@@ -10,12 +10,14 @@ checkpoints the workflow compares the count with the mission's budget:
     warn    80% of either limit or more
     over    100% of either limit or more
 
-Shadow only: nothing holds or stops. A band reached for the first time is a timeline card ("would hold" when over),
+Shadow unless the runtime policy enforces it (agents/governance.py: mode "enforce" with budget.on_over "hold"):
+then "over" holds the mission for a person (a RUNTIME_BUDGET gate, mission_skeleton._enforce_budget). A band reached for the first time is a timeline card ("would hold" when over),
 and the totals at the end are the ledger row lifecycle.usage and the score budget.used on the mission's trace, so the
 limits can be set from what missions actually use before a hold is switched on.
 
-Limits: the mission's metadata (budget_usd, budget_tokens; later runtime_policy on gateway profiles), else the agent's
-MISSION_BUDGET_USD / MISSION_BUDGET_TOKENS (read in the activity, never in the workflow). A limit of 0 is no limit.
+Limits: the runtime policy's budget (the gateway profile's runtime_policy, tightened by the DNA), else the legacy
+metadata keys budget_usd / budget_tokens, else the agent's MISSION_BUDGET_USD / MISSION_BUDGET_TOKENS (read in the
+activity, never in the workflow). A limit of 0 is no limit.
 Pure functions: the workflow (mission_skeleton) is deterministic and these are unit-tested.
 """
 from __future__ import annotations
@@ -84,14 +86,17 @@ def summary(check: Dict[str, Any]) -> str:
 def timeline_event(check: Dict[str, Any], checkpoint: str) -> Dict[str, Any]:
     """The mission timeline card when a band is reached for the first time."""
     name = check.get("band")
-    title = {"warn": "Budget nearly used", "over": "Over budget: would hold (not enforced yet)"}.get(name, "Budget")
+    shadow = check.get("shadow", True)
+    title = {"warn": "Budget nearly used",
+             "over": "Over budget: would hold (not enforced)" if shadow else "Over budget"}.get(name, "Budget")
     return {
         "kind": "card",
         "status": "info",
         "source": "gate",
         "title": title,
         "detail": f"At {checkpoint}: {summary(check)}",
-        "data": {"type": "budget", "band": name, "checkpoint": checkpoint, "shadow": True,
+        "data": {"type": "budget", "band": name, "checkpoint": checkpoint, "shadow": shadow,
+                 "profile": check.get("profile"),
                  "ratio": check.get("ratio"), "usage": check.get("usage"), "limits": check.get("limits")},
     }
 

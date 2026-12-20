@@ -2,9 +2,9 @@ import { app } from "../../scripts/app.js";
 import { $el } from "../../scripts/ui.js";
 import { 
 	manager_instance, rebootAPI, 
-	fetchData, md5, icons, show_message, customAlert, infoToast, showTerminal,
+	fetchData, md5, icons, show_message, show_no_connection, NO_CONNECTION, failureReason, customAlert, infoToast, showTerminal,
 	storeColumnWidth, restoreColumnWidth, loadCss, generateUUID,
-	sanitizeHTML, sanitizeUrl
+	sanitizeHTML, sanitizeUrl, getDialogTheme, textOfHTML, outcomeKind, refusedMessage
 } from  "./common.js";
 
 // Model names and descriptions are server-escaped; other fields are raw.
@@ -293,16 +293,16 @@ export class ModelManager {
 	renderGrid() {
 
 		// update theme
-		const colorPalette = this.app.ui.settings.settingsValues['Comfy.ColorPalette'];
+		const theme = getDialogTheme(this.app);
 		Array.from(this.element.classList).forEach(cn => {
 			if (cn.startsWith("cmm-manager-")) {
 				this.element.classList.remove(cn);
 			}
 		});
-		this.element.classList.add(`cmm-manager-${colorPalette}`);
+		this.element.classList.add(`cmm-manager-${theme}`);
 
 		const options = {
-			theme: colorPalette === "light" ? "" : "dark"
+			theme: theme === "light" ? "" : "dark"
 		};
 
 		const rows = this.modelList || [];
@@ -477,30 +477,40 @@ export class ModelManager {
 		batch['batch_id'] = batch_id;
 		this.install_contexts.set(batch_id, {btn: btn, targets: target_items, queued: false});
 
-		let failed;
+		let failed, reasons, answered;
 		try {
-			const { data, error } = await fetchData(`/v2/manager/queue/batch`, {
+			const res = await api.fetchApi(`/v2/manager/queue/batch`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(batch)
 			});
-			if (error) throw error;
+			answered = true;
+			if (res.status != 200) throw new Error(await failureReason(res));
+			const data = await res.json();
 			if (!Array.isArray(data?.failed)) throw new Error('Invalid batch response.');
-			failed = data.failed;
+			({ failed, reasons = {} } = data);
 		} catch (error) {
-			errorMsg = `Failed to submit installation request: ${sanitizeHTML(String(error))}`;
+			if (answered) {
+				errorMsg = `Request to the queue failed: ${sanitizeHTML(error.message)}`;
+				show_message({ kind: "error", title: "Request to the queue failed", text: "The queue may still have taken it.", hint: "Check the list before you try again.", detail: error.message });
+			}
+			else {
+				errorMsg = NO_CONNECTION;
+				show_no_connection(error);
+			}
 			this.showError(errorMsg);
-			show_message("[Installation Errors]\n" + errorMsg);
 			this.endInstall(batch_id);
 			return;
 		}
+		const refused = [];
 		for (const id of failed) {
 			const item = target_items.find(item => item.originalData.id === id);
 			errorMsg += `[FAIL] ${item?.name ?? sanitizeHTML(String(id))}\n`;
+			refused.push({ name: item ? textOfHTML(item.name) : id, refusal: reasons[id] });
 		}
 		if (errorMsg) {
 			this.showError(errorMsg);
-			show_message("[Installation Errors]\n" + errorMsg);
+			show_message(refusedMessage(refused.length > 1 ? "Models not installed" : "Model not installed", refused, target_items.length));
 		}
 
 		showTerminal();
@@ -615,31 +625,47 @@ export class ModelManager {
 	async onQueueCompleted(info) {
 		let self = ModelManager.instance;
 
-		if(!self?.install_contexts.has(info.batch_id)) {
+		const context = self?.install_contexts.get(info.batch_id);
+		if(!context) {
 			return;
 		}
-		self.endInstall(info.batch_id);
 
 		const result = info.model_result ?? {};
 
 		let errorMsg = "";
+		const failures = [];
 
 		for(let hash in result){
 			let v = result[hash];
 
-			if(v != 'success')
+			if(v != 'success') {
 				errorMsg += sanitizeHTML(String(v)) + '\n';
+				const item = self.grid.getRowItemBy("hash", hash);
+				failures.push({ name: item ? textOfHTML(item.name) : hash, reason: String(v) });
+				if(item) {
+					item.refresh = false;
+					self.grid.updateRow(item);
+				}
+			}
 		}
+		self.endInstall(info.batch_id);
 
+		const total = Object.keys(result).length;
 		if (errorMsg) {
 			self.showError(errorMsg);
-			show_message("Installation Error:\n"+errorMsg);
+			const installed = total - failures.length;
+			show_message({
+				kind: outcomeKind(failures.length, total),
+				title: failures.length > 1 ? "Models not installed" : "Model not installed",
+				text: installed > 0 ? `${installed} of ${total} models were installed.` : undefined,
+				lists: [{ items: failures }]
+			});
 		} else {
-			self.showStatus(`Install ${Object.keys(result).length} models successfully`);
+			self.showStatus(`Install ${total} models successfully`);
 		}
 
-		self.showRefresh();
-		if (!errorMsg) {
+		if(failures.length < total) {
+			self.showRefresh();
 			self.showMessage(`To apply the installed model, please click the 'Refresh' button.`, "red")
 		}
 

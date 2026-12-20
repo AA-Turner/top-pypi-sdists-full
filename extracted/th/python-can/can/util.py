@@ -2,9 +2,9 @@
 Utilities and configuration file parsing.
 """
 
-import contextlib
 import copy
 import functools
+import inspect
 import json
 import logging
 import os
@@ -12,19 +12,15 @@ import os.path
 import platform
 import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from configparser import ConfigParser
 from time import get_clock_info, perf_counter, time
 from typing import (
     Any,
-    Callable,
-    Optional,
+    ParamSpec,
     TypeVar,
-    Union,
     cast,
 )
-
-from typing_extensions import ParamSpec
 
 import can
 
@@ -50,7 +46,7 @@ elif platform.system() == "Windows" or platform.python_implementation() == "Iron
 
 
 def load_file_config(
-    path: Optional[typechecking.StringPathLike] = None, section: str = "default"
+    path: typechecking.StringPathLike | None = None, section: str = "default"
 ) -> dict[str, str]:
     """
     Loads configuration from file with following content::
@@ -83,7 +79,7 @@ def load_file_config(
     return _config
 
 
-def load_environment_config(context: Optional[str] = None) -> dict[str, str]:
+def load_environment_config(context: str | None = None) -> dict[str, str]:
     """
     Loads config dict from environmental variables (if set):
 
@@ -120,9 +116,9 @@ def load_environment_config(context: Optional[str] = None) -> dict[str, str]:
 
 
 def load_config(
-    path: Optional[typechecking.StringPathLike] = None,
-    config: Optional[dict[str, Any]] = None,
-    context: Optional[str] = None,
+    path: typechecking.StringPathLike | None = None,
+    config: dict[str, Any] | None = None,
+    context: str | None = None,
 ) -> typechecking.BusConfig:
     """
     Returns a dict with configuration details which is loaded from (in this order):
@@ -176,13 +172,11 @@ def load_config(
 
     # Use the given dict for default values
     config_sources = cast(
-        "Iterable[Union[dict[str, Any], Callable[[Any], dict[str, Any]]]]",
+        "Iterable[dict[str, Any] | Callable[[Any], dict[str, Any]]]",
         [
             given_config,
             can.rc,
-            lambda _context: load_environment_config(  # pylint: disable=unnecessary-lambda
-                _context
-            ),
+            load_environment_config,
             lambda _context: load_environment_config(),
             lambda _context: load_file_config(path, _context),
             lambda _context: load_file_config(path),
@@ -191,7 +185,7 @@ def load_config(
 
     # Slightly complex here to only search for the file config if required
     for _cfg in config_sources:
-        cfg = _cfg(context) if callable(_cfg) else _cfg
+        cfg = dict(_cfg(context) if callable(_cfg) else _cfg)
         # remove legacy operator (and copy to interface if not already present)
         if "bustype" in cfg:
             if "interface" not in cfg or not cfg["interface"]:
@@ -239,15 +233,24 @@ def _create_bus_config(config: dict[str, Any]) -> typechecking.BusConfig:
         else:
             raise TypeError("Port config must be string or integer!")
 
-        if not 0 < port < 65535:
-            raise ValueError("Port config must be inside 0-65535 range!")
+        if not 0 < port <= 65535:
+            raise ValueError("Port config must be inside 1-65535 range!")
 
-    if "timing" not in config:
-        if timing := _dict2timing(config):
-            config["timing"] = timing
+    if "timing" not in config and (timing := _dict2timing(config)):
+        config["timing"] = timing
 
     if "fd" in config:
         config["fd"] = config["fd"] not in (0, False)
+
+    if "listen_only" in config and config["listen_only"] is None:
+        # not requested
+        del config["listen_only"]
+    elif "listen_only" in config:
+        if isinstance(config["listen_only"], str):
+            raise ValueError(
+                f"listen_only config must be a boolean, got {config['listen_only']!r}"
+            )
+        config["listen_only"] = config["listen_only"] not in (0, False)
 
     if "state" in config and not isinstance(config["state"], can.BusState):
         try:
@@ -258,11 +261,14 @@ def _create_bus_config(config: dict[str, Any]) -> typechecking.BusConfig:
     return cast("typechecking.BusConfig", config)
 
 
-def _dict2timing(data: dict[str, Any]) -> Union[BitTiming, BitTimingFd, None]:
+def _dict2timing(data: dict[str, Any]) -> BitTiming | BitTimingFd | None:
     """Try to instantiate a :class:`~can.BitTiming` or :class:`~can.BitTimingFd` from
-    a dictionary. Return `None` if not possible."""
+    a dictionary. Return `None` if not possible.
 
-    with contextlib.suppress(ValueError, TypeError):
+    If all parameters are present but do not form a valid bit timing, a warning
+    is logged before returning `None`."""
+
+    try:
         if set(typechecking.BitTimingFdDict.__annotations__).issubset(data):
             return BitTimingFd(
                 **{
@@ -271,7 +277,7 @@ def _dict2timing(data: dict[str, Any]) -> Union[BitTiming, BitTimingFd, None]:
                 },
                 strict=False,
             )
-        elif set(typechecking.BitTimingDict.__annotations__).issubset(data):
+        if set(typechecking.BitTimingDict.__annotations__).issubset(data):
             return BitTiming(
                 **{
                     key: int(data[key])
@@ -279,6 +285,8 @@ def _dict2timing(data: dict[str, Any]) -> Union[BitTiming, BitTimingFd, None]:
                 },
                 strict=False,
             )
+    except (ValueError, TypeError) as exc:
+        log.warning("Ignoring invalid bit timing parameters: %s", exc)
 
     return None
 
@@ -325,7 +333,7 @@ def dlc2len(dlc: int) -> int:
     return CAN_FD_DLC[dlc] if dlc <= 15 else 64
 
 
-def channel2int(channel: Optional[typechecking.Channel]) -> Optional[int]:
+def channel2int(channel: typechecking.Channel | None) -> int | None:
     """Try to convert the channel to an integer.
 
     :param channel:
@@ -348,8 +356,8 @@ T1 = TypeVar("T1")
 
 def deprecated_args_alias(
     deprecation_start: str,
-    deprecation_end: Optional[str] = None,
-    **aliases: Optional[str],
+    deprecation_end: str | None = None,
+    **aliases: str | None,
 ) -> Callable[[Callable[P1, T1]], Callable[P1, T1]]:
     """Allows to rename/deprecate a function kwarg(s) and optionally
     have the deprecated kwarg(s) set as alias(es)
@@ -399,9 +407,9 @@ def deprecated_args_alias(
 def _rename_kwargs(
     func_name: str,
     start: str,
-    end: Optional[str],
+    end: str | None,
     kwargs: dict[str, Any],
-    aliases: dict[str, Optional[str]],
+    aliases: dict[str, str | None],
 ) -> None:
     """Helper function for `deprecated_args_alias`"""
     for alias, new in aliases.items():
@@ -426,6 +434,41 @@ def _rename_kwargs(
                 kwargs[new] = value
 
             warnings.warn(deprecation_notice, DeprecationWarning, stacklevel=3)
+
+
+def _warn_listen_only_deprecated(
+    deprecated_usage: str, replacement: str | None = "'listen_only=True'"
+) -> None:
+    """Emit the deprecation warning for a legacy way to request listen-only mode.
+
+    :param deprecated_usage:
+        Description of the deprecated usage, e.g. ``"The 'monitor' argument"``.
+    :param replacement:
+        Description of what to use instead, or ``None`` if there is no replacement.
+    """
+    message = (
+        f"{deprecated_usage} is deprecated since python-can v4.7.0, and "
+        f"scheduled for removal in python-can v5.0.0."
+    )
+    if replacement is not None:
+        message += f" Use {replacement} instead."
+
+    # attribute the warning to the first frame outside of python-can or to a
+    # python-can script run as __main__, so that the default filters show it
+    package_dir = os.path.join(os.path.dirname(can.__file__), "")
+    frame = inspect.currentframe()
+    stacklevel = 1
+    while (
+        frame is not None
+        and frame.f_code.co_filename.startswith(package_dir)
+        and frame.f_globals.get("__name__") != "__main__"
+    ):
+        frame = frame.f_back
+        stacklevel += 1
+    if frame is None:
+        # called from python-can only, attribute it to the direct caller
+        stacklevel = 2
+    warnings.warn(message, DeprecationWarning, stacklevel=stacklevel)
 
 
 T2 = TypeVar("T2", BitTiming, BitTimingFd)
@@ -501,7 +544,7 @@ def time_perfcounter_correlation() -> tuple[float, float]:
     return t1, performance_counter
 
 
-def cast_from_string(string_val: str) -> Union[str, int, float, bool]:
+def cast_from_string(string_val: str) -> str | int | float | bool:
     """Perform trivial type conversion from :class:`str` values.
 
     :param string_val:

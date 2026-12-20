@@ -26,6 +26,7 @@ from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
@@ -316,7 +317,7 @@ def _ordered_bound_status(
 
 
 def _top_level_constraint_calls(
-    annotation: ast.expr, imports: ImportIndex, aliases: dict[str, ast.expr]
+    annotation: ast.expr, imports: ImportIndex, aliases: Mapping[str, ast.expr]
 ) -> _ConstraintCalls:
     annotation = _resolve_alias(annotation, aliases, frozenset())
     if isinstance(annotation, ast.Call) and imports.resolves(
@@ -441,12 +442,18 @@ def _bound_updates(call: ast.Call, imports: ImportIndex) -> _BoundSpec | None:
     gt_keyword = next((keyword for keyword in call.keywords if keyword.arg == "gt"), None)
     ge = _literal_value(ge_keyword.value) if ge_keyword is not None else None
     gt = _literal_value(gt_keyword.value) if gt_keyword is not None else None
-    if imports.resolves(call.func, sources=_ANNOTATED_TYPES_SOURCES, symbol="Ge") and call.args:
-        ge_keyword = call.args[0]
-        ge = _literal_value(call.args[0])
-    elif imports.resolves(call.func, sources=_ANNOTATED_TYPES_SOURCES, symbol="Gt") and call.args:
-        gt_keyword = call.args[0]
-        gt = _literal_value(call.args[0])
+    if imports.resolves(call.func, sources=_ANNOTATED_TYPES_SOURCES, symbol="Ge"):
+        if call.args:
+            ge_keyword = call.args[0]
+            ge = _literal_value(call.args[0])
+        elif ge_keyword is None:
+            return None
+    elif imports.resolves(call.func, sources=_ANNOTATED_TYPES_SOURCES, symbol="Gt"):
+        if call.args:
+            gt_keyword = call.args[0]
+            gt = _literal_value(call.args[0])
+        elif gt_keyword is None:
+            return None
     elif not is_keyword_constraint:
         return None
     ge_value = _numeric_value(ge)
@@ -459,7 +466,7 @@ def _bound_updates(call: ast.Call, imports: ImportIndex) -> _BoundSpec | None:
     )
 
 
-def _resolve_alias(annotation: ast.expr, aliases: dict[str, ast.expr], resolving: frozenset[str]) -> ast.expr:
+def _resolve_alias(annotation: ast.expr, aliases: Mapping[str, ast.expr], resolving: frozenset[str]) -> ast.expr:
     if isinstance(annotation, ast.Name) and annotation.id in aliases and annotation.id not in resolving:
         return _resolve_alias(aliases[annotation.id], aliases, resolving | {annotation.id})
     return annotation
@@ -539,7 +546,7 @@ def _validated_fields(cls: ast.ClassDef, imports: ImportIndex) -> _ValidatedFiel
     return _ValidatedFields(names=frozenset(fields), validates_all=validates_all)
 
 
-def _is_class_var(annotation: ast.expr, imports: ImportIndex, aliases: dict[str, ast.expr]) -> bool:
+def _is_class_var(annotation: ast.expr, imports: ImportIndex, aliases: Mapping[str, ast.expr]) -> bool:
     resolved = _resolve_alias(annotation, aliases, frozenset())
     return isinstance(resolved, ast.Subscript) and imports.resolves(
         resolved.value, sources=_TYPING_SOURCES, symbol="ClassVar"
@@ -607,7 +614,7 @@ def _field_contract(
 
 
 def _annotated_metadata(
-    annotation: ast.expr, imports: ImportIndex, aliases: dict[str, ast.expr]
+    annotation: ast.expr, imports: ImportIndex, aliases: Mapping[str, ast.expr]
 ) -> tuple[ast.expr, ...]:
     resolved = _resolve_alias(annotation, aliases, frozenset())
     if not isinstance(resolved, ast.Subscript) or not imports.resolves(

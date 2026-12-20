@@ -65,13 +65,29 @@ def host_master(t):
     return host
 
 
+def device_cast_into(master, out):
+    "Copy ``master`` into the pre-allocated ``out`` tensor with no device transient."
+    import torch
+
+    if (
+        master.device.type == "cpu"
+        and out.device.type != "cpu"
+        and master.dtype != out.dtype
+        and not (torch.cuda.is_available() and torch.cuda.is_current_stream_capturing())
+    ):
+        # Cast on CPU before the H2D copy so no fp32 transient lands on the device.
+        out.copy_(master.to(out.dtype))
+    else:
+        out.copy_(master)
+    return out
+
+
 def device_cast(master, device, dtype):
     "Return the master on the device at the requested dtype."
     import torch
 
-    dev = torch.device(device)
-    on_dev = master if master.device == dev else master.to(device=dev)
-    return on_dev.to(dtype)
+    out = torch.empty(master.shape, dtype=dtype, device=device)
+    return device_cast_into(master, out)
 
 
 def vq2_lut_bytes() -> int:
@@ -87,6 +103,7 @@ __all__ = [
     "TkvMemoryPlan",
     "cast_slab",
     "device_cast",
+    "device_cast_into",
     "held_now",
     "host_master",
     "persistent_cast",

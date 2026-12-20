@@ -1,8 +1,12 @@
-"""Spec 161, D-201: the one renderer of the read commands' answers (`items show N`'s, D-205). It
-is generic and knows no field: `json_of` serializes every field of an answer, named as the answer
-names it, nothing added, dropped or renamed; `text_of` prints one labelled line for each field a
-`views.View` names, from that field's value alone, and every field under `-v`. So no text line
-exists without a JSON field behind it.
+"""Spec 161, D-201, refined by D-213 for the graph (spec 162 section 5): the renderer of the read
+commands' answers. `json_of` is generic and knows no field: it serializes every field of an
+answer, named as the answer names it, nothing added, dropped or renamed. `graph_text` prints a
+`model.ItemGraph` as text: it knows the graph's shape (its nodes, edges and take), which a tree
+of it needs, and no view (spec 163).
+
+Spec 163 (D-214): the views, `view_<name>` for each `views.GraphView`, each a pure function from
+the graph to a graph of the same shape that either format then prints. They know the graph's
+shape and walk it as `graph_text`'s trees do, so a view's tree prints as the whole graph's.
 
 It reads nothing: no GitHub, no cache, no clock (S-161-16). A command builds its answer, picks
 its format with `chosen` and prints `render`'s string.
@@ -11,10 +15,10 @@ its format with `chosen` and prints `render`'s string.
 import dataclasses
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import Enum, StrEnum
 
-from shipmill.views import VIEWS, View, fields_of
+from shipmill.model import Edge, EdgeType, ItemGraph, ItemRef, Kind, Node
 
 
 class Format(StrEnum):
@@ -49,15 +53,27 @@ def plain(value: object) -> object:
             return str(value)
         return {f.name: plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
     if isinstance(value, Mapping):
-        if not all(isinstance(k, str) for k in value):
-            raise TypeError("an answer's mapping is keyed by text alone, so no two keys print as one")
-        return {k: plain(v) for k, v in value.items()}
+        found = {key_of(k): plain(v) for k, v in value.items()}
+        if len(found) != len(value):
+            raise TypeError("an answer's mapping prints each key as its own text, so no two keys print as one")
+        return found
     if isinstance(value, (tuple, list)):
         return [plain(v) for v in value]
     isoformat = getattr(value, "isoformat", None)
     if callable(isoformat):
         return isoformat()
     raise TypeError(f"an answer's field holds a {type(value).__name__}, which has no JSON form")
+
+
+def key_of(key: object) -> str:
+    """S-162-2: a mapping's key as JSON holds it: text as it is, and a value the model spells as
+    text (an item's ref, so a graph's `nodes` print keyed `owner/name#N`) that text; any other key
+    is refused"""
+    if isinstance(key, str):
+        return key
+    if dataclasses.is_dataclass(key) and not isinstance(key, type) and "__str__" in type(key).__dict__:
+        return str(key)
+    raise TypeError(f"an answer's mapping is keyed by text, or a value spelled as text, not a {type(key).__name__}")
 
 
 def json_of(answer: object) -> dict[str, object]:
@@ -97,41 +113,236 @@ def shown(value: object) -> str:
     return json.dumps(value, separators=(", ", ": "))
 
 
-def lines_of(value: object) -> View | None:
-    """S-161-31: the View a field's entries print by, one line each, when the field holds entries
-    of a type a View declares (a line, `views.LINE`); None for any other field"""
-    if not isinstance(value, tuple) or not value:
-        return None
-    kinds = {type(v) for v in value}
-    found = [v for v in VIEWS if v.answer in kinds]
-    if not found:
-        return None
-    if len(kinds) != 1:
-        raise TypeError(f"a field's lines are of one type, got {sorted(k.__name__ for k in kinds)}")
-    return found[0]
+# -- spec 162 section 5: the graph as text
 
 
-def text_of(answer: object, view: View, *, verbose: bool = False) -> str:
-    """S-161-21: one `<field>: <value>` line for each field the View's text names, in that order,
-    every field of the answer under verbose; S-161-31: a field that holds lines prints its name,
-    then one indented line per entry, that line's View's fields in order"""
-    if type(answer) is not view.answer:
-        raise TypeError(f"the View of {view.answer.__name__} can't print a {type(answer).__name__}")
-    names = fields_of(view.answer) if verbose else view.text
-    printed = []
-    for name in names:
-        value = getattr(answer, name)
-        line = lines_of(value)
-        if line is None or not isinstance(value, tuple):
-            printed.append(f"{name}: {shown(plain(value))}\n")
-            continue
-        entries = (" ".join(shown(plain(getattr(v, f))) for f in line.text) for v in value)
-        printed.append(f"{name}:\n" + "".join(f"  {e}\n" for e in entries))
+def taken(node: Node) -> str:
+    """`take=<answer>/<action>`, or `take=-` for a truncated node"""
+    return "take=-" if node.take is None else f"take={node.take.answer.value}/{node.take.action.value}"
+
+
+def tree_line(graph: ItemGraph, edge_type: EdgeType, ref: ItemRef, depth: int, clears: str | None, mark: str) -> str:
+    """Section 5: one tree line, two spaces per depth: the edge's type, the node's ref (`#N` in the
+    root's repo), its state, holder and take, the edge's clears, its needs and labels when not
+    empty, then truncated, cycle, unread or seen, then its title"""
+    node = graph.nodes[ref]
+    words = [edge_type.value, ref.shown(graph.root), shown(node.state), shown(plain(node.holder)), taken(node)]
+    if clears is not None:
+        words.append(escaped(clears))
+    if node.needs:
+        words.append("needs=" + "; ".join(escaped(n) for n in node.needs))
+    if node.labels:
+        words.append("[" + ", ".join(escaped(label) for label in node.labels) + "]")
+    if node.truncated:
+        words.append("(truncated)")
+    if mark:
+        words.append(mark)
+    if node.unread is not None:
+        words.append(f"(unread: {escaped(node.unread)})")
+    if node.title is not None:
+        words.append(escaped(node.title))
+    return "  " * depth + " ".join(words) + "\n"
+
+
+def passes(graph: ItemGraph, ref: ItemRef) -> bool:
+    """A tree goes on through the root and an open expanded node alone"""
+    node = graph.nodes[ref]
+    return ref == graph.root or (node.open is True and not node.truncated)
+
+
+Step = Callable[[ItemGraph, ItemRef], list[tuple[Edge, ItemRef]]]
+
+
+def walked(graph: ItemGraph, step: Step, under: bool = False) -> list[tuple[int, Edge, ItemRef, str]]:
+    """Section 5: one tree from the root along step, through open expanded nodes, as its lines'
+    depth, edge, node and mark; a node seen before in the tree comes again with `(seen)` and
+    nothing under it; with under, each member's closing pull requests come under it. The tree
+    `graph_text` prints and the part of the graph a view keeps (spec 163)"""
+    found: list[tuple[int, Edge, ItemRef, str]] = []
+    seen = {graph.root}
+
+    def visit(ref: ItemRef, depth: int) -> None:
+        for edge, other in step(graph, ref):
+            mark = "(cycle)" if edge.cycle else ""
+            if other in seen:
+                found.append((depth, edge, other, f"{mark} (seen)".strip()))
+                continue
+            seen.add(other)
+            found.append((depth, edge, other, mark))
+            if under:
+                for closer in graph.edges:
+                    if closer.type is EdgeType.CLOSES and closer.dst == other:
+                        found.append((depth + 1, closer, closer.src, ""))
+            if passes(graph, other) or member_project(graph, ref, other):
+                visit(other, depth + 1)
+
+    visit(graph.root, 1)
+    return found
+
+
+def tree(graph: ItemGraph, step: Step, under: bool = False) -> list[str]:
+    """Section 5: the tree's lines, two spaces per depth"""
+    return [tree_line(graph, e.type, ref, depth, e.clears, mark) for depth, e, ref, mark in walked(graph, step, under)]
+
+
+def ahead(graph: ItemGraph, ref: ItemRef) -> list[tuple[Edge, ItemRef]]:
+    """The `waits on` tree's step: the blocking edges out of ref"""
+    return [(e, e.dst) for e in graph.edges if e.src == ref and e.type.blocking]
+
+
+def behind(graph: ItemGraph, ref: ItemRef) -> list[tuple[Edge, ItemRef]]:
+    """The `waited by` tree's step: the blocking edges into ref"""
+    return [(e, e.src) for e in graph.edges if e.dst == ref and e.type.blocking]
+
+
+def members(graph: ItemGraph, ref: ItemRef) -> list[tuple[Edge, ItemRef]]:
+    """The `members` tree's step: the `part_of` edges into ref; past a node that doesn't pass (a
+    goal's closed plan), its open members labelled project alone"""
+    found = [(e, e.src) for e in graph.edges if e.dst == ref and e.type is EdgeType.PART_OF]
+    if ref == graph.root or passes(graph, ref):
+        return found
+    return [(e, r) for e, r in found if graph.nodes[r].open is True and "project" in graph.nodes[r].labels]
+
+
+def member_project(graph: ItemGraph, parent: ItemRef, ref: ItemRef) -> bool:
+    """Section 2's members walk, for a goal root: a closed plan of the goal passes to its open
+    members labelled project"""
+    return (
+        graph.root.goal is not None
+        and parent == graph.root
+        and graph.nodes[ref].open is False
+        and graph.nodes[ref].kind is Kind.ISSUE
+    )
+
+
+def graph_text(graph: ItemGraph) -> str:
+    """S-162-18, spec 162 section 5: the root's line, its take line and one line per `because`
+    entry; the `waits on`, `members` and `waited by` trees under their headings; the `part of`,
+    `closed by`, `closes` (a pull request root) and `by` (a goal root) lines, each left out when
+    empty; then the `cache` line as spec 161's text printed it (S-161-36). It reads the graph alone"""
+    root = graph.nodes[graph.root]
+    title = "" if root.title is None else f" {escaped(root.title)}"
+    kind = "none" if root.kind is None else root.kind.value
+    head = f"{graph.root} {kind} {shown(root.state)} {shown(plain(root.holder))} {taken(root)}{title}\n"
+    printed = [head]
+    if root.take is not None:
+        when = "" if root.take.when is None else f" when={root.take.when.isoformat()}"
+        printed.append(f"take: {root.take.answer.value} {root.take.action.value}{when}\n")
+        for b in root.take.because:
+            on = "" if b.on is None else f" {b.on.shown(graph.root)}"
+            reason, clears = escaped(b.reason), escaped(b.clears)
+            printed.append(f"  {escaped(b.clause)}{on}: {reason}; clears {clears}; who {b.who.value}\n")
+    for heading, step, under in (("waits on", ahead, False), ("members", members, True), ("waited by", behind, False)):
+        lines = tree(graph, step, under)
+        if lines:
+            printed += [f"{heading}:\n", *lines]
+    ancestors: list[ItemRef] = []
+    level = [graph.root]
+    while level:
+        level = sorted(
+            {e.dst for r in level for e in graph.edges if e.src == r and e.type is EdgeType.PART_OF}
+            - {graph.root, *ancestors}
+        )
+        ancestors += level
+    named = (
+        ("part of", ancestors),
+        ("closed by", [e.src for e in graph.edges if e.type is EdgeType.CLOSES and e.dst == graph.root]),
+        ("closes", [e.dst for e in graph.edges if e.type is EdgeType.CLOSES and e.src == graph.root]),
+    )
+    for heading, refs in named:
+        if refs:
+            printed.append(f"{heading}: " + ", ".join(r.shown(graph.root) for r in refs) + "\n")
+    if graph.root.goal is not None and graph.detail.by is not None:
+        printed.append(f"by: {escaped(graph.detail.by)}\n")
+    printed.append(f"cache: {shown(plain(graph.cache))}\n")
     return "".join(printed)
 
 
-def render(answer: object, view: View, how: Format, *, verbose: bool = False) -> str:
-    """The answer as the command prints it: its JSON on one line, or its text by its View"""
+# -- spec 163 (D-214): the views, each a pure function from the graph to a graph of the same shape
+
+
+def kept(graph: ItemGraph, edges: Iterable[Edge], refs: Iterable[ItemRef] = ()) -> ItemGraph:
+    """Spec 163 section 1: the graph with the same root, `as_of`, `detail` and `cache`, the given
+    edges and their ends, the root and refs as nodes, each node and edge whole and in the whole
+    graph's order"""
+    keys = {e.key for e in edges}
+    ends = {graph.root, *refs, *(r for e in graph.edges if e.key in keys for r in (e.src, e.dst))}
+    return ItemGraph(
+        graph.root,
+        graph.as_of,
+        {r: n for r, n in graph.nodes.items() if r in ends},
+        tuple(e for e in graph.edges if e.key in keys),
+        graph.detail,
+        graph.cache,
+    )
+
+
+def view_tree(graph: ItemGraph) -> ItemGraph:
+    """S-163-2: the whole graph, all four questions"""
+    return graph
+
+
+# spec 162 section 4: the edge a take's entry names, by its clause: out of the node, a blocking
+# clause's own type (a blocker's `waits_on`, or `stack` on a stack base), an unread relation's
+# (`waits_on`, or `part_of` for an unread parent); then into it, `part_of` from a sub-issue and
+# `closes` from a pull request in progress
+NAMED_BY: Mapping[str, tuple[EdgeType, ...]] = {
+    "blocker": (EdgeType.WAITS_ON, EdgeType.STACK),
+    "stack": (EdgeType.STACK, EdgeType.WAITS_ON),
+    "spec": (EdgeType.SPEC,),
+    "hold": (EdgeType.HOLD,),
+    "revert": (EdgeType.REVERT,),
+    "veto": (EdgeType.VETO,),
+    "unread": (EdgeType.WAITS_ON, EdgeType.PART_OF),
+}
+
+
+def named_edge(graph: ItemGraph, clause: str, on: ItemRef) -> Edge | None:
+    """The one edge between the root and on that the root's take entry of clause names; None
+    when the graph has none of them"""
+    out = {e.type: e for e in graph.edges if e.src == graph.root and e.dst == on}
+    into = {e.type: e for e in graph.edges if e.src == on and e.dst == graph.root}
+    for kind in NAMED_BY.get(clause, ()):
+        if kind in out:
+            return out[kind]
+    for kind in (EdgeType.PART_OF, EdgeType.CLOSES):
+        if kind in into:
+            return into[kind]
+    return None
+
+
+def view_take(graph: ItemGraph) -> ItemGraph:
+    """S-163-2, question 1: the root and, for each `because` entry of its take whose `on` is set,
+    that node and the edge spec 162 section 4 names for it; an entry with `on` null keeps nothing"""
+    take = graph.nodes[graph.root].take
+    named = [] if take is None else [b for b in take.because if b.on is not None and b.on in graph.nodes]
+    refs = [b.on for b in named if b.on is not None]
+    edges = [e for b in named if b.on is not None and (e := named_edge(graph, b.clause, b.on)) is not None]
+    return kept(graph, edges, refs)
+
+
+def view_waits(graph: ItemGraph) -> ItemGraph:
+    """S-163-2, question 3: the blocking edges reachable forward from the root, and their nodes"""
+    return kept(graph, (e for _, e, _, _ in walked(graph, ahead)))
+
+
+def view_waited_by(graph: ItemGraph) -> ItemGraph:
+    """S-163-2, question 2: the blocking edges reachable backward into the root, and their nodes"""
+    return kept(graph, (e for _, e, _, _ in walked(graph, behind)))
+
+
+def view_members(graph: ItemGraph) -> ItemGraph:
+    """S-163-2, question 4: the `part_of` edges reachable backward into the root, their nodes, and
+    the `closes` edges into the root and into each member, with the pull requests that close them"""
+    joined = [e for _, e, _, _ in walked(graph, members) if e.type is EdgeType.PART_OF]
+    closed = {graph.root, *(e.src for e in joined)}
+    return kept(graph, [*joined, *(e for e in graph.edges if e.type is EdgeType.CLOSES and e.dst in closed)])
+
+
+def render(answer: object, how: Format) -> str:
+    """The answer as the command prints it: its JSON on one line, or a graph's text"""
     if how is Format.JSON:
         return json.dumps(json_of(answer), allow_nan=False) + "\n"
-    return text_of(answer, view, verbose=verbose)
+    if not isinstance(answer, ItemGraph):
+        raise TypeError(f"text prints an item graph, not a {type(answer).__name__}")
+    return graph_text(answer)

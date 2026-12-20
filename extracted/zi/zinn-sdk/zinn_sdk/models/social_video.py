@@ -8,6 +8,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.social_video_aspect import SocialVideoAspect
 from ..models.social_video_status import SocialVideoStatus
 
 T = TypeVar("T", bound="SocialVideo")
@@ -25,6 +26,8 @@ class SocialVideo:
         brand_name (str): The brand on the clip's chip and end card; empty = the workspace's bio page title.
         accent (str): The brand colour (#rrggbb); empty = the bio page accent, else the house blue.
         button (str): The end card's button label; empty = the one the script writes.
+        aspect (SocialVideoAspect): The clip's shape: 9:16 (1080x1920, Reels/Shorts/TikTok), 1:1 (1080x1080, feed), 16:9
+            (1920x1080, YouTube/LinkedIn).
         title (str): The script's opening line once written.
         credits_quoted (int): The credits quoted when it was asked for.
         error (str): Why it failed (`plan`, `not_in_good_standing`, `no_source`, `unreachable`, `empty_page`,
@@ -43,6 +46,7 @@ class SocialVideo:
     brand_name: str
     accent: str
     button: str
+    aspect: SocialVideoAspect
     title: str
     credits_quoted: int
     error: str
@@ -68,6 +72,8 @@ class SocialVideo:
         accent = self.accent
 
         button = self.button
+
+        aspect = self.aspect.value
 
         title = self.title
 
@@ -100,6 +106,7 @@ class SocialVideo:
                 "brand_name": brand_name,
                 "accent": accent,
                 "button": button,
+                "aspect": aspect,
                 "title": title,
                 "credits_quoted": credits_quoted,
                 "error": error,
@@ -130,6 +137,8 @@ class SocialVideo:
         accent = d.pop("accent")
 
         button = d.pop("button")
+
+        aspect = SocialVideoAspect(d.pop("aspect"))
 
         title = d.pop("title")
 
@@ -172,6 +181,7 @@ class SocialVideo:
             brand_name=brand_name,
             accent=accent,
             button=button,
+            aspect=aspect,
             title=title,
             credits_quoted=credits_quoted,
             error=error,

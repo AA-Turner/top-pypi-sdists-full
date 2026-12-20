@@ -11,14 +11,19 @@ Exports:
     clone_repo(url, dest, progress=None) — clone a repository
     get_comfyui_tag(repo_path) — get describe --tags output
     setup_git_environment(git_exe) — configure git executable path
+    remove_stale_temp_packs(paths) — remove the temporary packs that fetches left in the clones
+    fetch_into(path)    — around a fetch or a pull into a clone: when it fails, its temporary pack does not stay
 """
 
+import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from abc import ABC, abstractmethod
 from collections import deque
 from datetime import datetime, timezone, timedelta
@@ -312,7 +317,39 @@ class GitRepo(ABC):
     def get_ref_object(self, ref_name: str): ...
 
     @abstractmethod
-    def stash(self): ...
+    def stash(self) -> bool:
+        """Stash the local changes. False when there was nothing that git stashes."""
+
+    @abstractmethod
+    def stash_pop(self): ...
+
+    @abstractmethod
+    def untracked_files(self) -> set: ...
+
+    @abstractmethod
+    def files_of(self, ref: str) -> set:
+        """The paths of the files of the commit `ref`. Empty when there is no such commit."""
+
+    def put_back(self, new_commit, untracked, stashed):
+        """Put the files back as they were before a pull of `new_commit` that failed: the committed ones, without the
+        files of `new_commit` that are on disk untracked and not in `untracked`, and with the stash popped when
+        `stashed`. A stash that does not fit stays, and the files are the committed ones."""
+        head = self.head_commit_hexsha
+        # a pull that stopped halfway leaves files of the new commit
+        self.reset_hard(head)
+        if new_commit:
+            for path in (self.untracked_files() & self.files_of(new_commit)) - untracked:
+                os.remove(os.path.join(self.working_dir, path))
+                folder = os.path.dirname(path)
+                while folder and not os.listdir(os.path.join(self.working_dir, folder)):
+                    os.rmdir(os.path.join(self.working_dir, folder))
+                    folder = os.path.dirname(folder)
+        if stashed:
+            try:
+                self.stash_pop()
+            except Exception:
+                self.reset_hard(head)
+                raise
 
     @abstractmethod
     def pull_ff_only(self): ...
@@ -404,6 +441,92 @@ class _RemoteProxy:
 
 
 # ===================================================================
+# Temporary packs
+# ===================================================================
+
+# A fetch writes the pack it receives to a temporary file in objects/pack and renames it when it is done: tmp_pack_<random> for
+# git, pack_git2_<hex> for libgit2. git leaves its file when the fetch fails in the middle of the pack, and both leave it when
+# their process ends during the fetch. `git gc` removes git's after two weeks and never libgit2's.
+_TEMP_PACK_PREFIXES = ('tmp_pack_', 'pack_git2_')
+# A fetch that runs keeps writing to its file, so one that nothing wrote to for this long is taken for the file of a fetch that is over.
+_STALE_TEMP_PACK_SECONDS = 3600
+_SECONDS_A_RUNNING_FETCH_WRITES_WITHIN = 2
+
+
+def _pack_folders(path):
+    """objects/pack of the clone at the path and of its submodules."""
+    git_dir = objects_in = os.path.join(path, '.git')
+    if os.path.isfile(git_dir):  # a submodule or a linked worktree: the file names the git folder
+        with open(git_dir, encoding='utf-8', errors='surrogateescape') as file:
+            git_dir = objects_in = os.path.join(path, file.read().strip().removeprefix('gitdir: '))
+        if os.path.isfile(os.path.join(git_dir, 'commondir')):  # a linked worktree has its objects in the clone it is of
+            with open(os.path.join(git_dir, 'commondir'), encoding='utf-8', errors='surrogateescape') as file:
+                objects_in = os.path.join(git_dir, file.read().strip())
+
+    folders = [os.path.join(objects_in, 'objects', 'pack')]
+    for folder, subfolders, files in os.walk(os.path.join(git_dir, 'modules')):
+        if 'HEAD' in files:  # the git folder of a submodule: below it are only those of its own submodules
+            folders.append(os.path.join(folder, 'objects', 'pack'))
+            subfolders[:] = [name for name in subfolders if name == 'modules']
+
+    return folders
+
+
+def _temp_packs(path):
+    """The temporary packs in the clone at the path and in its submodules; none when the path is no clone."""
+    try:
+        return {os.path.join(folder, name) for folder in _pack_folders(path) for name in os.listdir(folder) if name.startswith(_TEMP_PACK_PREFIXES)}
+    except OSError:
+        return set()
+
+
+def _remove_temp_packs(files, written_before):
+    """Remove those of the temporary packs that nothing wrote to since the time given.
+
+    Returns the number of files removed and their size in bytes.
+    """
+    count = size = 0
+    for file in files:
+        try:
+            status = os.stat(file)
+            if status.st_mtime < written_before:
+                try:
+                    os.unlink(file)
+                except PermissionError:  # git and libgit2 make the file read-only, and Windows does not delete such a file
+                    os.chmod(file, stat.S_IWRITE)
+                    os.unlink(file)
+                count += 1
+                size += status.st_size
+        except OSError:
+            continue
+
+    return count, size
+
+
+def remove_stale_temp_packs(paths):
+    """Remove the temporary packs that fetches which are over left in the clones at the paths; a path that is no clone is skipped.
+
+    Returns the number of files removed and their size in bytes.
+    """
+    return _remove_temp_packs(set().union(*map(_temp_packs, paths)), written_before=time.time() - _STALE_TEMP_PACK_SECONDS)
+
+
+@contextlib.contextmanager
+def fetch_into(path):
+    """Around a fetch or a pull into the clone at the path: when it fails, the temporary pack it wrote does not stay."""
+    before = _temp_packs(path)
+    _remove_temp_packs(before, written_before=time.time() - _STALE_TEMP_PACK_SECONDS)
+    try:
+        yield
+    except BaseException:
+        came, failed_at = _temp_packs(path) - before, time.time()
+        if came:
+            time.sleep(_SECONDS_A_RUNNING_FETCH_WRITES_WITHIN)
+            _remove_temp_packs(came, written_before=failed_at)
+        raise
+
+
+# ===================================================================
 # GitPython wrapper — 1:1 pass-throughs
 # ===================================================================
 
@@ -438,8 +561,7 @@ class _GitPythonRepo(GitRepo):
         return self._repo.active_branch.tracking_branch().remote_name
 
     def get_remote(self, name):
-        r = self._repo.remote(name=name)
-        return _RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
+        return self._remote(self._repo.remote(name=name))
 
     def has_ref(self, ref_name):
         return ref_name in self._repo.refs
@@ -451,8 +573,17 @@ class _GitPythonRepo(GitRepo):
         return self._repo.refs[ref_name].object.committed_datetime
 
     def list_remotes(self):
-        return [_RemoteProxy(r.name, r.url, r.fetch, getattr(r, 'pull', None))
-                for r in self._repo.remotes]
+        return [self._remote(r) for r in self._repo.remotes]
+
+    def _remote(self, r):
+        def into_the_clone(run):
+            def run_inside_fetch_into(*args, **kwargs):
+                with fetch_into(self._repo.working_dir):
+                    return run(*args, **kwargs)
+
+            return run_inside_fetch_into
+
+        return _RemoteProxy(r.name, r.url, into_the_clone(r.fetch), into_the_clone(r.pull))
 
     def get_remote_url(self, index_or_name):
         if isinstance(index_or_name, int):
@@ -503,10 +634,22 @@ class _GitPythonRepo(GitRepo):
         )
 
     def stash(self):
+        before = self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False)
         self._repo.git.stash()
+        return self._repo.git.rev_parse('--quiet', '--verify', 'refs/stash', with_exceptions=False) != before
+
+    def stash_pop(self):
+        self._repo.git.stash('pop', '--index')
+
+    def untracked_files(self):
+        return set(self._repo.untracked_files)
+
+    def files_of(self, ref):
+        return set(self._repo.git.ls_tree('-r', '--name-only', '-z', ref, with_exceptions=False).split('\0'))
 
     def pull_ff_only(self):
-        self._repo.git.pull('--ff-only')
+        with fetch_into(self._repo.working_dir):
+            self._repo.git.pull('--ff-only')
 
     def reset_hard(self, ref):
         self._repo.git.reset('--hard', ref)
@@ -525,16 +668,17 @@ class _GitPythonRepo(GitRepo):
         self._repo.git.checkout('-b', branch_name, start_point)
 
     def submodule_update(self, init=True):
-        self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
+        with fetch_into(self._repo.working_dir):
+            self._repo.git.submodule('update', *(['--init'] if init else []), '--recursive')
 
     def clear_cache(self):
         self._repo.git.clear_cache()
 
     def fetch_remote_by_index(self, index):
-        self._repo.remotes[index].fetch()
+        self._remote(self._repo.remotes[index]).fetch()
 
     def pull_remote_by_index(self, index):
-        self._repo.remotes[index].pull()
+        self._remote(self._repo.remotes[index]).pull()
 
     def close(self):
         self._repo.close()
@@ -590,17 +734,18 @@ class _Pygit2Repo(GitRepo):
         untouched (no on-disk rewrite).
         """
         https_url = _to_https_url(remote.url)
-        if https_url != remote.url:
-            anon = self._repo.remotes.create_anonymous(https_url)
-            anon.fetch(
-                list(refspecs) if refspecs is not None
-                else list(remote.fetch_refspecs),
-                proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
-            )
-        elif refspecs is not None:
-            remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
-        else:
-            remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+        with fetch_into(self._working_dir):
+            if https_url != remote.url:
+                anon = self._repo.remotes.create_anonymous(https_url)
+                anon.fetch(
+                    list(refspecs) if refspecs is not None
+                    else list(remote.fetch_refspecs),
+                    proxy=_HTTP_PROXY, callbacks=_remote_callbacks(),
+                )
+            elif refspecs is not None:
+                remote.fetch(list(refspecs), proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
+            else:
+                remote.fetch(proxy=_HTTP_PROXY, callbacks=_remote_callbacks())
 
     @property
     def working_dir(self):
@@ -864,7 +1009,27 @@ class _Pygit2Repo(GitRepo):
             self._repo.stash(sig)
         except KeyError:
             # nothing to stash, which is no error for git: a submodule that is at another commit makes the repository dirty
-            pass
+            return False
+        return True
+
+    def stash_pop(self):
+        # `stash_pop` of pygit2 drops a stash that it applied with conflicts
+        self._repo.stash_apply(reinstate_index=True)
+        if self._repo.index.conflicts is not None:
+            raise GitCommandError("The stash does not fit the commit")
+        self._repo.stash_drop()
+
+    def untracked_files(self):
+        return {path for path, flags in self._repo.status(untracked_files='all').items() if flags == _pygit2.GIT_STATUS_WT_NEW}
+
+    def files_of(self, ref):
+        try:
+            tree = self._repo.revparse_single(ref).peel(_pygit2.Tree)
+        except KeyError:
+            return set()
+        index = _pygit2.Index()
+        index.read_tree(tree)
+        return {entry.path for entry in index}
 
     def pull_ff_only(self):
         branch_name = self.active_branch_name

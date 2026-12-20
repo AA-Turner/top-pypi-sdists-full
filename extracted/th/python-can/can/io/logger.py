@@ -6,18 +6,17 @@ import gzip
 import os
 import pathlib
 from abc import ABC, abstractmethod
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import cache
 from types import TracebackType
 from typing import (
     Any,
-    Callable,
     ClassVar,
     Final,
     Literal,
-    Optional,
+    Self,
 )
-
-from typing_extensions import Self
 
 from .._entry_points import read_entry_points
 from ..message import Message
@@ -52,8 +51,9 @@ MESSAGE_WRITERS: Final[dict[str, type[MessageWriter]]] = {
 }
 
 
+@cache
 def _update_writer_plugins() -> None:
-    """Update available message writer plugins from entry points."""
+    """Discover available message writer plugins once per process."""
     for entry_point in read_entry_points("can.io.message_writer"):
         if entry_point.key in MESSAGE_WRITERS:
             continue
@@ -78,7 +78,7 @@ def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[An
     File will automatically recompress upon close.
     """
     suffixes = pathlib.Path(filename).suffixes
-    if len(suffixes) != 2:
+    if len(suffixes) < 2:
         raise ValueError(
             f"No write support for unknown log format \"{''.join(suffixes)}\""
         ) from None
@@ -107,7 +107,7 @@ def _compress(filename: StringPathLike, **kwargs: Any) -> FileIOMessageWriter[An
 
 
 def Logger(  # noqa: N802
-    filename: Optional[StringPathLike], **kwargs: Any
+    filename: StringPathLike | None, **kwargs: Any
 ) -> MessageWriter:
     """Find and return the appropriate :class:`~can.io.generic.MessageWriter` instance
     for a given file suffix.
@@ -177,12 +177,12 @@ class BaseRotatingLogger(MessageWriter, ABC):
     #: If this attribute is set to a callable, the :meth:`~BaseRotatingLogger.rotation_filename`
     #: method delegates to this callable. The parameters passed to the callable are
     #: those passed to :meth:`~BaseRotatingLogger.rotation_filename`.
-    namer: Optional[Callable[[StringPathLike], StringPathLike]] = None
+    namer: Callable[[StringPathLike], StringPathLike] | None = None
 
     #: If this attribute is set to a callable, the :meth:`~BaseRotatingLogger.rotate` method
     #: delegates to this callable. The parameters passed to the callable are those
     #: passed to :meth:`~BaseRotatingLogger.rotate`.
-    rotator: Optional[Callable[[StringPathLike, StringPathLike], None]] = None
+    rotator: Callable[[StringPathLike, StringPathLike], None] | None = None
 
     #: An integer counter to track the number of rollovers.
     rollover_count: int = 0
@@ -286,9 +286,9 @@ class BaseRotatingLogger(MessageWriter, ABC):
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_val: Optional[BaseException],
-        exc_tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
     ) -> Literal[False]:
         self.stop()
         return False
@@ -403,7 +403,7 @@ class SizedRotatingLogger(BaseRotatingLogger):
         new_name = (
             path.stem.split(".")[0]
             + "_"
-            + datetime.now().strftime("%Y-%m-%dT%H%M%S")
+            + datetime.now(tz=UTC).strftime("%Y-%m-%dT%H%M%S")
             + "_"
             + f"#{self.rollover_count:03}"
             + "".join(path.suffixes[-2:])

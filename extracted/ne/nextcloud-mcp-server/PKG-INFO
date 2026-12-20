@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: nextcloud-mcp-server
-Version: 0.272.0
+Version: 0.273.1
 Summary: Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data
 Keywords: nextcloud,mcp,model-context-protocol,llm,ai,claude,webdav,caldav,carddav
 Author: Chris Coutinho
@@ -15,8 +15,8 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Communications
 Classifier: Topic :: Internet :: WWW/HTTP
-Requires-Dist: nextcloud-client==0.272.0
-Requires-Dist: mcp[cli]>=2.3,<2.4
+Requires-Dist: nextcloud-client==0.273.1
+Requires-Dist: mcp[cli]>=2.4,<2.5
 Requires-Dist: httpx2>=2.5.0
 Requires-Dist: anyio>=4.0
 Requires-Dist: uvicorn>=0.30
@@ -32,7 +32,7 @@ Requires-Dist: authlib>=1.6.5
 Requires-Dist: prometheus-client>=0.21.0
 Requires-Dist: opentelemetry-api>=1.28.2
 Requires-Dist: opentelemetry-sdk>=1.28.2
-Requires-Dist: starlette<1.11
+Requires-Dist: starlette<1.12
 Requires-Dist: opentelemetry-instrumentation-asgi>=0.49b2
 Requires-Dist: opentelemetry-instrumentation-httpx>=0.65b0
 Requires-Dist: opentelemetry-instrumentation-logging>=0.49b2

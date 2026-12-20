@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dreamscale
-Version: 0.1.0a409
+Version: 0.1.0a412
 Summary: Cloud robot policy inference — one function call.
 Project-URL: Homepage, https://app.dreamscalelabs.com
 Project-URL: Documentation, https://docs.dreamscalelabs.com
@@ -18,9 +18,9 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
 Requires-Dist: click<8.5,>=8.1.7
-Requires-Dist: dreamscale-core==0.1.0a43
+Requires-Dist: dreamscale-core==0.1.0a45
 Requires-Dist: dreamscale-livelink==0.1.0a1; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64')
-Requires-Dist: dreamscale-transport==0.1.1a179
+Requires-Dist: dreamscale-transport==0.1.1a181
 Requires-Dist: httpx<1,>=0.27
 Requires-Dist: jsonschema<5,>=4.23
 Requires-Dist: numpy<3,>=1.26
@@ -88,7 +88,7 @@ Cloud robot policy inference — one function call.
 Add Dreamscale to a Python 3.11–3.14 project:
 
 ```bash
-uv add "dreamscale==0.1.0a409"
+uv add "dreamscale==0.1.0a412"
 ```
 
 Install the CLI as a standalone tool:
@@ -117,10 +117,10 @@ or 3.13 when a stack needs it.
 To add a stack to your own project for use from Python:
 
 ```bash
-uv add "dreamscale[so101]==0.1.0a409"
-uv add "dreamscale[sim]==0.1.0a409"
-uv add "dreamscale[yam,cameras,realsense]==0.1.0a409"
-uv add "dreamscale[hud]==0.1.0a409"
+uv add "dreamscale[so101]==0.1.0a412"
+uv add "dreamscale[sim]==0.1.0a412"
+uv add "dreamscale[yam,cameras,realsense]==0.1.0a412"
+uv add "dreamscale[hud]==0.1.0a412"
 ```
 
 The base SDK supports Python 3.11 through 3.14. The `so101` extra currently
@@ -190,10 +190,6 @@ dreamscale sim molmospaces --model cosmos3-nano-policy-droid --task-id pick-v1.5
 # One benchmark's episodes, or the full All Combined evaluation: 8,915 episodes.
 dreamscale sim molmospaces --model cosmos3-nano-policy-droid --task-suite close-v1 --non-interactive --keep-warm 0
 dreamscale sim molmospaces --model cosmos3-nano-policy-droid --all --non-interactive --keep-warm 0 --output-root ./molmo-all
-
-# Cosmos3 Edge, NVIDIA's 4B Cosmos3 DROID policy (private beta), on the same wire.
-dreamscale sim molmospaces --model cosmos3-edge-policy-droid --random --keep-warm 0
-
 ```
 
 Suites: `open-v1`, `close-v1`, `pick-v1.5`, `pick-v2-classic`,
@@ -201,7 +197,7 @@ Suites: `open-v1`, `close-v1`, `pick-v1.5`, `pick-v2-classic`,
 `pnp-color-v2`. A task's id is `<suite>/<episode>`, such as `pick-v1.5/0`.
 Close-v1 has 915 episodes and every other suite has 1,000.
 
-The Cosmos3 models are `cosmos3-nano-policy-droid` and `cosmos3-edge-policy-droid`.
+The Cosmos3 model is `cosmos3-nano-policy-droid`.
 The adapter sends the current
 exterior/wrist RGB views and seven measured Franka joints plus gripper state.
 It duplicates the exterior view into DROID's second exterior slot. It executes complete 32-action

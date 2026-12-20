@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import logging
+import queue
+import selectors
 import socket
 import threading
 import time
 import uuid
 from concurrent.futures import (
     FIRST_COMPLETED,
+    Future,
     ThreadPoolExecutor,
-    as_completed,
     wait,
 )
 from typing import Any
@@ -22,6 +24,13 @@ from adp_operator.c2c.capabilities import peer_has_capability
 ROUTE_PROBE_GROUP_TIMEOUT = 10
 ROUTE_PROBE_GROUP_IDLE_TIMEOUT = 3
 WEIGHT_PRIORITY = {"high": 0, "medium": 1, "low": 2}
+ROUTE_CACHE_TTL = 30
+
+
+class _RouteFlight:
+    def __init__(self, force_probe: bool) -> None:
+        self.future: Future = Future()
+        self.force_probe = force_probe
 
 
 class RequestTracker:
@@ -29,6 +38,8 @@ class RequestTracker:
         self.ttl = ttl
         self._seen: dict[str, float] = {}
         self._lock = threading.Lock()
+        self._route_cache: dict[str, tuple[float, list[str] | None, bool]] = {}
+        self._route_flights: dict[str, _RouteFlight] = {}
 
     def seen_or_add(self, request_id: str) -> bool:
         now = time.time()
@@ -43,6 +54,80 @@ class RequestTracker:
             self._seen[request_id] = now
             return False
 
+    def begin_route(
+        self, identifier: str, force_probe: bool,
+    ) -> tuple[str, list[str] | None | _RouteFlight]:
+        now = time.monotonic()
+        with self._lock:
+            cached = self._route_cache.get(identifier)
+            if cached is not None and cached[0] <= now:
+                self._route_cache.pop(identifier, None)
+                cached = None
+            if cached is not None and (not force_probe or cached[2]):
+                route = cached[1]
+                return "cached", list(route) if route is not None else None
+            flight = self._route_flights.get(identifier)
+            if flight is not None:
+                flight.force_probe = flight.force_probe or force_probe
+                return "follower", flight
+            flight = _RouteFlight(force_probe)
+            self._route_flights[identifier] = flight
+            return "leader", flight
+
+    def finish_route(
+        self,
+        identifier: str,
+        flight: _RouteFlight,
+        route: list[str] | None,
+        error: BaseException | None = None,
+    ) -> None:
+        stored_route = list(route) if route is not None else None
+        with self._lock:
+            if self._route_flights.get(identifier) is flight:
+                self._route_flights.pop(identifier, None)
+                if error is None:
+                    self._route_cache[identifier] = (
+                        time.monotonic() + ROUTE_CACHE_TTL,
+                        stored_route,
+                        flight.force_probe,
+                    )
+        if error is not None:
+            flight.future.set_exception(error)
+        else:
+            flight.future.set_result(stored_route)
+
+
+def _wait_route_flight(
+    flight: _RouteFlight,
+    cancel_connection: socket.socket | None,
+) -> list[str] | None:
+    if cancel_connection is None:
+        route = flight.future.result()
+        return list(route) if route is not None else None
+    notify_reader, notify_writer = socket.socketpair()
+    notify_reader.setblocking(False)
+    notify_writer.setblocking(False)
+
+    def completed(_future) -> None:
+        try:
+            notify_writer.send(b"\x00")
+        except OSError:
+            pass
+
+    flight.future.add_done_callback(completed)
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(notify_reader, selectors.EVENT_READ, "completed")
+            selector.register(cancel_connection, selectors.EVENT_READ, "cancelled")
+            for key, _ in selector.select():
+                if key.data == "cancelled":
+                    return None
+                route = flight.future.result()
+                return list(route) if route is not None else None
+    finally:
+        notify_reader.close()
+        notify_writer.close()
+
 
 def discover_route(
     node_id: str,
@@ -53,41 +138,112 @@ def discover_route(
     probe_id: str | None = None,
     sender_node_id: str | None = None,
     force_probe: bool = False,
+    cancel_connection: socket.socket | None = None,
 ) -> list[str] | None:
-    # route_probe 与 route_probe_group 都是网络探测。物理父层邻居和在线
-    # 业务 Generation 必须使用同一传播边界，否则 Bridge Generation 无法
-    # 把单路径探测继续传播到远端网络。
-    source_id = instance_id or node_id
-    local = registry.event_peers()
-    # route_probe 的返回值只能由探测请求实际经过的实例组成。注册表中的
-    # next_hop/via 只描述目录关系，不能据此拼接或压缩 route；否则返回的
-    # 相邻 instance_id 之间可能根本没有可用的直接连接。
     probe_id = probe_id or uuid.uuid4().hex
     if request_tracker.seen_or_add(f"route_probe:{probe_id}"):
         return None
-    peer_ids = sorted(
-        peer_id for peer_id, peer in local.items()
-        if peer.get("instance_id") != sender_node_id
-        and peer.get("instance_id") != instance_id
-    )
+    state, value = request_tracker.begin_route(identifier, force_probe)
+    if state == "cached":
+        return value
+    flight = value
+    if state == "follower":
+        return _wait_route_flight(flight, cancel_connection)
+    try:
+        route = _discover_route_wave(
+            node_id,
+            instance_id,
+            identifier,
+            registry,
+            request_tracker,
+            probe_id=probe_id,
+            sender_node_id=sender_node_id,
+            force_probe=force_probe,
+            cancel_connection=cancel_connection,
+        )
+    except BaseException as error:
+        request_tracker.finish_route(identifier, flight, None, error)
+        raise
+    request_tracker.finish_route(identifier, flight, route)
+    return route
+
+
+def _discover_route_wave(
+    node_id: str,
+    instance_id: str,
+    identifier: str,
+    registry: PeerRegistry,
+    request_tracker: RequestTracker,
+    probe_id: str | None = None,
+    sender_node_id: str | None = None,
+    force_probe: bool = False,
+    cancel_connection: socket.socket | None = None,
+) -> list[str] | None:
+    # route_probe 只在父层节点之间传播。普通 Generation 是由父层
+    # 直接查询的执行端点，不是网络传播节点；Bridge 则通过
+    # Virtual Node 选择所属 Generation 作为实际下一跳。
+    source_id = instance_id or node_id
+    local = registry.route_probe_peers()
+    # route_probe 的返回值只能由探测请求实际经过的实例组成。注册表中的
+    # next_hop/via 只描述目录关系，不能据此拼接或压缩 route；否则返回的
+    # 相邻 instance_id 之间可能根本没有可用的直接连接。
+    peer_ids = []
+    seen_next_hops = set()
+    for peer_id, peer in sorted(local.items()):
+        peer_instance_id = peer.get("instance_id") or peer_id
+        next_hop_instance_id = peer.get("via") or peer_instance_id
+        if (
+            peer_instance_id in {sender_node_id, instance_id}
+            or next_hop_instance_id in {sender_node_id, instance_id}
+            or next_hop_instance_id in seen_next_hops
+        ):
+            continue
+        seen_next_hops.add(next_hop_instance_id)
+        peer_ids.append(peer_id)
     if not peer_ids:
         return None
 
+    active_connections: set[socket.socket] = set()
+    active_connections_lock = threading.Lock()
+    cancel_event = threading.Event()
+
+    def cancel_probes() -> None:
+        with active_connections_lock:
+            connections = tuple(active_connections)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            connection.close()
+
     def probe_peer(peer_id: str) -> list[str] | None:
-        peer_instance_id = local[peer_id].get("instance_id") or peer_id
+        if cancel_event.is_set():
+            return None
+        peer = local[peer_id]
+        peer_instance_id = peer.get("instance_id") or peer_id
+        first_hop_instance_id = peer.get("via") or peer_instance_id
         try:
             with registry.open_event_connection(
                 peer_id, timeout=2
             ) as connection:
-                connection.settimeout(2)
-                send_json(connection, {
-                    "type": "route_probe",
-                    "probe_id": probe_id,
-                    "identifier": identifier,
-                    "sender_node_id": instance_id,
-                    "force_probe": force_probe,
-                })
-                response = read_json_response(connection, limit=64 * 1024)
+                with active_connections_lock:
+                    active_connections.add(connection)
+                try:
+                    if cancel_event.is_set():
+                        return None
+                    connection.settimeout(2)
+                    send_json(connection, {
+                        "type": "route_probe",
+                        "probe_id": probe_id,
+                        "identifier": identifier,
+                        "sender_node_id": instance_id,
+                        "force_probe": force_probe,
+                    })
+                    response = read_json_response(connection, limit=64 * 1024)
+                finally:
+                    with active_connections_lock:
+                        active_connections.discard(connection)
         except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
             logging.debug(
                 "[路由探测] %s -> %s 经 %s 失败: %s",
@@ -101,7 +257,7 @@ def discover_route(
             or response.get("identifier") != identifier
             or not isinstance(route, list)
             or not route
-            or route[0] != peer_instance_id
+            or route[0] != first_hop_instance_id
             or not isinstance(route[-1], str)
             or not route[-1]
             or source_id in route
@@ -115,15 +271,66 @@ def discover_route(
         return [source_id, *route]
 
     executor = ThreadPoolExecutor(max_workers=len(peer_ids))
+    futures = set()
+    completed: queue.SimpleQueue = queue.SimpleQueue()
+    notify_reader, notify_writer = socket.socketpair()
+    notify_reader.setblocking(False)
+    notify_writer.setblocking(False)
+
+    def future_completed(future) -> None:
+        completed.put(future)
+        try:
+            notify_writer.send(b"\x00")
+        except OSError:
+            pass
+
     try:
-        futures = [executor.submit(probe_peer, peer_id) for peer_id in peer_ids]
-        for future in as_completed(futures):
-            route = future.result()
-            if route is not None:
-                return route
+        futures = {
+            executor.submit(probe_peer, peer_id) for peer_id in peer_ids
+        }
+        for future in futures:
+            future.add_done_callback(future_completed)
+        pending = set(futures)
+        with selectors.DefaultSelector() as selector:
+            selector.register(notify_reader, selectors.EVENT_READ, "completed")
+            if cancel_connection is not None:
+                selector.register(
+                    cancel_connection, selectors.EVENT_READ, "cancelled",
+                )
+            while pending:
+                for key, _ in selector.select():
+                    if key.data == "cancelled":
+                        cancel_event.set()
+                        cancel_probes()
+                        return None
+                    try:
+                        while notify_reader.recv(4096):
+                            pass
+                    except BlockingIOError:
+                        pass
+                    while True:
+                        try:
+                            future = completed.get_nowait()
+                        except queue.Empty:
+                            break
+                        if future not in pending:
+                            continue
+                        pending.remove(future)
+                        route = future.result()
+                        if route is None:
+                            continue
+                        cancel_event.set()
+                        cancel_probes()
+                        return route
+            return None
     finally:
+        cancel_event.set()
+        cancel_probes()
+        notify_reader.close()
+        notify_writer.close()
+        for future in futures:
+            future.cancel()
         executor.shutdown(wait=False, cancel_futures=True)
-    return None
 
 
 def discover_route_group(

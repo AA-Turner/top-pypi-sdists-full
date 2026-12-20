@@ -5,8 +5,8 @@ along some internal methods.
 At the end of the file the usage of the internal methods is shown.
 """
 
+# pylint: disable=too-many-lines
 import ctypes
-import ctypes.util
 import errno
 import logging
 import select
@@ -15,8 +15,7 @@ import struct
 import threading
 import time
 import warnings
-from collections.abc import Sequence
-from typing import Callable, Optional, Union
+from collections.abc import Callable, Sequence
 
 import can
 from can import BusABC, CanProtocol, Message
@@ -48,17 +47,20 @@ RECEIVED_ANCILLARY_BUFFER_SIZE = (
     CMSG_SPACE(RECEIVED_TIMESTAMP_STRUCT.size) if CMSG_SPACE_available else 0
 )
 
+# Delay between send attempts while the device queue is full (ENOBUFS)
+ENOBUFS_RETRY_DELAY = 0.001
+
+MSG_DONTROUTE = int(socket.MSG_DONTROUTE)
+
 
 # Setup BCM struct
 def bcm_header_factory(
-    fields: list[tuple[str, Union[type[ctypes.c_uint32], type[ctypes.c_long]]]],
+    fields: list[tuple[str, type[ctypes.c_uint32] | type[ctypes.c_long]]],
     alignment: int = 8,
 ):
     curr_stride = 0
     results: list[
-        tuple[
-            str, Union[type[ctypes.c_uint8], type[ctypes.c_uint32], type[ctypes.c_long]]
-        ]
+        tuple[str, type[ctypes.c_uint8 | ctypes.c_uint32 | ctypes.c_long]]
     ] = []
     pad_index = 0
     for field in fields:
@@ -405,9 +407,9 @@ class CyclicSendTask(
         self,
         bcm_socket: socket.socket,
         task_id: int,
-        messages: Union[Sequence[Message], Message],
+        messages: Sequence[Message] | Message,
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         autostart: bool = True,
     ) -> None:
         """Construct and :meth:`~start` a task.
@@ -507,7 +509,7 @@ class CyclicSendTask(
         stopframe = build_bcm_tx_delete_header(self.task_id, self.flags)
         send_bcm(self.bcm_socket, stopframe)
 
-    def modify_data(self, messages: Union[Sequence[Message], Message]) -> None:
+    def modify_data(self, messages: Sequence[Message] | Message) -> None:
         """Update the contents of the periodically sent CAN messages by
         sending TX_SETUP message to Linux kernel.
 
@@ -601,13 +603,15 @@ def bind_socket(sock: socket.socket, channel: str = "can0") -> None:
         If the specified interface isn't found.
     """
     log.debug("Binding socket to channel=%s", channel)
-    sock.bind((channel,))
+    try:
+        sock.bind((channel,))
+    except OSError as exc:
+        exc.add_note(f"Failed to bind SocketCAN socket to channel {channel!r}.")
+        raise
     log.debug("Bound socket.")
 
 
-def capture_message(
-    sock: socket.socket, get_channel: bool = False
-) -> Optional[Message]:
+def capture_message(sock: socket.socket, get_channel: bool = False) -> Message | None:
     """
     Captures a message from given socket.
 
@@ -635,18 +639,21 @@ def capture_message(
     can_id, can_dlc, flags, data = dissect_can_frame(cf)
 
     # Fetching the timestamp
-    assert len(ancillary_data) == 1, "only requested a single extra field"
-    cmsg_level, cmsg_type, cmsg_data = ancillary_data[0]
-    assert (
-        cmsg_level == socket.SOL_SOCKET and cmsg_type == constants.SO_TIMESTAMPNS
-    ), "received control message type that was not requested"
-    # see https://man7.org/linux/man-pages/man3/timespec.3.html -> struct timespec for details
-    seconds, nanoseconds = RECEIVED_TIMESTAMP_STRUCT.unpack_from(cmsg_data)
-    if nanoseconds >= 1e9:
-        raise can.CanOperationError(
-            f"Timestamp nanoseconds field was out of range: {nanoseconds} not less than 1e9"
-        )
-    timestamp = seconds + nanoseconds * 1e-9
+    if ancillary_data:
+        assert len(ancillary_data) == 1, "only requested a single extra field"
+        cmsg_level, cmsg_type, cmsg_data = ancillary_data[0]
+        assert (
+            cmsg_level == socket.SOL_SOCKET and cmsg_type == constants.SO_TIMESTAMPNS
+        ), "received control message type that was not requested"
+        # see https://man7.org/linux/man-pages/man3/timespec.3.html -> struct timespec for details
+        seconds, nanoseconds = RECEIVED_TIMESTAMP_STRUCT.unpack_from(cmsg_data)
+        if nanoseconds >= 1e9:
+            raise can.CanOperationError(
+                f"Timestamp nanoseconds field was out of range: {nanoseconds} not less than 1e9"
+            )
+        timestamp = seconds + nanoseconds * 1e-9
+    else:
+        timestamp = time.time()
 
     # EXT, RTR, ERR flags -> boolean attributes
     #   /* special address description flags for the CAN_ID */
@@ -661,7 +668,7 @@ def capture_message(
     error_state_indicator = bool(flags & constants.CANFD_ESI)
 
     # Section 4.7.1: MSG_DONTROUTE: set when the received frame was created on the local host.
-    is_rx = not bool(msg_flags & socket.MSG_DONTROUTE)
+    is_rx = not msg_flags & MSG_DONTROUTE
 
     if is_extended_frame_format:
         # log.debug("CAN: Extended")
@@ -671,22 +678,21 @@ def capture_message(
         # log.debug("CAN: Standard")
         arbitration_id = can_id & 0x000007FF
 
-    msg = Message(
-        timestamp=timestamp,
-        channel=channel,
-        arbitration_id=arbitration_id,
-        is_extended_id=is_extended_frame_format,
-        is_remote_frame=is_remote_transmission_request,
-        is_error_frame=is_error_frame,
-        is_fd=is_fd,
-        is_rx=is_rx,
-        bitrate_switch=bitrate_switch,
-        error_state_indicator=error_state_indicator,
-        dlc=can_dlc,
-        data=data,
+    # Built positionally: binding twelve keyword arguments is slower.
+    return Message(
+        timestamp,
+        arbitration_id,
+        is_extended_frame_format,
+        is_remote_transmission_request,
+        is_error_frame,
+        channel,
+        can_dlc,
+        data,
+        is_fd,
+        is_rx,
+        bitrate_switch,
+        error_state_indicator,
     )
-
-    return msg
 
 
 class SocketcanBus(BusABC):  # pylint: disable=abstract-method
@@ -702,7 +708,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         receive_own_messages: bool = False,
         local_loopback: bool = True,
         fd: bool = False,
-        can_filters: Optional[CanFilters] = None,
+        can_filters: CanFilters | None = None,
         ignore_rx_error_frames=False,
         **kwargs,
     ) -> None:
@@ -712,8 +718,9 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         but no exception will be thrown. This includes enabling:
 
             - that own messages should be received,
-            - CAN-FD frames and
-            - error frames.
+            - CAN-FD frames,
+            - error frames and
+            - nanosecond timestamping.
 
         :param channel:
             The can interface name with which to create this bus.
@@ -784,30 +791,39 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
             except OSError as error:
                 log.error("Could not enable error frames (%s)", error)
 
-        # enable nanosecond resolution timestamping
-        # we can always do this since
-        #  1) it is guaranteed to be at least as precise as without
-        #  2) it is available since Linux 2.6.22, and CAN support was only added afterward
-        #     so this is always supported by the kernel
-        self.socket.setsockopt(socket.SOL_SOCKET, constants.SO_TIMESTAMPNS, 1)
-
+        # enable nanosecond resolution timestamping when supported by the environment
         try:
-            bind_socket(self.socket, channel)
-            kwargs.update(
-                {
-                    "receive_own_messages": receive_own_messages,
-                    "fd": fd,
-                    "local_loopback": local_loopback,
-                }
-            )
+            self.socket.setsockopt(socket.SOL_SOCKET, constants.SO_TIMESTAMPNS, 1)
         except OSError as error:
-            log.error("Could not access SocketCAN device %s (%s)", channel, error)
-            raise
+            log.error("Could not enable nanosecond timestamping (%s)", error)
+
+        # Use one epoll instance per direction, so that waiting for one event
+        # does not return early because the socket is ready for the other one
+        self._rx_epoll = select.epoll()
+        self._rx_epoll.register(self.socket.fileno(), select.EPOLLIN)
+        self._tx_epoll = select.epoll()
+        self._tx_epoll.register(self.socket.fileno(), select.EPOLLOUT)
+
+        kwargs.update(
+            {
+                "receive_own_messages": receive_own_messages,
+                "fd": fd,
+                "local_loopback": local_loopback,
+            }
+        )
+        # apply the filters before binding, so that no unfiltered frames are queued
         super().__init__(
             channel=channel,
             can_filters=can_filters,
             **kwargs,
         )
+
+        try:
+            bind_socket(self.socket, channel)
+        except OSError as error:
+            log.error("Could not access SocketCAN device %s (%s)", channel, error)
+            self.shutdown()
+            raise
 
     def shutdown(self) -> None:
         """Stops all active periodic tasks and closes the socket."""
@@ -815,16 +831,22 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         for channel, bcm_socket in self._bcm_sockets.items():
             log.debug("Closing bcm socket for channel %s", channel)
             bcm_socket.close()
+        for epoll in (self._rx_epoll, self._tx_epoll):
+            if not epoll.closed:
+                epoll.unregister(self.socket.fileno())
+                epoll.close()
         log.debug("Closing raw can socket")
         self.socket.close()
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         try:
             # get all sockets that are ready (can be a list with a single value
             # being self.socket or an empty list if self.socket is not ready)
-            ready_receive_sockets, _, _ = select.select([self.socket], [], [], timeout)
+            epoll_timeout = timeout if timeout is not None else -1
+            events = self._rx_epoll.poll(epoll_timeout)
+            # any event, including EPOLLERR (e.g. the interface went down),
+            # means that reading does not block and raises a pending error
+            ready_receive_sockets = bool(events)
         except OSError as error:
             # something bad happened (e.g. the interface went down)
             raise can.CanOperationError(
@@ -842,7 +864,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
         # socket wasn't readable or timeout occurred
         return None, self._is_filtered
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         """Transmit a message to the CAN bus.
 
         :param msg: A message object.
@@ -866,12 +888,24 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
 
         while time_left >= 0:
             # Wait for write availability
-            ready = select.select([], [self.socket], [], time_left)[1]
+            events = self._tx_epoll.poll(time_left)
+            ready = any(event & select.EPOLLOUT for _, event in events)
             if not ready:
                 # Timeout
                 break
             channel = str(msg.channel) if msg.channel else None
-            sent = self._send_once(data, channel)
+            try:
+                sent = self._send_once(data, channel)
+            except can.CanOperationError as error:
+                if error.error_code != errno.ENOBUFS:
+                    raise
+                # The device queue is full even though the socket reported it
+                # as writable. Wait a little and retry until the timeout expires.
+                time_left = timeout - (time.time() - started)
+                if time_left <= 0:
+                    raise
+                time.sleep(min(ENOBUFS_RETRY_DELAY, time_left))
+                continue
             if sent == len(data):
                 return
             # Not all data were sent, try again with remaining data
@@ -880,7 +914,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
 
         raise can.CanOperationError("Transmit buffer full")
 
-    def _send_once(self, data: bytes, channel: Optional[str] = None) -> int:
+    def _send_once(self, data: bytes, channel: str | None = None) -> int:
         try:
             if self.channel == "" and channel:
                 # Message must be addressed to a specific channel
@@ -895,11 +929,11 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
 
     def _send_periodic_internal(
         self,
-        msgs: Union[Sequence[Message], Message],
+        msgs: Sequence[Message] | Message,
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         autostart: bool = True,
-        modifier_callback: Optional[Callable[[Message], None]] = None,
+        modifier_callback: Callable[[Message], None] | None = None,
     ) -> can.broadcastmanager.CyclicSendTaskABC:
         """Start sending messages at a given period on this bus.
 
@@ -974,7 +1008,7 @@ class SocketcanBus(BusABC):  # pylint: disable=abstract-method
             self._bcm_sockets[channel] = create_bcm_socket(self.channel)
         return self._bcm_sockets[channel]
 
-    def _apply_filters(self, filters: Optional[can.typechecking.CanFilters]) -> None:
+    def _apply_filters(self, filters: can.typechecking.CanFilters | None) -> None:
         try:
             self.socket.setsockopt(
                 constants.SOL_CAN_RAW, constants.CAN_RAW_FILTER, pack_filters(filters)

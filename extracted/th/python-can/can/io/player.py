@@ -8,6 +8,7 @@ import gzip
 import pathlib
 import time
 from collections.abc import Generator, Iterable
+from functools import cache
 from typing import (
     Any,
     Final,
@@ -38,8 +39,9 @@ MESSAGE_READERS: Final[dict[str, type[MessageReader]]] = {
 }
 
 
+@cache
 def _update_reader_plugins() -> None:
-    """Update available message reader plugins from entry points."""
+    """Discover available message reader plugins once per process."""
     for entry_point in read_entry_points("can.io.message_reader"):
         if entry_point.key in MESSAGE_READERS:
             continue
@@ -62,7 +64,7 @@ def _decompress(filename: StringPathLike, **kwargs: Any) -> MessageReader:
     Return the suffix and io object of the decompressed file.
     """
     suffixes = pathlib.Path(filename).suffixes
-    if len(suffixes) != 2:
+    if len(suffixes) < 2:
         raise ValueError(
             f"No read support for unknown log format \"{''.join(suffixes)}\""
         )
@@ -75,7 +77,9 @@ def _decompress(filename: StringPathLike, **kwargs: Any) -> MessageReader:
     elif issubclass(reader_type, BinaryIOMessageReader):
         return reader_type(gzip.open(filename, mode="rb"), **kwargs)
 
-    raise ValueError(f"No read support for unknown log format \"{''.join(suffixes)}\"")
+    raise ValueError(
+        f"No read support for unknown log format \"{''.join(suffixes[-2:])}\""
+    )
 
 
 def LogReader(filename: StringPathLike, **kwargs: Any) -> MessageReader:  # noqa: N802
@@ -119,7 +123,7 @@ def LogReader(filename: StringPathLike, **kwargs: Any) -> MessageReader:  # noqa
 
     suffix = pathlib.PurePath(filename).suffix.lower()
     if suffix == ".gz":
-        return _decompress(filename)
+        return _decompress(filename, **kwargs)
 
     reader_type = _get_logger_for_suffix(suffix)
     return reader_type(file=filename, **kwargs)

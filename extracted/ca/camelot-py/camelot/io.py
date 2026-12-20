@@ -140,6 +140,7 @@ def read_pdf(
     layout_kwargs=None,
     per_page=None,
     debug=False,
+    extract_background_colors=False,
     **kwargs,
 ):
     r"""Read PDF and return extracted tables.
@@ -158,11 +159,15 @@ def read_pdf(
         a temporary file once and cleaned up on context-manager exit,
         so the Lattice OpenCV image-conversion backend keeps working
         unchanged. Originally requested in #170 / #245 / #270.
-    pages : str, optional (default: '1')
+    pages : str or int, optional (default: '1')
         Comma-separated page numbers.
         Example: '1,3,4' or '1,4-end' or 'all'.
     password : str, optional (default: None)
         Password for decryption.
+    extract_background_colors : bool, optional (default: False)
+        Estimate the visible background of each cell. The resulting
+        ``table.background_colors`` DataFrame has the same rows and columns
+        as ``table.df``. This renders pages even for text-only parsers.
     flavor : str (default: 'lattice')
         The parsing method to use. Valid values:
 
@@ -384,7 +389,13 @@ def read_pdf(
         if suppress_stdout:
             warnings.simplefilter("ignore")
 
-        with PDFHandler(filepath, pages=pages, password=password, debug=debug) as p:
+        with PDFHandler(
+            filepath,
+            pages=pages,
+            password=password,
+            debug=debug,
+            extract_background_colors=extract_background_colors,
+        ) as p:
             if flavor == "auto":
                 return _parse_auto(
                     p,
@@ -447,13 +458,23 @@ def _parse_auto(
                 png_path=probe_png,
             )
             page_flavor[pg] = fl
-            if fl == "lattice" and os.path.exists(probe_png):
+            if (
+                fl == "lattice" or handler.extract_background_colors
+            ) and os.path.exists(probe_png):
                 render_cache[pg] = probe_png
         warnings.warn(
             f"camelot.read_pdf: auto-detected per-page flavors {page_flavor}",
             UserWarning,
             stacklevel=3,
         )
+
+        # Each page's overrides belong to the flavor detected for that page,
+        # so they are checked against it one page at a time. Validating the
+        # whole mapping once per group would check every override against
+        # both flavors and reject a kwarg that only one of them takes.
+        for pg, fl in page_flavor.items():
+            if pg in per_page_norm:
+                _validate_per_page({pg: per_page_norm[pg]}, fl)
 
         collected = []
         for fl in ("lattice", "network"):
@@ -465,7 +486,6 @@ def _parse_auto(
                 # Use the combined raster+vector engine — the strongest
                 # lattice detector — for the ruled pages auto routes here.
                 group_kwargs.setdefault("engine", "combined")
-            _validate_per_page(per_page_norm, fl)
             collected.extend(
                 handler.parse(
                     flavor=fl,
@@ -475,7 +495,9 @@ def _parse_auto(
                     layout_kwargs=layout_kwargs,
                     per_page=per_page_norm,
                     pages=group_pages,
-                    render_cache=render_cache if fl == "lattice" else None,
+                    render_cache=render_cache
+                    if fl == "lattice" or handler.extract_background_colors
+                    else None,
                     **group_kwargs,
                 )
             )

@@ -19,6 +19,7 @@
 #include "common/finally_wrapper.h"
 #include "common/type_utils.h"
 #include "common/vector/value_vector.h"
+#include "function/comparison/comparison_functions.h"
 #include "main/client_context.h"
 #include "main/db_config.h"
 #include "processor/execution_context.h"
@@ -56,6 +57,26 @@ StoredPKValue<T> readPKValue(const ColumnChunkData& pkChunk, offset_t pos) {
         return pkChunk.cast<StringChunkData>().getValue<std::string>(pos);
     } else {
         return pkChunk.getValue<T>(pos);
+    }
+}
+
+// The order and equality of comparison_functions.h, in which NaN keys sort last and equal each
+// other.
+template<typename V>
+bool pkLess(const V& left, const V& right) {
+    if constexpr (std::is_floating_point_v<V>) {
+        return function::LessThan::operation(left, right);
+    } else {
+        return left < right;
+    }
+}
+
+template<typename V>
+bool pkEqual(const V& left, const V& right) {
+    if constexpr (std::is_floating_point_v<V>) {
+        return function::Equals::operation(left, right);
+    } else {
+        return left == right;
     }
 }
 
@@ -195,7 +216,7 @@ struct NoIndexPKValidatorImpl final : NoIndexPKValidator {
         }
         // Sort the residual buffer so it can participate as one more sorted source alongside the
         // spilled runs, then stream-merge everything to detect cross-run duplicates.
-        std::sort(buffer.begin(), buffer.end());
+        std::sort(buffer.begin(), buffer.end(), pkLess<StoredPKValue<T>>);
         mergeAndCheckDuplicates();
     }
 
@@ -275,9 +296,9 @@ private:
     }
 
     static void sortAndCheckDuplicates(std::vector<StoredPKValue<T>>& values) {
-        std::sort(values.begin(), values.end());
+        std::sort(values.begin(), values.end(), pkLess<StoredPKValue<T>>);
         for (size_t i = 1; i < values.size(); ++i) {
-            if (values[i] == values[i - 1]) {
+            if (pkEqual(values[i], values[i - 1])) {
                 throw RuntimeException(
                     ExceptionMessage::duplicatePKException(pkValueToString<T>(values[i])));
             }
@@ -332,7 +353,9 @@ private:
             sources.push_back(std::move(s));
         }
 
-        auto cmp = [&sources](size_t a, size_t b) { return sources[a].cur > sources[b].cur; };
+        auto cmp = [&sources](size_t a, size_t b) {
+            return pkLess(sources[b].cur, sources[a].cur);
+        };
         std::vector<size_t> heap;
         heap.reserve(sources.size());
         for (size_t i = 0; i < sources.size(); ++i) {
@@ -348,7 +371,7 @@ private:
             const auto idx = heap.back();
             auto& src = sources[idx];
             DASSERT(src.hasCur);
-            if (last.has_value() && src.cur == *last) {
+            if (last.has_value() && pkEqual(src.cur, *last)) {
                 throw RuntimeException(
                     ExceptionMessage::duplicatePKException(pkValueToString<T>(src.cur)));
             }
@@ -434,9 +457,11 @@ std::string NodeBatchInsertPrintInfo::toString() const {
 void NodeBatchInsertSharedState::initTargetPKIndex(const ExecutionContext* context,
     NodeBatchInsertTarget& target) {
     auto* nodeTable = target.table;
-    auto* pkIndex = nodeTable->tryGetPKIndex();
+    auto* transaction = Transaction::Get(*context->clientContext);
+    target.startOffsetBeforeCopy = nodeTable->getNumTotalRows(transaction);
+    auto* pkIndex = nodeTable->tryGetPKIndex(transaction);
     if (!pkIndex) {
-        if (nodeTable->tryGetPrimaryKeyIndex() != nullptr) {
+        if (nodeTable->tryGetPrimaryKeyIndex(transaction) != nullptr) {
             if (skipDuplicatePK) {
                 throw RuntimeException(
                     "IGNORE_ERRORS=true (DUPLICATE_PK_ONLY) is only supported for node tables "
@@ -513,6 +538,9 @@ void NodeBatchInsert::initGlobalStateInternal(ExecutionContext* context) {
     nodeSharedState->pkColumnID = pkColumnID;
     nodeSharedState->pkType = pkDefinition.getType().copy();
     nodeSharedState->skipDuplicatePK = info->ptrCast<NodeBatchInsertInfo>()->skipDuplicatePK;
+    nodeSharedState->deferConstraintCheck =
+        nodeSharedState->skipDuplicatePK ||
+        WarningContext::Get(*context->clientContext)->getIgnoreErrorsOption();
 
     const auto nodeInfo = info->ptrCast<NodeBatchInsertInfo>();
     if (nodeInfo->partitionInfo.has_value()) {
@@ -982,7 +1010,7 @@ void NodeBatchInsert::writeAndResetNodeGroup(transaction::Transaction* transacti
         indexBuilder->insert(nodeGroup->getColumnChunk(nodeSharedState->pkColumnID),
             warningChunkData, nodeOffset, numRowsWritten, errorHandler);
     } else if (sharedTarget.usePrimaryKeyIndexCommitInsert) {
-        auto* index = nodeTable->tryGetPrimaryKeyIndex();
+        auto* index = nodeTable->tryGetPrimaryKeyIndex(transaction);
         DASSERT(index != nullptr);
         commitPrimaryKeyIndexInsertions(transaction, *nodeTable, *index,
             nodeGroup->getColumnChunk(nodeSharedState->pkColumnID), nodeOffset, numRowsWritten,
@@ -993,11 +1021,16 @@ void NodeBatchInsert::writeAndResetNodeGroup(transaction::Transaction* transacti
     }
 
     const auto nodeInfo = info->ptrCast<NodeBatchInsertInfo>();
-    for (auto& indexHolder : nodeTable->getIndexes()) {
-        if (!indexHolder.isLoaded()) {
+    if (!nodeSharedState->deferConstraintCheck) {
+        storage::UniqueConstraintChecker::checkAndRecordNodeBatchInsert(
+            transaction->getClientContext(), nodeTable, *nodeGroup, info->insertColumnIDs,
+            info->outputDataColumns, numRowsWritten);
+    }
+    for (const auto& indexHolder : nodeTable->getVisibleIndexHolders(transaction)) {
+        if (!indexHolder->isLoaded()) {
             continue;
         }
-        auto* index = indexHolder.getIndex();
+        auto* index = indexHolder->getIndex();
         if (index->isPrimary()) {
             continue;
         }
@@ -1066,16 +1099,20 @@ void NodeBatchInsert::finalize(ExecutionContext* context) {
             // span chunks are reported before the transaction commits.
             sharedTarget.noIndexPKValidator->finalize();
         }
-        for (auto& index : sharedTarget.table->getIndexes()) {
-            index.finalize(clientContext);
+        for (const auto& indexHolder : sharedTarget.table->getVisibleIndexHolders(transaction)) {
+            indexHolder->finalize(clientContext);
         }
     }
-    // UNIQUE constraints are validated once at the end of the load (rather than per row):
-    // a violation aborts the transaction and discards the whole COPY.
-    for (auto& sharedTarget : nodeSharedState->targets) {
-        if (sharedTarget.table != nullptr) {
-            storage::UniqueConstraintChecker::validateTableConstraints(clientContext,
-                sharedTarget.table);
+    // When IGNORE_ERRORS (general or DUPLICATE_PK_ONLY) is active, duplicate-PK / erroneous rows
+    // were deleted during indexBuilder finalization above; validate only the surviving copied
+    // range now.
+    if (nodeSharedState->deferConstraintCheck) {
+        for (auto& sharedTarget : nodeSharedState->targets) {
+            if (sharedTarget.table != nullptr) {
+                storage::UniqueConstraintChecker::checkAndRecordNodeRangeInsert(clientContext,
+                    sharedTarget.table, sharedTarget.startOffsetBeforeCopy,
+                    sharedTarget.table->getNumTotalRows(transaction));
+            }
         }
     }
     // we want to flush all index errors before children call finalize

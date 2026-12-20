@@ -17,11 +17,12 @@ from flyteidl2.common import identifier_pb2 as flyteidl2_dot_common_dot_identifi
 from flyteidl2.common import list_pb2 as flyteidl2_dot_common_dot_list__pb2
 from flyteidl2.common import phase_pb2 as flyteidl2_dot_common_dot_phase__pb2
 from flyteidl2.core import execution_pb2 as flyteidl2_dot_core_dot_execution__pb2
+from flyteidl2.core import tasks_pb2 as flyteidl2_dot_core_dot_tasks__pb2
 from flyteidl2.task import task_definition_pb2 as flyteidl2_dot_task_dot_task__definition__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n sandbox/v1/sandbox_service.proto\x12\x13\x63loudidl.sandbox.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1e\x66lyteidl2/common/address.proto\x1a!flyteidl2/common/identifier.proto\x1a\x1b\x66lyteidl2/common/list.proto\x1a\x1c\x66lyteidl2/common/phase.proto\x1a\x1e\x66lyteidl2/core/execution.proto\x1a$flyteidl2/task/task_definition.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf5\x01\n\x11SandboxIdentifier\x12\x19\n\x03org\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x18?R\x03org\x12#\n\x07project\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18?R\x07project\x12!\n\x06\x64omain\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18?R\x06\x64omain\x12}\n\x04name\x18\x04 \x01(\tBi\xbaHfr\x04\x10\x01\x18\x1e\xba\x01]\n\x1asandbox.name.no_separators\x12(Sandbox name must not contain \'/\' or \':\'\x1a\x15!this.matches(\'[/:]\')R\x04name\"\xab\x03\n\x07Sandbox\x12\x36\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierR\x02id\x12\x37\n\x05state\x18\x02 \x01(\x0e\x32!.cloudidl.sandbox.v1.SandboxStateR\x05state\x12\x39\n\x07\x61\x64\x64ress\x18\x03 \x01(\x0b\x32\x1f.flyteidl2.common.ActionAddressR\x07\x61\x64\x64ress\x12\x33\n\x05phase\x18\x04 \x01(\x0e\x32\x1d.flyteidl2.common.ActionPhaseR\x05phase\x12\x34\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x1e.flyteidl2.core.ExecutionErrorR\x05\x65rror\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x10\n\x03run\x18\x07 \x01(\tR\x03run\x12\x1e\n\ngeneration\x18\x08 \x01(\rR\ngeneration\x12\x1c\n\tresumable\x18\t \x01(\x08R\tresumable\"\xd3\x02\n\x14\x43reateSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12=\n\ttask_spec\x18\x02 \x01(\x0b\x32\x18.flyteidl2.task.TaskSpecB\x06\xbaH\x03\xc8\x01\x01R\x08taskSpec\x12\x14\n\x05queue\x18\x03 \x01(\tR\x05queue\x12M\n\x06labels\x18\x04 \x03(\x0b\x32\x35.cloudidl.sandbox.v1.CreateSandboxRequest.LabelsEntryR\x06labels\x12\x1c\n\tresumable\x18\x05 \x01(\x08R\tresumable\x1a\x39\n\x0bLabelsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"v\n\x15\x43reateSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\x12%\n\x0e\x61lready_exists\x18\x02 \x01(\x08R\ralreadyExists\"S\n\x11GetSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\"L\n\x12GetSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\"U\n\x13WatchSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\"N\n\x14WatchSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\"x\n\x14\x44\x65leteSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12 \n\x06reason\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08R\x06reason\"\x17\n\x15\x44\x65leteSandboxResponse\"\x9b\x01\n\x14ListSandboxesRequest\x12J\n\nproject_id\x18\x01 \x01(\x0b\x32#.flyteidl2.common.ProjectIdentifierB\x06\xbaH\x03\xc8\x01\x01R\tprojectId\x12\x37\n\x07request\x18\x02 \x01(\x0b\x32\x1d.flyteidl2.common.ListRequestR\x07request\"i\n\x15ListSandboxesResponse\x12:\n\tsandboxes\x18\x01 \x03(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\tsandboxes\x12\x14\n\x05token\x18\x02 \x01(\tR\x05token\"V\n\x14ResumeSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\"i\n\x15ResumeSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\x12\x18\n\x07started\x18\x02 \x01(\x08R\x07started\"\x91\x01\n\x16ListSandboxRunsRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12\x37\n\x07request\x18\x02 \x01(\x0b\x32\x1d.flyteidl2.common.ListRequestR\x07request\"\xbc\x02\n\nSandboxRun\x12\x31\n\x03run\x18\x01 \x01(\x0b\x32\x1f.flyteidl2.common.RunIdentifierR\x03run\x12\x1e\n\ngeneration\x18\x02 \x01(\rR\ngeneration\x12\x33\n\x05phase\x18\x03 \x01(\x0e\x32\x1d.flyteidl2.common.ActionPhaseR\x05phase\x12\x39\n\nstarted_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x35\n\x08\x65nded_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65ndedAt\x12\x34\n\x04kept\x18\x06 \x01(\x0e\x32 .cloudidl.sandbox.v1.SandboxKeptR\x04kept\"d\n\x17ListSandboxRunsResponse\x12\x33\n\x04runs\x18\x01 \x03(\x0b\x32\x1f.cloudidl.sandbox.v1.SandboxRunR\x04runs\x12\x14\n\x05token\x18\x02 \x01(\tR\x05token*z\n\x0cSandboxState\x12\x1d\n\x19SANDBOX_STATE_UNSPECIFIED\x10\x00\x12\x19\n\x15SANDBOX_STATE_PENDING\x10\x01\x12\x17\n\x13SANDBOX_STATE_READY\x10\x02\x12\x17\n\x13SANDBOX_STATE_ENDED\x10\x03*u\n\x0bSandboxKept\x12\x1c\n\x18SANDBOX_KEPT_UNSPECIFIED\x10\x00\x12\x18\n\x14SANDBOX_KEPT_NOTHING\x10\x01\x12\x15\n\x11SANDBOX_KEPT_DISK\x10\x02\x12\x17\n\x13SANDBOX_KEPT_MEMORY\x10\x03\x32\xfe\x05\n\x0eSandboxService\x12h\n\rCreateSandbox\x12).cloudidl.sandbox.v1.CreateSandboxRequest\x1a*.cloudidl.sandbox.v1.CreateSandboxResponse\"\x00\x12\x62\n\nGetSandbox\x12&.cloudidl.sandbox.v1.GetSandboxRequest\x1a\'.cloudidl.sandbox.v1.GetSandboxResponse\"\x03\x90\x02\x01\x12j\n\x0cWatchSandbox\x12(.cloudidl.sandbox.v1.WatchSandboxRequest\x1a).cloudidl.sandbox.v1.WatchSandboxResponse\"\x03\x90\x02\x01\x30\x01\x12h\n\rDeleteSandbox\x12).cloudidl.sandbox.v1.DeleteSandboxRequest\x1a*.cloudidl.sandbox.v1.DeleteSandboxResponse\"\x00\x12k\n\rListSandboxes\x12).cloudidl.sandbox.v1.ListSandboxesRequest\x1a*.cloudidl.sandbox.v1.ListSandboxesResponse\"\x03\x90\x02\x01\x12h\n\rResumeSandbox\x12).cloudidl.sandbox.v1.ResumeSandboxRequest\x1a*.cloudidl.sandbox.v1.ResumeSandboxResponse\"\x00\x12q\n\x0fListSandboxRuns\x12+.cloudidl.sandbox.v1.ListSandboxRunsRequest\x1a,.cloudidl.sandbox.v1.ListSandboxRunsResponse\"\x03\x90\x02\x01\x42\xd7\x01\n\x17\x63om.cloudidl.sandbox.v1B\x13SandboxServiceProtoH\x02P\x01Z7github.com/unionai/cloud/gen/pb-go/sandbox/v1;sandboxv1\xa2\x02\x03\x43SX\xaa\x02\x13\x43loudidl.Sandbox.V1\xca\x02\x13\x43loudidl\\Sandbox\\V1\xe2\x02\x1f\x43loudidl\\Sandbox\\V1\\GPBMetadata\xea\x02\x15\x43loudidl::Sandbox::V1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n sandbox/v1/sandbox_service.proto\x12\x13\x63loudidl.sandbox.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1e\x66lyteidl2/common/address.proto\x1a!flyteidl2/common/identifier.proto\x1a\x1b\x66lyteidl2/common/list.proto\x1a\x1c\x66lyteidl2/common/phase.proto\x1a\x1e\x66lyteidl2/core/execution.proto\x1a\x1a\x66lyteidl2/core/tasks.proto\x1a$flyteidl2/task/task_definition.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf5\x01\n\x11SandboxIdentifier\x12\x19\n\x03org\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x18?R\x03org\x12#\n\x07project\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18?R\x07project\x12!\n\x06\x64omain\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18?R\x06\x64omain\x12}\n\x04name\x18\x04 \x01(\tBi\xbaHfr\x04\x10\x01\x18\x1e\xba\x01]\n\x1asandbox.name.no_separators\x12(Sandbox name must not contain \'/\' or \':\'\x1a\x15!this.matches(\'[/:]\')R\x04name\"\xdc\x04\n\x07Sandbox\x12\x36\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierR\x02id\x12\x37\n\x05state\x18\x02 \x01(\x0e\x32!.cloudidl.sandbox.v1.SandboxStateR\x05state\x12\x39\n\x07\x61\x64\x64ress\x18\x03 \x01(\x0b\x32\x1f.flyteidl2.common.ActionAddressR\x07\x61\x64\x64ress\x12\x33\n\x05phase\x18\x04 \x01(\x0e\x32\x1d.flyteidl2.common.ActionPhaseR\x05phase\x12\x34\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x1e.flyteidl2.core.ExecutionErrorR\x05\x65rror\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x10\n\x03run\x18\x07 \x01(\tR\x03run\x12\x1e\n\ngeneration\x18\x08 \x01(\rR\ngeneration\x12\x1c\n\tresumable\x18\t \x01(\x08R\tresumable\x12=\n\x07runtime\x18\n \x01(\x0e\x32#.cloudidl.sandbox.v1.SandboxRuntimeR\x07runtime\x12\'\n\x0fvolume_artifact\x18\x0b \x01(\tR\x0evolumeArtifact\x12G\n\x0b\x62\x61se_volume\x18\x0c \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxBaseVolumeR\nbaseVolume\"\x8c\x01\n\x11SandboxBaseVolume\x12\x1c\n\x03uri\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80\x10R\x03uri\x12$\n\x08\x61rtifact\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xff\x01R\x08\x61rtifact\x12\x33\n\x10\x61rtifact_version\x18\x03 \x01(\tB\x08\xbaH\x05r\x03\x18\xff\x01R\x0f\x61rtifactVersion\"\x9c\x03\n\x14\x43reateSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12=\n\ttask_spec\x18\x02 \x01(\x0b\x32\x18.flyteidl2.task.TaskSpecB\x06\xbaH\x03\xc8\x01\x01R\x08taskSpec\x12\x14\n\x05queue\x18\x03 \x01(\tR\x05queue\x12M\n\x06labels\x18\x04 \x03(\x0b\x32\x35.cloudidl.sandbox.v1.CreateSandboxRequest.LabelsEntryR\x06labels\x12\x1c\n\tresumable\x18\x05 \x01(\x08R\tresumable\x12G\n\x0b\x62\x61se_volume\x18\x06 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxBaseVolumeR\nbaseVolume\x1a\x39\n\x0bLabelsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n\x05value\x18\x02 \x01(\tR\x05value:\x02\x38\x01\"v\n\x15\x43reateSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\x12%\n\x0e\x61lready_exists\x18\x02 \x01(\x08R\ralreadyExists\"S\n\x11GetSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\"L\n\x12GetSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\"U\n\x13WatchSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\"N\n\x14WatchSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\"x\n\x14\x44\x65leteSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12 \n\x06reason\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x08R\x06reason\"\x17\n\x15\x44\x65leteSandboxResponse\"\x9b\x01\n\x14ListSandboxesRequest\x12J\n\nproject_id\x18\x01 \x01(\x0b\x32#.flyteidl2.common.ProjectIdentifierB\x06\xbaH\x03\xc8\x01\x01R\tprojectId\x12\x37\n\x07request\x18\x02 \x01(\x0b\x32\x1d.flyteidl2.common.ListRequestR\x07request\"i\n\x15ListSandboxesResponse\x12:\n\tsandboxes\x18\x01 \x03(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\tsandboxes\x12\x14\n\x05token\x18\x02 \x01(\tR\x05token\"z\n\x14ResumeSandboxRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12\"\n\x07version\x18\x02 \x01(\tB\x08\xbaH\x05r\x03\x18\xff\x01R\x07version\"i\n\x15ResumeSandboxResponse\x12\x36\n\x07sandbox\x18\x01 \x01(\x0b\x32\x1c.cloudidl.sandbox.v1.SandboxR\x07sandbox\x12\x18\n\x07started\x18\x02 \x01(\x08R\x07started\"\x91\x01\n\x16ListSandboxRunsRequest\x12>\n\x02id\x18\x01 \x01(\x0b\x32&.cloudidl.sandbox.v1.SandboxIdentifierB\x06\xbaH\x03\xc8\x01\x01R\x02id\x12\x37\n\x07request\x18\x02 \x01(\x0b\x32\x1d.flyteidl2.common.ListRequestR\x07request\"\xbc\x02\n\nSandboxRun\x12\x31\n\x03run\x18\x01 \x01(\x0b\x32\x1f.flyteidl2.common.RunIdentifierR\x03run\x12\x1e\n\ngeneration\x18\x02 \x01(\rR\ngeneration\x12\x33\n\x05phase\x18\x03 \x01(\x0e\x32\x1d.flyteidl2.common.ActionPhaseR\x05phase\x12\x39\n\nstarted_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tstartedAt\x12\x35\n\x08\x65nded_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65ndedAt\x12\x34\n\x04kept\x18\x06 \x01(\x0e\x32 .cloudidl.sandbox.v1.SandboxKeptR\x04kept\"d\n\x17ListSandboxRunsResponse\x12\x33\n\x04runs\x18\x01 \x03(\x0b\x32\x1f.cloudidl.sandbox.v1.SandboxRunR\x04runs\x12\x14\n\x05token\x18\x02 \x01(\tR\x05token\"U\n\x15ResolveSessionRequest\x12\x1a\n\x04path\x18\x01 \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\x04path\x12 \n\x07\x63luster\x18\x02 \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\x07\x63luster\"\xb1\x01\n\x16ResolveSessionResponse\x12\x16\n\x06prefix\x18\x01 \x01(\tR\x06prefix\x12\x1f\n\x0b\x61uthz_scope\x18\x02 \x01(\tR\nauthzScope\x12\x39\n\x07\x61\x64\x64ress\x18\x03 \x01(\x0b\x32\x1f.flyteidl2.common.ActionAddressR\x07\x61\x64\x64ress\x12#\n\rupstream_path\x18\x04 \x01(\tR\x0cupstreamPath\"\x90\x01\n\x13SandboxPoolTemplate\x12!\n\x07project\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x07project\x12\x1f\n\x06\x64omain\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x06\x64omain\x12\x1b\n\x04name\x18\x03 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x04name\x12\x18\n\x07version\x18\x04 \x01(\tR\x07version\"\xe2\x02\n\x18\x43reateSandboxPoolRequest\x12+\n\x0corganization\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x0corganization\x12*\n\x0c\x63luster_pool\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x0b\x63lusterPool\x12\x34\n\x07runtime\x18\x03 \x01(\x0e\x32\x1a.flyteidl2.core.WorkerKindR\x07runtime\x12\x44\n\x08template\x18\x04 \x01(\x0b\x32(.cloudidl.sandbox.v1.SandboxPoolTemplateR\x08template\x12 \n\x0b\x63oncurrency\x18\x05 \x01(\rR\x0b\x63oncurrency\x12!\n\x0cmax_replicas\x18\x06 \x01(\rR\x0bmaxReplicas\x12\x1f\n\x08replicas\x18\x07 \x01(\rH\x00R\x08replicas\x88\x01\x01\x42\x0b\n\t_replicas\"U\n\x19\x43reateSandboxPoolResponse\x12\x38\n\x04pool\x18\x01 \x01(\x0b\x32$.cloudidl.sandbox.v1.SandboxPoolInfoR\x04pool\"\xa9\x01\n\x18\x44\x65leteSandboxPoolRequest\x12+\n\x0corganization\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x0corganization\x12*\n\x0c\x63luster_pool\x18\x02 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x0b\x63lusterPool\x12\x34\n\x07runtime\x18\x03 \x01(\x0e\x32\x1a.flyteidl2.core.WorkerKindR\x07runtime\"\x1b\n\x19\x44\x65leteSandboxPoolResponse\"F\n\x17ListSandboxPoolsRequest\x12+\n\x0corganization\x18\x01 \x01(\tB\x07\xbaH\x04r\x02\x10\x01R\x0corganization\"V\n\x18ListSandboxPoolsResponse\x12:\n\x05pools\x18\x01 \x03(\x0b\x32$.cloudidl.sandbox.v1.SandboxPoolInfoR\x05pools\"\xc0\x02\n\x0fSandboxPoolInfo\x12\"\n\x0corganization\x18\x01 \x01(\tR\x0corganization\x12!\n\x0c\x63luster_pool\x18\x02 \x01(\tR\x0b\x63lusterPool\x12\x34\n\x07runtime\x18\x03 \x01(\x0e\x32\x1a.flyteidl2.core.WorkerKindR\x07runtime\x12\x14\n\x05image\x18\x04 \x01(\tR\x05image\x12\x1a\n\x08template\x18\x05 \x01(\tR\x08template\x12 \n\x0b\x63oncurrency\x18\x06 \x01(\rR\x0b\x63oncurrency\x12!\n\x0cmax_replicas\x18\x07 \x01(\rR\x0bmaxReplicas\x12\x39\n\nupdated_at\x18\x08 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tupdatedAt*z\n\x0cSandboxState\x12\x1d\n\x19SANDBOX_STATE_UNSPECIFIED\x10\x00\x12\x19\n\x15SANDBOX_STATE_PENDING\x10\x01\x12\x17\n\x13SANDBOX_STATE_READY\x10\x02\x12\x17\n\x13SANDBOX_STATE_ENDED\x10\x03*j\n\x0eSandboxRuntime\x12\x1f\n\x1bSANDBOX_RUNTIME_UNSPECIFIED\x10\x00\x12\x1b\n\x17SANDBOX_RUNTIME_MICROVM\x10\x01\x12\x1a\n\x16SANDBOX_RUNTIME_GVISOR\x10\x02*u\n\x0bSandboxKept\x12\x1c\n\x18SANDBOX_KEPT_UNSPECIFIED\x10\x00\x12\x18\n\x14SANDBOX_KEPT_NOTHING\x10\x01\x12\x15\n\x11SANDBOX_KEPT_DISK\x10\x02\x12\x17\n\x13SANDBOX_KEPT_MEMORY\x10\x03\x32\xd0\t\n\x0eSandboxService\x12h\n\rCreateSandbox\x12).cloudidl.sandbox.v1.CreateSandboxRequest\x1a*.cloudidl.sandbox.v1.CreateSandboxResponse\"\x00\x12\x62\n\nGetSandbox\x12&.cloudidl.sandbox.v1.GetSandboxRequest\x1a\'.cloudidl.sandbox.v1.GetSandboxResponse\"\x03\x90\x02\x01\x12j\n\x0cWatchSandbox\x12(.cloudidl.sandbox.v1.WatchSandboxRequest\x1a).cloudidl.sandbox.v1.WatchSandboxResponse\"\x03\x90\x02\x01\x30\x01\x12h\n\rDeleteSandbox\x12).cloudidl.sandbox.v1.DeleteSandboxRequest\x1a*.cloudidl.sandbox.v1.DeleteSandboxResponse\"\x00\x12k\n\rListSandboxes\x12).cloudidl.sandbox.v1.ListSandboxesRequest\x1a*.cloudidl.sandbox.v1.ListSandboxesResponse\"\x03\x90\x02\x01\x12h\n\rResumeSandbox\x12).cloudidl.sandbox.v1.ResumeSandboxRequest\x1a*.cloudidl.sandbox.v1.ResumeSandboxResponse\"\x00\x12q\n\x0fListSandboxRuns\x12+.cloudidl.sandbox.v1.ListSandboxRunsRequest\x1a,.cloudidl.sandbox.v1.ListSandboxRunsResponse\"\x03\x90\x02\x01\x12n\n\x0eResolveSession\x12*.cloudidl.sandbox.v1.ResolveSessionRequest\x1a+.cloudidl.sandbox.v1.ResolveSessionResponse\"\x03\x90\x02\x01\x12t\n\x11\x43reateSandboxPool\x12-.cloudidl.sandbox.v1.CreateSandboxPoolRequest\x1a..cloudidl.sandbox.v1.CreateSandboxPoolResponse\"\x00\x12t\n\x11\x44\x65leteSandboxPool\x12-.cloudidl.sandbox.v1.DeleteSandboxPoolRequest\x1a..cloudidl.sandbox.v1.DeleteSandboxPoolResponse\"\x00\x12t\n\x10ListSandboxPools\x12,.cloudidl.sandbox.v1.ListSandboxPoolsRequest\x1a-.cloudidl.sandbox.v1.ListSandboxPoolsResponse\"\x03\x90\x02\x01\x42\xd7\x01\n\x17\x63om.cloudidl.sandbox.v1B\x13SandboxServiceProtoH\x02P\x01Z7github.com/unionai/cloud/gen/pb-go/sandbox/v1;sandboxv1\xa2\x02\x03\x43SX\xaa\x02\x13\x43loudidl.Sandbox.V1\xca\x02\x13\x43loudidl\\Sandbox\\V1\xe2\x02\x1f\x43loudidl\\Sandbox\\V1\\GPBMetadata\xea\x02\x15\x43loudidl::Sandbox::V1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,6 +38,12 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   _SANDBOXIDENTIFIER.fields_by_name['domain']._serialized_options = b'\272H\006r\004\020\001\030?'
   _SANDBOXIDENTIFIER.fields_by_name['name']._options = None
   _SANDBOXIDENTIFIER.fields_by_name['name']._serialized_options = b'\272Hfr\004\020\001\030\036\272\001]\n\032sandbox.name.no_separators\022(Sandbox name must not contain \'/\' or \':\'\032\025!this.matches(\'[/:]\')'
+  _SANDBOXBASEVOLUME.fields_by_name['uri']._options = None
+  _SANDBOXBASEVOLUME.fields_by_name['uri']._serialized_options = b'\272H\007r\005\020\001\030\200\020'
+  _SANDBOXBASEVOLUME.fields_by_name['artifact']._options = None
+  _SANDBOXBASEVOLUME.fields_by_name['artifact']._serialized_options = b'\272H\005r\003\030\377\001'
+  _SANDBOXBASEVOLUME.fields_by_name['artifact_version']._options = None
+  _SANDBOXBASEVOLUME.fields_by_name['artifact_version']._serialized_options = b'\272H\005r\003\030\377\001'
   _CREATESANDBOXREQUEST_LABELSENTRY._options = None
   _CREATESANDBOXREQUEST_LABELSENTRY._serialized_options = b'8\001'
   _CREATESANDBOXREQUEST.fields_by_name['id']._options = None
@@ -55,8 +62,30 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   _LISTSANDBOXESREQUEST.fields_by_name['project_id']._serialized_options = b'\272H\003\310\001\001'
   _RESUMESANDBOXREQUEST.fields_by_name['id']._options = None
   _RESUMESANDBOXREQUEST.fields_by_name['id']._serialized_options = b'\272H\003\310\001\001'
+  _RESUMESANDBOXREQUEST.fields_by_name['version']._options = None
+  _RESUMESANDBOXREQUEST.fields_by_name['version']._serialized_options = b'\272H\005r\003\030\377\001'
   _LISTSANDBOXRUNSREQUEST.fields_by_name['id']._options = None
   _LISTSANDBOXRUNSREQUEST.fields_by_name['id']._serialized_options = b'\272H\003\310\001\001'
+  _RESOLVESESSIONREQUEST.fields_by_name['path']._options = None
+  _RESOLVESESSIONREQUEST.fields_by_name['path']._serialized_options = b'\272H\003\310\001\001'
+  _RESOLVESESSIONREQUEST.fields_by_name['cluster']._options = None
+  _RESOLVESESSIONREQUEST.fields_by_name['cluster']._serialized_options = b'\272H\003\310\001\001'
+  _SANDBOXPOOLTEMPLATE.fields_by_name['project']._options = None
+  _SANDBOXPOOLTEMPLATE.fields_by_name['project']._serialized_options = b'\272H\004r\002\020\001'
+  _SANDBOXPOOLTEMPLATE.fields_by_name['domain']._options = None
+  _SANDBOXPOOLTEMPLATE.fields_by_name['domain']._serialized_options = b'\272H\004r\002\020\001'
+  _SANDBOXPOOLTEMPLATE.fields_by_name['name']._options = None
+  _SANDBOXPOOLTEMPLATE.fields_by_name['name']._serialized_options = b'\272H\004r\002\020\001'
+  _CREATESANDBOXPOOLREQUEST.fields_by_name['organization']._options = None
+  _CREATESANDBOXPOOLREQUEST.fields_by_name['organization']._serialized_options = b'\272H\004r\002\020\001'
+  _CREATESANDBOXPOOLREQUEST.fields_by_name['cluster_pool']._options = None
+  _CREATESANDBOXPOOLREQUEST.fields_by_name['cluster_pool']._serialized_options = b'\272H\004r\002\020\001'
+  _DELETESANDBOXPOOLREQUEST.fields_by_name['organization']._options = None
+  _DELETESANDBOXPOOLREQUEST.fields_by_name['organization']._serialized_options = b'\272H\004r\002\020\001'
+  _DELETESANDBOXPOOLREQUEST.fields_by_name['cluster_pool']._options = None
+  _DELETESANDBOXPOOLREQUEST.fields_by_name['cluster_pool']._serialized_options = b'\272H\004r\002\020\001'
+  _LISTSANDBOXPOOLSREQUEST.fields_by_name['organization']._options = None
+  _LISTSANDBOXPOOLSREQUEST.fields_by_name['organization']._serialized_options = b'\272H\004r\002\020\001'
   _SANDBOXSERVICE.methods_by_name['GetSandbox']._options = None
   _SANDBOXSERVICE.methods_by_name['GetSandbox']._serialized_options = b'\220\002\001'
   _SANDBOXSERVICE.methods_by_name['WatchSandbox']._options = None
@@ -65,46 +94,74 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   _SANDBOXSERVICE.methods_by_name['ListSandboxes']._serialized_options = b'\220\002\001'
   _SANDBOXSERVICE.methods_by_name['ListSandboxRuns']._options = None
   _SANDBOXSERVICE.methods_by_name['ListSandboxRuns']._serialized_options = b'\220\002\001'
-  _globals['_SANDBOXSTATE']._serialized_start=2961
-  _globals['_SANDBOXSTATE']._serialized_end=3083
-  _globals['_SANDBOXKEPT']._serialized_start=3085
-  _globals['_SANDBOXKEPT']._serialized_end=3202
-  _globals['_SANDBOXIDENTIFIER']._serialized_start=316
-  _globals['_SANDBOXIDENTIFIER']._serialized_end=561
-  _globals['_SANDBOX']._serialized_start=564
-  _globals['_SANDBOX']._serialized_end=991
-  _globals['_CREATESANDBOXREQUEST']._serialized_start=994
-  _globals['_CREATESANDBOXREQUEST']._serialized_end=1333
-  _globals['_CREATESANDBOXREQUEST_LABELSENTRY']._serialized_start=1276
-  _globals['_CREATESANDBOXREQUEST_LABELSENTRY']._serialized_end=1333
-  _globals['_CREATESANDBOXRESPONSE']._serialized_start=1335
-  _globals['_CREATESANDBOXRESPONSE']._serialized_end=1453
-  _globals['_GETSANDBOXREQUEST']._serialized_start=1455
-  _globals['_GETSANDBOXREQUEST']._serialized_end=1538
-  _globals['_GETSANDBOXRESPONSE']._serialized_start=1540
-  _globals['_GETSANDBOXRESPONSE']._serialized_end=1616
-  _globals['_WATCHSANDBOXREQUEST']._serialized_start=1618
-  _globals['_WATCHSANDBOXREQUEST']._serialized_end=1703
-  _globals['_WATCHSANDBOXRESPONSE']._serialized_start=1705
-  _globals['_WATCHSANDBOXRESPONSE']._serialized_end=1783
-  _globals['_DELETESANDBOXREQUEST']._serialized_start=1785
-  _globals['_DELETESANDBOXREQUEST']._serialized_end=1905
-  _globals['_DELETESANDBOXRESPONSE']._serialized_start=1907
-  _globals['_DELETESANDBOXRESPONSE']._serialized_end=1930
-  _globals['_LISTSANDBOXESREQUEST']._serialized_start=1933
-  _globals['_LISTSANDBOXESREQUEST']._serialized_end=2088
-  _globals['_LISTSANDBOXESRESPONSE']._serialized_start=2090
-  _globals['_LISTSANDBOXESRESPONSE']._serialized_end=2195
-  _globals['_RESUMESANDBOXREQUEST']._serialized_start=2197
-  _globals['_RESUMESANDBOXREQUEST']._serialized_end=2283
-  _globals['_RESUMESANDBOXRESPONSE']._serialized_start=2285
-  _globals['_RESUMESANDBOXRESPONSE']._serialized_end=2390
-  _globals['_LISTSANDBOXRUNSREQUEST']._serialized_start=2393
-  _globals['_LISTSANDBOXRUNSREQUEST']._serialized_end=2538
-  _globals['_SANDBOXRUN']._serialized_start=2541
-  _globals['_SANDBOXRUN']._serialized_end=2857
-  _globals['_LISTSANDBOXRUNSRESPONSE']._serialized_start=2859
-  _globals['_LISTSANDBOXRUNSRESPONSE']._serialized_end=2959
-  _globals['_SANDBOXSERVICE']._serialized_start=3205
-  _globals['_SANDBOXSERVICE']._serialized_end=3971
+  _SANDBOXSERVICE.methods_by_name['ResolveSession']._options = None
+  _SANDBOXSERVICE.methods_by_name['ResolveSession']._serialized_options = b'\220\002\001'
+  _SANDBOXSERVICE.methods_by_name['ListSandboxPools']._options = None
+  _SANDBOXSERVICE.methods_by_name['ListSandboxPools']._serialized_options = b'\220\002\001'
+  _globals['_SANDBOXSTATE']._serialized_start=4960
+  _globals['_SANDBOXSTATE']._serialized_end=5082
+  _globals['_SANDBOXRUNTIME']._serialized_start=5084
+  _globals['_SANDBOXRUNTIME']._serialized_end=5190
+  _globals['_SANDBOXKEPT']._serialized_start=5192
+  _globals['_SANDBOXKEPT']._serialized_end=5309
+  _globals['_SANDBOXIDENTIFIER']._serialized_start=344
+  _globals['_SANDBOXIDENTIFIER']._serialized_end=589
+  _globals['_SANDBOX']._serialized_start=592
+  _globals['_SANDBOX']._serialized_end=1196
+  _globals['_SANDBOXBASEVOLUME']._serialized_start=1199
+  _globals['_SANDBOXBASEVOLUME']._serialized_end=1339
+  _globals['_CREATESANDBOXREQUEST']._serialized_start=1342
+  _globals['_CREATESANDBOXREQUEST']._serialized_end=1754
+  _globals['_CREATESANDBOXREQUEST_LABELSENTRY']._serialized_start=1697
+  _globals['_CREATESANDBOXREQUEST_LABELSENTRY']._serialized_end=1754
+  _globals['_CREATESANDBOXRESPONSE']._serialized_start=1756
+  _globals['_CREATESANDBOXRESPONSE']._serialized_end=1874
+  _globals['_GETSANDBOXREQUEST']._serialized_start=1876
+  _globals['_GETSANDBOXREQUEST']._serialized_end=1959
+  _globals['_GETSANDBOXRESPONSE']._serialized_start=1961
+  _globals['_GETSANDBOXRESPONSE']._serialized_end=2037
+  _globals['_WATCHSANDBOXREQUEST']._serialized_start=2039
+  _globals['_WATCHSANDBOXREQUEST']._serialized_end=2124
+  _globals['_WATCHSANDBOXRESPONSE']._serialized_start=2126
+  _globals['_WATCHSANDBOXRESPONSE']._serialized_end=2204
+  _globals['_DELETESANDBOXREQUEST']._serialized_start=2206
+  _globals['_DELETESANDBOXREQUEST']._serialized_end=2326
+  _globals['_DELETESANDBOXRESPONSE']._serialized_start=2328
+  _globals['_DELETESANDBOXRESPONSE']._serialized_end=2351
+  _globals['_LISTSANDBOXESREQUEST']._serialized_start=2354
+  _globals['_LISTSANDBOXESREQUEST']._serialized_end=2509
+  _globals['_LISTSANDBOXESRESPONSE']._serialized_start=2511
+  _globals['_LISTSANDBOXESRESPONSE']._serialized_end=2616
+  _globals['_RESUMESANDBOXREQUEST']._serialized_start=2618
+  _globals['_RESUMESANDBOXREQUEST']._serialized_end=2740
+  _globals['_RESUMESANDBOXRESPONSE']._serialized_start=2742
+  _globals['_RESUMESANDBOXRESPONSE']._serialized_end=2847
+  _globals['_LISTSANDBOXRUNSREQUEST']._serialized_start=2850
+  _globals['_LISTSANDBOXRUNSREQUEST']._serialized_end=2995
+  _globals['_SANDBOXRUN']._serialized_start=2998
+  _globals['_SANDBOXRUN']._serialized_end=3314
+  _globals['_LISTSANDBOXRUNSRESPONSE']._serialized_start=3316
+  _globals['_LISTSANDBOXRUNSRESPONSE']._serialized_end=3416
+  _globals['_RESOLVESESSIONREQUEST']._serialized_start=3418
+  _globals['_RESOLVESESSIONREQUEST']._serialized_end=3503
+  _globals['_RESOLVESESSIONRESPONSE']._serialized_start=3506
+  _globals['_RESOLVESESSIONRESPONSE']._serialized_end=3683
+  _globals['_SANDBOXPOOLTEMPLATE']._serialized_start=3686
+  _globals['_SANDBOXPOOLTEMPLATE']._serialized_end=3830
+  _globals['_CREATESANDBOXPOOLREQUEST']._serialized_start=3833
+  _globals['_CREATESANDBOXPOOLREQUEST']._serialized_end=4187
+  _globals['_CREATESANDBOXPOOLRESPONSE']._serialized_start=4189
+  _globals['_CREATESANDBOXPOOLRESPONSE']._serialized_end=4274
+  _globals['_DELETESANDBOXPOOLREQUEST']._serialized_start=4277
+  _globals['_DELETESANDBOXPOOLREQUEST']._serialized_end=4446
+  _globals['_DELETESANDBOXPOOLRESPONSE']._serialized_start=4448
+  _globals['_DELETESANDBOXPOOLRESPONSE']._serialized_end=4475
+  _globals['_LISTSANDBOXPOOLSREQUEST']._serialized_start=4477
+  _globals['_LISTSANDBOXPOOLSREQUEST']._serialized_end=4547
+  _globals['_LISTSANDBOXPOOLSRESPONSE']._serialized_start=4549
+  _globals['_LISTSANDBOXPOOLSRESPONSE']._serialized_end=4635
+  _globals['_SANDBOXPOOLINFO']._serialized_start=4638
+  _globals['_SANDBOXPOOLINFO']._serialized_end=4958
+  _globals['_SANDBOXSERVICE']._serialized_start=5312
+  _globals['_SANDBOXSERVICE']._serialized_end=6544
 # @@protoc_insertion_point(module_scope)

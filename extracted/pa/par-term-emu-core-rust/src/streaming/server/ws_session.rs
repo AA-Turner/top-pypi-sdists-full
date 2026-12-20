@@ -5,8 +5,9 @@ use super::*;
 
 impl StreamingServer {
     #[cfg(test)]
-    // Only the mux-gated mirror tests call this; the streaming-only build
-    // otherwise lints the helper as dead (same shape as parse_titles_output).
+    // Called by the mirror/mux-gated tests and the session-shutdown test
+    // below; the sim build otherwise lints the helper as dead (same shape
+    // as parse_titles_output).
     #[cfg_attr(not(feature = "mux"), allow(dead_code))]
     pub(crate) async fn handle_test_ws<S>(
         self: &Arc<Self>,
@@ -30,7 +31,7 @@ impl StreamingServer {
     /// Run a session over an upgraded tungstenite WebSocket (plain or TLS).
     pub(super) async fn handle_ws_connection<S>(
         self: &Arc<Self>,
-        ws_stream: tokio_tungstenite::WebSocketStream<S>,
+        mut ws_stream: tokio_tungstenite::WebSocketStream<S>,
         params: &ConnectionParams,
         global_guard: GlobalClientGuard<'_>,
         label: &'static str,
@@ -39,8 +40,43 @@ impl StreamingServer {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
-        let (session, _global_guard, _session_guard, read_only) =
-            self.prepare_ws_session(params, global_guard).await?;
+        // IMP-002: a post-upgrade refusal (unknown pane, unreachable or
+        // unresponsive daemon, full session) tells the client why: one
+        // short Error message, then a close frame, instead of a bare TCP
+        // drop. The raw refusal stays in the server log at WARN (ST-020:
+        // an expected refusal is not an operator-actionable ERROR).
+        let prepared = self.prepare_ws_session(params, global_guard).await;
+        let (session, _global_guard, _session_guard, read_only) = match prepared {
+            Ok(prepared) => prepared,
+            Err(prepare_err) => {
+                use futures_util::SinkExt;
+                use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+                use tokio_tungstenite::tungstenite::Message;
+                let short = dial_failure_reason(&prepare_err.to_string());
+                crate::debug_error!(
+                    "STREAMING",
+                    "{} session refused before the session loop: {}",
+                    label,
+                    prepare_err
+                );
+                let refusal = ServerMessage::Error {
+                    message: short,
+                    code: Some("session_refused".to_string()),
+                };
+                if let Ok(bytes) = encode_server_message(&refusal) {
+                    let _ = ws_stream.send(Message::Binary(bytes.into())).await;
+                }
+                let _ = ws_stream
+                    .send(Message::Close(Some(
+                        tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                            code: CloseCode::Iana(1013),
+                            reason: "session refused".into(),
+                        },
+                    )))
+                    .await;
+                return Err(prepare_err);
+            }
+        };
         let client = Client::new(ws_stream, read_only);
         self.run_ws_session(client, session, read_only, label, peer)
             .await
@@ -170,7 +206,7 @@ impl StreamingServer {
         // Send initial connection message. The pane-create signal mirrors
         // the `handle_pane_create` refusal ladder's first two rungs: the
         // allow flag AND the writable requirement (read-only forces false).
-        let connect_msg = session.build_connect_message(
+        let (connect_msg, mut output_rx, mut output_cut) = session.join_output(
             &client_id.to_string(),
             read_only,
             self.config.allow_pane_create,
@@ -198,8 +234,6 @@ impl StreamingServer {
             self.client_count()
         );
 
-        // Subscribe to session broadcasts
-        let mut output_rx = session.broadcast_tx.subscribe();
         if let Some(status) = session.pane_size_status() {
             client.send(status).await?;
         }
@@ -237,6 +271,21 @@ impl StreamingServer {
             None
         };
         let mut keepalive_timer = keepalive_interval.map(|d| tokio::time::interval(d));
+        // IMP-003: a client that never answers the keepalive ping is
+        // disconnected after `max(2× interval, 10 s)` of silence, so a
+        // dead viewer cannot hold a client slot until TCP itself gives up
+        // (RFC 6455 §5.5.1 lets an endpoint fail the connection on a
+        // missing Pong).
+        let keepalive_deadline =
+            keepalive_interval.map(|d| d.mul_f64(2.0).max(Duration::from_secs(10)));
+        let mut last_inbound = std::time::Instant::now();
+        // IMP-001: a read-only connection that sends a write-class frame is
+        // told so once per connection, instead of every frame vanishing
+        // silently.
+        let mut read_only_notified = false;
+        // ST-018: the RFC 6455 close status carried by the closing
+        // handshake, set by the loop arm that ends the session.
+        let mut close_code: Option<(u16, &'static str)> = None;
         let mut subscriptions: Option<
             std::collections::HashSet<crate::streaming::protocol::EventType>,
         > = None;
@@ -251,9 +300,27 @@ impl StreamingServer {
         loop {
             tokio::select! {
                 msg = client.recv() => {
+                    last_inbound = std::time::Instant::now();
                     match msg {
                         Err(e) => {
-                            crate::debug_error!("STREAMING", "{} {} error: {}", transport_label, client_id, e);
+                            let text = e.to_string();
+                            // ST-020: a peer that vanishes (tab killed,
+                            // process died, network dropped) is routine,
+                            // not an operator-actionable error. Reserve
+                            // ERROR for failures of the server itself.
+                            if text.contains("Connection reset by peer")
+                                || text.contains("Broken pipe")
+                            {
+                                log::debug!(
+                                    "[STREAMING] {} {} closed: {}",
+                                    transport_label,
+                                    client_id,
+                                    text
+                                );
+                            } else {
+                                crate::debug_error!("STREAMING", "{} {} error: {}", transport_label, client_id, e);
+                            }
+                            close_code = ws_close_code_for(&text);
                             break;
                         }
                         Ok(msg_opt) => match msg_opt {
@@ -268,6 +335,7 @@ impl StreamingServer {
                                     },
                                     &mut subscriptions,
                                     &mut rate_limiter,
+                                    &mut read_only_notified,
                                     client_msg,
                                 )
                                 .await;
@@ -295,6 +363,7 @@ impl StreamingServer {
                     let msg = match output_msg {
                         Ok(msg) => msg,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            output_cut.reset();
                             // Dropped frames may include pane output, and a
                             // lost output frame is the bare-ESC corruption:
                             // an escape byte riding the dropped chunk never
@@ -341,6 +410,29 @@ impl StreamingServer {
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
+                    let Some(msg) = output_cut.apply(msg) else {
+                        continue;
+                    };
+                    // ST-008: the session-end broadcast is the last message
+                    // a client receives from this session. Deliver it, then
+                    // leave the loop so the cleanup below completes the
+                    // WebSocket closing handshake and the client guards
+                    // drop. Without this the loop kept running after the
+                    // Shutdown frame and the socket stayed open
+                    // indefinitely, pinning the session's client total and
+                    // the global cap.
+                    if matches!(msg, ServerMessage::Shutdown { .. }) {
+                        if let Err(e) = client.send(msg).await {
+                            crate::debug_error!(
+                                "STREAMING",
+                                "Failed to send shutdown to {} {}: {}",
+                                transport_label,
+                                client_id,
+                                e
+                            );
+                        }
+                        break;
+                    }
                     if should_send(&msg, &subscriptions)
                         // Border frames go only to viewers that can draw
                         // them; a viewer that declared no support would
@@ -365,6 +457,21 @@ impl StreamingServer {
                         std::future::pending::<tokio::time::Instant>().await
                     }
                 } => {
+                    // IMP-003: keepalive doubles as a liveness probe — a
+                    // client that has sent nothing since the last deadline
+                    // is gone, so the slot is released now instead of at
+                    // TCP's leisure.
+                    if let Some(deadline) = keepalive_deadline {
+                        if last_inbound.elapsed() > deadline {
+                            log::info!(
+                                "[STREAMING] keepalive deadline ({}s) passed with no inbound frame from {}; closing",
+                                deadline.as_secs(),
+                                client_id
+                            );
+                            close_code = Some((1000, "keepalive timeout"));
+                            break;
+                        }
+                    }
                     if let Err(e) = client.ping().await {
                         crate::debug_error!("STREAMING", "Failed to ping {} {}: {}", transport_label, client_id, e);
                         break;
@@ -381,19 +488,66 @@ impl StreamingServer {
             self.client_count() - 1
         );
 
+        // ST-002 (adversarial round 1): a viewer that leaves with its
+        // upload still in progress releases the daemon staging slot at
+        // once — the daemon's sweep only reclaims an abandoned spool after
+        // 30 s, and eight strands lock uploads out daemon-wide. The claim
+        // is released synchronously so the next begin proceeds; the
+        // daemon-side abort is fire-and-forget (the owner is gone, no
+        // reply target) and bounded by the pipe's reply deadline.
+        if session.upload_owner() == Some(client_id) {
+            session.release_upload(client_id);
+            if let Some(pipe) = self
+                .session_factory
+                .as_ref()
+                .and_then(|factory| factory.upload_pipe(&session.id))
+            {
+                tokio::spawn(async move {
+                    match tokio::task::spawn_blocking(move || pipe.abort()).await {
+                        Ok(Ok(())) => crate::debug_info!(
+                            "STREAMING",
+                            "aborted a leaving owner's upload daemon-side"
+                        ),
+                        Ok(Err(err)) => crate::debug_error!(
+                            "STREAMING",
+                            "disconnect upload-abort failed: {}",
+                            err
+                        ),
+                        Err(err) => crate::debug_error!(
+                            "STREAMING",
+                            "disconnect upload-abort join failed: {}",
+                            err
+                        ),
+                    }
+                });
+            }
+        }
+
         // Complete the closing handshake: reply with a Close frame before the
         // stream drops. Without it the TCP connection just FINs, and clients
         // with a full receive queue (websockets stops reading once its queue
         // backs up) never see the close and run out their full close timeout.
-        // Best-effort: the connection may already be dead on error break paths.
-        if let Err(e) = client.close().await {
-            crate::debug_error!(
-                "STREAMING",
-                "Failed to send close reply to {} {}: {}",
-                transport_label,
-                client_id,
-                e
-            );
+        // Best-effort: the connection may already be dead on error break paths;
+        // when it is (reset / broken pipe), the failure to write the reply is
+        // routine too (ST-020) and logs at DEBUG.
+        if let Err(e) = client.close(close_code).await {
+            let text = e.to_string();
+            if text.contains("Connection reset by peer") || text.contains("Broken pipe") {
+                log::debug!(
+                    "[STREAMING] close reply to {} {} lost to a dead peer: {}",
+                    transport_label,
+                    client_id,
+                    text
+                );
+            } else {
+                crate::debug_error!(
+                    "STREAMING",
+                    "Failed to send close reply to {} {}: {}",
+                    transport_label,
+                    client_id,
+                    e
+                );
+            }
         }
 
         Ok(())
@@ -402,7 +556,7 @@ impl StreamingServer {
     /// Handle Axum WebSocket connection
     pub(super) async fn handle_axum_websocket(
         self: &Arc<Self>,
-        socket: axum::extract::ws::WebSocket,
+        mut socket: axum::extract::ws::WebSocket,
         params: ConnectionParams,
         peer: Option<std::net::SocketAddr>,
     ) -> Result<()> {
@@ -411,6 +565,16 @@ impl StreamingServer {
         // guard releases on any early return below (guard → resolve →
         // per-session slot, dropped in reverse order).
         if !self.try_add_client() {
+            // IMP-008: the upgrade already happened on this route, so the
+            // over-cap refusal is a close frame with a status, not a TCP
+            // reset.
+            use axum::extract::ws::Message as AxumMessage;
+            let _ = socket
+                .send(AxumMessage::Close(Some(axum::extract::ws::CloseFrame {
+                    code: 1013,
+                    reason: "server full".into(),
+                })))
+                .await;
             return Err(StreamingError::MaxClientsReached);
         }
         let (session, _global_guard, _session_guard, read_only) = self
@@ -432,4 +596,236 @@ fn is_border_frame(msg: &ServerMessage) -> bool {
         msg,
         ServerMessage::CellBorders { .. } | ServerMessage::CellBorderRows { .. }
     )
+}
+
+/// The RFC 6455 §7.4.1 close status for a failed inbound frame (ST-018):
+/// size limits answer 1009, framing violations 1002, undecodable payloads
+/// 1007. `None` keeps the old empty close for errors that are neither
+/// (IO failures, graceful ends).
+fn ws_close_code_for(err: &str) -> Option<(u16, &'static str)> {
+    const PROTOCOL: (u16, &str) = (1002, "protocol error");
+    const PAYLOAD: (u16, &str) = (1007, "invalid payload data");
+    const TOO_BIG: (u16, &str) = (1009, "message too big");
+    let _ = PROTOCOL;
+    let _ = PAYLOAD;
+    let _ = TOO_BIG;
+    if err.contains("Message too long")
+        || err.contains("Space limit exceeded")
+        || err.contains("Decompressed payload exceeds")
+    {
+        Some(TOO_BIG)
+    } else if err.contains("rotocol")
+        || err.contains("unmasked")
+        || err.contains("RSV")
+        || err.contains("reserved")
+        || err.contains("fragment")
+    {
+        Some(PROTOCOL)
+    } else if err.contains("UTF-8") || err.contains("Invalid message") {
+        Some(PAYLOAD)
+    } else {
+        None
+    }
+}
+
+/// The short client-facing reason for a session refused before the session
+/// loop (IMP-002): a dial that can never answer mirrors the daemon's raw
+/// refusal in the server log, but the client gets one short Error with a
+/// machine-readable code instead of a bare TCP drop.
+fn dial_failure_reason(raw: &str) -> String {
+    if raw.contains("no such pane") {
+        "mux pane does not exist".to_string()
+    } else if raw.contains("is out of range") {
+        "session id is out of range".to_string()
+    } else if raw.contains("Max clients") {
+        "session is full".to_string()
+    } else if raw.contains("Connection refused")
+        || raw.contains("No such file or directory")
+        || raw.contains("cannot connect")
+    {
+        "mux daemon unreachable".to_string()
+    } else if raw.contains("no reply to") {
+        "mux daemon unresponsive".to_string()
+    } else {
+        "session unavailable".to_string()
+    }
+}
+
+#[cfg(test)]
+mod close_and_refusal_tests {
+    use super::*;
+
+    /// ST-018: each failure class maps to its RFC 6455 close status.
+    #[test]
+    fn ws_close_codes_map_by_failure_class() {
+        assert_eq!(
+            ws_close_code_for(
+                "WebSocket error: Space limit exceeded: Message too long: 25165824 > 16777216"
+            ),
+            Some((1009, "message too big"))
+        );
+        assert_eq!(
+            ws_close_code_for("WebSocket error: Decompressed payload exceeds 9437184 byte limit"),
+            Some((1009, "message too big"))
+        );
+        assert_eq!(
+            ws_close_code_for(
+                "WebSocket error: WebSocket protocol error: Sent message must be masked"
+            ),
+            Some((1002, "protocol error"))
+        );
+        assert_eq!(
+            ws_close_code_for("WebSocket error: UTF-8 encoding error: invalid utf-8 sequence"),
+            Some((1007, "invalid payload data"))
+        );
+        assert_eq!(
+            ws_close_code_for("Invalid message: DecodeError ..."),
+            Some((1007, "invalid payload data"))
+        );
+        assert_eq!(
+            ws_close_code_for("WebSocket error: IO error: Connection reset by peer (os error 104)"),
+            None,
+            "a routine disconnect keeps the empty close"
+        );
+    }
+
+    /// IMP-002: a refused dial carries a short client-facing reason.
+    #[test]
+    fn dial_refusals_map_to_short_reasons() {
+        assert_eq!(
+            dial_failure_reason(
+                "Server error: mux session 'pane-0': pane-info ...: no such pane: %9"
+            ),
+            "mux pane does not exist"
+        );
+        assert_eq!(
+            dial_failure_reason(
+                "Server error: mux session 'pane-0': version on /tmp/x.sock: Connection refused"
+            ),
+            "mux daemon unreachable"
+        );
+        assert_eq!(
+            dial_failure_reason("Server error: mux session 'pane-0': version on /tmp/x.sock: no reply to \"version\" within 4.99s"),
+            "mux daemon unresponsive"
+        );
+        assert_eq!(
+            dial_failure_reason("Max clients reached"),
+            "session is full"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ST-008 (adversarial round 2): a session-end broadcast (mux pane
+    /// closed) must deliver the shutdown message to each client and then
+    /// close the client's WebSocket. Previously the session loop kept
+    /// running after the Shutdown frame: the socket stayed open
+    /// indefinitely, the stale client kept counting against the session's
+    /// client total and the global client cap, and a re-created session
+    /// with the same id inherited a viewer count it never earned.
+    #[tokio::test]
+    async fn session_shutdown_closes_socket_and_releases_counts() {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let server = Arc::new(StreamingServer::new(
+            Arc::new(RwLock::new(Terminal::new(80, 24))),
+            "127.0.0.1:0".to_string(),
+        ));
+        let session = server.sessions.get("default").expect("default session");
+
+        let params = ConnectionParams::from_uri_query(Some("session=default"));
+        let (phone_io, connection_io) = tokio::io::duplex(65536);
+        let mut phone =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(phone_io, Role::Client, None).await;
+        let connection =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(connection_io, Role::Server, None)
+                .await;
+        let serving = Arc::clone(&server);
+        let task = tokio::spawn(async move {
+            serving
+                .handle_test_ws(connection, &params)
+                .await
+                .expect("websocket session serves");
+        });
+
+        // Wait for the connection to register on both counts.
+        for _ in 0..200 {
+            if server.client_count() == 1 && session.client_count() == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(server.client_count(), 1, "client registered globally");
+        assert_eq!(session.client_count(), 1, "client registered on session");
+
+        // End the session the way the mux bridge does: pane closed.
+        assert!(server.close_session("default", "mux pane closed".to_string()));
+
+        // The client must receive the shutdown reason, then the connection
+        // must close (Close frame then end of stream) well under a second.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut shutdown_reason: Option<String> = None;
+        while std::time::Instant::now() < deadline {
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(2), phone.next())
+                .await
+                .expect("initial frames arrive");
+            match frame {
+                Some(Ok(Message::Binary(bytes))) => {
+                    if let Ok(ServerMessage::Shutdown { reason }) =
+                        crate::streaming::proto::decode_server_message(&bytes)
+                    {
+                        shutdown_reason = Some(reason);
+                        break;
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => panic!("unexpected frame error before shutdown: {e}"),
+                None => panic!("socket closed before the shutdown message"),
+            }
+        }
+        assert_eq!(
+            shutdown_reason.as_deref(),
+            Some("mux pane closed"),
+            "the shutdown reason must reach the client"
+        );
+
+        // After the message, the socket closes: the server's Close frame
+        // arrives, then the stream ends. A hung socket (the old behavior)
+        // times out here.
+        let close = tokio::time::timeout(std::time::Duration::from_millis(1000), phone.next())
+            .await
+            .expect("socket must close promptly after the shutdown message");
+        match close {
+            None => {}
+            Some(Ok(Message::Close(_))) => {
+                // After the handshake the stream is over: a clean EOF, or a
+                // broken-pipe error when the peer side is already dropped —
+                // both terminal, unlike the old hung socket.
+                let eof =
+                    tokio::time::timeout(std::time::Duration::from_millis(1000), phone.next())
+                        .await
+                        .expect("stream must end after the close handshake");
+                assert!(
+                    matches!(eof, None | Some(Err(_))),
+                    "expected end of stream after Close, got {eof:?}"
+                );
+            }
+            Some(Ok(other)) => panic!("expected close after shutdown, got {other:?}"),
+            Some(Err(e)) => panic!("socket errored instead of closing cleanly: {e}"),
+        }
+
+        // The served session task ran its cleanup: counts released.
+        tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("session task must finish after the shutdown")
+            .expect("session task result");
+
+        assert_eq!(server.client_count(), 0, "global count released");
+        assert_eq!(session.client_count(), 0, "session count released");
+    }
 }

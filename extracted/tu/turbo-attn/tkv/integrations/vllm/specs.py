@@ -547,7 +547,12 @@ def to_tkv_spec(spec):
 
     if isinstance(spec, (TkvFullAttentionSpec, TkvSlidingWindowSpec)):
         return spec
-    if type(spec) is SlidingWindowSpec:
+    if FullAttentionSpec is SlidingWindowSpec:
+        if type(spec) is FullAttentionSpec:
+            target = TkvFullAttentionSpec
+        else:
+            return spec
+    elif type(spec) is SlidingWindowSpec:
         target = TkvSlidingWindowSpec
     elif type(spec) is FullAttentionSpec:
         target = TkvFullAttentionSpec

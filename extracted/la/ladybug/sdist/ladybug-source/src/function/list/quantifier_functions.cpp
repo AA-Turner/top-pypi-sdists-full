@@ -1,4 +1,5 @@
 #include "common/exception/binder.h"
+#include "common/exception/runtime.h"
 #include "common/types/types.h"
 #include "common/vector/value_vector.h"
 #include "expression_evaluator/lambda_evaluator.h"
@@ -12,6 +13,24 @@ using namespace lbug::common;
 namespace lbug {
 namespace function {
 
+// The binder accepts a predicate of any type: over `[]` or `[NULL]` (both typed INT64[]) a bare `x`
+// never yields a non-NULL value. A non-NULL value that is not BOOL must not be read as a BOOL.
+static void checkPredicateValuesAreBool(const ValueVector& filterVector, bool isConstantExpr,
+    sel_t constantPos, sel_t sliceSize) {
+    if (filterVector.dataType.getLogicalTypeID() == LogicalTypeID::BOOL) {
+        return;
+    }
+    // A constant predicate is tested only if the slice holds an element.
+    const auto numValues = isConstantExpr ? std::min<sel_t>(sliceSize, 1) : sliceSize;
+    for (sel_t i = 0; i < numValues; ++i) {
+        if (!filterVector.isNull(isConstantExpr ? constantPos : i)) {
+            throw RuntimeException(
+                std::format("A list quantifier predicate must be BOOL, but it returned {}.",
+                    filterVector.dataType.toString()));
+        }
+    }
+}
+
 void execQuantifierFunc(quantifier_handler handler,
     const std::vector<std::shared_ptr<common::ValueVector>>& input,
     const std::vector<common::SelectionVector*>& inputSelVectors, common::ValueVector& result,
@@ -21,22 +40,34 @@ void execQuantifierFunc(quantifier_handler handler,
     auto& inputVector = *input[0];
     DASSERT(input.size() == 2);
 
-    listLambdaBindData->rootEvaluator->evaluate();
+    if (sliceInfo->getSliceSize() > 0 || listLambdaBindData->lambdaParamEvaluators.empty()) {
+        listLambdaBindData->rootEvaluator->evaluate();
+    }
 
     auto& filterVector = *input[1];
     auto& filterSelVector = *inputSelVectors[1];
-    DASSERT(filterSelVector.isUnfiltered());
-    bool isConstantTrueExpr = listLambdaBindData->lambdaParamEvaluators.empty() &&
-                              !filterVector.isNull(filterSelVector[0]) &&
-                              filterVector.getValue<bool>(filterSelVector[0]);
+    // A predicate without lambda parameters has the same value for every element. It is the flat
+    // current row of its own vector, which may be filtered.
+    const bool isConstantExpr = listLambdaBindData->lambdaParamEvaluators.empty();
+    DASSERT(isConstantExpr || filterSelVector.isUnfiltered());
+    checkPredicateValuesAreBool(filterVector, isConstantExpr, filterSelVector[0],
+        sliceInfo->getSliceSize());
+    const bool isConstantNullExpr = isConstantExpr && filterVector.isNull(filterSelVector[0]);
+    // A non-BOOL constant gets here only over an empty slice, where its value is irrelevant.
+    const bool isConstantTrueExpr =
+        isConstantExpr && !isConstantNullExpr &&
+        filterVector.dataType.getLogicalTypeID() == LogicalTypeID::BOOL &&
+        filterVector.getValue<bool>(filterSelVector[0]);
 
-    if (!isConstantTrueExpr && !listLambdaBindData->lambdaParamEvaluators.empty()) {
+    if (!isConstantExpr) {
         // Accumulate per-list counts for this slice. The filter vector is indexed by
         // slice position (unfiltered, size == slice size), not by data offset.
         for (sel_t i = 0; i < sliceInfo->getSliceSize(); ++i) {
-            if (!filterVector.isNull(i) && filterVector.getValue<bool>(i)) {
-                const auto [listEntryPos, dataOffset] = sliceInfo->getPos(i);
-                (void)dataOffset;
+            const auto [listEntryPos, dataOffset] = sliceInfo->getPos(i);
+            (void)dataOffset;
+            if (filterVector.isNull(i)) {
+                sliceInfo->incrementQuantifierNullCount(listEntryPos);
+            } else if (filterVector.getValue<bool>(i)) {
                 sliceInfo->incrementQuantifierCount(listEntryPos);
             }
         }
@@ -50,23 +81,29 @@ void execQuantifierFunc(quantifier_handler handler,
                 result.setNull((*resultSelVector)[i], true);
                 continue;
             }
-            result.setNull((*resultSelVector)[i], false);
             auto srcListEntry = inputVector.getValue<list_entry_t>(pos);
-            uint64_t numSelectedValues = 0;
-            if (isConstantTrueExpr) {
-                numSelectedValues = srcListEntry.size;
-            } else if (listLambdaBindData->lambdaParamEvaluators.empty()) {
-                // Constant false (or null, treated as false here since isConstantTrue
-                // requires non-null true).
-                numSelectedValues = 0;
-            } else {
-                numSelectedValues = sliceInfo->getQuantifierCount(pos);
+            uint64_t numTrue = 0;
+            uint64_t numNull = 0;
+            if (isConstantNullExpr) {
+                numNull = srcListEntry.size;
+            } else if (isConstantTrueExpr) {
+                numTrue = srcListEntry.size;
+            } else if (!isConstantExpr) {
+                numTrue = sliceInfo->getQuantifierCount(pos);
+                numNull = sliceInfo->getQuantifierNullCount(pos);
             }
-            result.setValue((*resultSelVector)[i], handler(numSelectedValues, srcListEntry.size));
+            const auto resultPos = (*resultSelVector)[i];
+            const auto value = handler(numTrue, numNull, srcListEntry.size);
+            result.setNull(resultPos, !value.has_value());
+            if (value.has_value()) {
+                result.setValue(resultPos, *value);
+            }
         }
     }
 }
 
+// The predicate type is checked at run time, in checkPredicateValuesAreBool: the openCypher TCK
+// expects any(x IN [] WHERE x) to be false.
 std::unique_ptr<FunctionBindData> bindQuantifierFunc(const ScalarBindFuncInput& input) {
     if (input.arguments[1]->expressionType != ExpressionType::LAMBDA) {
         throw BinderException(

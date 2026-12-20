@@ -11,12 +11,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from pydantic_ai import Agent, UsageLimits
-from pydantic_ai._agent_graph import HistoryProcessor
 from pydantic_ai._run_context import get_current_run_context
 from pydantic_ai.capabilities import (
     AbstractCapability,
+    HistoryProcessor,
     ProcessHistory,
     Thinking,
+    Toolset,
     WebFetch,
     WebSearch,
 )
@@ -244,7 +245,8 @@ class _DepsTodoProxy:
     def todos(self, value: list[Any]) -> None:
         deps = self._deps_var.get()
         if deps is not None:
-            deps.todos = list(value)
+            # Subagents with share_todos=True hold the same list as their parent.
+            deps.todos[:] = value
 
 
 class _PendingUploads(AbstractCapability[DeepAgentDeps]):
@@ -1121,16 +1123,6 @@ def create_deep_agent(  # noqa: C901
         todo_toolset = create_todo_toolset(storage=_todo_proxy, id="deep-todo")
         all_toolsets.append(todo_toolset)
 
-    if include_filesystem:
-        all_toolsets.append(
-            _build_console_toolset(
-                interrupt_on=interrupt_on,
-                include_execute=include_execute,
-                edit_format=edit_format,
-                retries=retries,
-            )
-        )
-
     # One store for the agent and every subagent: each `Memory` binds a copy of it
     # to its run's workspace, and the copies share its lock, so concurrent agents
     # writing receipts beside the notebooks do not overwrite each other's.
@@ -1389,6 +1381,19 @@ def create_deep_agent(  # noqa: C901
     all_capabilities: list[AbstractCapability[Any]] = [_PendingUploads()]
     if workspace_capability is not False:
         all_capabilities.append(workspace_capability)
+
+    # Only tools contributed by a capability can emit Harness file events.
+    if include_filesystem:
+        all_capabilities.append(
+            Toolset(
+                _build_console_toolset(
+                    interrupt_on=interrupt_on,
+                    include_execute=include_execute,
+                    edit_format=edit_format,
+                    retries=retries,
+                )
+            )
+        )
 
     if _todo_proxy is not None:
         all_capabilities.append(_TodoProxyBinder(_todo_proxy))

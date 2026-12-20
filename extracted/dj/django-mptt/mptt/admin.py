@@ -214,14 +214,7 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
 
     def get_data_before_update(self, request, cut_item, pasted_on):
         mptt_opts = self.model._mptt_meta
-        mptt_attr_fields = (
-            "parent_attr",
-            "left_attr",
-            "right_attr",
-            "tree_id_attr",
-            "level_attr",
-        )
-        mptt_fields = [getattr(mptt_opts, attr) for attr in mptt_attr_fields]
+        mptt_fields = (mptt_opts.parent_attr, *mptt_opts.tree_fields)
         return {k: getattr(cut_item, k) for k in mptt_fields}
 
     def get_move_node_change_message(
@@ -268,7 +261,13 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
         )
         if not self.has_change_permission(request, cut_item) or (
             new_parent is not None
-            and not self.has_change_permission(request, new_parent)
+            and (
+                # Moving "left" or "right" of a node puts the moved node below
+                # that node's parent, which has to be in the admin's
+                # queryset as well
+                not queryset.filter(pk=new_parent.pk).exists()
+                or not self.has_change_permission(request, new_parent)
+            )
         ):
             self.message_user(request, _("No permission"), level=messages.ERROR)
             return http.HttpResponse("FAIL, no permission.")

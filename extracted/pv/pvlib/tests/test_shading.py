@@ -97,6 +97,21 @@ def test_masking_angle_passias_scalar(surface_tilt, average_masking_angle):
         assert np.isclose(masking_angle_actual, angle)
 
 
+def test_masking_angle_passias_zero_gcr(surface_tilt):
+    # gcr=0 means no row in front, so nothing is masked; a Python scalar must
+    # behave like the numpy path rather than raising ZeroDivisionError
+    assert_allclose(shading.masking_angle_passias(surface_tilt, 0), 0)
+    for tilt in surface_tilt:
+        assert np.isclose(shading.masking_angle_passias(tilt, 0), 0)
+
+
+def test_masking_angle_passias_nan():
+    # NaN tilt gives NaN, zero tilt still gives zero
+    result = shading.masking_angle_passias(np.array([np.nan, 0.]), 0.5)
+    assert np.isnan(result[0])
+    assert result[1] == 0
+
+
 def test_sky_diffuse_passias_series(average_masking_angle, shading_loss):
     # pandas series inputs and outputs
     actual_loss = shading.sky_diffuse_passias(average_masking_angle)
@@ -270,7 +285,7 @@ def sf1d_premises_and_expected():
         (test_data["theta_L"], test_data["theta_R"]),
         (test_data["theta_R"], test_data["theta_L"]),
     )
-    test_data.rename(
+    test_data = test_data.rename(
         columns={
             "theta_L": "shading_row_rotation",
             "theta_R": "shaded_row_rotation",
@@ -279,9 +294,8 @@ def sf1d_premises_and_expected():
             "theta_s": "solar_zenith",  # for the projected solar zenith angle
             "f_s": "shaded_fraction",
         },
-        inplace=True,
     )
-    test_data.drop(columns=["x_L", "z_L", "x_R", "z_R"], inplace=True)
+    test_data = test_data.drop(columns=["x_L", "z_L", "x_R", "z_R"])
     # for the projected solar zenith angle
     # this returns the same psz angle as test_data["solar_zenith"]
     test_data["solar_azimuth"], test_data["axis_azimuth"] = 180, 90

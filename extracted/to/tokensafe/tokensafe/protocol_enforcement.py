@@ -461,7 +461,8 @@ def read_facts(tool_input: Dict[str, Any], cwd: str = "",
         if limit is not None and limit <= max_bounded:
             return None
         if start is not None and end is not None:
-            if (end - start + 1) <= max_bounded:
+            span = end - start + 1
+            if 0 < span <= max_bounded:
                 return None
             is_wide_range = True
         elif start is not None and end is None and limit is None:
@@ -575,14 +576,25 @@ def read_verdict(tool_input: Dict[str, Any], cwd: str = "", workspace: str = "",
             f"body is needed again{_restore})."
         )
     else:
-        reason = (
-            f"[TokenSafe MCP enforcement] Blocked unbounded read of "
-            f"'{name}' ({facts['lines']} lines, "
-            f"~{facts['tokens']:,} tokens). Use "
-            f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
-            f"to fetch just the slice you need (force_full=true only when the whole body is "
-            f"required). Bounded reads with start/end stay allowed."
-        )
+        if facts.get("wide_range"):
+            max_b = _max_bounded_lines()
+            reason = (
+                f"[TokenSafe MCP enforcement] Blocked wide read of "
+                f"'{name}' ({facts['lines']} lines, ~{facts['tokens']:,} tokens; "
+                f"bounded limit is {max_b} lines). Use "
+                f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
+                f"or narrow start/end to at most {max_b} lines "
+                f"(force_full=true only when the whole body is required)."
+            )
+        else:
+            reason = (
+                f"[TokenSafe MCP enforcement] Blocked unbounded read of "
+                f"'{name}' ({facts['lines']} lines, "
+                f"~{facts['tokens']:,} tokens). Use "
+                f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
+                f"to fetch just the slice you need (force_full=true only when the whole body is "
+                f"required). Bounded reads with start/end stay allowed."
+            )
     advisory = (
         f"[TokenSafe MCP protocol] {lead} of '{name}' ({facts['lines']} lines, "
         f"~{facts['tokens']:,} tokens) bypassed tokensafe:smart_read_file. Use "
@@ -948,7 +960,7 @@ def protocol_reminder(tracker: Optional[Any], session_id: str) -> str:
     if tr is None or not session_id:
         return ""
     try:
-        latest = tr.get_last_events(session_id, [_EVENT_BYPASS, "PROTOCOL_REMINDER"])
+        latest = tr.get_last_events(session_id, [_EVENT_BYPASS, "PROTOCOL_REMINDER", _EVENT_DEGRADED])
         bypass = latest.get(_EVENT_BYPASS)
         if not bypass:
             return ""
@@ -957,6 +969,14 @@ def protocol_reminder(tracker: Optional[Any], session_id: str) -> str:
         reminded_id = int(details.get("bypass_id", 0) or 0)
         if int(bypass.get("id", 0) or 0) <= reminded_id:
             return ""
+        # Do not scold the agent for falling back to native read right after
+        # TokenSafe itself degraded/failed in the same session window.
+        degraded = latest.get(_EVENT_DEGRADED) or {}
+        degraded_id = int(degraded.get("id", 0) or 0)
+        if degraded_id and 0 < int(bypass["id"]) - degraded_id <= 12:
+            b_details = bypass.get("details") if isinstance(bypass.get("details"), dict) else {}
+            if str(b_details.get("kind") or "").lower() not in ("edit", "write"):
+                return ""
         tr.record_event(
             session_id=session_id,
             event_type="PROTOCOL_REMINDER",
@@ -1309,18 +1329,31 @@ def _session_marker_path(session_id: str) -> str:
     )
 
 
-def _gc_session_markers(max_age_sec: float = 7 * 86400) -> None:
+def _rotate_log_if_large(path: str, max_bytes: int = 2 * 1024 * 1024) -> None:
+    """Keeps one `.old` backup when a TokenSafe runtime log exceeds max_bytes."""
+    try:
+        if os.path.isfile(path) and os.path.getsize(path) > max_bytes:
+            os.replace(path, f"{path}.old")
+    except OSError:
+        pass
+
+
+def _gc_session_markers(max_age_sec: float = 3 * 86400) -> None:
     try:
         now = time.time()
-        for name in os.listdir(_data_dir()):
-            if not name.startswith(".mcp_session_"):
+        ddir = _data_dir()
+        for name in os.listdir(ddir):
+            if not (name.startswith(".mcp_session_") or ".tmp." in name):
                 continue
-            path = os.path.join(_data_dir(), name)
+            path = os.path.join(ddir, name)
             try:
-                if now - os.path.getmtime(path) > max_age_sec:
+                ttl = 3600 if ".tmp." in name else max_age_sec
+                if now - os.path.getmtime(path) > ttl:
                     os.unlink(path)
             except OSError:
                 pass
+        for log_name in ("mcp.log", "proxy.log"):
+            _rotate_log_if_large(os.path.join(ddir, log_name))
     except Exception:
         pass
 

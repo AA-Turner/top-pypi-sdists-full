@@ -1,9 +1,9 @@
 Metadata-Version: 2.5
 Name: subagents-pydantic-ai
-Version: 0.2.25
+Version: 0.2.26
 Summary: Subagent toolset for pydantic-ai with dual-mode execution and dynamic agent creation
 Project-URL: Homepage, https://github.com/vstorm-co/subagents-pydantic-ai
-Project-URL: Documentation, https://github.com/vstorm-co/subagents-pydantic-ai#readme
+Project-URL: Documentation, https://vstorm-co.github.io/subagents-pydantic-ai/
 Project-URL: Repository, https://github.com/vstorm-co/subagents-pydantic-ai
 Project-URL: Issues, https://github.com/vstorm-co/subagents-pydantic-ai/issues
 Project-URL: Changelog, https://github.com/vstorm-co/subagents-pydantic-ai/releases
@@ -47,6 +47,13 @@ Requires-Dist: pydantic-ai-slim>=2.0.0
 Requires-Dist: pydantic>=2.0
 Requires-Dist: typing-extensions>=4.15.0
 Description-Content-Type: text/markdown
+
+<p align="center">
+  <a href="https://github.com/vstorm-co/agenticos">
+    <img src="assets/agenticos-banner-light.png" width="100%" alt="AgenticOS by Vstorm, the Sovereign Agentic AI Layer: AI agents your whole team can use and improve. Open source (Apache-2.0), self-hosted, built on Pydantic AI, with budgets, approvals, guardrails and activity built in. Links to the AgenticOS repository on GitHub.">
+  </a>
+</p>
+<p align="center"><sub>From the team behind this repo: <a href="https://github.com/vstorm-co/agenticos"><b>AgenticOS</b></a>, the Sovereign Agentic AI Layer. AI agents your whole team can use and improve: open source (Apache-2.0), self-hosted, built on Pydantic AI.</sub></p>
 
 <p align="center">
   <img src="assets/social-preview.png" alt="Subagents for Pydantic AI" width="100%">
@@ -412,7 +419,7 @@ This library is one piece of a broader open-source toolkit for production AI age
 | **[pydantic-ai-todo](https://github.com/vstorm-co/pydantic-ai-todo)** | Task planning with subtasks, dependencies, and cycle detection. | [![Stars](https://img.shields.io/github/stars/vstorm-co/pydantic-ai-todo?style=flat&logo=github&color=yellow)](https://github.com/vstorm-co/pydantic-ai-todo) |
 | **[full-stack-ai-agent-template](https://github.com/vstorm-co/full-stack-ai-agent-template)** | Zero to production AI app in 30 minutes — FastAPI + Next.js 15, RAG, 6 AI frameworks. | [![Stars](https://img.shields.io/github/stars/vstorm-co/full-stack-ai-agent-template?style=flat&logo=github&color=yellow)](https://github.com/vstorm-co/full-stack-ai-agent-template) |
 
-> **Want it all wired together?** [Pydantic Deep Agents](https://github.com/vstorm-co/pydantic-deepagents) ships every library above integrated — planning, filesystem, subagents, memory, context management, and guardrails — behind a single function call. Browse everything at [oss.vstorm.co](https://oss.vstorm.co).
+> **Want it all wired together?** [Pydantic Deep Agents](https://github.com/vstorm-co/pydantic-deepagents) ships every library above integrated — planning, filesystem, subagents, memory, context management, and guardrails — behind a single function call. Browse all our open-source projects at [github.com/vstorm-co](https://github.com/vstorm-co).
 
 
 ## Contributing

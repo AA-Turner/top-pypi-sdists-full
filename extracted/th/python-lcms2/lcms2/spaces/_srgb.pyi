@@ -4,7 +4,7 @@ from ._rgb import RGBSpace
 
 __all__ = ["SRGBSpace", "d65_white_matrix", "srgb", "srgb_decode", "srgb_encode"]
 
-D65_TO_D50: Incomplete
+D65_TO_D50: np.ndarray
 SRGB_TO_XYZ_D65: Incomplete
 
 def d65_white_matrix(rgb_to_xyz_d65: np.ndarray) -> np.ndarray: ...

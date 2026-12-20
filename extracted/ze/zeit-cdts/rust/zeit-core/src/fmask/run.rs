@@ -9,7 +9,11 @@
 //!   with no data in any band is -9999 (see the note on [`Radiometry`] and `compat`), the saturation flags of the
 //!   visible bands are `TOA == 65535` as in the .m (where an offset or a quantification other than 10000 makes them
 //!   rare). The reading of the files, the metadata and the angles are the caller's (`crate::s2l1c`).
-//! * [`run`]: `autoFmask.m` lines 135-251 for the S2: observation mask, the DEM filled where NaN, the indices and the
+//! * [`run`]: `autoFmask.m` lines 135-251 for the S2 and, with `RunInput::sensor` a Landsat one (and `bt`, the
+//!   brightness temperature, degrees Celsius times 100, on the 30 m grid), for Landsat TM, ETM+ and OLI/TIRS: the same chain with
+//!   the BT branches, no view angles, and no cirrus band for TM and ETM+. The input of the Landsat route is TOA times
+//!   10000 and BT times 100 (FORCE's scale, `read_landsat_l1`): `nd2toarbt.m` gives the same quantities as single and does
+//!   not round them to integers, which is the only difference of the inputs. The S2: observation mask, the DEM filled where NaN, the indices and the
 //!   CDI, snow, water, potential pixels, absolute snow, potential cloud, false positives, the erosion of the
 //!   commissions, the potential shadow (SCS+C with a DEM), the matching, the buffers and the stacking into `cs_final`
 //!   (0 clear land, 1 water, 2 shadow, 3 snow, 4 cloud, 255 outside). The result of every step can be kept.
@@ -42,7 +46,7 @@
 //! differences of the first/last row and column, which are not the edges of the original `arcslope`.
 
 use super::commission;
-use super::detect::{self, pmap, FmaskParameters, Toa20};
+use super::detect::{self, pmap, CloudThermal, FmaskParameters, Sensor, Toa20};
 use super::mlab;
 use super::shadow::{self, MatchInput};
 use crate::parallax;
@@ -232,8 +236,14 @@ pub struct RunInput<'a> {
     /// View zenith and azimuth angle of each pixel of the 20 m grid, hundredths of a degree (single).
     pub vza: &'a [f32],
     pub vaa: &'a [f32],
-    /// `data_meta.Resolution(1)`, metres (20).
+    /// `data_meta.Resolution(1)`, metres (20 for Sentinel-2, 30 for Landsat).
     pub resolution: f64,
+    /// The sensor: with a Landsat one the chain takes the brightness temperature (`bt`) branches of the .m. Landsat 4-7
+    /// have no cirrus band (`toa.cirrus` empty), and none of them reads the view angles (`vza` and `vaa` may be empty).
+    pub sensor: Sensor,
+    /// `data_toabt.BandBT`: the brightness temperature (single, hundredths of a degree Celsius, -9999 without data) of
+    /// Landsat; `None` (`[]`) for Sentinel-2. Required when the sensor is a Landsat one.
+    pub bt: Option<&'a [f32]>,
 }
 
 /// The options of [`run`].
@@ -311,10 +321,21 @@ pub fn run(inp: &RunInput, cfg: &RunConfig) -> RunOutput {
     let n = rows * cols;
     let prm = &cfg.params;
     let t = &inp.toa;
-    for l in [t.blue.len(), t.green.len(), t.red.len(), t.nir.len(), t.swir1.len(), t.swir2.len(), t.cirrus.len(), inp.satu_blue.len(), inp.satu_green.len(), inp.satu_red.len(), inp.vza.len(), inp.vaa.len()] {
+    let landsat = inp.sensor.is_landsat();
+    for l in [t.blue.len(), t.green.len(), t.red.len(), t.nir.len(), t.swir1.len(), t.swir2.len(), inp.satu_blue.len(), inp.satu_green.len(), inp.satu_red.len()] {
         assert_eq!(l, n, "every band must have rows x cols values");
     }
-    for o in [inp.dem.map(|d| d.len()), inp.slope.map(|d| d.len()), inp.aspect.map(|d| d.len()), inp.gswo.map(|d| d.len())].into_iter().flatten() {
+    if landsat {
+        assert!(inp.bt.is_some(), "a Landsat scene needs its brightness temperature");
+        assert!(t.cirrus.is_empty() || t.cirrus.len() == n, "the cirrus band must be empty or have rows x cols values");
+        assert!(!(inp.sensor.has_cirrus() && t.cirrus.is_empty()), "Landsat 8 and 9 have the cirrus band (band 9)");
+    } else {
+        assert!(inp.bt.is_none(), "Sentinel-2 has no brightness temperature");
+        for l in [t.cirrus.len(), inp.vza.len(), inp.vaa.len()] {
+            assert_eq!(l, n, "every band must have rows x cols values");
+        }
+    }
+    for o in [inp.dem.map(|d| d.len()), inp.slope.map(|d| d.len()), inp.aspect.map(|d| d.len()), inp.gswo.map(|d| d.len()), inp.bt.map(|d| d.len())].into_iter().flatten() {
         assert_eq!(o, n, "dem, slope, aspect and gswo must have rows x cols values");
     }
     let keep = cfg.keep_steps;
@@ -351,10 +372,10 @@ pub fn run(inp: &RunInput, cfg: &RunConfig) -> RunOutput {
     let cdi = commission::cdi(inp.b7, inp.b8, t.nir, rows, cols);
     let satu_bv = detect::saturate(inp.satu_blue, inp.satu_green, inp.satu_red);
 
-    let psnow0 = detect::detect_snow(t.green, t.nir, &ndsi);
+    let psnow0 = detect::detect_snow_bt(t.green, t.nir, inp.bt, &ndsi);
     let (water, water_all) = detect::detect_water(&mask, t.nir, &ndvi, &psnow0, inp.gswo);
 
-    let pp = detect::detect_potential_pixels(&mask, t, dem, &ndvi, &ndsi, &satu_bv);
+    let pp = detect::detect_potential_pixels_bt(&mask, t, inp.bt, dem, &ndvi, &ndsi, &satu_bv);
     drop(satu_bv);
     let mut idplcd = pp.idplcd;
 
@@ -368,7 +389,8 @@ pub fn run(inp: &RunInput, cfg: &RunConfig) -> RunOutput {
     }
 
     let ndbi = detect::ndbi(t.nir, t.swir1);
-    let pc = detect::detect_potential_cloud(
+    let thermal = inp.bt.map(|bt| CloudThermal { bt, dem, rows, cols, resolution: inp.resolution });
+    let pc = detect::detect_potential_cloud_bt(
         &mask,
         &water,
         t.swir1,
@@ -383,11 +405,13 @@ pub fn run(inp: &RunInput, cfg: &RunConfig) -> RunOutput {
         &pp.hot,
         prm.thin_weight,
         prm.cloud_probability_threshold,
-    );
+        thermal.as_ref(),
+    )
+    .0;
     let sum_clr = pc.sum_clr;
     drop(pp.cirrus_normal);
 
-    let mut pfpl = commission::detect_potential_false_positive_pixels(&mask, &psnow0, inp.slope, &ndbi, &ndvi, cdi.as_deref(), &water, rows, cols, inp.resolution);
+    let mut pfpl = commission::detect_potential_false_positive_pixels_bt(&mask, &psnow0, inp.slope, &ndbi, &ndvi, inp.bt, cdi.as_deref(), &water, rows, cols, inp.resolution);
     drop((ndbi, ndvi, ndsi));
     if expdpix > 0 {
         pfpl = mlab::dilate_bin_square(&pfpl, rows, cols, 2 * expdpix + 1);
@@ -432,6 +456,7 @@ pub fn run(inp: &RunInput, cfg: &RunConfig) -> RunOutput {
             num_near: 14,
             vza: inp.vza,
             vaa: inp.vaa,
+            landsat: inp.bt.filter(|_| landsat).map(|bt| shadow::LandsatMatch { bt, t_templ: pc.t_templ, t_temph: pc.t_temph }),
         });
         match_skipped = m.skipped;
         let shadow_matched = if m.skipped && !cfg.compat { vec![0u8; n] } else { m.shadow_matched };
@@ -543,14 +568,60 @@ pub fn to_qai(
     cloud_buffer_m: f64,
     n_jobs: i32,
 ) -> Vec<i16> {
+    to_qai_buffers(rows, cols, factor, resolution, mask, pcloud, water, psnow, pshadow, cloud_buffer_m, 0.0, 0.0, n_jobs)
+}
+
+/// The radius in pixels of a buffer of `buffer_m` metres on a grid of `res` metres, as FORCE's `finalize_cloud` and
+/// `potential_cloud` compute it: `int r = buffer / res` (the parameter is a C `float`; the quotient is truncated).
+pub fn buffer_radius_px(buffer_m: f64, res: f64) -> usize {
+    if !(buffer_m > 0.0) || !(res > 0.0) {
+        return 0;
+    }
+    ((buffer_m as f32) as f64 / res) as usize
+}
+
+/// [`to_qai`] with FORCE's `SHADOW_BUFFER` and `SNOW_BUFFER` too (`cloud-ll.c`, `finalize_cloud` and
+/// `potential_cloud`). A buffer of 0 (or a radius that truncates to 0 pixels) is off: `to_qai_buffers` with both
+/// at 0 is exactly [`to_qai`].
+///
+/// * the radius of each buffer is [`buffer_radius_px`] on the QAI grid (`resolution / factor`), and the dilation is the
+///   midpoint circle of [`parallax::buffer`] with `force = true` (FORCE's `buffer_`).
+/// * shadow (`shadow_buffer_m > 0`): the shadow bit is the dilated `pshadow` (the observed pixels only), on every observed
+///   pixel, also under the confident cloud, as FORCE sets it independently of the cloud state. As in FORCE (the dilated
+///   layer replaces the original) a shadow pixel closer than the radius to the edge of the image is lost.
+/// * snow (`snow_buffer_m > 0`): the same with `psnow` and the snow bit.
+/// * the classes that are not buffered keep the rule of [`to_qai`] (shadow over snow over water, none under the
+///   confident cloud); water is not buffered.
+#[allow(clippy::too_many_arguments)]
+pub fn to_qai_buffers(
+    rows: usize,
+    cols: usize,
+    factor: usize,
+    resolution: f64,
+    mask: &[u8],
+    pcloud: &[u8],
+    water: &[u8],
+    psnow: &[u8],
+    pshadow: &[u8],
+    cloud_buffer_m: f64,
+    shadow_buffer_m: f64,
+    snow_buffer_m: f64,
+    n_jobs: i32,
+) -> Vec<i16> {
     let n = rows * cols;
     assert!(factor >= 1 && mask.len() == n && pcloud.len() == n && water.len() == n && psnow.len() == n && pshadow.len() == n);
     let (fr, fc) = (rows * factor, cols * factor);
     let fine = |i: usize, j: usize| (i / factor) * cols + j / factor;
-    // the confident cloud on the QAI grid, then its buffer
-    let cloud_fine: Vec<bool> = (0..fr * fc).into_par_iter().map(|p| pcloud[fine(p / fc, p % fc)] == 1 && mask[fine(p / fc, p % fc)] != 0).collect();
-    let r = (cloud_buffer_m / (resolution / factor as f64)).round().max(0.0) as usize;
+    let res = resolution / factor as f64;
+    // a class on the QAI grid, observed pixels only
+    let core = |layer: &[u8]| -> Vec<bool> { (0..fr * fc).into_par_iter().map(|p| layer[fine(p / fc, p % fc)] == 1 && mask[fine(p / fc, p % fc)] != 0).collect() };
+    let cloud_fine = core(pcloud);
+    let r = buffer_radius_px(cloud_buffer_m, res);
     let ring = if r > 0 { Some(parallax::buffer(&cloud_fine, fc, fr, r, true, n_jobs)) } else { None };
+    let r_shd = buffer_radius_px(shadow_buffer_m, res);
+    let shd_ring = if r_shd > 0 { Some(parallax::buffer(&core(pshadow), fc, fr, r_shd, true, n_jobs)) } else { None };
+    let r_snw = buffer_radius_px(snow_buffer_m, res);
+    let snw_ring = if r_snw > 0 { Some(parallax::buffer(&core(psnow), fc, fr, r_snw, true, n_jobs)) } else { None };
     let mut out = vec![0i16; fr * fc];
     out.par_chunks_mut(fc).enumerate().for_each(|(i, row)| {
         for (j, v) in row.iter_mut().enumerate() {
@@ -559,6 +630,17 @@ pub fn to_qai(
             if mask[c] == 0 {
                 qai::set_off(v, true);
                 continue;
+            }
+            // the buffered classes are independent of the cloud state, as in FORCE
+            if let Some(s) = &shd_ring {
+                if s[p] {
+                    set_field(v, qai::BIT_SHD, 1, 1);
+                }
+            }
+            if let Some(s) = &snw_ring {
+                if s[p] {
+                    set_field(v, qai::BIT_SNW, 1, 1);
+                }
             }
             if cloud_fine[p] {
                 set_field(v, qai::BIT_CLD, 2, 2);
@@ -570,9 +652,13 @@ pub fn to_qai(
                 }
             }
             if pshadow[c] == 1 {
-                set_field(v, qai::BIT_SHD, 1, 1);
+                if shd_ring.is_none() {
+                    set_field(v, qai::BIT_SHD, 1, 1);
+                }
             } else if psnow[c] == 1 {
-                set_field(v, qai::BIT_SNW, 1, 1);
+                if snw_ring.is_none() {
+                    set_field(v, qai::BIT_SNW, 1, 1);
+                }
             } else if water[c] == 1 {
                 set_field(v, qai::BIT_WTR, 1, 1);
             }
@@ -707,7 +793,26 @@ mod tests {
             vza,
             vaa,
             resolution: 20.0,
+            sensor: Sensor::SMsi,
+            bt: None,
         }
+    }
+
+    #[test]
+    fn landsat_runs_without_cirrus_angles_and_with_bt() {
+        // Landsat 5 (TM): no cirrus band, no view angles, a BT band, 30 m
+        let (rows, cols) = (120usize, 150usize);
+        let (t, _, _) = scene(rows, cols, 0.5);
+        let bt = vec![2000.0f32; rows * cols];
+        let mut inp = input(&t, rows, cols, &[], &[]);
+        inp.toa.cirrus = &[];
+        inp.sensor = Sensor::LTm;
+        inp.resolution = 30.0;
+        inp.bt = Some(&bt);
+        let r = run(&inp, &RunConfig { compat: false, keep_steps: true, ..RunConfig::default() });
+        assert!(r.few_clear, "under 40000 clear pixels");
+        assert_eq!(r.cs_final.len(), rows * cols);
+        assert!(r.cs_final.iter().any(|&v| v == 4), "the bright cloud of the scene is found");
     }
 
     #[test]

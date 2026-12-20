@@ -29,7 +29,7 @@ from functools import reduce
 from threading import RLock
 
 from py4j.java_gateway import get_java_class
-from typing import List, Union
+from typing import List, Protocol, Union
 
 from pyflink.common.types import _create_row
 from pyflink.util.api_stability_decorators import PublicEvolving
@@ -121,6 +121,14 @@ class DataType(object):
         Converts an internal SQL object into a native Python object.
         """
         return obj
+
+
+class _SupportsToTableDataType(Protocol):
+    def _to_table_data_type(self) -> DataType:
+        ...
+
+
+_TableDataTypeLike = Union[DataType, _SupportsToTableDataType]
 
 
 class AtomicType(DataType):
@@ -1216,7 +1224,8 @@ class RowType(DataType):
             raise TypeError('RowType keys should be strings, integers or slices')
 
     def __repr__(self):
-        return "RowType(%s)" % ",".join(repr(field) for field in self)
+        fields = ",".join(repr(field) for field in self)
+        return f"RowType({fields}, {str(self._nullable).lower()})"
 
     def field_names(self):
         """
@@ -1761,6 +1770,8 @@ def _from_java_data_type(j_data_type):
                                 % type_info)
         elif is_instance_of(logical_type, gateway.jvm.RawType):
             data_type = RawType()
+        elif is_instance_of(logical_type, gateway.jvm.NullType):
+            data_type = DataTypes.NULL()
         else:
             raise TypeError("Unsupported type: %s, it is not supported yet in current python type"
                             " system" % j_data_type)
@@ -1823,10 +1834,15 @@ def _from_java_data_type(j_data_type):
         TypeError("Unsupported data type: %s" % j_data_type)
 
 
-def _to_java_data_type(data_type: DataType):
+def _to_java_data_type(data_type: _TableDataTypeLike):
     """
     Converts the specified Python DataType to Java DataType.
     """
+    if not isinstance(data_type, DataType):
+        to_table_data_type = getattr(data_type, "_to_table_data_type", None)
+        if callable(to_table_data_type):
+            data_type = to_table_data_type()
+
     gateway = get_gateway()
     JDataTypes = gateway.jvm.org.apache.flink.table.api.DataTypes
 
@@ -2202,7 +2218,8 @@ def create_arrow_schema(field_names: List[str], field_types: List[DataType], *,
     """
     Create an Arrow schema with the specified field names and types.
 
-    Set ``allow_nested`` to include nested rows and timestamps when converting empty tables.
+    By default, retain the nested-type restrictions of the pandas conversion path.
+    Arrow-native transport can set ``allow_nested`` to include nested rows and timestamps.
     Pandas conversion can set ``allow_nested_rows`` without enabling nested zoned timestamps.
     """
     import pyarrow as pa
@@ -2262,21 +2279,28 @@ def from_arrow_type(arrow_type, nullable: bool = True) -> DataType:
         else:
             return TimestampType(9, nullable)
     elif types.is_map(arrow_type):
-        return MapType(from_arrow_type(arrow_type.key_type),
-                       from_arrow_type(arrow_type.item_type),
-                       nullable)
+        item_field = getattr(arrow_type, 'item_field', None)
+        item_nullable = item_field.nullable if item_field is not None else True
+        key_type = from_arrow_type(arrow_type.key_type, nullable=False)
+        value_type = from_arrow_type(arrow_type.item_type, nullable=item_nullable)
+        return MapType(key_type, value_type, nullable)
     elif types.is_list(arrow_type):
-        return ArrayType(from_arrow_type(arrow_type.value_type), nullable)
+        return ArrayType(
+            from_arrow_type(
+                arrow_type.value_type, nullable=arrow_type.value_field.nullable
+            ),
+            nullable,
+        )
     elif types.is_struct(arrow_type):
         if any(types.is_struct(field.type) for field in arrow_type):
             raise TypeError("Nested RowType is not supported in conversion from Arrow: " +
                             str(arrow_type))
         return RowType([RowField(field.name, from_arrow_type(field.type, field.nullable))
-                        for field in arrow_type])
+                        for field in arrow_type], nullable)
     elif types.is_null(arrow_type):
         return NullType()
     else:
-        raise TypeError("Unsupported data type to convert to Arrow type: " + str(dt))
+        raise TypeError("Unsupported data type to convert from Arrow type: " + str(arrow_type))
 
 
 def to_arrow_type(data_type: DataType, *, allow_nested=False, allow_nested_rows=False):
@@ -2339,6 +2363,9 @@ def to_arrow_type(data_type: DataType, *, allow_nested=False, allow_nested_rows=
                                  allow_nested_rows=allow_nested_rows)
         value_type = to_arrow_type(data_type.value_type, allow_nested=allow_nested,
                                    allow_nested_rows=allow_nested_rows)
+        # PyArrow 5 only accepts data types and always makes map values nullable.
+        if hasattr(pa.MapType, 'item_field'):
+            value_type = pa.field("value", value_type, nullable=data_type.value_type._nullable)
         return pa.map_(key_type, value_type)
     elif isinstance(data_type, ArrayType):
         if (not allow_nested and
@@ -2346,8 +2373,10 @@ def to_arrow_type(data_type: DataType, *, allow_nested=False, allow_nested_rows=
                  type(data_type.element_type) == RowType and not allow_nested_rows)):
             raise ValueError("%s is not supported to be used as the element type of ArrayType." %
                              data_type.element_type)
-        return pa.list_(to_arrow_type(data_type.element_type, allow_nested=allow_nested,
-                                      allow_nested_rows=allow_nested_rows))
+        return pa.list_(pa.field(
+            "item", to_arrow_type(data_type.element_type, allow_nested=allow_nested,
+                                  allow_nested_rows=allow_nested_rows),
+            nullable=data_type.element_type._nullable))
     elif isinstance(data_type, RowType):
         for field in data_type:
             if (not allow_nested and

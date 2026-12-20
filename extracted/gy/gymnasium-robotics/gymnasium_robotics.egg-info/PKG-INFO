@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: gymnasium-robotics
-Version: 1.4.2
+Version: 1.4.3
 Summary: RL Robotics environments with Gymnasium API.
 Author-email: Farama Foundation <contact@farama.org>
 License: MIT License
@@ -12,13 +12,14 @@ Keywords: Reinforcement Learning,Gymnasium,RL,AI,Robotics
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Intended Audience :: Science/Research
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: mujoco>=2.2.0
@@ -30,8 +31,8 @@ Requires-Dist: imageio
 Requires-Dist: setuptools
 Requires-Dist: packaging
 Provides-Extra: testing
-Requires-Dist: pytest==7.0.1; extra == "testing"
-Requires-Dist: mujoco_py_cython3; extra == "testing"
+Requires-Dist: pytest==9.0.3; extra == "testing"
+Requires-Dist: mujoco_py_cython3; python_version < "3.13" and extra == "testing"
 Requires-Dist: PettingZoo>=1.23.0; extra == "testing"
 Requires-Dist: Jinja2>=3.0.3; extra == "testing"
 Provides-Extra: mujoco-py
@@ -41,14 +42,18 @@ Requires-Dist: mujoco_py<2.2,>=2.1; extra == "mujoco-py-original"
 Requires-Dist: cython<3; extra == "mujoco-py-original"
 Dynamic: license-file
 
-[![Python](https://img.shields.io/pypi/pyversions/gymnasium-robotics.svg)](https://badge.fury.io/py/gymnasium-robotics)
+[![Python](https://img.shields.io/pypi/pyversions/gymnasium-robotics.svg)](https://pypi.org/project/gymnasium-robotics/)
 [![PyPI](https://badge.fury.io/py/gymnasium-robotics.svg)](https://badge.fury.io/py/gymnasium-robotics)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://pre-commit.com/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 
 <p align="center">
-  <a href = "https://robotics.farama.org/" target = "_blank"> <img src="https://raw.githubusercontent.com/Farama-Foundation/Gymnasium-Robotics/main/docs/gymnasium-robotics.png" width="500px"/> </a>
+  <a href = "https://robotics.farama.org/" target = "_blank"> <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/_static/img/robotics-text-transparent-white.png">
+      <source media="(prefers-color-scheme: light)" srcset="docs/_static/img/robotics-text-transparent.png">
+      <img alt="Gymnasium-Robotics" src="https://raw.githubusercontent.com/Farama-Foundation/Gymnasium-Robotics/main/docs/_static/img/robotics-text-transparent.png" width="500px">
+    </picture> </a>
 </p>
 
 This library contains a collection of Reinforcement Learning robotic environments that use the [Gymnasium](https://gymnasium.farama.org/) API. The environments run with the [MuJoCo](https://mujoco.org/) physics engine and the maintained [mujoco python bindings](https://mujoco.readthedocs.io/en/latest/python.html).
@@ -99,8 +104,11 @@ goal, e.g. state derived from the simulation.
 
 ```python
 import gymnasium as gym
+import gymnasium_robotics
 
-env = gym.make("FetchReach-v3")
+gym.register_envs(gymnasium_robotics)
+
+env = gym.make("FetchReach-v4")
 env.reset()
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 
@@ -118,8 +126,8 @@ substitute_truncated = env.compute_truncated(obs["achieved_goal"], substitute_go
 
 The `GoalEnv` class can also be used for custom environments.
 
-## Project Maintainers
-Main Contributors: [Rodrigo Perez-Vicente](https://github.com/rodrigodelazcano), [Kallinteris Andreas](https://github.com/Kallinteris-Andreas), [Jet Tai](https://github.com/jjshoots)
+## Project Maintainer
+[Kallinteris Andreas](https://github.com/Kallinteris-Andreas)
 
 Maintenance for this project is also contributed by the broader Farama team: [farama.org/team](https://farama.org/team).
 

@@ -22,7 +22,47 @@ class LogGraySpace(ColorSpace):
         name: str | None = None,
         device_domain: tuple | list | None = None,
         channel_names: Sequence[str] | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Create the space.
+
+        Parameters
+        ----------
+        black : float, optional
+            Luminance of device value 0. Defaults to 0.001.
+        white : array_like, shape (3,), optional
+            XYZ of device value 1. Defaults to D50.
+        n_channels
+            Number of device channels. Defaults to the class attribute, and to the
+            length of `device_domain` when that lists one pair per channel.
+        to_xyz
+            Maps ``(..., n_channels)`` device values to ``(..., 3)`` XYZ.
+            Required unless a subclass overrides `to_xyz`.
+        from_xyz
+            Maps ``(..., 3)`` XYZ to ``(..., n_channels)`` device values.
+            Required unless a subclass overrides `from_xyz`.
+        name
+            Display name. Defaults to the registered name.
+        device_domain
+            Device value range written to ICC profiles: one ``(lo, hi)`` pair
+            shared by every channel, or one pair per channel. Defaults to the
+            class attribute, ``(0.0, 1.0)``.
+        channel_names
+            One name per channel, unique ignoring case. Defaults to the class attribute, and to the
+            conventional names of the ICC data colour space.
+        **kwargs
+            Passed to `ColorSpace`.
+
+        Raises
+        ------
+        ValueError
+            If `black` is not in ``(0, 1)`` or `white` does not have shape ``(3,)``.
+
+        Examples
+        --------
+        >>> from lcms2.spaces import LogGraySpace
+        >>> LogGraySpace(black=0.01).black
+        0.01
+        """
     def to_xyz(self, gray: np.ndarray) -> np.ndarray: ...
     def from_xyz(self, xyz: np.ndarray) -> np.ndarray: ...
 

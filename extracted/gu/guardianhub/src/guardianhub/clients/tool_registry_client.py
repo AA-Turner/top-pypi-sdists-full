@@ -22,14 +22,12 @@ class ToolRegistryClient(SovereignBaseClient):
             base_url=settings.endpoints.TOOL_REGISTRY_URL
         )
 
-    async def get_agent_spec(self, agent_name: str) -> Dict[str, Any]:
-        # Identity is automatically handled by SovereignBaseClient._request
-        return await self._request("GET", f"/agent_registry/agents/{agent_name}/spec")
-
     async def load_agentic_capabilities(self) -> Dict[str, Any]:
         """Get all agent specifications from registry."""
         # First get all agent names (This is actually returning a List[Dict])
-        agents_data = await self._request("GET", "/agent_registry/agents/")
+        # tool-registry lists agents at /agent_registry/ and serves specs at /agent_registry/{name}/spec
+        # (the old .../agents/ paths answered 307 and 404, so every recon ran without capabilities)
+        agents_data = await self._request("GET", "/agent_registry/")
 
         # Then fetch specs for each agent
         agent_specs = {}
@@ -41,7 +39,7 @@ class ToolRegistryClient(SovereignBaseClient):
                 logger.warning(f"⚠️ Found agent entry without a name: {agent}")
                 continue
 
-            spec = await self._request("GET", f"/agent_registry/agents/{agent_name}/spec")
+            spec = await self._request("GET", f"/agent_registry/{agent_name}/spec")
             agent_specs[agent_name] = spec
 
         return agent_specs
@@ -49,7 +47,7 @@ class ToolRegistryClient(SovereignBaseClient):
 
     async def get_agent_spec(self, agent_name: str) -> Dict[str, Any]:
         """Get agent specification by name."""
-        return await self._request("GET", f"/agent_registry/agents/{agent_name}/spec")
+        return await self._request("GET", f"/agent_registry/{agent_name}/spec")
 
     async def search_tools(
             self,

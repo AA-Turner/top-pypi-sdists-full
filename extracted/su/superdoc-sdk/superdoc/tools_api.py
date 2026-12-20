@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, TypedDict, cast
 
 from .presets import (
     DEFAULT_PRESET,
+    PresetDescriptor,
     ToolProvider,
     execute_code_unsupported,
     get_preset,
@@ -188,31 +189,40 @@ def choose_tools(input: ToolChooserInput) -> Dict[str, Any]:
         # Pick a specific preset.
         result = choose_tools({'provider': 'anthropic', 'preset': 'legacy', 'cache': True})
     """
-    provider = input.get('provider')
-    if provider not in ('openai', 'anthropic', 'vercel', 'generic'):
-        raise SuperDocError(
-            'provider is required.',
-            code='INVALID_ARGUMENT',
-            details={'provider': provider},
-        )
-
+    provider = _require_provider(input.get('provider'))
     # Default only when `preset` is absent. An explicit empty string is passed
     # through to get_preset() so it raises PRESET_NOT_FOUND, matching Node/MCP
     # fail-fast behavior. Using `or DEFAULT_PRESET` would silently treat
     # `preset: ''` as legacy and hide misconfiguration.
     preset_arg = input.get('preset')
     preset_id = preset_arg if preset_arg is not None else DEFAULT_PRESET
-    cache_requested = bool(input.get('cache'))
+    options = cast(Dict[str, Any], input)
+    return _choose_preset_tools(
+        get_preset(preset_id), preset_id, provider, cache=bool(input.get('cache')),
+        policy=_policy_from_input(options), allow_execute_code=_allow_execute_code(options),
+    )
 
-    preset = get_preset(preset_id)
-    # Core-preset policy knobs (Node parity: chooseTools({excludeActions,
-    # enforceChangeMode, allowDirectActions})), forwarded only when provided.
-    tool_kwargs = _policy_from_input(cast(Dict[str, Any], input))
-    allow_execute_code = _allow_execute_code(cast(Dict[str, Any], input))
+
+def _require_provider(provider: Any) -> ToolProvider:
+    if provider not in ('openai', 'anthropic', 'vercel', 'generic'):
+        raise SuperDocError('provider is required.', code='INVALID_ARGUMENT', details={'provider': provider})
+    return cast(ToolProvider, provider)
+
+
+def _choose_preset_tools(
+    preset: PresetDescriptor,
+    preset_id: str,
+    provider: ToolProvider,
+    *,
+    cache: bool,
+    policy: Dict[str, Any],
+    allow_execute_code: bool,
+) -> Dict[str, Any]:
+    tool_kwargs = _policy_kwargs(**policy)
     if allow_execute_code:
         require_execute_code_support(preset.get_tools, preset_id)
         tool_kwargs['allow_execute_code'] = True
-    result = preset.get_tools(cast(ToolProvider, provider), cache=cache_requested, **tool_kwargs)
+    result = preset.get_tools(provider, cache=cache, **tool_kwargs)
     tools = result.get('tools') if isinstance(result.get('tools'), list) else []
     _assert_execute_code_advertised(allow_execute_code, tools, preset_id)
     cache_strategy = result.get('cacheStrategy', 'disabled')
@@ -347,19 +357,17 @@ def create_agent_toolkit(
                 },
             )
         from .presets.custom import extend_preset  # lazy: avoid import cycle
-        provider = input.get('provider')
-        # Validate provider up front (parity with choose_tools) — the actions
-        # path builds tools directly, so it must not skip this check.
-        if provider not in ('openai', 'anthropic', 'vercel', 'generic'):
-            raise SuperDocError('provider is required.', code='INVALID_ARGUMENT', details={'provider': provider})
+        provider = _require_provider(input.get('provider'))
         # `preset` doubles as the base to extend here; `base` wins if both given.
         base_arg = input.get('base')
         base_id = base_arg if base_arg is not None else (preset_arg if preset_arg is not None else 'core')
         descriptor = extend_preset(base_id, id='custom_superdoc_preset', actions=actions,
                                    include_actions=include_actions)
-        extra_tool_kwargs: Dict[str, Any] = {'allow_execute_code': True} if allow_execute_code else {}
-        tools_res = descriptor.get_tools(provider, cache=bool(input.get('cache')),
-                                         exclude_actions=exclude_actions, **extra_tool_kwargs)
+
+        def custom_kwargs() -> Dict[str, Any]:
+            return _dispatch_kwargs(exclude_actions, None, None, allow_execute_code)
+
+        tools_res = descriptor.get_tools(provider, cache=bool(input.get('cache')), **custom_kwargs())
         tools = tools_res.get('tools') if isinstance(tools_res.get('tools'), list) else []
         _assert_execute_code_advertised(allow_execute_code, tools, descriptor.id)
         custom_advertised = _advertised_tool_names(tools)
@@ -369,15 +377,13 @@ def create_agent_toolkit(
                       args: Optional[Dict[str, Any]] = None,
                       invoke_options: Optional[Dict[str, Any]] = None) -> Any:
             _refuse_unadvertised(tool_name, custom_advertised, descriptor.id)
-            return descriptor.dispatch(document_handle, tool_name, args, invoke_options,
-                                       exclude_actions=exclude_actions, **extra_tool_kwargs)
+            return descriptor.dispatch(document_handle, tool_name, args, invoke_options, **custom_kwargs())
 
         async def _dispatch_async(document_handle: Any, tool_name: str,
                                   args: Optional[Dict[str, Any]] = None,
                                   invoke_options: Optional[Dict[str, Any]] = None) -> Any:
             _refuse_unadvertised(tool_name, custom_advertised, descriptor.id)
-            return await descriptor.dispatch_async(document_handle, tool_name, args, invoke_options,
-                                                   exclude_actions=exclude_actions, **extra_tool_kwargs)
+            return await descriptor.dispatch_async(document_handle, tool_name, args, invoke_options, **custom_kwargs())
 
         return {
             'tools': tools,
@@ -393,30 +399,35 @@ def create_agent_toolkit(
         }
 
     bound = get_preset(preset)
-    chosen = choose_tools(cast(ToolChooserInput, {**input, 'preset': preset}))
+    chosen = _choose_preset_tools(
+        bound, preset, _require_provider(input.get('provider')), cache=bool(input.get('cache')),
+        policy=policy, allow_execute_code=allow_execute_code,
+    )
     if allow_execute_code:
         require_execute_code_support(bound.dispatch, preset)
         require_execute_code_support(bound.dispatch_async, preset)
-    system_prompt = get_system_prompt(preset, **policy) if policy else get_system_prompt(preset)
+    system_prompt = bound.get_system_prompt(**_policy_kwargs(**policy))
     advertised = _advertised_tool_names(chosen['tools'])
-    dispatch_kwargs = _dispatch_kwargs(
-        policy.get('exclude_actions'),
-        policy.get('enforce_change_mode'),
-        policy.get('allow_direct_actions'),
-        allow_execute_code,
-    )
+
+    def dispatch_kwargs() -> Dict[str, Any]:
+        return _dispatch_kwargs(
+            exclude_actions,
+            policy.get('enforce_change_mode'),
+            policy.get('allow_direct_actions'),
+            allow_execute_code,
+        )
 
     def dispatch(document_handle: Any, tool_name: str,
                  args: Optional[Dict[str, Any]] = None,
                  invoke_options: Optional[Dict[str, Any]] = None) -> Any:
         _refuse_unadvertised(tool_name, advertised, preset)
-        return bound.dispatch(document_handle, tool_name, args, invoke_options, **dispatch_kwargs)
+        return bound.dispatch(document_handle, tool_name, args, invoke_options, **dispatch_kwargs())
 
     async def dispatch_async(document_handle: Any, tool_name: str,
                              args: Optional[Dict[str, Any]] = None,
                              invoke_options: Optional[Dict[str, Any]] = None) -> Any:
         _refuse_unadvertised(tool_name, advertised, preset)
-        return await bound.dispatch_async(document_handle, tool_name, args, invoke_options, **dispatch_kwargs)
+        return await bound.dispatch_async(document_handle, tool_name, args, invoke_options, **dispatch_kwargs())
 
     return {
         'tools': chosen['tools'],

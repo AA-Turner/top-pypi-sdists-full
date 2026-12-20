@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import ast
 from typing import TYPE_CHECKING, final, override
 
@@ -12,17 +10,22 @@ from sarj_python_lint.rule_base import (
     RuleDocumentation,
     RuleExample,
 )
+from sarj_python_lint.rules._model_scope import parse_annotation
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._pydantic_field_contract import immutable_module_configs
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rules._imports import ImportIndex
 
 
-_PYDANTIC_SOURCES = frozenset({"pydantic"})
+_PYDANTIC_VALIDATOR_SOURCES = frozenset({"pydantic", "pydantic.functional_validators"})
 _PYDANTIC_BASE_MODEL_SOURCES = frozenset({"pydantic", "pydantic.main"})
 _PYDANTIC_CONFIG_SOURCES = frozenset({"pydantic", "pydantic.config"})
+_SETTINGS_SOURCES = frozenset({"pydantic_settings", "pydantic_settings.main"})
 _TYPING_SOURCES = frozenset({"typing", "typing_extensions"})
 
 
@@ -96,11 +99,10 @@ class NoFrozenAfterValidatorFieldWrite(Rule):
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
         path = context.path
-        if is_test_path(path) or context.generated:
-            return []
-        if context.tree is None:
+        if is_test_path(path) or context.generated or context.tree is None:
             return []
         imports = context.imports
+        module_configs = immutable_module_configs(context)
         diagnostics: list[Diagnostic] = []
 
         def collect_validator_writes(class_node: ast.ClassDef, fields: frozenset[str]) -> None:
@@ -125,7 +127,7 @@ class NoFrozenAfterValidatorFieldWrite(Rule):
                 )
 
         for class_node in context.nodes(ast.ClassDef):
-            if not _is_frozen_direct_model(class_node, imports):
+            if not _is_frozen_direct_model(class_node, imports, module_configs):
                 continue
             fields = _direct_public_fields(class_node, imports)
             if not fields:
@@ -134,10 +136,8 @@ class NoFrozenAfterValidatorFieldWrite(Rule):
         return diagnostics
 
 
-def _is_frozen_direct_model(node: ast.ClassDef, imports: ImportIndex) -> bool:
-    if len(node.bases) != 1 or not imports.resolves(
-        node.bases[0], sources=_PYDANTIC_BASE_MODEL_SOURCES, symbol="BaseModel"
-    ):
+def _is_frozen_direct_model(node: ast.ClassDef, imports: ImportIndex, module_configs: Mapping[str, ast.expr]) -> bool:
+    if not _is_direct_model_bases(node.bases, imports):
         return False
     configs: list[ast.expr] = []
     for statement in node.body:
@@ -155,26 +155,95 @@ def _is_frozen_direct_model(node: ast.ClassDef, imports: ImportIndex) -> bool:
         if keyword.arg == "frozen"
         if (value := _literal_bool(keyword.value)) is not None
     }
-    if configs and (value := _model_config_frozen(configs[0], imports)) is not None:
+    if configs and (value := _model_config_frozen(configs[0], imports, module_configs, frozenset())) is not None:
         values.add(value)
     return values == {True}
 
 
-def _model_config_frozen(node: ast.expr, imports: ImportIndex) -> bool | None:
+def _is_direct_model_bases(bases: Sequence[ast.expr], imports: ImportIndex) -> bool:
+    has_model = False
+    for base in bases:
+        if imports.resolves(base, sources=_PYDANTIC_BASE_MODEL_SOURCES, symbol="BaseModel") or imports.resolves(
+            base, sources=_SETTINGS_SOURCES, symbol="BaseSettings"
+        ):
+            has_model = True
+        elif (
+            isinstance(base, ast.Subscript) and imports.resolves(base.value, sources=_TYPING_SOURCES, symbol="Generic")
+        ) or imports.resolves(base, sources=_TYPING_SOURCES, symbol="Generic"):
+            continue
+        else:
+            return False
+    return has_model
+
+
+def _model_config_frozen(
+    node: ast.expr,
+    imports: ImportIndex,
+    module_configs: Mapping[str, ast.expr],
+    seen: frozenset[str],
+) -> bool | None:
     match node:
-        case ast.Call() if imports.resolves(node.func, sources=_PYDANTIC_CONFIG_SOURCES, symbol="ConfigDict"):
-            values = [
-                value
-                for keyword in node.keywords
-                if keyword.arg == "frozen"
-                if (value := _literal_bool(keyword.value)) is not None
-            ]
-            return values[0] if len(values) == 1 else None
-        case ast.Dict() if all(key is not None for key in node.keys):
-            return _dictionary_frozen_value(node)
+        case ast.Name(id=name) if name in module_configs and name not in seen:
+            return _model_config_frozen(module_configs[name], imports, module_configs, seen | {name})
+        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+            right_val = _model_config_frozen(right, imports, module_configs, seen)
+            return right_val if right_val is not None else _model_config_frozen(left, imports, module_configs, seen)
+        case ast.Call() if _is_config_dict_call(node.func, imports):
+            return _call_frozen_value(node.keywords, imports, module_configs, seen)
+        case ast.Dict():
+            return _dictionary_frozen_value(node, imports, module_configs, seen)
         case _:
             pass
     return None
+
+
+def _is_config_dict_call(func: ast.expr, imports: ImportIndex) -> bool:
+    return imports.resolves(func, sources=_PYDANTIC_CONFIG_SOURCES, symbol="ConfigDict") or imports.resolves(
+        func, sources=_SETTINGS_SOURCES, symbol="SettingsConfigDict"
+    )
+
+
+def _call_frozen_value(
+    keywords: Sequence[ast.keyword],
+    imports: ImportIndex,
+    module_configs: Mapping[str, ast.expr],
+    seen: frozenset[str],
+) -> bool | None:
+    frozen: bool | None = None
+    for keyword in keywords:
+        match keyword.arg:
+            case "frozen":
+                if (value := _literal_bool(keyword.value)) is None:
+                    return None
+                frozen = value
+            case None:
+                spread = _model_config_frozen(keyword.value, imports, module_configs, seen)
+                if spread is not None:
+                    frozen = spread
+                elif not _is_known_non_frozen_config(keyword.value, imports, module_configs, seen):
+                    frozen = None
+            case _:
+                pass
+    return frozen
+
+
+def _is_known_non_frozen_config(
+    node: ast.expr,
+    imports: ImportIndex,
+    module_configs: Mapping[str, ast.expr],
+    seen: frozenset[str],
+) -> bool:
+    match node:
+        case ast.Name(id=name) if name in module_configs and name not in seen:
+            return _is_known_non_frozen_config(module_configs[name], imports, module_configs, seen | {name})
+        case ast.Call(args=[], keywords=keywords) if _is_config_dict_call(node.func, imports):
+            return all(keyword.arg is not None and keyword.arg != "frozen" for keyword in keywords)
+        case ast.Dict(keys=keys):
+            return all(
+                isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value != "frozen" for key in keys
+            )
+        case _:
+            return False
 
 
 def _literal_bool(node: ast.expr) -> bool | None:
@@ -194,8 +263,13 @@ def _direct_public_fields(node: ast.ClassDef, imports: ImportIndex) -> frozenset
 
 
 def _is_class_only_annotation(node: ast.expr, imports: ImportIndex) -> bool:
-    return isinstance(node, ast.Subscript) and any(
-        imports.resolves(node.value, sources=_TYPING_SOURCES, symbol=symbol) for symbol in ("ClassVar", "Final")
+    current = parse_annotation(node)
+    while isinstance(current, ast.Subscript) and imports.resolves(
+        current.value, sources=_TYPING_SOURCES, symbol="Annotated"
+    ):
+        current = current.slice.elts[0] if isinstance(current.slice, ast.Tuple) and current.slice.elts else None
+    return isinstance(current, ast.Subscript) and any(
+        imports.resolves(current.value, sources=_TYPING_SOURCES, symbol=symbol) for symbol in ("ClassVar", "Final")
     )
 
 
@@ -205,10 +279,10 @@ def _after_validator_receiver(node: ast.FunctionDef | ast.AsyncFunctionDef, impo
     is_after = False
     for decorator in node.decorator_list:
         if not isinstance(decorator, ast.Call) or not imports.resolves(
-            decorator.func, sources=_PYDANTIC_SOURCES, symbol="model_validator"
+            decorator.func, sources=_PYDANTIC_VALIDATOR_SOURCES, symbol="model_validator"
         ):
             continue
-        is_after = any(
+        is_after = is_after or any(
             keyword.arg == "mode" and isinstance(keyword.value, ast.Constant) and keyword.value.value == "after"
             for keyword in decorator.keywords
         )
@@ -240,10 +314,12 @@ def _declared_field_writes(
             continue
         targets: tuple[ast.expr, ...] = ()
         match current:
-            case ast.Assign():
+            case ast.Assign() | ast.Delete():
                 targets = tuple(current.targets)
-            case ast.AnnAssign() | ast.AugAssign():
+            case ast.AnnAssign() | ast.AugAssign() | ast.For() | ast.AsyncFor():
                 targets = (current.target,)
+            case ast.With() | ast.AsyncWith():
+                targets = tuple(item.optional_vars for item in current.items if item.optional_vars is not None)
             case _:
                 pass
         for target in targets:
@@ -256,6 +332,8 @@ def _matching_attributes(node: ast.expr, receiver: str, fields: frozenset[str]) 
     match node:
         case ast.Attribute() if isinstance(node.value, ast.Name) and node.value.id == receiver and node.attr in fields:
             return [node]
+        case ast.Starred(value=inner):
+            return _matching_attributes(inner, receiver, fields)
         case ast.Tuple() | ast.List():
             return [match for element in node.elts for match in _matching_attributes(element, receiver, fields)]
         case _:
@@ -263,10 +341,28 @@ def _matching_attributes(node: ast.expr, receiver: str, fields: frozenset[str]) 
     return []
 
 
-def _dictionary_frozen_value(node: ast.Dict) -> bool | None:
-    values = [
-        value
-        for key, raw_value in zip(node.keys, node.values, strict=True)
-        if isinstance(key, ast.Constant) and key.value == "frozen" and (value := _literal_bool(raw_value)) is not None
-    ]
-    return values[0] if len(values) == 1 else None
+def _dictionary_frozen_value(
+    node: ast.Dict,
+    imports: ImportIndex,
+    module_configs: Mapping[str, ast.expr],
+    seen: frozenset[str],
+) -> bool | None:
+    frozen: bool | None = None
+    explicit_count = 0
+    for key, raw_value in zip(node.keys, node.values, strict=True):
+        match key:
+            case ast.Constant(value="frozen"):
+                if (value := _literal_bool(raw_value)) is None:
+                    return None
+                explicit_count += 1
+                frozen = value
+            case None:
+                explicit_count = 0
+                spread = _model_config_frozen(raw_value, imports, module_configs, seen)
+                if spread is not None:
+                    frozen = spread
+                elif not _is_known_non_frozen_config(raw_value, imports, module_configs, seen):
+                    frozen = None
+            case _:
+                pass
+    return frozen if explicit_count <= 1 else None

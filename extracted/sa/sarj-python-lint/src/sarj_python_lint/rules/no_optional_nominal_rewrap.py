@@ -54,6 +54,12 @@ def account_for_transfer(ctx: TransferExecutionContext) -> SipAccountId | None:
 """
 
 
+class _WrapMatch(NamedTuple):
+    constructor: ast.expr
+    value: ast.expr
+    truthiness: bool
+
+
 @final
 class NoOptionalNominalRewrap(ProjectRule):
     id = "no-optional-nominal-rewrap"
@@ -117,14 +123,11 @@ class NoOptionalNominalRewrap(ProjectRule):
         sources = _AnnotatedSources(context, bindings)
         findings: list[Diagnostic] = []
         for expression in context.nodes(ast.IfExp):
-            wrap = _matching_wrap(expression)
-            if wrap is None or context.suppressions.is_suppressed(expression.lineno, self.code):
-                continue
-            constructor, value = wrap
-            if (brand := bindings.brand(constructor, constructor, runtime=True)) is None:
-                continue
-            if not sources.matches(
-                value, brand.declaration, brand.carrier, truthiness=ast.compare(expression.test, value)
+            if (
+                (wrap := _matching_wrap(expression)) is None
+                or context.suppressions.is_suppressed(expression.lineno, self.code)
+                or (brand := bindings.brand(wrap.constructor, wrap.constructor, runtime=True)) is None
+                or not sources.matches(wrap.value, brand.declaration, brand.carrier, truthiness=wrap.truthiness)
             ):
                 continue
             nominal = brand.declaration.id
@@ -134,7 +137,7 @@ class NoOptionalNominalRewrap(ProjectRule):
                     expression.lineno,
                     expression.col_offset + 1,
                     self.code,
-                    f"Type the source of `{ast.unparse(value)}` as `{nominal} | None` and pass through the optional ID.",
+                    f"Type the source of `{ast.unparse(wrap.value)}` as `{nominal} | None` and pass through the optional ID.",
                     severity=Severity.ERROR,
                 )
             )
@@ -145,24 +148,33 @@ def _production(context: PythonFileContext) -> bool:
     return not (context.generated or is_test_path(context.path) or is_test_support_path(context.path))
 
 
-def _matching_wrap(expression: ast.IfExp) -> tuple[ast.expr, ast.expr] | None:
+def _matching_wrap(expression: ast.IfExp) -> _WrapMatch | None:
+    truthiness = False
     match expression:
         case ast.IfExp(body=ast.Call(args=[value], keywords=[]) as call, orelse=ast.Constant(value=None)):
             tested = _none_guard_operand(expression.test, ast.IsNot)
             if tested is None:
                 tested = expression.test
+                truthiness = True
         case ast.IfExp(body=ast.Constant(value=None), orelse=ast.Call(args=[value], keywords=[]) as call):
             tested = _none_guard_operand(expression.test, ast.Is)
+            if tested is None and isinstance(expression.test, ast.UnaryOp) and isinstance(expression.test.op, ast.Not):
+                tested = expression.test.operand
+                truthiness = True
         case _:
             return None
     if root_node(value) is not None and tested is not None and ast.compare(value, tested):
-        return call.func, value
+        return _WrapMatch(call.func, value, truthiness)
     return None
 
 
 def _none_guard_operand(test: ast.expr, operator: type[ast.Is | ast.IsNot]) -> ast.expr | None:
     match test:
         case ast.Compare(left=operand, ops=[comparison], comparators=[ast.Constant(value=None)]) if isinstance(
+            comparison, operator
+        ):
+            return operand
+        case ast.Compare(left=ast.Constant(value=None), ops=[comparison], comparators=[operand]) if isinstance(
             comparison, operator
         ):
             return operand
@@ -668,7 +680,12 @@ class _AnnotatedSources:
     def _constructed_model(self, call: ast.Call) -> _Reference | None:
         owner = self.context
         target = call.func
-        if isinstance(target, ast.Attribute) and target.attr == "model_validate":
+        if isinstance(target, ast.Attribute) and target.attr in {
+            "model_validate",
+            "model_validate_json",
+            "model_validate_strings",
+            "model_construct",
+        }:
             reference = _Reference(owner, target.value)
             unit = self.contracts.unit
             model = self._declared_model(reference)
@@ -697,7 +714,14 @@ class _AnnotatedSources:
             return None
         owner, function = definition
         if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) and all(
-            owner.module_imports.resolved_qualified_name(decorator) == "abc.abstractmethod"
+            owner.module_imports.resolved_qualified_name(decorator)
+            in {
+                "abc.abstractmethod",
+                "typing.override",
+                "typing_extensions.override",
+                "typing.final",
+                "typing_extensions.final",
+            }
             for decorator in function.decorator_list
         ):
             return owner, function
@@ -716,7 +740,13 @@ def _class_decorator(decorator: ast.expr, owner: PythonFileContext) -> bool:
 def _instance_method_decorator(decorator: ast.expr, owner: PythonFileContext) -> bool:
     if isinstance(decorator, ast.Name) and decorator.id == "property":
         return owner.module_imports.builtin_is_unshadowed("property")
-    return owner.module_imports.resolved_qualified_name(decorator) in {"typing.override", "typing_extensions.override"}
+    return owner.module_imports.resolved_qualified_name(decorator) in {
+        "functools.cached_property",
+        "typing.final",
+        "typing_extensions.final",
+        "typing.override",
+        "typing_extensions.override",
+    }
 
 
 def _initializer_field(model: _Model, name: str) -> ast.expr | None:

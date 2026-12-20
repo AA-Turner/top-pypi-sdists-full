@@ -189,7 +189,7 @@ class Engine:
                 "current mock engine does not implements" f' required "{method}" method'
             )
 
-        return engine_method(self.mock_engine, *args, **kw)
+        return engine_method(*args, **kw)
 
     def add_interceptor(self, *interceptors):
         """
@@ -302,7 +302,7 @@ class Engine:
         Returns:
             bool
         """
-        return len(self.unmatched()) > 0
+        return self.unmatched() > 0
 
     def pending(self):
         """

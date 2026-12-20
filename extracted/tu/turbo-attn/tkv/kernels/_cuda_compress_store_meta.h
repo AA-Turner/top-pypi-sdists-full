@@ -16,7 +16,7 @@
 #include <cstdint>
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning.
-#define CS_META_ABI 2
+#define CS_META_ABI 4
 #define CS_META_END 0x3c51
 
 #define CS_META_FIELDS(X)                                                          \
@@ -36,8 +36,8 @@ struct CsMeta {
 // The kernels the entries launch, by role; null where the build has none. A
 // page-tail build has a store kernel per served page size (16, 256) and one
 // that reads it at run time; a flat build only the last. The OSCAR roles
-// exist at a power-of-two head dim only, the wide ones and rotate+compress at
-// head_dim <= 256.
+// exist at a power-of-two head dim only, the wide ones, rotate+compress and the
+// prefill rotate+compress at head_dim <= 256.
 enum CsRole : int {
     kCsStore = 0,     // fused_compress_store_kernel<0>
     kCsStore16,       // fused_compress_store_kernel<16>
@@ -46,6 +46,7 @@ enum CsRole : int {
     kCsOscarWide,     // tq_oscar_rotate_rows_wide_kernel<HEAD_DIM>
     kCsRcRows,        // tkv_rotate_compress_kernel<HEAD_DIM, false>
     kCsRcWide,        // tkv_rotate_compress_kernel<HEAD_DIM, true>
+    kCsPrc,           // tkv_prefill_rotate_compress_kernel<HEAD_DIM>
     kCsRoleCount
 };
 
@@ -104,6 +105,28 @@ struct CsHostRcArgs {  // TkvRcArgs
     int64_t page_stride;
     int n_rows;
     int* counters;
+    CsHostPreArgs pre;
+};
+
+// The prefill rotate+compress (_oscar_prefill_compress.cuh): a K/V CTA takes
+// kCsPrcRows rows of one (side, head), a query CTA's warp kCsPrcQHeads query
+// heads of one token.
+constexpr int kCsPrcRows = 64;
+constexpr int kCsPrcWarps = 8;
+constexpr int kCsPrcQHeads = 4;
+
+struct CsHostPrcArgs {  // TkvPrcArgs
+    CsHostRcArgs rc;
+    const void* mats_k;
+    const void* mats_v;
+    const void* key;
+    const void* value;
+    long long key_tok_stride;
+    long long value_tok_stride;
+    void* k_rot_out;
+    void* v_rot_out;
+    int rows;
+    int kv_ctas;
 };
 
 struct CsHostOscarRowAddr {  // TqOscarRowAddr
@@ -121,6 +144,7 @@ struct CsHostOscarProblem {  // TqOscarProblem
     int x_logical;
     int y_logical;
     int mat_group;
+    int row_mult = 1;
 };
 
 struct CsHostOscarProblems {  // TqOscarProblems

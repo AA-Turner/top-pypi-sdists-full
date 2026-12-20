@@ -47,6 +47,7 @@ from .base import (
     wait_for_process_completed,
     wait_for_process_ready,
     wait_for_process_start,
+    wait_for_stopped_process,
 )
 from .binary_service import build_plugin_process_env
 
@@ -91,7 +92,7 @@ def _matches_input_url(url: str, pattern: SnapshotInputURLPattern) -> bool | Non
     return parsed.scheme == pattern.scheme and any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
-def _read_input_urls(source: Path, requested_url: str) -> tuple[str, ...] | None:
+def _read_input_urls(source: Path, requested_url: str, exit_code: int) -> tuple[str, ...] | None:
     try:
         with open(source, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
@@ -104,6 +105,13 @@ def _read_input_urls(source: Path, requested_url: str) -> tuple[str, ...] | None
         return None
     if not isinstance(nav, dict):
         return None
+    if exit_code != 0:
+        # Chrome exits 1 for HTTP errors even after the final document settled.
+        # Providers use this same final URL. A partial pageUrl after a transport
+        # error cannot establish that a redirect to a provider never happened.
+        status = nav.get("status")
+        if exit_code != 1 or not isinstance(status, int) or not 400 <= status < 600 or not nav.get("finalUrl"):
+            return None
     initial_url = nav.get("url")
     final_url = nav.get("finalUrl") or nav.get("pageUrl")
     if not (isinstance(initial_url, str) and initial_url and isinstance(final_url, str) and final_url):
@@ -297,6 +305,29 @@ class SnapshotService(BaseService):
             return None
         return plugin_config
 
+    async def _should_create_output_dir(self, plugin: Plugin, hook: Hook) -> bool:
+        # Preparing directories only needs the enable switch. Building the
+        # whole environment here reads chrome/browser.json once per hook
+        # before the first one can even start. Resolve it at execution time
+        # so later hooks see the browser identity published by earlier ones.
+        key = plugin.enabled_key
+        prop = plugin.config.properties.get(key, {})
+        user = self.config.user
+        if user.DRY_RUN:
+            return False
+        enabled = user[key] if key in user else prop.get("default")
+        if (
+            isinstance(enabled, bool)
+            and prop.get("type") == "boolean"
+            and "x-fallback" not in prop
+            and key not in self.config.derived
+            and key not in os.environ
+            and not any(alias in user or alias in self.config.derived or alias in os.environ for alias in prop.get("x-aliases", ()))
+        ):
+            return enabled
+        # Aliases, string coercion and overrides need the normal resolver.
+        return await self._runnable_hook_config(plugin, hook) is not None
+
     async def _create_plugin_output_dirs(
         self,
         plugin_output_dirs: list[Path],
@@ -417,7 +448,7 @@ class SnapshotService(BaseService):
         patterns: _SnapshotInputURLPatterns,
         stop: asyncio.Event,
     ) -> None:
-        if not patterns.by_file or completed.cancelled or completed.exit_code != 0:
+        if not patterns.by_file or completed.cancelled:
             return
         source_dir = Path(completed.output_dir)
         matching_dirs: dict[Path, None] = {}
@@ -428,7 +459,7 @@ class SnapshotService(BaseService):
             candidates = patterns.by_file.pop(source, ())
             if not candidates:
                 continue
-            urls = await asyncio.to_thread(_read_input_urls, source, self.url)
+            urls = await asyncio.to_thread(_read_input_urls, source, self.url, completed.exit_code)
             if urls is None:
                 continue
             for plugin_name, hook_name, pattern in candidates:
@@ -757,7 +788,7 @@ class SnapshotService(BaseService):
             # unused by an abort or size limit are removed by final cleanup.
             plugin_output_dirs: dict[Path, None] = {}
             for plugin, hook in self.hooks:
-                if await self._runnable_hook_config(plugin, hook) is None:
+                if not await self._should_create_output_dir(plugin, hook):
                     continue
                 # Preserve speculative mkdir for a known matching hook, but
                 # decide from the current navigation's own completed output.
@@ -1004,15 +1035,7 @@ class SnapshotService(BaseService):
                 except Exception as error:
                     cleanup_errors.append(error)
                 try:
-                    completed = await self.bus.find(
-                        ProcessCompletedEvent,
-                        event_parent_id=started_process.event_id,
-                        past=True,
-                        future=grace + 10.0,
-                    )
-                    if completed is None:
-                        raise RuntimeError(f"Background hook {process_event.hook_name} did not complete")
-                    await wait_for_process_completed(completed, grace + 10.0)
+                    await wait_for_stopped_process(self.bus, started_process, grace + 10.0)
                 except Exception as error:
                     cleanup_errors.append(error)
 

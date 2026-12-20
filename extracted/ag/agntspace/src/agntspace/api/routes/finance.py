@@ -853,8 +853,83 @@ async def list_pending(request: Request, limit: int = 100, offset: int = 0) -> d
     }
 
 
+class DuplicateDraftSelection(BaseModel, extra="forbid"):
+    draft_id: str
+    duplicate_of: str
+    revision: str
+
+
+class ReconcileRequest(BaseModel, extra="forbid"):
+    after_draft_id: str = ""
+    archive_duplicate: DuplicateDraftSelection | None = None
+
+
+async def _approve_duplicate_draft(request: Request, selection: DuplicateDraftSelection) -> dict:
+    """The loopback exemption alone is insufficient for an archive request."""
+    from agntspace.finance.reconcile import archive_reconciled_duplicate
+    from agntspace.security.middleware import (
+        ActionDenied,
+        AgentFrozen,
+        ConfirmationRequired,
+        enforce,
+    )
+
+    principal = request.scope.get("state", {}).get("access_principal")
+    access = getattr(request.app.state, "access", None)
+    if (
+        getattr(principal, "via", None) != "loopback"
+        or getattr(principal, "scope", None) != "full"
+        or access is None
+        or any(h in request.headers for h in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip"))
+    ):
+        raise HTTPException(403, "Approve the duplicate on the primary computer.")
+    cookie = access.cookie_from(request.headers)
+    session = await access.sessions.verify(cookie) if cookie else None
+    if not session or session.get("scope") != "full":
+        raise HTTPException(403, "Sign in with a full-access session to approve this duplicate.")
+    contract = getattr(request.app.state, "contract", None)
+    paths = _vault_paths(request)
+    if contract is None or paths is None:
+        raise HTTPException(503, "The contract or vault is unavailable.")
+    if getattr(request.app.state, "frozen", False):
+        raise HTTPException(403, "The emergency stop is active.")
+    confirmed = request.headers.getlist("x-contract-confirmed") == ["true"]
+    try:
+        enforce(contract, "delete_transaction", skip_confirmation=confirmed)
+    except (ActionDenied, AgentFrozen) as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ConfirmationRequired as exc:
+        raise HTTPException(428, str(exc)) from exc
+    if not confirmed:
+        # A more permissive contract still cannot approve a duplicate.
+        raise HTTPException(428, "Confirm archiving this particular duplicate draft.")
+    try:
+        archived = await archive_reconciled_duplicate(
+            reader=_reader(request), ledger=_ledger(request), writer=_writer(request),
+            paths=paths, **selection.model_dump(),
+        )
+    except OSError as exc:
+        raise HTTPException(500, "Could not archive this duplicate. Check its pending and rejected copies.") from exc
+    if not archived:
+        raise HTTPException(409, "Check the pending draft and its retained transaction, then reconcile again.")
+    activity = _activity(request)
+    if activity is not None:
+        try:
+            activity.log(
+                category="user",
+                action="finance_duplicate_draft_archived",
+                summary=f"Archived the duplicate draft {selection.draft_id} after confirmation",
+                details=selection.model_dump(),
+                importance="medium",
+            )
+            request.state.activity_recorded = True
+        except Exception:
+            log.exception("Could not record duplicate draft archival for %s", selection.draft_id)
+    return {"archived_duplicates": 1, "archived": selection.model_dump()}
+
+
 @router.post("/reconcile")
-async def reconcile_finance_drafts(request: Request) -> dict:
+async def reconcile_finance_drafts(request: Request, body: ReconcileRequest | None = None) -> dict:
     """Live recovery for orphan drafts whose markdown exists but whose
     ledger row never landed.
 
@@ -869,9 +944,15 @@ async def reconcile_finance_drafts(request: Request) -> dict:
     the orphans. Closes the 2026-04-29 gap where the ONLY recovery path
     was a process restart.
 
-    Returns the same summary shape as the boot pass:
-    ``{scanned, already_in_ledger, recovered, failed, unreadable, ids_recovered}``.
+    No body runs recovery and lists duplicate_candidates, leaving those files
+    in pending/. To continue, pass next_after_draft_id as after_draft_id.
+    A signed-in local owner can submit one reviewed entry as
+    archive_duplicate. That operation revalidates the pair without a sweep.
     """
+    if body is not None and body.archive_duplicate is not None:
+        if body.after_draft_id:
+            raise HTTPException(422, "Approve one duplicate separately from a recovery scan.")
+        return await _approve_duplicate_draft(request, body.archive_duplicate)
     reader = _reader(request)
     if reader is None:
         raise HTTPException(status_code=503, detail="vault reader not wired")
@@ -893,10 +974,10 @@ async def reconcile_finance_drafts(request: Request) -> dict:
     summary = await reconcile_pending_drafts(
         reader=reader,
         ledger=ledger,
+        after_draft_id=body.after_draft_id if body else "",
         merchants=merchants,
         activity_logger=activity_logger,
-        # Same cleanup phase the boot pass runs (2026-08-14) — the manual
-        # trigger must not be a weaker version of the automatic one.
+        # A manual sweep, like boot, can only report duplicates.
         writer=_writer(request),
         paths=_vault_paths(request),
     )

@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.container_app_crash_type_0_kind import ContainerAppCrashType0Kind
+
+T = TypeVar("T", bound="ContainerAppCrashType0")
+
+
+@_attrs_define
+class ContainerAppCrashType0:
+    """Why the app is not serving, machine-readable so a screen can explain it in the customer's language (written by the
+    health sweep; null while it serves). `exited`: the process ended right after starting (`exit_code`; 0 means the
+    image ran a command, not a web server); `out_of_memory`: stopped for using more memory than the plan has;
+    `not_listening`: it runs but nothing answers on `port`; `image_pull`: the image could not be downloaded; `other`:
+    the cluster's own `reason`.
+
+        Attributes:
+            kind (ContainerAppCrashType0Kind):
+            exit_code (int | None):
+            reason (str):
+    """
+
+    kind: ContainerAppCrashType0Kind
+    exit_code: int | None
+    reason: str
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        kind = self.kind.value
+
+        exit_code: int | None
+        exit_code = self.exit_code
+
+        reason = self.reason
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "kind": kind,
+                "exit_code": exit_code,
+                "reason": reason,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        kind = ContainerAppCrashType0Kind(d.pop("kind"))
+
+        def _parse_exit_code(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        exit_code = _parse_exit_code(d.pop("exit_code"))
+
+        reason = d.pop("reason")
+
+        container_app_crash_type_0 = cls(
+            kind=kind,
+            exit_code=exit_code,
+            reason=reason,
+        )
+
+        container_app_crash_type_0.additional_properties = d
+        return container_app_crash_type_0
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

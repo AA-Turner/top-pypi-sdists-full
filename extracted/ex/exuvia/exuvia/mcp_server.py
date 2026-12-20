@@ -72,6 +72,15 @@ PROJECT_ARG = {
         "ask them first; never pick one yourself."
     ),
 }
+OPTIONAL_PROJECT_ARG = {
+    "type": "string",
+    "description": (
+        "Optional project id (from list_projects) to also include that project's connection status. "
+        "Omit to inspect the hub integration's API descriptor without choosing a project."
+    ),
+}
+# Project tools that also work hub-wide without a `project` argument.
+HUB_OPTIONAL_PROJECT = frozenset({"describe_integration"})
 # A project tool called without `project`, on a hub.
 NO_PROJECT = (
     "INVALID_INPUT: name the project as `project` (its id; list_projects shows them). "
@@ -81,9 +90,11 @@ HUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_projects",
         "description": (
-            "The projects on this exuvia hub (id, name, number of nodes) and the templates a new one can "
-            "start from. Every other tool works in one project, named by its `project` argument. The list "
-            "is not a choice: its order means nothing, so when the user has not said which project to "
+            "The projects on this exuvia hub (id, name, number of nodes, and connected hub integration ids "
+            "when integrations are configured), the templates a new one can start from, and the hub's "
+            "configured integrations catalog when any exist. Every other tool works in one project, named "
+            "by its `project` argument (except `guide` and `describe_integration`, where `project` is optional). "
+            "The list is not a choice: its order means nothing, so when the user has not said which project to "
             "work in, show them the projects and ask."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -716,20 +727,28 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
 
 def hub_tool_list(project_tools: list[dict[str, Any]], hidden: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """A hub's tools: its own but ``hidden``, then each project tool with a
-    required ``project`` (but those in PROJECT_FREE as they are)."""
+    required ``project`` (or optional for HUB_OPTIONAL_PROJECT; PROJECT_FREE as they are)."""
     out = [t for t in HUB_TOOLS if t["name"] not in hidden]
     for t in project_tools:
         if t["name"] in PROJECT_FREE:
             out.append({"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]})
             continue
         schema = dict(t["input_schema"])
-        schema["properties"] = {"project": PROJECT_ARG, **schema.get("properties", {})}
-        schema["required"] = ["project", *schema.get("required", [])]
+        if t["name"] in HUB_OPTIONAL_PROJECT:
+            schema["properties"] = {"project": OPTIONAL_PROJECT_ARG, **schema.get("properties", {})}
+            schema["required"] = list(schema.get("required", []))
+        else:
+            schema["properties"] = {"project": PROJECT_ARG, **schema.get("properties", {})}
+            schema["required"] = ["project", *schema.get("required", [])]
         out.append({"name": t["name"], "description": t["description"], "input_schema": schema})
     return out
 
 
-def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
+def hub_instructions(
+    url: str,
+    projects: list[dict[str, Any]] | str,
+    integrations: list[dict[str, Any]] | None = None,
+) -> str:
     """What an agent connected to a whole hub is told; ``projects`` is the
     hub's project list, or why it is not available."""
     if isinstance(projects, str):
@@ -737,16 +756,36 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
     elif not projects:
         listing = "It has no projects yet: create_project makes one."
     else:
-        rows = "\n".join(
-            f"- {p['id']}: {p['name']} ({p['nodes']} nodes)" + (f": {p['description']}" if p.get("description") else "")
-            for p in projects
-        )
+        def _row(p: dict[str, Any]) -> str:
+            meta = f"{p['nodes']} nodes"
+            integs = p.get("integrations")
+            if integs:
+                meta += f"; integrations: {', '.join(integs)}"
+            desc = f": {p['description']}" if p.get("description") else ""
+            return f"- {p['id']}: {p['name']} ({meta}){desc}"
+
+        rows = "\n".join(_row(p) for p in projects)
         listing = f"Its projects:\n{rows}"
+    integ_section = ""
+    if integrations:
+        def _irow(it: dict[str, Any]) -> str:
+            desc = f" — {it['description']}" if it.get("description") else ""
+            spec_hint = (
+                f" (call `describe_integration(id={it['id']!r})` for API endpoints and schemas)"
+                if it.get("has_spec")
+                else ""
+            )
+            return f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]`{desc}{spec_hint}"
+
+        integ_section = "\n\nHub integrations (available to projects in Settings → Integrations):\n" + "\n".join(
+            _irow(it) for it in integrations
+        )
     return (
         f"An exuvia hub at {url}: many exuvia projects (DAG workbenches of Python and SQL nodes), each "
         f"with its own nodes, runs, outputs and views, and its workbench at {url}/p/<project>/. "
         "Every project tool takes the project's id as `project`; `docs` (exuvia's documentation, the `exuvia` "
-        "command line included) and `version` (which exuvia this is and how to update it) need none. "
+        "command line included) and `version` (which exuvia this is and how to update it) need none, and "
+        "`describe_integration` takes `project` optionally (omit `project` to inspect a hub integration's API spec). "
         "Before you write or change anything in a project, call `guide` with that `project`: it says how "
         "exuvia works and holds the project's own "
         "parameters and notes. Work in the project the user names, or the one this conversation already "
@@ -767,7 +806,7 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "
         "For an app or notebook of the user's own that should read outputs from several projects, the hub has "
         "read-only data API keys, which the person makes in the workbench: see `docs` topic `Data API`. "
-        f"{listing}"
+        f"{listing}{integ_section}"
     )
 
 
@@ -810,6 +849,48 @@ def secret_request_links(text: str, workbench: str | None, terminal: str) -> str
     return json.dumps(res)
 
 
+def env_change_links(text: str, workbench: str | None, terminal: str) -> str:
+    """A ``request_env`` answer that waits for the user, with where they
+    approve it: the workbench's Environment dialog opened on the variable
+    (``workbench``: the project's address, when known), or else, for a
+    project folder no workbench serves, the command that sets it in their
+    own terminal (``terminal``: ``exuvia env set``'s arguments after the
+    name)."""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(res, dict) or res.get("status") != "pending":
+        return text
+    name = res["name"]
+    if workbench:
+        res["workbench"] = f"{workbench.rstrip('/')}/#env={name}"
+        where = f"at {res['workbench']} (the workbench's Environment dialog), where they approve or decline it"
+    else:
+        res["terminal"] = f"exuvia env set {name} --plain{(' ' + terminal) if terminal else ''}"
+        where = f"in their own terminal with `{res['terminal']}`, typing {res['value']!r} when it asks"
+    res["message"] = (
+        f"{res['message']} They answer it {where}. Never run that yourself; call request_env again with the same "
+        "value to see whether they approved it."
+    )
+    return json.dumps(res)
+
+
+def request_links(name: str, text: str, workbench: str | None, terminal: str) -> str:
+    """A tool's answer with the links its tool gives the user: where to
+    set a secret (request_secret), approve a change (request_env) or see
+    the project's resources."""
+    from .agent import RESOURCE_TOOLS
+
+    if name == "request_secret":
+        return secret_request_links(text, workbench, terminal)
+    if name == "request_env":
+        return env_change_links(text, workbench, terminal)
+    if name in RESOURCE_TOOLS:
+        return resource_links(text, workbench)
+    return text
+
+
 def resource_links(text: str, workbench: str | None) -> str:
     """Attach the project's Settings → Environment link (``workbench``) to a
     ``list_resources``, ``request_resource`` or ``withdraw_resource_request``
@@ -830,17 +911,25 @@ def resource_links(text: str, workbench: str | None) -> str:
 
 
 def url_elicitation(text: str) -> tuple[str, str] | None:
-    """(message, url) for a ``request_secret`` answer that has a workbench
-    link, to ask the user through the client (MCP URL-mode elicitation)."""
+    """(message, url) for a ``request_secret`` or ``request_env`` answer
+    that has a workbench link, to ask the user through the client (MCP
+    URL-mode elicitation)."""
     import json
 
     try:
         res = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(res, dict) or res.get("status") != "requested" or not res.get("workbench"):
+    if not isinstance(res, dict) or res.get("status") not in ("requested", "pending") or not res.get("workbench"):
         return None
     why = f": {res['reason']}" if res.get("reason") else ""
+    if res["status"] == "pending":
+        was = "unset" if res.get("current") is None else repr(res["current"])
+        return (
+            f"Approve changing {res['name']} from {was} to {res['value']!r} in exuvia{why}. You approve or decline it "
+            "in exuvia.",
+            res["workbench"],
+        )
     return f"Set the secret {res['name']} in exuvia{why}. You enter it in exuvia, not here.", res["workbench"]
 
 
@@ -945,8 +1034,8 @@ class LocalBackend(Backend):
         ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
-            text = secret_request_links(text, None, shell_quote(str(self.ws.project.root)))
+        if ok:
+            text = request_links(name, text, None, shell_quote(str(self.ws.project.root)))
         return ok, text
 
 
@@ -1084,14 +1173,10 @@ class RemoteBackend(_Relay):
         res = await self._post(name, args)
         if not res.ok or res.images:
             return res
-        from .agent import RESOURCE_TOOLS
-
         ok, text = res
-        if ok and name == "request_secret":
+        if ok:
             base = self.api.removesuffix("/api")
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, self.api.removesuffix("/api"))
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
     async def _post(self, name: str, args: dict[str, Any]) -> ToolResult:
@@ -1184,7 +1269,9 @@ class HubBackend(_Relay):
 
     async def instructions(self) -> str:
         listing = await self._projects()
-        return hub_instructions(self.url, listing.text if isinstance(listing, ToolResult) else listing["projects"])
+        if isinstance(listing, ToolResult):
+            return hub_instructions(self.url, listing.text)
+        return hub_instructions(self.url, listing["projects"], listing.get("integrations"))
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         from .hub import PROJECT_ID
@@ -1232,6 +1319,7 @@ class HubBackend(_Relay):
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         import json
+        from urllib.parse import quote
 
         from .hub import PROJECT_ID
         from .remote import Unreachable
@@ -1284,6 +1372,22 @@ class HubBackend(_Relay):
                 if made:  # a project the agent made is the one it means
                     self.confirmed.confirm("", made)
                 return ok, text
+            if name == "describe_integration" and not args.get("project"):
+                iid = str(args.get("id") or "").strip()
+                if not iid:
+                    return False, "INVALID_INPUT: `id` is required"
+                r = await self._request("GET", f"{self.url}/api/integrations/{quote(iid, safe='')}/spec", also=(400, 403, 404))
+                if isinstance(r, ToolResult):
+                    return r
+                if r.status_code != 200:
+                    try:
+                        detail = r.json().get("detail") or r.text
+                    except ValueError:
+                        detail = r.text
+                    return False, str(detail)
+                return True, r.text
+            if self._project_tools is not None and name not in {t["name"] for t in self._project_tools}:
+                return False, f"unknown tool: {name}"
             args = dict(args)
             project = args.pop("project", None)
             if not isinstance(project, str) or not PROJECT_ID.match(project):
@@ -1306,13 +1410,9 @@ class HubBackend(_Relay):
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
         if body.get("images"):
             return ToolResult(ok, text, images=_images(body["images"]))
-        from .agent import RESOURCE_TOOLS
-
-        if ok and name == "request_secret":
+        if ok:
             base = f"{self.url}/p/{project}"
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, f"{self.url}/p/{project}")
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 
@@ -1335,14 +1435,18 @@ async def remote_backend(url: str, token: str | None) -> RemoteBackend | HubBack
 
 
 ELICIT_KEY = "open_workbench"
+ELICITING_TOOLS = ("request_secret", "request_env")
 USER_ANSWER = {"accept": "opened the link to set it", "decline": "declined to open the link"}
+# For request_env, opening the link is not an answer: they approve or decline it there.
+USER_ANSWER_CHANGE = {"accept": "opened the link to answer it", "decline": "declined to open the link"}
 
 
 def _with_answer(text: str, action: str) -> str:
     import json
 
     res = json.loads(text)
-    res["user"] = USER_ANSWER.get(action, "dismissed the prompt")
+    answers = USER_ANSWER_CHANGE if res.get("status") == "pending" else USER_ANSWER
+    res["user"] = answers.get(action, "dismissed the prompt")
     return json.dumps(res)
 
 
@@ -1370,7 +1474,7 @@ async def _elicit_secret(ctx: Any, params: Any, text: str) -> Any:
     if not session.can_send_request:
         return types.InputRequiredResult(
             input_requests={ELICIT_KEY: types.ElicitRequest(params=types.ElicitRequestURLParams(message=message, url=url))},
-            request_state="request_secret",
+            request_state=params.name,
         )
     try:
         answer = await session.elicit_url(
@@ -1452,7 +1556,7 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
             res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
             ok, text = res
             images = getattr(res, "images", ())
-            if ok and params.name == "request_secret" and elicit:
+            if ok and params.name in ELICITING_TOOLS and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again

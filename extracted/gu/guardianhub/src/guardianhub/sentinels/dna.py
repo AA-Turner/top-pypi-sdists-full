@@ -1,6 +1,6 @@
 """
 Declared DNA: a sentinel spec says what kind of mission each of its signals is (local_ai_guardian
-docs/plans/active/declared-dna-from-sentinel-specs.md).
+docs/plans/completed/declared-dna-from-sentinel-specs.md).
 
 A pipeline may carry a "dna" block. Its fields are mission DNA fields (guardianhub.models.mission_blueprint
 .MissionBlueprintDNA) plus a "key":

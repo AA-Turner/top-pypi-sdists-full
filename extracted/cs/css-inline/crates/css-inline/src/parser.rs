@@ -224,6 +224,13 @@ pub(crate) struct RuleParser<'d, 'i> {
     has_layers: bool,
     /// `@media` blocks that apply to this media type are parsed as if their rules were outside.
     media_type: Option<&'d str>,
+    /// Where the stylesheet being parsed starts in `source`.
+    stylesheet_start: usize,
+    /// Whether to look for at-rules that kept at-rules would include.
+    finds_at_rules: bool,
+    /// Whether a rejected at-rule would be kept with the other kept at-rules: not `@charset` and
+    /// not an empty conditional group rule.
+    pub(crate) found_at_rule: bool,
 }
 
 impl<'d, 'i> RuleParser<'d, 'i> {
@@ -243,14 +250,44 @@ impl<'d, 'i> RuleParser<'d, 'i> {
             layers: Layers::new(),
             layer: 0,
             skipped: 0,
-            has_layers: memchr::memchr_iter(b'@', source.as_bytes()).any(|idx| {
-                source
-                    .as_bytes()
-                    .get(idx.saturating_add(1)..idx.saturating_add(6))
-                    .is_some_and(|name| name.eq_ignore_ascii_case(b"layer"))
-            }),
+            has_layers: mentions_layer(source),
             media_type,
+            stylesheet_start: 0,
+            finds_at_rules: false,
+            found_at_rule: false,
         }
+    }
+
+    /// Look for at-rules that kept at-rules would include in the stylesheets parsed next.
+    pub(crate) fn find_at_rules(&mut self, enabled: bool) {
+        self.finds_at_rules = enabled;
+    }
+
+    /// Note the rejected rule `rule`, which runs to the end of its block.
+    fn note_rejected(&mut self, rule: &str) {
+        if self.finds_at_rules
+            && !self.found_at_rule
+            && self.skipped == 0
+            && rule.starts_with('@')
+            && !is_dropped_at_rule(at_rule_text(rule))
+        {
+            self.found_at_rule = true;
+        }
+    }
+
+    /// Parse the stylesheet starting at byte `start` of the source next.
+    pub(crate) fn set_stylesheet_start(&mut self, start: usize) {
+        self.stylesheet_start = start;
+    }
+
+    /// The offset in the source of a position in the stylesheet being parsed.
+    fn source_offset(&self, position: cssparser::SourcePosition) -> usize {
+        self.stylesheet_start.saturating_add(position.byte_index())
+    }
+
+    /// Prepare to parse `source` too, after or before the one given to `new`.
+    pub(crate) fn add_source(&mut self, source: &str) {
+        self.has_layers |= mentions_layer(source);
     }
 
     pub(crate) fn into_layers(self) -> Layers<'i> {
@@ -278,6 +315,16 @@ impl<'d, 'i> RuleParser<'d, 'i> {
     }
 }
 
+/// Whether `source` may contain `@layer`.
+fn mentions_layer(source: &str) -> bool {
+    memchr::memchr_iter(b'@', source.as_bytes()).any(|idx| {
+        source
+            .as_bytes()
+            .get(idx.saturating_add(1)..idx.saturating_add(6))
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"layer"))
+    })
+}
+
 fn offset_in(source: &str, slice: &str) -> usize {
     (slice.as_ptr() as usize).wrapping_sub(source.as_ptr() as usize)
 }
@@ -298,6 +345,8 @@ pub(crate) struct ParsedStylesheet {
     spans: Vec<ParsedSpan>,
     /// Whether the source contains `var(`.
     pub(crate) has_variables: bool,
+    /// Whether the source has an at-rule that kept at-rules would include.
+    pub(crate) has_at_rules: bool,
 }
 
 #[derive(Debug)]
@@ -362,9 +411,11 @@ impl ParsedStylesheet {
             record_spans.then_some(&mut spans),
             media_type,
         );
+        rule_parser.find_at_rules(true);
         let mut parser = cssparser::Parser::new(source);
         let mut items = cssparser::StyleSheetParser::new(&mut parser, &mut rule_parser);
         collect_rules(&mut items);
+        let has_at_rules = rule_parser.found_at_rule;
         let layers = rule_parser.into_layers();
         let source_range = source.as_bytes().as_ptr_range();
         ParsedStylesheet {
@@ -422,6 +473,7 @@ impl ParsedStylesheet {
                 })
                 .collect(),
             has_variables: contains_var(source.as_bytes()),
+            has_at_rules,
         }
     }
 
@@ -510,16 +562,31 @@ pub(crate) fn collect_rules<'i>(
     // The error carries the rule's start, past any whitespace and comments.
     let mut rejected = None;
     loop {
-        if let Some(rule) = rejected.take() {
+        if let Some((before, rule)) = rejected.take() {
             items.input.skip_whitespace();
-            let end = items.input.position().byte_index();
+            let end = items.parser.source_offset(items.input.position());
+            let text = items.input.slice_from(before);
+            items.parser.note_rejected(&text[offset_in(text, rule)..]);
             items.parser.record_at_rule(rule, end);
         }
+        let before = items.input.position();
         match items.next() {
             None => break,
             Some(Ok(())) => {}
-            Some(Err((_, rule, _))) => rejected = Some(rule),
+            Some(Err((_, rule, _))) => rejected = Some((before, rule)),
         }
+    }
+}
+
+/// Whether two property names refer to the same property.
+///
+/// Property names are ASCII case-insensitive, except custom properties (`--name`).
+#[inline]
+pub(crate) fn is_same_property(left: &[u8], right: &[u8]) -> bool {
+    if left.starts_with(b"--") {
+        left == right
+    } else {
+        left.eq_ignore_ascii_case(right)
     }
 }
 
@@ -570,6 +637,21 @@ fn is_closed_plain(value: &str) -> bool {
         }
     }
     depth == 0
+}
+
+/// Whether text written after `value` would be read as part of it: a string, comment, escape or
+/// block left open by the end of the stylesheet.
+pub(crate) fn runs_into_what_follows(value: &str) -> bool {
+    if is_closed_plain(value) {
+        return false;
+    }
+    let text = format!("{value};");
+    let mut input = cssparser::Parser::new(&text);
+    let _ = input.parse_until_before(cssparser::Delimiter::Semicolon, |rest| {
+        while rest.next().is_ok() {}
+        Ok::<_, cssparser::ParseError<()>>(())
+    });
+    input.position().byte_index() != value.len()
 }
 
 fn exhaust<'i>(input: &mut cssparser::Parser<'i>) -> &'i str {
@@ -701,10 +783,7 @@ impl<'i> cssparser::AtRuleParser<'i> for RuleParser<'_, 'i> {
         name: cssparser::CowRcStr<'i>,
         input: &mut cssparser::Parser<'i>,
     ) -> Result<Self::Prelude, cssparser::ParseError<Self::Error>> {
-        if cssparser::match_ignore_ascii_case! { &name,
-            "media" | "supports" | "container" | "document" | "-moz-document" => true,
-            _ => false,
-        } {
+        if is_conditional(&name) {
             if let Some(media_type) = self.media_type {
                 // `@media` nested in a kept at-rule stays inside it.
                 if self.skipped == 0
@@ -749,7 +828,7 @@ impl<'i> cssparser::AtRuleParser<'i> for RuleParser<'_, 'i> {
             .map(|name| self.layers.register(self.layer, name).0)
             .collect();
         self.record(Span::LayerStatement {
-            start: start.position().byte_index(),
+            start: self.source_offset(start.position()),
             prelude: prelude.raw,
             layers,
         });
@@ -788,7 +867,7 @@ impl<'i> cssparser::AtRuleParser<'i> for RuleParser<'_, 'i> {
         collect_rules(&mut cssparser::StyleSheetParser::new(input, self));
         self.layer = outer;
         self.record(Span::LayerBlock {
-            range: start.position().byte_index()..input.position().byte_index(),
+            range: self.source_offset(start.position())..self.source_offset(input.position()),
             prelude: prelude.raw,
             layer,
             created,
@@ -833,6 +912,113 @@ impl<'i> cssparser::RuleBodyItemParser<'i, Declaration<'i>, ()> for CSSDeclarati
 impl<'i> cssparser::QualifiedRuleParser<'i> for CSSDeclarationListParser {
     type Prelude = String;
     type QualifiedRule = Declaration<'i>;
+    type Error = ();
+}
+
+/// A custom property registered with `@property`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RegisteredProperty {
+    pub(crate) name: String,
+    /// `None` for the universal syntax `"*"` without `initial-value`.
+    pub(crate) initial_value: Option<String>,
+    pub(crate) inherits: bool,
+}
+
+/// Collect the valid top-level `@property` rules of `css` into `out`, in source order.
+pub(crate) fn registered_properties(css: &str, out: &mut Vec<RegisteredProperty>) {
+    let mentions_property = memchr::memchr_iter(b'@', css.as_bytes()).any(|idx| {
+        css.as_bytes()
+            .get(idx.saturating_add(1)..idx.saturating_add(9))
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"property"))
+    });
+    if !mentions_property {
+        return;
+    }
+    let mut parser = cssparser::Parser::new(css);
+    let mut registrations = PropertyRuleParser(out);
+    for _ in cssparser::StyleSheetParser::new(&mut parser, &mut registrations) {}
+}
+
+struct PropertyRuleParser<'o>(&'o mut Vec<RegisteredProperty>);
+
+impl<'i> cssparser::AtRuleParser<'i> for PropertyRuleParser<'_> {
+    type Prelude = String;
+    type AtRule = ();
+    type Error = ();
+
+    fn parse_prelude(
+        &mut self,
+        name: cssparser::CowRcStr<'i>,
+        input: &mut cssparser::Parser<'i>,
+    ) -> Result<Self::Prelude, cssparser::ParseError<Self::Error>> {
+        if !name.eq_ignore_ascii_case("property") {
+            return Err(cssparser::ParseError::custom(()));
+        }
+        let property = input.expect_ident()?.to_string();
+        input.expect_exhausted()?;
+        Ok(property)
+    }
+
+    fn parse_block(
+        &mut self,
+        name: Self::Prelude,
+        _: &ParserState,
+        input: &mut cssparser::Parser<'i>,
+    ) -> Result<Self::AtRule, cssparser::ParseError<Self::Error>> {
+        let mut syntax = None;
+        let mut inherits = None;
+        let mut initial_value = None;
+        let mut declarations = CSSDeclarationListParser;
+        for (descriptor, value) in
+            cssparser::RuleBodyParser::new(input, &mut declarations).flatten()
+        {
+            let value = value.trim();
+            if descriptor.eq_ignore_ascii_case("syntax") {
+                syntax = value
+                    .strip_prefix('"')
+                    .and_then(|value| value.strip_suffix('"'))
+                    .or_else(|| {
+                        value
+                            .strip_prefix('\'')
+                            .and_then(|value| value.strip_suffix('\''))
+                    })
+                    .map(str::trim);
+            } else if descriptor.eq_ignore_ascii_case("inherits") {
+                inherits = if value.eq_ignore_ascii_case("true") {
+                    Some(true)
+                } else if value.eq_ignore_ascii_case("false") {
+                    Some(false)
+                } else {
+                    None
+                };
+            } else if descriptor.eq_ignore_ascii_case("initial-value") {
+                initial_value = Some(value);
+            }
+        }
+        let (Some(syntax), Some(inherits)) = (syntax, inherits) else {
+            return Err(cssparser::ParseError::custom(()));
+        };
+        // The initial value is required unless the syntax is universal, and it cannot depend on
+        // other properties.
+        match initial_value {
+            None if syntax != "*" => return Err(cssparser::ParseError::custom(())),
+            Some(value) if contains_var(value.as_bytes()) => {
+                return Err(cssparser::ParseError::custom(()));
+            }
+            _ => {}
+        }
+        self.0.push(RegisteredProperty {
+            name,
+            initial_value: initial_value.map(str::to_string),
+            inherits,
+        });
+        Ok(())
+    }
+}
+
+impl cssparser::QualifiedRuleParser<'_> for PropertyRuleParser<'_> {
+    type Prelude = ();
+    type QualifiedRule = ();
     type Error = ();
 }
 
@@ -932,6 +1118,88 @@ const STATIC_PSEUDO_CLASSES: [&[u8]; 10] = [
     b"any-link",
 ];
 
+/// Whether `name` is a conditional group rule, whose block is a rule list.
+fn is_conditional(name: &str) -> bool {
+    cssparser::match_ignore_ascii_case! { name,
+        "media" | "supports" | "container" | "document" | "-moz-document" => true,
+        _ => false,
+    }
+}
+
+/// The text of the `@`-rule at the start of `rule`, up to its closing `}` or `;`.
+pub(crate) fn at_rule_text(rule: &str) -> &str {
+    let mut input = cssparser::Parser::new(rule);
+    loop {
+        match input.next() {
+            Ok(Token::Semicolon) => break,
+            Ok(Token::CurlyBracketBlock) => {
+                let _ = input.parse_nested_block(|block| {
+                    exhaust(block);
+                    Ok::<_, cssparser::ParseError<()>>(())
+                });
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => return rule,
+        }
+    }
+    &rule[..input.position().byte_index()]
+}
+
+/// Whether the `@`-rule `rule` is left out of the output: `@charset`, or a conditional group
+/// rule that holds only whitespace, comments and such empty rules.
+pub(crate) fn is_dropped_at_rule(rule: &str) -> bool {
+    let mut input = cssparser::Parser::new(rule);
+    let conditional = match input.next() {
+        Ok(Token::AtKeyword(name)) if name.eq_ignore_ascii_case("charset") => return true,
+        Ok(Token::AtKeyword(name)) => is_conditional(name),
+        _ => false,
+    };
+    conditional && has_empty_block(&mut input)
+}
+
+/// Whether `rule` is an `@import` rule.
+pub(crate) fn is_import(rule: &str) -> bool {
+    starts_with_at_keyword(rule, "import")
+}
+
+/// Whether `rule` is an `@layer` statement, such as `@layer a, b;`.
+pub(crate) fn is_layer_statement(rule: &str) -> bool {
+    starts_with_at_keyword(rule, "layer") && rule.ends_with(';')
+}
+
+fn starts_with_at_keyword(rule: &str, keyword: &str) -> bool {
+    matches!(
+        cssparser::Parser::new(rule).next(),
+        Ok(Token::AtKeyword(name)) if name.eq_ignore_ascii_case(keyword)
+    )
+}
+
+/// Whether the block after the prelude `input` is at holds only empty conditional group rules.
+fn has_empty_block(input: &mut cssparser::Parser<'_>) -> bool {
+    loop {
+        match input.next() {
+            Ok(Token::CurlyBracketBlock) => break,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    input
+        .parse_nested_block(|block| {
+            Ok::<_, cssparser::ParseError<()>>(loop {
+                let conditional = match block.next() {
+                    Err(_) => break true,
+                    Ok(Token::AtKeyword(name)) => is_conditional(name),
+                    Ok(_) => false,
+                };
+                if !conditional || !has_empty_block(block) {
+                    break false;
+                }
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// The kept `@`-rule `rule` without the style rules nested in its conditional group rules and
 /// `@layer` blocks whose selectors are all `unused`, without the unused selectors of the other
 /// rules, and without the blocks left empty. `None` if `rule` stays as it is.
@@ -1009,13 +1277,7 @@ impl<'i> UnusedRuleRemover<'i, '_> {
             let is_layer = at_rule
                 .as_ref()
                 .is_some_and(|name| name.eq_ignore_ascii_case("layer"));
-            let is_group = is_layer
-                || at_rule.as_ref().is_some_and(|name| {
-                    cssparser::match_ignore_ascii_case! { name,
-                        "media" | "supports" | "container" | "document" | "-moz-document" => true,
-                        _ => false,
-                    }
-                });
+            let is_group = is_layer || at_rule.as_deref().is_some_and(is_conditional);
             if is_group {
                 // Changes inside the block are undone if no rule is left in it
                 let (output_len, copied) = (self.output.len(), self.copied);

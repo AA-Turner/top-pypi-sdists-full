@@ -47,7 +47,7 @@ class FastapiRouteDeclaresSecurity(ProjectRule):
     id = "fastapi-route-declares-security"
     code = "SARJ563"
     documentation: ClassVar[RuleDocumentation | None] = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Declare an access decision on each state-changing FastAPI route.",
         rationale=(
             "A POST, PUT, PATCH or DELETE route that no check reaches lets any caller write: a public seeding "
@@ -217,9 +217,16 @@ class FastapiRouteDeclaresSecurity(ProjectRule):
         ):
             return []
         functions = context.nodes(*_FUNCTIONS)
-        if not any(context.fastapi.routes(function) for function in functions):
+        if not any(
+            not route.has_unpack
+            and not route.inherited_has_unpack
+            and _served(route)
+            and route.method in _STATE_CHANGING_METHODS
+            for function in functions
+            for route in context.fastapi.routes(function)
+        ):
             return []
-        graph = context.session.fastapi_access.for_context(context)
+        graph = context.session.fastapi_access.for_context(context, defer_topology=context.session.single_file_analysis)
         findings: list[Diagnostic] = []
         for function in functions:
             for routes in _routes_without_security(context, function, graph):
@@ -232,7 +239,7 @@ class FastapiRouteDeclaresSecurity(ProjectRule):
                         self.code,
                         f"{_label(routes)} declares no `Security()` dependency; wrap the dependency that admits callers "
                         "in `Security(...)`, or declare the route public with an explicit `Security(...)` marker",
-                        severity=Severity.WARNING,
+                        severity=Severity.ERROR,
                     )
                 )
         return sorted(findings, key=lambda finding: (finding.line, finding.col))

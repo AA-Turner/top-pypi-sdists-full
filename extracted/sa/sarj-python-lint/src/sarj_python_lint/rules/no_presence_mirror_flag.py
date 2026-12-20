@@ -20,6 +20,7 @@ from sarj_python_lint.rules._ast_names import terminal_name
 from sarj_python_lint.rules._declared_contracts import DeclaredContracts
 from sarj_python_lint.rules._enum_declarations import closed_enum_class
 from sarj_python_lint.rules._imports import ambiguous_import_names
+from sarj_python_lint.rules._model_scope import parse_annotation
 from sarj_python_lint.rules._numeric_proof import native_builtin
 from sarj_python_lint.rules._paths import is_generated, is_test_path, is_test_support_path
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sarj_python_lint._analysis_session import AnalysisSession
-    from sarj_python_lint.rules._project_index import ProjectIndexSet
+    from sarj_python_lint.rules._project_index import ProjectIndexSet, SourceUnit
 
 
 _RECORD = (
@@ -56,7 +57,7 @@ _DERIVED = (
     "        return self.route_id is not None\n"
 )
 _REPLACERS = frozenset({"replace", "_replace", "model_copy", "model_construct", "evolve"})
-_REPLACER_PATTERN = re.compile("|".join(re.escape(name) for name in sorted(_REPLACERS)))
+_REPLACER_TOKENS = tuple(sorted(_REPLACERS))
 _FULL_SCAN_THRESHOLD = 32
 
 
@@ -106,7 +107,8 @@ class _Constructions:
 @dataclass(slots=True)
 class _Index:
     project: ProjectIndexSet
-    replaced: frozenset[str]
+    replaced: frozenset[str] | None
+    replaced_checked: dict[str, bool]
     calls: dict[str, list[_Construction]]
     complete: bool
 
@@ -179,60 +181,81 @@ class NoPresenceMirrorFlag(ProjectRule):
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
         if context.tree is None or not _production(context.path, context.source) or "bool" not in context.source:
             return []
-        records = [
-            (record, fields)
-            for record in context.nodes(ast.ClassDef)
-            if (fields := _fields(record)) is not None and any(_is_bool(field.annotation) for field in fields.values())
-        ]
+        records = _bool_records(context)
         if not records:
             return []
-        names = frozenset(record.name for record, _ in records)
-        constructions = self._constructions(context, names)
+        constructions = self._constructions(context, frozenset(item.record.name for item in records))
         findings: list[Diagnostic] = []
-        for record, fields in records:
-            for flag, field in fields.items():
-                if (
-                    not _is_bool(field.annotation)
-                    or flag in constructions.replaced
-                    or context.suppressions.is_suppressed(field.lineno, self.code)
-                ):
-                    continue
-                mirror = _mirrored(flag, fields, constructions.calls.get(record.name, ()), context)
-                if mirror is None:
-                    continue
-                findings.append(
-                    Diagnostic(
-                        path=context.path,
-                        line=field.lineno,
-                        col=field.col_offset + 1,
-                        code=self.code,
-                        severity=Severity.ERROR,
-                        message=(
-                            f"Every `{record.name}` is built with `{flag}` set from `{mirror.source}` "
-                            f"({_describe(mirror)}), so the record can hold a `{flag}` that disagrees with "
-                            f"`{mirror.source}`; delete the field and derive it from `{mirror.source}`."
-                        ),
-                    )
-                )
+        for item in records:
+            findings.extend(self._record_findings(item.record, item.fields, constructions, context))
         return findings
+
+    def _record_findings(
+        self,
+        record: ast.ClassDef,
+        fields: Mapping[str, ast.AnnAssign],
+        constructions: _Constructions,
+        context: PythonFileContext,
+    ) -> list[Diagnostic]:
+        findings: list[Diagnostic] = []
+        calls = constructions.calls.get(record.name, ())
+        for flag, field in fields.items():
+            if not _is_bool(field.annotation) or context.suppressions.is_suppressed(field.lineno, self.code):
+                continue
+            mirror = _mirrored(flag, fields, calls, context)
+            if mirror is None or self._is_replaced(flag, constructions):
+                continue
+            findings.append(
+                Diagnostic(
+                    path=context.path,
+                    line=field.lineno,
+                    col=field.col_offset + 1,
+                    code=self.code,
+                    severity=Severity.ERROR,
+                    message=(
+                        f"Every `{record.name}` is built with `{flag}` set from `{mirror.source}` "
+                        f"({_describe(mirror)}), so the record can hold a `{flag}` that disagrees with "
+                        f"`{mirror.source}`; delete the field and derive it from `{mirror.source}`."
+                    ),
+                )
+            )
+        return findings
+
+    def _is_replaced(self, flag: str, constructions: _Constructions) -> bool:
+        project = self.project_indexes
+        if project is None:
+            return flag in constructions.replaced
+        index = self._index
+        if index is None or index.project is not project:
+            return flag in constructions.replaced
+        if index.replaced is not None:
+            return flag in index.replaced
+        if (cached := index.replaced_checked.get(flag)) is not None:
+            return cached
+        if len(index.replaced_checked) >= _FULL_SCAN_THRESHOLD:
+            index.replaced = _collect_replaced(project)
+            return flag in index.replaced
+        found = _is_flag_replaced(project, flag)
+        index.replaced_checked[flag] = found
+        return found
 
     def _constructions(self, context: PythonFileContext, names: frozenset[str]) -> _Constructions:
         project = self.project_indexes
         if project is None:
             return _collect([context])
         if self._index is None or self._index.project is not project:
-            self._index = _Index(project, _collect_replaced(project), {}, complete=False)
+            self._index = _Index(project, None, {}, {}, complete=False)
         index = self._index
         if index.complete:
-            return _Constructions(index.calls, index.replaced)
+            return _Constructions(index.calls, index.replaced or frozenset())
         missing = names - index.calls.keys()
         if not missing:
-            return _Constructions(index.calls, index.replaced)
+            return _Constructions(index.calls, index.replaced or frozenset())
         if len(index.calls) + len(missing) > _FULL_SCAN_THRESHOLD or not all(name.isascii() for name in missing):
             contexts = [
                 PythonFileContext(unit.path, unit.source, context.session)
                 for unit in project.source_units
-                if unit.tree is not None and _production(unit.path, unit.source)
+                if _production(unit.path, unit.source) and unit.tree is not None
             ]
             collected = _collect(contexts)
             index.calls = dict(collected.calls)
@@ -242,7 +265,21 @@ class NoPresenceMirrorFlag(ProjectRule):
         found = _collect_calls_for_names(project, context.session, missing)
         for name in missing:
             index.calls[name] = found.get(name, [])
-        return _Constructions(index.calls, index.replaced)
+        return _Constructions(index.calls, index.replaced or frozenset())
+
+
+@dataclass(frozen=True, slots=True)
+class _BoolRecord:
+    record: ast.ClassDef
+    fields: Mapping[str, ast.AnnAssign]
+
+
+def _bool_records(context: PythonFileContext) -> list[_BoolRecord]:
+    return [
+        _BoolRecord(record, fields)
+        for record in context.nodes(ast.ClassDef)
+        if (fields := _fields(record)) is not None and any(_is_bool(field.annotation) for field in fields.values())
+    ]
 
 
 def _production(path: Path, source: str) -> bool:
@@ -273,14 +310,16 @@ def _fields(record: ast.ClassDef) -> dict[str, ast.AnnAssign] | None:
 
 
 def _is_class_var(annotation: ast.expr) -> bool:
-    match annotation:
+    match parse_annotation(annotation):
+        case None:
+            return False
         case ast.Subscript(value=value) | value:
             return terminal_name(value) in {"ClassVar", "InitVar"}
 
 
 def _is_bool(annotation: ast.expr) -> bool:
-    match annotation:
-        case ast.Name(id="bool") | ast.Constant(value="bool"):
+    match parse_annotation(annotation):
+        case ast.Name(id="bool") | ast.Attribute(value=ast.Name(id="builtins"), attr="bool"):
             return True
         case ast.Subscript(
             value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"), slice=ast.Tuple(elts=elts)
@@ -290,13 +329,37 @@ def _is_bool(annotation: ast.expr) -> bool:
             return False
 
 
+def _is_production_path(unit: SourceUnit) -> bool:
+    return unit.path.suffix != ".pyi" and not is_test_path(unit.path) and not is_test_support_path(unit.path)
+
+
+def _is_flag_replaced(project: ProjectIndexSet, flag: str) -> bool:
+    replaced: set[str] = set()
+    for unit in project.source_units:
+        if (
+            not _is_production_path(unit)
+            or not project.unit_may_contain_all(unit, (flag,))
+            or not project.unit_may_contain_any(unit, _REPLACER_TOKENS)
+            or project.is_generated_unit(unit)
+            or unit.tree is None
+        ):
+            continue
+        for node in ast.walk(unit.tree):
+            if isinstance(node, ast.Call) and terminal_name(node.func) in _REPLACERS:
+                _record_replacement(node, replaced)
+                if flag in replaced:
+                    return True
+    return False
+
+
 def _collect_replaced(project: ProjectIndexSet) -> frozenset[str]:
     replaced: set[str] = set()
     for unit in project.source_units:
         if (
-            unit.tree is None
-            or _REPLACER_PATTERN.search(unit.source) is None
-            or not _production(unit.path, unit.source)
+            not _is_production_path(unit)
+            or not project.unit_may_contain_any(unit, _REPLACER_TOKENS)
+            or project.is_generated_unit(unit)
+            or unit.tree is None
         ):
             continue
         for node in ast.walk(unit.tree):
@@ -308,10 +371,19 @@ def _collect_replaced(project: ProjectIndexSet) -> frozenset[str]:
 def _collect_calls_for_names(
     project: ProjectIndexSet, session: AnalysisSession, names: frozenset[str]
 ) -> dict[str, list[_Construction]]:
-    pattern = re.compile("|".join(re.escape(name) for name in sorted(names)))
+    sorted_names = tuple(sorted(names))
+    pattern_str = rf"\b(?:{'|'.join(re.escape(name) for name in sorted_names)})\s*\("
+    pattern = re.compile(pattern_str)
+    bytes_pattern = re.compile(pattern_str.encode("ascii"))
     calls: defaultdict[str, list[_Construction]] = defaultdict(list)
     for unit in project.source_units:
-        if unit.tree is None or pattern.search(unit.source) is None or not _production(unit.path, unit.source):
+        if (
+            not _is_production_path(unit)
+            or not project.unit_may_contain_any(unit, sorted_names)
+            or not project.unit_may_match_regex(unit, bytes_pattern, pattern)
+            or project.is_generated_unit(unit)
+            or unit.tree is None
+        ):
             continue
         unit_context: PythonFileContext | None = None
         for node in ast.walk(unit.tree):
@@ -430,7 +502,11 @@ def _presence_test(value: ast.expr | None) -> _PresenceTest | None:
             | ast.Compare(left=ast.Constant(value=None), ops=[ast.Is()], comparators=[left])
         ):
             return _PresenceTest(left, _Polarity.ABSENT)
-        case ast.Call(func=ast.Name(id="bool"), args=[argument], keywords=[]):
+        case ast.Call(
+            func=ast.Name(id="bool") | ast.Attribute(value=ast.Name(id="builtins"), attr="bool"),
+            args=[argument],
+            keywords=[],
+        ):
             return _PresenceTest(argument, _Polarity.TRUTHY)
         case _:
             return None
@@ -440,7 +516,11 @@ def _bool_default(value: ast.expr | None) -> bool | None:
     match value:
         case ast.Constant(value=bool() as literal):
             return literal
-        case ast.Call(func=ast.Name(id="Field") | ast.Attribute(attr="Field"), keywords=keywords):
+        case ast.Call(func=ast.Name(id="Field") | ast.Attribute(attr="Field"), args=args, keywords=keywords):
+            if (default := next((keyword.value for keyword in keywords if keyword.arg == "default"), None)) is not None:
+                return _bool_default(default)
+            return _bool_default(args[0]) if args else None
+        case ast.Call(func=ast.Name(id="field") | ast.Attribute(attr="field"), keywords=keywords):
             return _bool_default(next((keyword.value for keyword in keywords if keyword.arg == "default"), None))
         case _:
             return None

@@ -12,6 +12,7 @@
 #include "storage/partition_storage_registry.h"
 #include "storage/storage_manager.h"
 #include "storage/table/node_table.h"
+#include "storage/unique_constraint_checker.h"
 #include "storage/wal/wal_replayer.h"
 
 using namespace lbug::catalog;
@@ -33,7 +34,7 @@ static void rebuildArtIndexFromCatalog(main::ClientContext& clientContext,
     auto& property = tableEntry->getProperty(propertyIDs[0]);
     auto columnID = tableEntry->getColumnID(propertyIDs[0]);
     auto* table = storageManager->getTable(indexEntry.getTableID())->ptrCast<NodeTable>();
-    if (table->getIndex(indexEntry.getIndexName()).has_value()) {
+    if (table->getIndex(transaction, indexEntry.getIndexName()).has_value()) {
         return;
     }
     auto isPrimary = false;
@@ -44,7 +45,7 @@ static void rebuildArtIndexFromCatalog(main::ClientContext& clientContext,
     IndexInfo indexInfo{indexEntry.getIndexName(), indexEntry.getIndexType(),
         indexEntry.getTableID(), {columnID}, {property.getType().getPhysicalType()}, isPrimary,
         true};
-    table->buildIndexAndAdd(&clientContext,
+    table->buildIndexAndAdd(&clientContext, transaction, indexEntry.getOID(),
         ArtPrimaryKeyIndex::createNewIndex(std::move(indexInfo)));
 }
 
@@ -153,6 +154,7 @@ void WALReplayer::replayCreateCatalogEntryRecord(WALRecord& walRecord) const {
         auto* constraintEntry =
             record.ownedCatalogEntry->ptrCast<catalog::ConstraintCatalogEntry>();
         const auto recordedTableID = constraintEntry->getTableID();
+        const auto constraintName = constraintEntry->getConstraintName();
         // The referenced table replayed earlier in WAL order; translate the recorded ID
         // through the entry-type map like INDEX_ENTRY does. Rel targets replay as
         // REL_GROUP_ENTRY, node targets as NODE_TABLE_ENTRY.
@@ -166,18 +168,27 @@ void WALReplayer::replayCreateCatalogEntryRecord(WALRecord& walRecord) const {
             catalog->createConstraint(transaction, std::move(record.ownedCatalogEntry));
         recordReplayedEntryID(CatalogEntryType::CONSTRAINT_ENTRY, recordedConstraintID,
             replayedConstraintID);
+        auto* createdConstraint = catalog->getConstraint(transaction, constraintName);
+        auto* tableEntry = catalog->getTableCatalogEntry(transaction, replayedTableID);
+        if (createdConstraint != nullptr && tableEntry != nullptr) {
+            const auto parts = UniqueConstraintChecker::resolveParts(tableEntry, createdConstraint);
+            auto art = UniqueConstraintChecker::buildConstraintIndex(&clientContext, tableEntry,
+                parts, constraintName, true /* includeUncommitted */, false /* failOnDuplicate */);
+            storageManager->addConstraintIndex(replayedConstraintID, std::move(art));
+        }
     } break;
     case CatalogEntryType::INDEX_ENTRY: {
         auto* indexEntry = record.ownedCatalogEntry->ptrCast<IndexCatalogEntry>();
-        indexEntry->setTableID(
-            getReplayedEntryID(CatalogEntryType::NODE_TABLE_ENTRY, indexEntry->getTableID()));
-        auto indexEntryCopy = indexEntry->copy();
+        const auto tableID =
+            getReplayedEntryID(CatalogEntryType::NODE_TABLE_ENTRY, indexEntry->getTableID());
+        indexEntry->setTableID(tableID);
+        const auto indexName = indexEntry->getIndexName();
         const auto recordedIndexID = indexEntry->getOID();
         const auto replayedIndexID =
             catalog->createIndex(transaction, std::move(record.ownedCatalogEntry));
         recordReplayedEntryID(CatalogEntryType::INDEX_ENTRY, recordedIndexID, replayedIndexID);
         rebuildArtIndexFromCatalog(clientContext, storageManager, catalog, transaction,
-            *indexEntryCopy);
+            *catalog->getIndex(transaction, tableID, indexName));
     } break;
     case CatalogEntryType::GRAPH_ENTRY: {
         auto& graphEntry = record.ownedCatalogEntry->constCast<GraphCatalogEntry>();

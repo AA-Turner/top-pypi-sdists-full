@@ -17,15 +17,24 @@ from sarj_python_lint.rules._api_contract import call_argument, route_functions
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Collection, Iterator
 
     from sarj_python_lint._file_context import PythonFileContext
 
 
 _RESPONSE_SOURCES: Final = frozenset({"fastapi", "fastapi.responses", "starlette.responses"})
+_ANYIO_SOURCES: Final = frozenset({"anyio"})
 _BYTE_RESPONSES: Final = frozenset({"Response", "StreamingResponse"})
 _STORAGE_READS: Final = frozenset(
-    {"download_as_bytes", "download_as_string", "download_as_text", "download_blob", "get_object", "read_bytes"}
+    {
+        "download_as_bytes",
+        "download_as_string",
+        "download_as_text",
+        "download_blob",
+        "get_object",
+        "read_bytes",
+        "read_text",
+    }
 )
 _STORAGE_FILLS: Final = frozenset({"download_fileobj", "download_to_file"})
 _STATIC_NAMES: Final = frozenset({"index.html", "robots.txt"})
@@ -54,7 +63,7 @@ class NoBlobBytesResponse(Rule):
     id = "no-blob-bytes-response"
     code = "SARJ694"
     documentation = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Routes do not return stored file or object bytes through `Response`, `StreamingResponse` or `FileResponse`.",
         rationale=(
             "Serving file bytes from a route holds a worker, its memory and the request timeout for the whole "
@@ -72,9 +81,10 @@ class NoBlobBytesResponse(Rule):
                 "Reports, inside a function that FastAPI registers as a route, a `FileResponse` whose path is not a "
                 "literal static path (a favicon, `index.html`, `robots.txt` or a path through a `static` directory), "
                 "and a `Response` or `StreamingResponse` whose content is read from storage in that function: a "
-                "`download_as_bytes`, `download_as_string`, `download_as_text`, `download_blob`, `get_object` or "
-                "`read_bytes` call, `.read()` on a handle from `open`, `io.open` or `aiofiles.open`, or a buffer "
-                "filled by `download_fileobj` or `download_to_file`, directly or through a local name."
+                "`download_as_bytes`, `download_as_string`, `download_as_text`, `download_blob`, `get_object`, "
+                "`read_bytes` or `read_text` call, `.read()` on a handle from `open`, `io.open`, `aiofiles.open` or "
+                "`anyio.open_file`, or a buffer filled by `download_fileobj` or `download_to_file`, directly or "
+                "through a local name (including walrus bindings)."
             ),
             (
                 "Bytes synthesized, converted or relayed from another service in the request are not reported, "
@@ -107,7 +117,7 @@ class NoBlobBytesResponse(Rule):
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
         return [
-            Diagnostic(context.path, node.lineno, node.col_offset + 1, self.code, _MESSAGE, severity=Severity.WARNING)
+            Diagnostic(context.path, node.lineno, node.col_offset + 1, self.code, _MESSAGE, severity=Severity.ERROR)
             for function, _routes in route_functions(context)
             for node in _blob_responses(function, context)
             if not context.suppressions.is_suppressed(node.lineno, self.code)
@@ -118,27 +128,28 @@ def _blob_responses(function: ast.AST, context: PythonFileContext) -> Iterator[a
     stored: set[str] = set()
     nodes = (node for node in ast.walk(function) if isinstance(node, (ast.stmt, ast.expr)))
     for node in sorted(nodes, key=lambda node: (node.lineno, node.col_offset)):
-        if (name := _stored_binding(node, stored)) is not None:
+        if (name := _stored_binding(node, context, stored)) is not None:
             stored.add(name)
         elif isinstance(node, ast.Call) and _is_blob_response(node, context, stored):
             yield node
 
 
-def _stored_binding(node: ast.AST, stored: set[str]) -> str | None:
+def _stored_binding(node: ast.AST, context: PythonFileContext, stored: Collection[str]) -> str | None:
     match node:
         case ast.With(items=items) | ast.AsyncWith(items=items):
             return next(
                 (
                     item.optional_vars.id
                     for item in items
-                    if isinstance(item.optional_vars, ast.Name) and _reads_storage(item.context_expr, stored)
+                    if isinstance(item.optional_vars, ast.Name) and _reads_storage(item.context_expr, context, stored)
                 ),
                 None,
             )
         case (
             ast.Assign(targets=[ast.Name(id=name)], value=source)
             | ast.AnnAssign(target=ast.Name(id=name), value=ast.expr() as source)
-        ) if _reads_storage(source, stored):
+            | ast.NamedExpr(target=ast.Name(id=name), value=source)
+        ) if _reads_storage(source, context, stored):
             return name
         case ast.Call(func=ast.Attribute(attr=method), args=[*_, ast.Name(id=name)]) if method in _STORAGE_FILLS:
             return name
@@ -146,27 +157,29 @@ def _stored_binding(node: ast.AST, stored: set[str]) -> str | None:
             return None
 
 
-def _is_blob_response(call: ast.Call, context: PythonFileContext, stored: set[str]) -> bool:
+def _is_blob_response(call: ast.Call, context: PythonFileContext, stored: Collection[str]) -> bool:
     symbol = context.imports.resolved_symbol(call.func, sources=_RESPONSE_SOURCES)
     if symbol == "FileResponse":
         path = call_argument(call, 0, "path")
         return path is None or not _is_static_path(path)
     content = call_argument(call, 0, "content")
-    return symbol in _BYTE_RESPONSES and content is not None and _reads_storage(content, stored)
+    return symbol in _BYTE_RESPONSES and content is not None and _reads_storage(content, context, stored)
 
 
-def _reads_storage(node: ast.expr, stored: set[str]) -> bool:
+def _reads_storage(node: ast.expr, context: PythonFileContext, stored: Collection[str]) -> bool:
     match node:
         case ast.Await(value=inner) | ast.Subscript(value=inner):
-            return _reads_storage(inner, stored)
+            return _reads_storage(inner, context, stored)
         case ast.Name(id=name):
             return name in stored
         case ast.Call(func=ast.Name(id="open") | ast.Attribute(attr="open", value=ast.Name(id="aiofiles" | "io"))):
             return not _is_static_path(node)
+        case ast.Call(func=func) if context.imports.resolves(func, sources=_ANYIO_SOURCES, symbol="open_file"):
+            return not _is_static_path(node)
         case ast.Call(func=ast.Attribute(attr=method)) if method in _STORAGE_READS:
             return not _is_static_path(node)
         case ast.Call(func=ast.Attribute(value=receiver)):
-            return _reads_storage(receiver, stored)
+            return _reads_storage(receiver, context, stored)
         case _:
             return False
 

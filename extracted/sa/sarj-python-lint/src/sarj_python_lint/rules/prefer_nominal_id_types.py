@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from functools import cached_property
 from itertools import chain
 import re
 from typing import TYPE_CHECKING, ClassVar, Literal, TypeGuard, final, override
@@ -28,13 +28,13 @@ from sarj_python_lint.rules._binding_inventory import scope_binding_names
 from sarj_python_lint.rules._declared_contracts import MODEL_BASES, SETTINGS_BASES, DeclaredClass, DeclaredContracts
 from sarj_python_lint.rules._imports import ABC_SOURCES
 from sarj_python_lint.rules._inherited_contract import inherited_contract
-from sarj_python_lint.rules._nominal_project import NominalSource
+from sarj_python_lint.rules._nominal_project import NominalScope, NominalSource
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 from sarj_python_lint.rules._project_index import field_vote
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+    from collections.abc import Callable, Iterable, Iterator, Sequence, Set as AbstractSet
     from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
@@ -140,19 +140,205 @@ class _TypeFacts:
     value_roles: Mapping[str, str] | None = None
     shadowed_names: frozenset[str] = frozenset()
     validated_roles: Mapping[str, _ValidatedDomain] | None = None
-    string_roles: Mapping[str, list[StringDomain]] | None = None
+    string_roles: Mapping[str, Sequence[StringDomain]] | None = None
 
 
-@dataclass(frozen=True)
+@final
+class _LazyScopeSources(Mapping[str, NominalSource]):
+    def __init__(self, scope: NominalScope, override: tuple[Path, NominalSource] | None = None) -> None:
+        self._scope = scope
+        self._override = override
+
+    def __getitem__(self, key: str) -> NominalSource:
+        if (source := self._scope.get(key)) is None:
+            raise KeyError(key)
+        if self._override is not None and source.path == self._override[0]:
+            return self._override[1]
+        return source
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self._scope.get(key) is not None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._scope.sources)
+
+    def __len__(self) -> int:
+        return len(self._scope.sources)
+
+
+def _role_identifier_patterns(role: str) -> tuple[re.Pattern[bytes] | None, re.Pattern[str]] | None:
+    parts = [token for token in role.lower().split("_") if token]
+    if not parts:
+        return None
+    pattern = "_*".join(re.escape(part) for part in parts)
+    text_re = re.compile(rf"\b_*{pattern}_*\b", re.IGNORECASE)
+    bytes_re = re.compile(pattern.encode("ascii"), re.IGNORECASE) if all(part.isascii() for part in parts) else None
+    return bytes_re, text_re
+
+
+def _source_matches_role_identifier(
+    source: NominalSource, patterns: tuple[re.Pattern[bytes] | None, re.Pattern[str]]
+) -> bool:
+    bytes_re, text_re = patterns
+    return source.raw_matches_regex(bytes_re, text_re)
+
+
+_LAZY_ROLE_FULL_THRESHOLD = 64
+_VALIDATED_HINT_TOKENS = ("pattern", *_PYDANTIC_VALIDATORS)
+
+
+@dataclass(frozen=True, slots=True)
+class _StringRoleCandidate:
+    effective: NominalSource
+    original: NominalSource
+    is_valid: Callable[[NominalSource], bool] | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ValidatedRoleCandidate:
+    module: str
+    effective: NominalSource
+    original: NominalSource
+
+
+@final
+class _LazyStringRoles(Mapping[str, "tuple[StringDomain, ...]"]):
+    def __init__(self, candidates: tuple[_StringRoleCandidate, ...]) -> None:
+        self._candidates = candidates
+        self._cache: dict[str, tuple[StringDomain, ...]] = {}
+        self._full: Mapping[str, tuple[StringDomain, ...]] | None = None
+
+    def _valid_sources(self) -> Iterator[NominalSource]:
+        for candidate in self._candidates:
+            if candidate.is_valid is None or candidate.is_valid(candidate.original):
+                yield candidate.effective
+
+    def _lookup(self, role: str) -> tuple[StringDomain, ...]:
+        if self._full is not None:
+            return self._full.get(role, ())
+        if (cached := self._cache.get(role)) is not None:
+            return cached
+        if "_" not in role.strip("_"):
+            self._cache[role] = ()
+            return ()
+        if len(self._cache) >= _LAZY_ROLE_FULL_THRESHOLD:
+            self._full = _canonical_string_roles(self._valid_sources())
+            return self._full.get(role, ())
+        if (patterns := _role_identifier_patterns(role)) is None:
+            self._cache[role] = ()
+            return ()
+        found: list[StringDomain] = []
+        for candidate in self._candidates:
+            source = candidate.effective
+            if (
+                not (source.raw_contains_any(("Literal",)) or source.raw_contains_all(("enum", "Enum")))
+                or not _source_matches_role_identifier(source, patterns)
+                or (candidate.is_valid is not None and not candidate.is_valid(candidate.original))
+            ):
+                continue
+            found.extend(
+                domain
+                for domain in source.closed_string_domains
+                if _canonical_role_name(domain.name.lstrip("_")) == role
+            )
+        frozen = tuple(found)
+        self._cache[role] = frozen
+        return frozen
+
+    def __getitem__(self, key: str) -> tuple[StringDomain, ...]:
+        found = self._lookup(key)
+        if not found:
+            raise KeyError(key)
+        return found
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and bool(self._lookup(key))
+
+    def __iter__(self) -> Iterator[str]:
+        if self._full is None:
+            self._full = _canonical_string_roles(self._valid_sources())
+        return iter(self._full)
+
+    def __len__(self) -> int:
+        if self._full is None:
+            self._full = _canonical_string_roles(self._valid_sources())
+        return len(self._full)
+
+
+@final
+class _LazyValidatedRoles(Mapping[str, "_ValidatedDomain"]):
+    def __init__(
+        self,
+        candidates: tuple[_ValidatedRoleCandidate, ...],
+        scope: NominalScope,
+        nominal_roles: Mapping[str, str],
+    ) -> None:
+        self._candidates = candidates
+        self._scope = scope
+        self._nominal_roles = nominal_roles
+        self._cache: dict[str, _ValidatedDomain | None] = {}
+        self._full: dict[str, _ValidatedDomain] | None = None
+
+    def _valid_sources(self) -> Iterator[NominalSource]:
+        for candidate in self._candidates:
+            if self._scope.get(candidate.module) is candidate.original:
+                yield candidate.effective
+
+    def _lookup(self, role: str) -> _ValidatedDomain | None:
+        if self._full is not None:
+            return self._full.get(role)
+        if role in self._cache:
+            return self._cache[role]
+        if "_" not in role.strip("_") or role in self._nominal_roles:
+            self._cache[role] = None
+            return None
+        if len(self._cache) >= _LAZY_ROLE_FULL_THRESHOLD:
+            self._full = _canonical_validated_roles_from_sources(self._valid_sources(), self._nominal_roles)
+            return self._full.get(role)
+        if (patterns := _role_identifier_patterns(role)) is None:
+            self._cache[role] = None
+            return None
+        options: list[_ValidatedDomain | None] = []
+        for candidate in self._candidates:
+            source = candidate.effective
+            if (
+                not _source_matches_role_identifier(source, patterns)
+                or self._scope.get(candidate.module) is not candidate.original
+            ):
+                continue
+            for found_role, domain in _validated_declarations(source, self._nominal_roles):
+                if found_role == role:
+                    options.append(domain)
+        result = options[0] if len(options) == 1 else None
+        self._cache[role] = result
+        return result
+
+    def __getitem__(self, key: str) -> _ValidatedDomain:
+        if (found := self._lookup(key)) is None:
+            raise KeyError(key)
+        return found
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self._lookup(key) is not None
+
+    def __iter__(self) -> Iterator[str]:
+        if self._full is None:
+            self._full = _canonical_validated_roles_from_sources(self._valid_sources(), self._nominal_roles)
+        return iter(self._full)
+
+    def __len__(self) -> int:
+        if self._full is None:
+            self._full = _canonical_validated_roles_from_sources(self._valid_sources(), self._nominal_roles)
+        return len(self._full)
+
+
+@dataclass(frozen=True, slots=True)
 class _ScopeFacts:
+    cache_key: object
     sources: Mapping[str, NominalSource]
     roles: Mapping[str, str]
     validated_roles: Mapping[str, _ValidatedDomain]
-    string_declarations: Iterable[NominalSource]
-
-    @cached_property
-    def string_roles(self) -> dict[str, list[StringDomain]]:
-        return _canonical_string_roles(self.string_declarations)
+    string_roles: Mapping[str, Sequence[StringDomain]]
 
 
 @dataclass(slots=True)
@@ -502,10 +688,11 @@ class PreferNominalIdTypes(ProjectRule):
                     continue
                 old_roles = _qualifying_roles(_boundary_roles(node, imports, original_facts))
                 diagnostic_roles = old_roles or roles
-                if ownership.redundant(node, diagnostic_roles, has_original=bool(old_roles)):
-                    continue
-                first_raw = next(role for role in diagnostic_roles if role.carrier.raw)
-                if is_suppressed(context.source_lines, first_raw.annotation.lineno, self.code):
+                if (
+                    ownership.redundant(node, diagnostic_roles, has_original=bool(old_roles))
+                    or (first_raw := next((role for role in diagnostic_roles if role.carrier.raw), None)) is None
+                    or is_suppressed(context.source_lines, first_raw.annotation.lineno, self.code)
+                ):
                     continue
                 diagnostics.append(
                     Diagnostic(
@@ -610,30 +797,55 @@ class PreferNominalIdTypes(ProjectRule):
         self, contracts: DeclaredContracts, node: ast.ClassDef, facts: _TypeFacts, occupied: AbstractSet[int]
     ) -> Iterator[Diagnostic]:
         context = contracts.context
-        project = contracts.project
+        in_tools = "tools" in context.path.parts
         for name, field in _effective_fields(node).items():
-            if name.startswith("_") or name in _OPERATIONAL_IDS or field.lineno in occupied:
-                continue
-            if context.suppressions.is_suppressed(field.lineno, self.code):
-                continue
-            nominal = project.nominal_for_field(name)
-            if nominal is None:
-                if (plural_warning := self._plural_nominal_field_warning(contracts, field, name, facts)) is not None:
-                    yield plural_warning
-                elif (warning := self._field_consensus_warning(contracts, node, field, name)) is not None:
-                    yield warning
-            elif (
-                _nominal_visible_in_module(nominal, contracts)
-                and _bare_primitive(field.annotation, context.annotation_imports, facts) == nominal.carrier
+            if (
+                name.startswith("_")
+                or name in _OPERATIONAL_IDS
+                or field.lineno in occupied
+                or context.suppressions.is_suppressed(field.lineno, self.code)
             ):
-                yield Diagnostic(
-                    context.path,
-                    field.annotation.lineno,
-                    field.annotation.col_offset + 1,
-                    self.code,
-                    _project_nominal_message(name, nominal),
-                    severity=Severity.ERROR,
-                )
+                continue
+            if (
+                diagnostic := self._declared_field_diagnostic(contracts, node, facts, name, field, in_tools=in_tools)
+            ) is not None:
+                yield diagnostic
+
+    def _declared_field_diagnostic(
+        self,
+        contracts: DeclaredContracts,
+        node: ast.ClassDef,
+        facts: _TypeFacts,
+        name: str,
+        field: ast.AnnAssign,
+        *,
+        in_tools: bool,
+    ) -> Diagnostic | None:
+        context = contracts.context
+        bare_primitive = _bare_primitive(field.annotation, context.annotation_imports, facts)
+        may_plural = not in_tools and name.endswith("_ids")
+        may_consensus = (
+            not in_tools
+            and contracts.unit is not None
+            and isinstance(field_vote(field, contracts.unit, context.annotation_imports), str)
+        )
+        if bare_primitive is None and not may_plural and not may_consensus:
+            return None
+        nominal = contracts.project.nominal_for_field(name)
+        if nominal is None:
+            if may_plural and (plural := self._plural_nominal_field_warning(contracts, field, name, facts)) is not None:
+                return plural
+            return self._field_consensus_warning(contracts, node, field, name) if may_consensus else None
+        if _nominal_visible_in_module(nominal, contracts) and bare_primitive == nominal.carrier:
+            return Diagnostic(
+                context.path,
+                field.annotation.lineno,
+                field.annotation.col_offset + 1,
+                self.code,
+                _project_nominal_message(name, nominal),
+                severity=Severity.ERROR,
+            )
+        return None
 
     def _plural_nominal_field_warning(
         self, contracts: DeclaredContracts, field: ast.AnnAssign, name: str, facts: _TypeFacts
@@ -729,7 +941,7 @@ class PreferNominalIdTypes(ProjectRule):
         existing: Sequence[Diagnostic],
     ) -> list[Diagnostic]:
         imports = context.annotation_imports
-        domains = facts.validated_roles or {}
+        domains: Mapping[str, _ValidatedDomain] = facts.validated_roles if facts.validated_roles is not None else {}
         reported_lines = {diagnostic.line for diagnostic in existing}
         diagnostics: list[Diagnostic] = []
         for boundary in boundaries:
@@ -791,9 +1003,9 @@ class PreferNominalIdTypes(ProjectRule):
         facts: _TypeFacts,
         existing: Sequence[Diagnostic],
     ) -> list[Diagnostic]:
-        domains = facts.validated_roles or {}
-        string_roles = facts.string_roles or {}
-        focus_path = context.path.resolve() if string_roles else context.path
+        domains: Mapping[str, _ValidatedDomain] = facts.validated_roles if facts.validated_roles is not None else {}
+        string_roles = facts.string_roles
+        focus_path = context.path.resolve() if string_roles is not None else context.path
         occupied = {(finding.line, finding.col) for finding in existing}
         diagnostics: list[Diagnostic] = []
         for slot in slots:
@@ -806,7 +1018,7 @@ class PreferNominalIdTypes(ProjectRule):
                     f"`{slot.name}` has the validated domain `{domain.name}`. Use it on model fields, "
                     "and wrap a `NewType` if functions must not accept unvalidated values."
                 )
-            elif slot.carrier.shape == "str":
+            elif slot.carrier.shape == "str" and string_roles is not None:
                 message = _closed_string_message(slot, string_roles.get(slot.name, []), focus_path, context)
                 if message is None:
                     continue
@@ -880,29 +1092,41 @@ class PreferNominalIdTypes(ProjectRule):
             if context.path.is_file()
             else None
         )
-        sources = scope.sources if scope is not None else {}
-        declarations = scope.declaration_sources if scope is not None else {}
-        current = declarations.get(context.path.resolve()) if declarations else None
-        if current is not None and current.text != context.source:
-            updated = NominalSource(current.path, context.source, tree)
-            sources = {module: updated if source is current else source for module, source in sources.items()}
-            declarations = {**declarations, current.path: updated}
-        if not sources:
-            sources = {"__local__": NominalSource(context.path, context.source, tree)}
-        entry = next((item for item in self._scope_cache if item.facts.sources is sources), None)
-        if entry is None:
-            resolved: dict[tuple[str, str | None], _TypeFacts] = {}
-            entry = _ScopeCache(_scope_facts(sources, (declarations or sources).values(), resolved), resolved)
-            self._scope_cache = [*self._scope_cache[-_SCOPE_CACHE_HISTORY:], entry]
-        cached = entry.facts
+        if scope is not None and next(iter(scope.iter_entries()), None) is not None:
+            resolved_path = context.path.resolve()
+            override = _scope_override(scope, resolved_path, context.source, tree)
+            cache_key: object = scope if override is None else (scope, resolved_path, context.source)
+            entry = next((item for item in self._scope_cache if item.facts.cache_key == cache_key), None)
+            if entry is None:
+                resolved: dict[tuple[str, str | None], _TypeFacts] = {}
+                sources: Mapping[str, NominalSource] = _LazyScopeSources(scope, override)
+                entry = _ScopeCache(_lazy_scope_facts(cache_key, scope, override, sources, resolved), resolved)
+                self._scope_cache = [*self._scope_cache[-_SCOPE_CACHE_HISTORY:], entry]
+            cached = entry.facts
+        else:
+            local_sources: dict[str, NominalSource] = {"__local__": NominalSource(context.path, context.source, tree)}
+            resolved = {}
+            cached = _scope_facts(local_sources, local_sources.values(), resolved)
+            entry = _ScopeCache(cached, resolved)
         seed = _imported_facts(
-            imports, sources, entry.resolved, (), tree, include_annotations=True, node_index=context.node_index
+            imports, cached.sources, entry.resolved, (), tree, include_annotations=True, node_index=context.node_index
         )
         facts = _type_facts(tree, imports, seed, node_index=context.node_index)
         string_roles = None if is_test_path(context.path) or is_test_support_path(context.path) else cached.string_roles
         return replace(
             facts, value_roles=cached.roles, validated_roles=cached.validated_roles, string_roles=string_roles
         )
+
+
+def _scope_override(
+    scope: NominalScope, resolved_path: Path, source: str, tree: ast.Module
+) -> tuple[Path, NominalSource] | None:
+    if (current_module := scope.module_for(resolved_path)) is None:
+        return None
+    current = scope.get(current_module)
+    if current is not None and current.path == resolved_path and current.text != source:
+        return (resolved_path, NominalSource(resolved_path, source, tree))
+    return None
 
 
 def _nominal_visible_in_module(nominal: NominalType, contracts: DeclaredContracts) -> bool:
@@ -1920,7 +2144,7 @@ def _boundary_methods(statement: ast.ClassDef) -> list[ast.FunctionDef | ast.Asy
 
 def _module_facts(
     module: str,
-    sources: dict[str, NominalSource],
+    sources: Mapping[str, NominalSource],
     resolved: dict[tuple[str, str | None], _TypeFacts],
     visiting: tuple[str, ...],
     requested: str | None,
@@ -2021,7 +2245,7 @@ def _binding_counts(tree: ast.Module, *, node_index: NodeIndex | None = None) ->
 
 def _imported_facts(
     imports: ImportIndex,
-    sources: dict[str, NominalSource],
+    sources: Mapping[str, NominalSource],
     resolved: dict[tuple[str, str | None], _TypeFacts],
     visiting: tuple[str, ...],
     tree: ast.Module,
@@ -2118,20 +2342,94 @@ def _boundary_annotations(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Cla
 
 
 def _boundary_message(roles: Sequence[_IdRole], *, established: bool) -> str:
-    names = ", ".join(f"`{name}`" for name in dict.fromkeys(role.name for role in roles))
+    names = list(dict.fromkeys(role.name for role in roles))
     if len(roles) == 1:
         return (
-            f"{names} uses a raw carrier despite an established matching nominal identifier; "
+            f"{_quoted(names)} uses a raw carrier despite an established matching nominal identifier; "
             "reuse that domain type and propagate it through this boundary."
         )
-    if established:
-        return (
-            f"{names} are swappable ID-shaped roles with the same carrier; introduce or reuse "
-            "`typing.NewType` or nominal value-object identifiers and propagate them through this boundary."
-        )
+    raw = {role.name for role in roles if role.carrier.raw}
+    swappable = _quoted(name for name in names if name in raw)
+    kind = "ID-shaped" if established else "domain"
+    claim = (
+        f"{swappable} uses a raw carrier"
+        if len(raw) == 1
+        else f"{swappable} are swappable {kind} roles with the same carrier"
+    )
+    if nominal := _quoted(name for name in names if name not in raw):
+        claim += f" (a raw slot also accepts the nominal {nominal})"
+    noun = "identifiers" if established else "types"
     return (
-        f"{names} are swappable domain roles with the same carrier; introduce or reuse "
-        "`typing.NewType` or nominal value-object types and propagate them through this boundary."
+        f"{claim}; introduce or reuse `typing.NewType` or nominal value-object {noun} and propagate them "
+        "through this boundary."
+    )
+
+
+def _quoted(names: Iterable[str]) -> str:
+    return ", ".join(f"`{name}`" for name in names)
+
+
+def _lazy_scope_facts(
+    cache_key: object,
+    scope: NominalScope,
+    override: tuple[Path, NominalSource] | None,
+    sources: Mapping[str, NominalSource],
+    resolved: dict[tuple[str, str | None], _TypeFacts],
+) -> _ScopeFacts:
+    nominal_sources: dict[str, NominalSource] = {}
+    validated_candidates: list[_ValidatedRoleCandidate] = []
+    string_candidates: dict[Path, _StringRoleCandidate] = {}
+    for module, source, distribution in scope.iter_entries():
+        effective = override[1] if override is not None and source.path == override[0] else source
+        if not _is_excluded_or_test_like(effective.path):
+            if effective.raw_contains_any(("NewType",)) and scope.get(module) is source:
+                nominal_sources[module] = effective
+            if _is_validated_role_candidate(effective):
+                validated_candidates.append(_ValidatedRoleCandidate(module, effective, source))
+        if (
+            candidate := _build_string_role_candidate(effective, source, distribution.is_valid_declaration)
+        ) is not None:
+            string_candidates[effective.path] = candidate
+    for module, source in nominal_sources.items():
+        if _canonical_source(source):
+            _module_facts(module, sources, resolved, (), None)
+    return _ScopeFacts(
+        cache_key,
+        sources,
+        (roles := _canonical_roles(nominal_sources, resolved)),
+        _LazyValidatedRoles(tuple(validated_candidates), scope, roles),
+        _LazyStringRoles(tuple(string_candidates.values())),
+    )
+
+
+def _is_validated_role_candidate(source: NominalSource) -> bool:
+    return source.raw_contains_all(("Annotated", "pydantic")) and source.raw_contains_any(_VALIDATED_HINT_TOKENS)
+
+
+def _build_string_role_candidate(
+    effective: NominalSource,
+    source: NominalSource,
+    is_valid: Callable[[NominalSource], bool],
+) -> _StringRoleCandidate | None:
+    if (
+        _is_excluded_path(effective.path)
+        or is_test_path(effective.path)
+        or is_test_support_path(effective.path)
+        or not (effective.raw_contains_any(("Literal",)) or effective.raw_contains_all(("enum", "Enum")))
+    ):
+        return None
+    return _StringRoleCandidate(effective, source, is_valid if effective is source else None)
+
+
+def _is_excluded_or_test_like(path: Path) -> bool:
+    return (
+        _is_excluded_path(path)
+        or is_test_path(path)
+        or is_test_support_path(path)
+        or not {"tests", "test", "fixtures", "fakes"}.isdisjoint(path.parts)
+        or path.name.startswith("test_")
+        or path.name.endswith("_test.py")
+        or path.name == "conftest.py"
     )
 
 
@@ -2143,20 +2441,34 @@ def _scope_facts(
     for module, source in sources.items():
         if _canonical_source(source):
             _module_facts(module, sources, resolved, (), None)
-    roles = _canonical_roles(sources, resolved)
-    return _ScopeFacts(sources, roles, _canonical_validated_roles(sources, roles), declarations)
+    return _ScopeFacts(
+        sources,
+        sources,
+        (roles := _canonical_roles(sources, resolved)),
+        _canonical_validated_roles_from_sources(sources.values(), roles),
+        _LazyStringRoles(
+            tuple(
+                _StringRoleCandidate(source, source, None)
+                for source in declarations
+                if not _is_excluded_path(source.path)
+                and not is_test_path(source.path)
+                and not is_test_support_path(source.path)
+            )
+        ),
+    )
 
 
 def _canonical_source(source: NominalSource, *, symbol: str = "NewType") -> bool:
-    return (
-        symbol in symbol_prefilter_source(source.text)
-        and not _is_excluded_path(source.path)
-        and {"tests", "test", "fixtures", "fakes"}.isdisjoint(source.path.parts)
-        and not source.path.name.startswith("test_")
-        and not source.path.name.endswith("_test.py")
-        and source.path.name != "conftest.py"
-        and source.tree is not None
-    )
+    if (
+        _is_excluded_path(source.path)
+        or not {"tests", "test", "fixtures", "fakes"}.isdisjoint(source.path.parts)
+        or source.path.name.startswith("test_")
+        or source.path.name.endswith("_test.py")
+        or source.path.name == "conftest.py"
+    ):
+        return False
+    text = source.text if source.text.isascii() else symbol_prefilter_source(source.text)
+    return symbol in text and source.tree is not None
 
 
 def _canonical_roles(
@@ -2191,7 +2503,7 @@ def _canonical_role_name(name: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", words).lower()
 
 
-def _canonical_string_roles(sources: Iterable[NominalSource]) -> dict[str, list[StringDomain]]:
+def _canonical_string_roles(sources: Iterable[NominalSource]) -> dict[str, tuple[StringDomain, ...]]:
     candidates: dict[str, list[StringDomain]] = {}
     for source in sources:
         if _is_excluded_path(source.path) or is_test_path(source.path) or is_test_support_path(source.path):
@@ -2200,14 +2512,14 @@ def _canonical_string_roles(sources: Iterable[NominalSource]) -> dict[str, list[
             role = _canonical_role_name(domain.name.lstrip("_"))
             if "_" in role.strip("_"):
                 candidates.setdefault(role, []).append(domain)
-    return candidates
+    return {role: tuple(domains) for role, domains in candidates.items()}
 
 
-def _canonical_validated_roles(
-    sources: Mapping[str, NominalSource], nominal_roles: Mapping[str, str]
+def _canonical_validated_roles_from_sources(
+    sources: Iterable[NominalSource], nominal_roles: Mapping[str, str]
 ) -> dict[str, _ValidatedDomain]:
     candidates: dict[str, list[_ValidatedDomain | None]] = {}
-    for source in sources.values():
+    for source in sources:
         for role, domain in _validated_declarations(source, nominal_roles):
             candidates.setdefault(role, []).append(domain)
     return {

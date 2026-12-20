@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: UncountablePythonSDK
-Version: 0.0.204
+Version: 0.0.207
 Summary: Uncountable SDK
 Project-URL: Homepage, https://github.com/uncountableinc/uncountable-python-sdk
 Project-URL: Repository, https://github.com/uncountableinc/uncountable-python-sdk.git
@@ -40,7 +40,7 @@ Requires-Dist: protobuf>=4.21.1
 Requires-Dist: azure-storage-blob==12.*
 Requires-Dist: azure-storage-file-share==12.*
 Requires-Dist: boto3-stubs[essential,ses]==1.*
-Requires-Dist: msgspec<0.23,>=0.22
+Requires-Dist: msgspec<0.24,>=0.23
 Requires-Dist: tabulate==0.10.0
 Requires-Dist: types-psutil~=7.2.1
 Requires-Dist: psutil>=5.9.0

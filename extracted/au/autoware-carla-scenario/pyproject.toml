@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "34.19.0"
+version = "34.31.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,8 +18,8 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "typesafe-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    "mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "roadgen>=0.47.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     "lxml>=5.0",
@@ -97,7 +97,7 @@ agent = [
     "websockets>=14",
 ]
 viewer = ["autoware-carla-scenario-rerun[viewer]>=0.5,<0.6"]
-mini-carla = ["mini-carla==1.4.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+mini-carla = ["mini-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"

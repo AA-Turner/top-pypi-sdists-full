@@ -7,6 +7,8 @@ import collections
 import importlib
 import os
 import tempfile
+from pathlib import Path
+from typing import ClassVar
 
 import docutils.nodes
 import docutils.utils
@@ -72,6 +74,16 @@ class SpellingBuilder(Builder):
         if self.config.spelling_ignore_contributor_names:
             logger.info("Ignoring contributor names")
             f.append(filters.ContributorFilter)
+        post_filters = []
+        if self.config.spelling_ignore_version_words:
+            logger.info("Ignoring version and release words")
+            post_filters.append(
+                filters.VersionFilterFactory(
+                    version=getattr(self.config, "version", ""),
+                    release=getattr(self.config, "release", ""),
+                    tokenizer_lang=self.config.tokenizer_lang,
+                )
+            )
         f.extend(self._load_filter_classes(self.config.spelling_filters))
 
         if not os.path.isdir(self.outdir):
@@ -87,6 +99,7 @@ class SpellingBuilder(Builder):
             word_list_filename=word_list,
             filters=f,
             context_line=self.config.spelling_show_whole_line,
+            post_filters=post_filters,
         )
 
     def _load_filter_classes(self, filters):
@@ -170,9 +183,9 @@ class SpellingBuilder(Builder):
         to_show = self.get_suggestions_to_show(suggestions)
         if not to_show:
             return ""
-        return "[" + ", ".join('"%s"' % s for s in to_show) + "]"
+        return "[" + ", ".join(f'"{s}"' for s in to_show) + "]"
 
-    TEXT_NODES = {
+    TEXT_NODES: ClassVar[set[str]] = {
         "block_quote",
         "caption",
         "paragraph",
@@ -186,12 +199,14 @@ class SpellingBuilder(Builder):
         """write the document"""
         lines = list(self._find_misspellings(docname, doctree))
         self.misspelling_count += len(lines)
+        output_filename = Path(self.outdir) / f"{docname}.spelling"
         if lines:
-            output_filename = os.path.join(self.outdir, f"{docname}.spelling")
             logger.info("Writing %s", output_filename)
-            ensuredir(os.path.dirname(output_filename))
-            with open(output_filename, "w", encoding="UTF-8") as output:
+            ensuredir(output_filename.parent)
+            with output_filename.open("w", encoding="UTF-8") as output:
                 output.writelines(lines)
+        else:
+            output_filename.unlink(missing_ok=True)
 
     def _find_misspellings(self, docname, doctree):
         excluded = Matcher(self.config.spelling_exclude_patterns)
@@ -217,11 +232,14 @@ class SpellingBuilder(Builder):
             if n.parent and n.parent.tagname not in self.TEXT_NODES:
                 return False
             # Nodes marked by the spelling:ignore role
-            if hasattr(n, "spellingIgnore"):
-                return False
-            return True
+            return not hasattr(n, "spellingIgnore")
 
-        for node in doctree.findall(filter):
+        try:
+            find_nodes = doctree.findall
+        except AttributeError:
+            find_nodes = doctree.traverse
+
+        for node in find_nodes(filter):
             # Get the location of the text being checked so we can
             # report it in the output file. Nodes from text that
             # comes in via an 'include' directive does not include
@@ -236,16 +254,27 @@ class SpellingBuilder(Builder):
                 source = "<unknown>"
 
             # Check the text of the node.
-            misspellings = self.checker.check(node.astext())
-            for word, suggestions, context_line, line_offset in misspellings:
+            misspellings = self.checker.check_locations(node.astext())
+            for (
+                word,
+                suggestions,
+                context_line,
+                line_offset,
+                column,
+            ) in misspellings:
                 # Avoid TypeError on nodes lacking a line number
                 # This happens for some node originating from docstrings
                 lineno = node_lineno
                 if lineno is not None:
                     lineno += line_offset
 
+                if lineno is not None and self.config.spelling_show_column:
+                    location = f"{source}:{lineno}:{column}"
+                else:
+                    location = f"{source}:{lineno}"
+
                 msg_parts = [
-                    f"{source}:{lineno}: ",
+                    f"{location}: ",
                     "Spell check",
                     red(word),
                 ]
@@ -257,13 +286,7 @@ class SpellingBuilder(Builder):
                     logger.warning(msg)
                 elif self.config.spelling_verbose:
                     logger.info(msg)
-                yield "%s:%s: (%s) %s %s\n" % (
-                    source,
-                    lineno,
-                    word,
-                    self.format_suggestions(suggestions),
-                    context_line,
-                )
+                yield f"{location}: ({word}) {self.format_suggestions(suggestions)} {context_line}\n"
 
         self.checker.pop_filters()
         return

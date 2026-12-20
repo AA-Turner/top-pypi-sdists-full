@@ -207,7 +207,7 @@ class RolloutRecorder:
         self.checkpoint = checkpoint
         self.deployment = deployment
         self.uploader = uploader
-        self.telemetry = telemetry
+        self.telemetry = open_sessions.weak_telemetry(telemetry)
         self.consent_period_id = consent_period_id
         self.ring = uploader.ring
         self.ring_dir = self.ring.ring_dir
@@ -842,10 +842,13 @@ def start_rollout_recorder(policy: Any, connection: Any) -> RolloutRecorder | No
             deployment=deployment.get("id") if isinstance(deployment, Mapping) else None,
             uploader=ring_uploader(url, api_key, family),
             # Only the live link measures what the robot's uplink can spare; anything else pauses.
-            telemetry=policy.uplink_telemetry,
+            telemetry=open_sessions.weak_telemetry(policy.uplink_telemetry),
             consent_period_id=grant.get("consent_period_id") or None,
         )
-        return recorder if recorder.start() else None
+        if not recorder.start():
+            return None
+        weakref.finalize(policy, _close_recorder_later, weakref.ref(recorder)).atexit = False
+        return recorder
     except Exception:  # noqa: BLE001 - recording never breaks a session
         logger.warning("Rollout recording could not start.", exc_info=True)
         return None
@@ -863,6 +866,17 @@ def _lines(path: Path) -> int:
         return 0
     with path.open("rb") as fh:
         return sum(1 for _ in fh)
+
+
+def _close_recorder_later(recorder_ref: weakref.ref[RolloutRecorder]) -> None:
+    recorder = recorder_ref()
+    if recorder is None:
+        return
+    threading.Thread(
+        target=recorder.close,
+        name="rollout-recorder-close",
+        daemon=True,
+    ).start()
 
 
 # Recorders that may still be packaging: the process's exit waits for each, bounded, so a session

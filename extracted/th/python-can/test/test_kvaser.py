@@ -26,7 +26,14 @@ class KvaserTest(unittest.TestCase):
         canlib.canBusOn = Mock()
         canlib.canBusOff = Mock()
         canlib.canClose = Mock()
-        canlib.canSetBusOutputControl = Mock()
+        # model a channel with init access: the driver mode reads back as set
+        self.driver_type = constants.canDRIVER_NORMAL
+        canlib.canSetBusOutputControl = Mock(
+            side_effect=lambda hnd, mode: setattr(self, "driver_type", mode)
+        )
+        canlib.canGetBusOutputControl = Mock(
+            side_effect=lambda hnd, ref: setattr(ref._obj, "value", self.driver_type)
+        )
         canlib.canGetChannelData = Mock()
         canlib.canSetAcceptanceFilter = Mock()
         canlib.canWriteSync = Mock()
@@ -49,6 +56,35 @@ class KvaserTest(unittest.TestCase):
         self.assertEqual(self.bus.protocol, can.CanProtocol.CAN_20)
         self.assertTrue(canlib.canOpenChannel.called)
         self.assertTrue(canlib.canBusOn.called)
+
+    def test_local_transmit_ioctl_buffer_types(self):
+        # CANlib defines TXECHO as an unsigned byte, but TXACK as unsigned int.
+        for single_handle in (False, True):
+            for receive_own_messages in (False, True):
+                with self.subTest(
+                    single_handle=single_handle,
+                    receive_own_messages=receive_own_messages,
+                ):
+                    canlib.canIoCtlInit.reset_mock()
+                    with can.Bus(
+                        channel=0,
+                        interface="kvaser",
+                        single_handle=single_handle,
+                        receive_own_messages=receive_own_messages,
+                    ):
+                        calls = {
+                            call.args[1]: call.args
+                            for call in canlib.canIoCtlInit.call_args_list
+                        }
+                        expected = int(single_handle or receive_own_messages)
+                        for function, buffer_type in (
+                            (constants.canIOCTL_SET_LOCAL_TXECHO, ctypes.c_byte),
+                            (constants.canIOCTL_SET_LOCAL_TXACK, ctypes.c_uint),
+                        ):
+                            _, _, buffer, length = calls[function]
+                            self.assertEqual(length, ctypes.sizeof(buffer_type))
+                            self.assertIsInstance(buffer._obj, buffer_type)
+                            self.assertEqual(buffer._obj.value, expected)
 
     def test_bus_creation_illegal_channel_name(self):
         # Test if the bus constructor is able to deal with non-ASCII characters
@@ -90,7 +126,9 @@ class KvaserTest(unittest.TestCase):
         self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
         expected_args = [
             ((0, 0x8, 0xFF, 1),),  # Enable filtering EXT on read handle
+            ((0, 0, 0, 0),),  # Disable filtering STD on read handle
             ((0, 0x8, 0xFF, 1),),  # Enable filtering EXT on write handle
+            ((0, 0, 0, 0),),  # Disable filtering STD on write handle
         ]
         self.assertEqual(canlib.canSetAcceptanceFilter.call_args_list, expected_args)
 
@@ -108,6 +146,32 @@ class KvaserTest(unittest.TestCase):
             ((0, 0, 0, 1),),  # Disable filtering EXT on write handle
         ]
         self.assertEqual(canlib.canSetAcceptanceFilter.call_args_list, expected_args)
+
+    def test_single_filter_applies_to_other_identifier_type(self):
+        # canlib's 11-bit and 29-bit acceptance filters are independent, so the
+        # stub's canReadWait still delivers frames of the other identifier type
+        cases = [
+            ({"can_id": 0x8, "can_mask": 0xFF, "extended": True}, 0x008, False),
+            ({"can_id": 0x8, "can_mask": 0xFF, "extended": False}, 0x1008, True),
+            ({"can_id": 0x8, "can_mask": 0xFF}, 0x1234, True),
+        ]
+        for can_filter, arbitration_id, is_extended_id in cases:
+            with self.subTest(can_filter=can_filter, is_extended_id=is_extended_id):
+                self.bus.set_filters([can_filter])
+                self.msg_in_cue = can.Message(
+                    arbitration_id=arbitration_id, is_extended_id=is_extended_id
+                )
+                self.assertIsNone(self.bus.recv(timeout=0.05))
+
+        self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+        self.msg_in_cue = can.Message(arbitration_id=0x1008, is_extended_id=True)
+        self.assertEqual(self.bus.recv(timeout=0.05).arbitration_id, 0x1008)
+
+    def test_single_filter_removes_other_identifier_type_filter(self):
+        self.bus.set_filters([{"can_id": 0x8, "can_mask": 0xFF, "extended": True}])
+        canlib.canSetAcceptanceFilter.reset_mock()
+        self.bus.set_filters([{"can_id": 0x123, "can_mask": 0x7FF}])
+        self.assertIn(((0, 0, 0, 1),), canlib.canSetAcceptanceFilter.call_args_list)
 
     def test_send_extended(self):
         msg = can.Message(
@@ -287,6 +351,121 @@ class KvaserTest(unittest.TestCase):
                 call[0][1] & constants.canOPEN_NO_INIT_ACCESS,
                 constants.canOPEN_NO_INIT_ACCESS,
             )
+
+        bus.shutdown()
+
+    def test_listen_only(self):
+        """
+        Test Scope:
+            Listen-only mode of the Kvaser interface.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a listen-only bus with separate read and write handles and
+            try to send a message.
+        Evaluate:
+            The bus output of the first opened handle, which holds init access,
+            is set to silent. send raises CanOperationError and no frame is
+            written.
+        """
+        canlib.canSetBusOutputControl.reset_mock()
+        canlib.canOpenChannel = Mock(side_effect=[1, 2])
+        bus = can.Bus(interface="kvaser", channel=0, listen_only=True)
+
+        canlib.canSetBusOutputControl.assert_called_once_with(
+            1, constants.canDRIVER_SILENT
+        )
+        with self.assertRaises(can.CanOperationError):
+            bus.send(can.Message(arbitration_id=0x321, data=[50, 51]))
+        self.assertEqual(self.msg, {})
+
+        bus.shutdown()
+
+    def test_listen_only_without_init_access(self):
+        """
+        Test Scope:
+            listen_only=True and False on a Kvaser channel without init access.
+        Preconditions:
+            A mocked CANLIB in which setting the driver mode has no effect, as
+            on a handle without init access.
+        Events:
+            Create a bus with listen_only, once with the channel already in the
+            requested driver mode and once in the other one.
+        Evaluate:
+            The bus is created if the channel already is in the requested mode,
+            otherwise CanInitializationError is raised.
+        """
+        canlib.canSetBusOutputControl = Mock()
+        modes = (constants.canDRIVER_NORMAL, constants.canDRIVER_SILENT)
+        for listen_only in (False, True):
+            for self.driver_type in modes:
+                with self.subTest(listen_only=listen_only, driver=self.driver_type):
+                    if (self.driver_type == constants.canDRIVER_SILENT) == listen_only:
+                        bus = can.Bus(
+                            interface="kvaser", channel=0, listen_only=listen_only
+                        )
+                        self.assertEqual(bus.listen_only, listen_only)
+                        bus.shutdown()
+                    else:
+                        with self.assertRaises(can.CanInitializationError):
+                            can.Bus(
+                                interface="kvaser", channel=0, listen_only=listen_only
+                            )
+
+    def test_listen_only_not_requested(self):
+        """
+        Test Scope:
+            A Kvaser bus created without listen_only.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus without listen_only and driver_mode.
+        Evaluate:
+            The driver mode is not written and listen_only reports False.
+        """
+        canlib.canSetBusOutputControl.assert_not_called()
+        self.assertFalse(self.bus.listen_only)
+
+    def test_listen_only_contradicts_driver_mode(self):
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated driver_mode
+            argument.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus with listen_only=False and driver_mode set to silent.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(
+                interface="kvaser",
+                channel=0,
+                listen_only=False,
+                driver_mode=canlib.DRIVER_MODE_SILENT,
+            )
+
+    def test_driver_mode_silent_deprecated(self):
+        """
+        Test Scope:
+            The deprecated driver_mode argument of the Kvaser interface.
+        Preconditions:
+            A mocked CANLIB.
+        Events:
+            Create a bus with driver_mode set to silent.
+        Evaluate:
+            A DeprecationWarning is emitted and the bus output is set to silent.
+        """
+        canlib.canSetBusOutputControl.reset_mock()
+        with self.assertWarns(DeprecationWarning):
+            bus = can.Bus(
+                interface="kvaser", channel=0, driver_mode=canlib.DRIVER_MODE_SILENT
+            )
+
+        self.assertEqual(
+            canlib.canSetBusOutputControl.call_args[0][1], constants.canDRIVER_SILENT
+        )
 
         bus.shutdown()
 

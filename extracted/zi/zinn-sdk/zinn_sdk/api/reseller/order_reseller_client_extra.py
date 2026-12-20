@@ -49,6 +49,11 @@ def _get_kwargs(
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
 ) -> Error | ResellerClientExtraPurchase | None:
+    if response.status_code == 200:
+        response_200 = ResellerClientExtraPurchase.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 201:
         response_201 = ResellerClientExtraPurchase.from_dict(response.json())
 
@@ -107,10 +112,14 @@ def sync_detailed(
 
      Buys the product for the client organization at YOUR price for them (the same quote their catalogue
     shows), charged to the client's saved payment method, exactly as if they had bought it themselves;
-    it appears on your wholesale statement at your cost. A client you cannot reach, or an organization
-    that is not your client, is a 404. A product outside the two SEO groups, or in a group you switched
-    off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method is 422
-    `PAYMENT_METHOD_REQUIRED`. Requires `reseller.manage`.
+    it appears on your wholesale statement at your cost. With `billed_to: reseller` (you bill the client
+    yourself, e.g. from WHMCS) nothing is charged to the client: the product runs until you stop it
+    (DELETE) and is billed to you at your cost on each wholesale statement while it runs; your account
+    must be in good standing (403 `refusal.reseller.domainOrderNotInGoodStanding`). A repeat with the
+    same `order_reference` answers 200 with the first purchase. A client you cannot reach, or an
+    organization that is not your client, is a 404. A product outside the two SEO groups, or in a group
+    you switched off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method
+    is 422 `PAYMENT_METHOD_REQUIRED`. Requires `reseller.provision`.
 
     Args:
         org_id_path (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -151,10 +160,14 @@ def sync(
 
      Buys the product for the client organization at YOUR price for them (the same quote their catalogue
     shows), charged to the client's saved payment method, exactly as if they had bought it themselves;
-    it appears on your wholesale statement at your cost. A client you cannot reach, or an organization
-    that is not your client, is a 404. A product outside the two SEO groups, or in a group you switched
-    off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method is 422
-    `PAYMENT_METHOD_REQUIRED`. Requires `reseller.manage`.
+    it appears on your wholesale statement at your cost. With `billed_to: reseller` (you bill the client
+    yourself, e.g. from WHMCS) nothing is charged to the client: the product runs until you stop it
+    (DELETE) and is billed to you at your cost on each wholesale statement while it runs; your account
+    must be in good standing (403 `refusal.reseller.domainOrderNotInGoodStanding`). A repeat with the
+    same `order_reference` answers 200 with the first purchase. A client you cannot reach, or an
+    organization that is not your client, is a 404. A product outside the two SEO groups, or in a group
+    you switched off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method
+    is 422 `PAYMENT_METHOD_REQUIRED`. Requires `reseller.provision`.
 
     Args:
         org_id_path (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -190,10 +203,14 @@ async def asyncio_detailed(
 
      Buys the product for the client organization at YOUR price for them (the same quote their catalogue
     shows), charged to the client's saved payment method, exactly as if they had bought it themselves;
-    it appears on your wholesale statement at your cost. A client you cannot reach, or an organization
-    that is not your client, is a 404. A product outside the two SEO groups, or in a group you switched
-    off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method is 422
-    `PAYMENT_METHOD_REQUIRED`. Requires `reseller.manage`.
+    it appears on your wholesale statement at your cost. With `billed_to: reseller` (you bill the client
+    yourself, e.g. from WHMCS) nothing is charged to the client: the product runs until you stop it
+    (DELETE) and is billed to you at your cost on each wholesale statement while it runs; your account
+    must be in good standing (403 `refusal.reseller.domainOrderNotInGoodStanding`). A repeat with the
+    same `order_reference` answers 200 with the first purchase. A client you cannot reach, or an
+    organization that is not your client, is a 404. A product outside the two SEO groups, or in a group
+    you switched off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method
+    is 422 `PAYMENT_METHOD_REQUIRED`. Requires `reseller.provision`.
 
     Args:
         org_id_path (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -232,10 +249,14 @@ async def asyncio(
 
      Buys the product for the client organization at YOUR price for them (the same quote their catalogue
     shows), charged to the client's saved payment method, exactly as if they had bought it themselves;
-    it appears on your wholesale statement at your cost. A client you cannot reach, or an organization
-    that is not your client, is a 404. A product outside the two SEO groups, or in a group you switched
-    off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method is 422
-    `PAYMENT_METHOD_REQUIRED`. Requires `reseller.manage`.
+    it appears on your wholesale statement at your cost. With `billed_to: reseller` (you bill the client
+    yourself, e.g. from WHMCS) nothing is charged to the client: the product runs until you stop it
+    (DELETE) and is billed to you at your cost on each wholesale statement while it runs; your account
+    must be in good standing (403 `refusal.reseller.domainOrderNotInGoodStanding`). A repeat with the
+    same `order_reference` answers 200 with the first purchase. A client you cannot reach, or an
+    organization that is not your client, is a 404. A product outside the two SEO groups, or in a group
+    you switched off, is 422 `refusal.reseller.extraNotResold`. A client with no usable payment method
+    is 422 `PAYMENT_METHOD_REQUIRED`. Requires `reseller.provision`.
 
     Args:
         org_id_path (UUID): UUIDv7 identifier — sortable by creation time. Example:

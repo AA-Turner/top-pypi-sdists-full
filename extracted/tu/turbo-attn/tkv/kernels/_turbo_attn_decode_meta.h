@@ -22,7 +22,7 @@
 
 // Moves whenever a field, a mirror or a kernel role below changes meaning;
 // the adapter refuses a module that carries another.
-#define TQ_DECODE_META_ABI 7
+#define TQ_DECODE_META_ABI 8
 // Also used as the split-reduction store template argument; bool false/true retain their ABI.
 constexpr int kTqRoundedFloatStore = 2;
 
@@ -185,6 +185,7 @@ struct TqHostOscarProblem {  // TqOscarProblem
     int x_logical;
     int y_logical;
     int mat_group;
+    int row_mult = 1;
 };
 
 struct TqHostSink {  // TqSink: the attention sink as the reduce and finalize kernels take it

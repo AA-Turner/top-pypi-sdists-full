@@ -367,13 +367,17 @@ fn resolve_steps(
 
 fn mesh_field_names(mesh: &UMesh) -> BTreeSet<(String, Dimension)> {
     let mut names = BTreeSet::new();
+    let base_name = |name: &String| {
+        crate::tools::timeseries::FieldKey::parse(name).map_or_else(|| name.clone(), |key| key.base)
+    };
     for (element_type, block) in mesh.blocks() {
         for name in block.fields.keys() {
-            let name = match crate::tools::timeseries::FieldKey::parse(name) {
-                Some(key) => key.base,
-                None => name.clone(),
-            };
-            names.insert((name, element_type.dimension()));
+            names.insert((base_name(name), element_type.dimension()));
+        }
+    }
+    if let Some(block) = mesh.node_block() {
+        for name in block.fields.keys() {
+            names.insert((base_name(name), Dimension::D0));
         }
     }
     names
@@ -431,9 +435,8 @@ fn inspect_file(file: &File) -> Result<MedFileStructure, MefikitIOError> {
         );
     }
 
-    let cha = match file.group("CHA") {
-        Ok(group) => group,
-        Err(_) => return Ok(structure),
+    let Ok(cha) = file.group("CHA") else {
+        return Ok(structure);
     };
 
     for field_name in cha.member_names().unwrap_or_default() {
@@ -466,25 +469,21 @@ fn inspect_file(file: &File) -> Result<MedFileStructure, MefikitIOError> {
             })
             .collect();
 
-        let dimension = field_dimension(&field_grp);
-        if structure
-            .fields
-            .insert(
-                field_name.clone(),
-                MedFieldInfo {
-                    name: field_name,
-                    mesh_name,
-                    dimension,
-                    components,
-                    steps,
-                },
-            )
-            .is_some()
-        {
-            return Err(MefikitIOError::MalformedFile(
-                "duplicate field name in MED file".into(),
-            ));
-        }
+        let dimension = if med_io::field_has_node_support(&field_grp) {
+            Some(Dimension::D0)
+        } else {
+            field_dimension(&field_grp)
+        };
+        structure.fields.insert(
+            field_name.clone(),
+            MedFieldInfo {
+                name: field_name,
+                mesh_name,
+                dimension,
+                components,
+                steps,
+            },
+        );
     }
 
     Ok(structure)
@@ -663,6 +662,63 @@ mod tests {
     }
 
     #[test]
+    fn dda_fields_are_ignored() {
+        let _guard = hdf5_test_guard();
+        let container = make_container();
+        let (_dir, path) = write_temp(&container);
+
+        {
+            let file = File::open_rw(&path).unwrap();
+            let dda = file.create_group("DDA").unwrap();
+            let cha = file.group("CHA").unwrap();
+            let pressure = cha.group("pressure").unwrap();
+            pressure.copy_to(&dda, "pressure").unwrap();
+            pressure.copy_to(&dda, "ghost").unwrap();
+        }
+
+        let structure = MedFile::inspect(&path).unwrap();
+        assert!(structure.fields.contains_key("pressure"));
+        assert!(!structure.fields.contains_key("ghost"));
+
+        let mut loaded = MedFile::read(&path, None).unwrap();
+        assert!(
+            loaded.meshes["fluid"]
+                .field("pressure", Some(Dimension::D3))
+                .is_some()
+        );
+        assert!(
+            loaded.meshes["fluid"]
+                .field("ghost", Some(Dimension::D3))
+                .is_none()
+        );
+
+        set_field(
+            loaded.meshes.get_mut("fluid").unwrap(),
+            ElementType::HEX8,
+            "pressure",
+            nd::arr1(&[9.0]).into_dyn(),
+        );
+        loaded.write(&path, MedWriteMode::Update).unwrap();
+
+        let reread = MedFile::read(&path, None).unwrap();
+        assert_eq!(
+            reread.meshes["fluid"]
+                .field("pressure", Some(Dimension::D3))
+                .unwrap()
+                .0[&ElementType::HEX8],
+            nd::arr1(&[9.0]).into_dyn()
+        );
+        assert!(
+            reread.meshes["fluid"]
+                .field("ghost", Some(Dimension::D3))
+                .is_none()
+        );
+
+        let file = File::open(&path).unwrap();
+        assert!(file.group("DDA").is_ok());
+    }
+
+    #[test]
     fn read_all_meshes_and_fields() {
         let _guard = hdf5_test_guard();
         let container = make_container();
@@ -829,6 +885,44 @@ mod tests {
         assert!(fluid.field("pressure", Some(Dimension::D3)).is_some());
         let (_, steps) = fluid.resolve_time_series("T", Some(Dimension::D3)).unwrap();
         assert_eq!(steps.len(), 2);
+    }
+
+    #[test]
+    fn update_rejects_node_field_over_vertex_cell_field() {
+        let _guard = hdf5_test_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clash.med");
+
+        let mut vertex_mesh =
+            UMesh::new(nd::arr2(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]).into_shared());
+        vertex_mesh.add_regular_block(ElementType::VERTEX, nd::arr2(&[[0], [1]]).to_shared(), None);
+        set_field(
+            &mut vertex_mesh,
+            ElementType::VERTEX,
+            "p",
+            nd::arr1(&[1.0, 2.0]).into_dyn(),
+        );
+        MedFile {
+            meshes: BTreeMap::from([("mesh".to_string(), vertex_mesh)]),
+        }
+        .write(&path, MedWriteMode::Overwrite)
+        .unwrap();
+
+        let mut node_mesh = me::make_mesh_2d_quad();
+        node_mesh
+            .set_node_field(
+                "p",
+                nd::arr1(&[1.0, 2.0, 3.0, 4.0]).into_dyn().into_shared(),
+            )
+            .unwrap();
+        let container = MedFile {
+            meshes: BTreeMap::from([("mesh".to_string(), node_mesh)]),
+        };
+        let err = container.write(&path, MedWriteMode::Update).unwrap_err();
+        assert!(
+            err.to_string().contains("cell field in the target file"),
+            "{err}"
+        );
     }
 
     #[test]

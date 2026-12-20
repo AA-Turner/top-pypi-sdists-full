@@ -356,6 +356,47 @@ inline void oscar_rotate_rows(const Variant& v, const void* x, TqHostOscarRowAdd
            dim3(m.oscar_tile_c, m.oscar_rows), 0, stream, ps, n_outer);
 }
 
+// A rotation of (rows, Hq, D) rows whose Hq heads read Hq / group matrices
+// (s0, s1: the row and head strides). Grouped, each CTA takes a KV head's
+// `group` query heads as its rows (row o = r * group + j), so a matrix slab is
+// read once per launch rather than once per query head; every output is the
+// same in-order sum (_oscar_rotate.cuh), so the bits do not move.
+inline void oscar_rotate_heads(const Variant& v, const void* x, int x_s0, int x_s1,
+                               const void* mats, int group, void* y, int y_s0, int y_s1, int rows,
+                               int num_qo_heads, int x_logical, int y_logical, cudaStream_t stream)
+{
+    if (group > 1) {
+        oscar_rotate_rows(v, x, TqHostOscarRowAddr{group, x_s0, x_s1, group * x_s1}, mats, y,
+                          TqHostOscarRowAddr{group, y_s0, y_s1, group * y_s1}, rows * group,
+                          num_qo_heads / group, x_logical, y_logical, stream);
+        return;
+    }
+    oscar_rotate_rows(v, x, TqHostOscarRowAddr{1, x_s0, 0, x_s1}, mats, y,
+                      TqHostOscarRowAddr{1, y_s0, 0, y_s1}, rows, num_qo_heads, x_logical,
+                      y_logical, stream);
+}
+
+// oscar_rotate_heads over (S, M, Hq, D) rows: grouped when both tensors'
+// (S, M) strides merge into one row stride, else a CTA per query head
+// reading its group's matrix.
+inline void oscar_rotate_heads4(const Variant& v, const torch::Tensor& x, const void* mats,
+                                int group, const torch::Tensor& y, int x_logical, int y_logical,
+                                cudaStream_t stream)
+{
+    const int S = (int)x.size(0), M = (int)x.size(1), hq = (int)x.size(2);
+    if (group > 1 && x.stride(0) == M * x.stride(1) && y.stride(0) == M * y.stride(1)) {
+        oscar_rotate_heads(v, x.data_ptr(), (int)x.stride(1), (int)x.stride(2), mats, group,
+                           y.data_ptr(), (int)y.stride(1), (int)y.stride(2), S * M, hq, x_logical,
+                           y_logical, stream);
+        return;
+    }
+    oscar_rotate_rows(v, x.data_ptr(),
+                      TqHostOscarRowAddr{M, (int)x.stride(0), (int)x.stride(1), (int)x.stride(2)},
+                      mats, y.data_ptr(),
+                      TqHostOscarRowAddr{M, (int)y.stride(0), (int)y.stride(1), (int)y.stride(2)},
+                      S * M, hq, x_logical, y_logical, stream, group);
+}
+
 // Whether the last single-token decode entry folded the value rotation and gate into its reduce (see
 // split_reduce). Read by the caller right after the call, on the same thread, to know whether it still owes
 // the rotation.
@@ -640,10 +681,11 @@ inline torch::Tensor decode_codec(
                 "oscar_q presence must match the compiled OSCAR Q variant");
     TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
                 "oscar_out presence must match the compiled OSCAR output variant");
-    int oscar_q_group = 1;
+    int oscar_q_group = 1, oscar_out_group = 1;
     const void* oscar_q_ptr =
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
-    const void* oscar_out_ptr = oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim);
+    const void* oscar_out_ptr =
+        oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim, &oscar_out_group);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, batch_size);
     g_epilogue_fused = false;
     const RotGateArgs rgargs = rot_gate_args(v, rot_opt, gate_opt, batch_size, num_qo_heads, head_dim);
@@ -745,11 +787,10 @@ inline torch::Tensor decode_codec(
     torch::Tensor q_in = q;
     if (oscar_q_ptr != nullptr && !q_prerotated) {
         q_in = torch::empty({batch_size, num_qo_heads, head_dim}, q.options());
-        oscar_rotate_rows(v, q.data_ptr(), TqHostOscarRowAddr{1, (int)q.stride(0), 0, (int)q.stride(1)},
-                          oscar_q_ptr, q_in.data_ptr(),
-                          TqHostOscarRowAddr{1, (int)q_in.stride(0), 0, (int)q_in.stride(1)},
-                          batch_size, num_qo_heads, m.logical_head_dim, m.head_dim, stream,
-                          oscar_q_group);
+        oscar_rotate_heads(v, q.data_ptr(), (int)q.stride(0), (int)q.stride(1), oscar_q_ptr,
+                           oscar_q_group, q_in.data_ptr(), (int)q_in.stride(0),
+                           (int)q_in.stride(1), batch_size, num_qo_heads, m.logical_head_dim,
+                           m.head_dim, stream);
     }
 
     float* lse_ptr = nullptr;
@@ -855,11 +896,10 @@ inline torch::Tensor decode_codec(
     }
 
     if (oscar_out_ptr != nullptr) {
-        oscar_rotate_rows(v, red_out.data_ptr(),
-                          TqHostOscarRowAddr{1, (int)red_out.stride(0), 0, (int)red_out.stride(1)},
-                          oscar_out_ptr, out.data_ptr(),
-                          TqHostOscarRowAddr{1, (int)out.stride(0), 0, (int)out.stride(1)},
-                          batch_size, num_qo_heads, m.head_dim, m.logical_head_dim, stream);
+        oscar_rotate_heads(v, red_out.data_ptr(), (int)red_out.stride(0), (int)red_out.stride(1),
+                           oscar_out_ptr, oscar_out_group, out.data_ptr(), (int)out.stride(0),
+                           (int)out.stride(1), batch_size, num_qo_heads, m.head_dim,
+                           m.logical_head_dim, stream);
     }
     return out;
 }
@@ -1111,10 +1151,11 @@ inline torch::Tensor decode_mtp_codec(
                 "oscar_q presence must match the compiled OSCAR Q variant");
     TORCH_CHECK(oscar_out_opt.has_value() == bool(m.fuse_oscar_out),
                 "oscar_out presence must match the compiled OSCAR output variant");
-    int oscar_q_group = 1;
+    int oscar_q_group = 1, oscar_out_group = 1;
     const void* oscar_q_ptr =
         oscar_matrix_ptr(oscar_q_opt, "oscar_q", num_qo_heads, head_dim, &oscar_q_group);
-    const void* oscar_out_ptr = oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim);
+    const void* oscar_out_ptr =
+        oscar_matrix_ptr(oscar_out_opt, "oscar_out", num_qo_heads, head_dim, &oscar_out_group);
     const Sink sink = attn_sink_arg(attn_sink_opt, num_qo_heads, num_seqs * M);
     g_epilogue_fused = false;
     int64_t token_stride = kv_cache.stride(1);
@@ -1203,13 +1244,8 @@ inline torch::Tensor decode_mtp_codec(
     torch::Tensor q_in = q;
     if (oscar_q_ptr != nullptr) {
         q_in = torch::empty({num_seqs, M, num_qo_heads, head_dim}, q.options());
-        oscar_rotate_rows(v, q.data_ptr(),
-                          TqHostOscarRowAddr{M, (int)q.stride(0), (int)q.stride(1), (int)q.stride(2)},
-                          oscar_q_ptr, q_in.data_ptr(),
-                          TqHostOscarRowAddr{M, (int)q_in.stride(0), (int)q_in.stride(1),
-                                             (int)q_in.stride(2)},
-                          num_seqs * M, num_qo_heads, m.logical_head_dim, m.head_dim, stream,
-                          oscar_q_group);
+        oscar_rotate_heads4(v, q, oscar_q_ptr, oscar_q_group, q_in, m.logical_head_dim,
+                            m.head_dim, stream);
     }
 
     const dim3 grid1(num_seqs * num_kv_heads * num_splits * m.mtp_row_groups);
@@ -1279,13 +1315,8 @@ inline torch::Tensor decode_mtp_codec(
         g_epilogue_fused = gate_only != nullptr;
     }
     if (oscar_out_ptr != nullptr) {
-        oscar_rotate_rows(v, red_out.data_ptr(),
-                          TqHostOscarRowAddr{M, (int)red_out.stride(0), (int)red_out.stride(1),
-                                             (int)red_out.stride(2)},
-                          oscar_out_ptr, out.data_ptr(),
-                          TqHostOscarRowAddr{M, (int)out.stride(0), (int)out.stride(1),
-                                             (int)out.stride(2)},
-                          num_seqs * M, num_qo_heads, m.head_dim, m.logical_head_dim, stream);
+        oscar_rotate_heads4(v, red_out, oscar_out_ptr, oscar_out_group, out, m.head_dim,
+                            m.logical_head_dim, stream);
     }
     return out;
 }

@@ -178,16 +178,27 @@ class _Segment:
         recording = self.recording
         try:
             self.sidecar_fh.close()
-            if self.proc.stdin is not None:
+            if recording._stop_timed_out.is_set():
+                _kill_process_group(self.proc)
+                if self.proc.stdin is not None:
+                    try:
+                        self.proc.stdin.close()
+                    except (BrokenPipeError, OSError):
+                        pass
+                code = self.proc.poll()
+                if self.error is None:
+                    self.error = "ffmpeg stop timed out"
+            else:
+                if self.proc.stdin is not None:
+                    try:
+                        self.proc.stdin.close()
+                    except (BrokenPipeError, OSError):
+                        pass
                 try:
-                    self.proc.stdin.close()
-                except (BrokenPipeError, OSError):
-                    pass
-            try:
-                code = self.proc.wait(timeout=recording.close_timeout_s)
-            except subprocess.TimeoutExpired:
-                _kill_process_group(self.proc, graceful_s=0.5)
-                code = None
+                    code = self.proc.wait(timeout=recording.close_timeout_s)
+                except subprocess.TimeoutExpired:
+                    _kill_process_group(self.proc, graceful_s=0.5)
+                    code = None
             if recording._abort.is_set():
                 self.mp4_tmp.unlink(missing_ok=True)
                 self.sidecar_tmp.unlink(missing_ok=True)
@@ -266,6 +277,9 @@ class Recording:
         )
         self._stop = threading.Event()
         self._abort = threading.Event()
+        self._stop_timed_out = threading.Event()
+        self._run_done = threading.Event()
+        self._stop_watchdog: threading.Thread | None = None
         self._finishers: list[threading.Thread] = []
         self._finishing_lock = threading.Lock()
         self._finishing_segments: set[_Segment] = set()
@@ -331,13 +345,44 @@ class Recording:
                 )
                 self._finishers = [t for t in self._finishers if t.is_alive()] + [thread]
                 thread.start()
+        else:
+            with self._finishing_lock:
+                start_watchdog = self._stop_watchdog is None and not self._run_done.is_set()
+                if start_watchdog:
+                    watchdog = threading.Thread(
+                        target=self._enforce_stop_timeout,
+                        name="dreamscale-camera-stop-watchdog",
+                        daemon=True,
+                    )
+                    self._stop_watchdog = watchdog
+            if start_watchdog:
+                watchdog.start()
         self._stop.set()
+
+    def _enforce_stop_timeout(self) -> None:
+        if self._run_done.wait(timeout=max(0.0, self.close_timeout_s)):
+            return
+        self._stop_timed_out.set()
+        graceful_s = min(0.5, max(0.1, self.close_timeout_s * 0.25))
+        while not self._run_done.is_set():
+            with self._finishing_lock:
+                current = self._current_segment
+                finishing = list(self._finishing_segments)
+            if current is not None:
+                _kill_process_group(current.proc, graceful_s=graceful_s)
+            for seg in finishing:
+                _kill_process_group(seg.proc, graceful_s=graceful_s)
+            if self._run_done.wait(timeout=0.05):
+                return
 
     def join(self, timeout_s: float) -> None:
         deadline = time.monotonic() + max(0.0, timeout_s)
         self._thread.join(max(0.0, deadline - time.monotonic()))
         for finisher in list(self._finishers):
             finisher.join(max(0.0, deadline - time.monotonic()))
+        watchdog = self._stop_watchdog
+        if watchdog is not None and watchdog is not threading.current_thread():
+            watchdog.join(max(0.0, deadline - time.monotonic()))
 
     def finished(self) -> bool:
         return not self._thread.is_alive() and not any(t.is_alive() for t in self._finishers)
@@ -378,7 +423,7 @@ class Recording:
         current: _Segment | None = None
         try:
             while True:
-                if self._abort.is_set():
+                if self._abort.is_set() or self._stop_timed_out.is_set():
                     break
                 try:
                     item = self._queue.get(timeout=0.1)
@@ -398,7 +443,7 @@ class Recording:
                         self._fail(index, f"cannot start ffmpeg: {exc}")
                         break
                     with self._finishing_lock:
-                        if self._abort.is_set():
+                        if self._abort.is_set() or self._stop_timed_out.is_set():
                             break
                         self._current_segment = current
                 current.write(rgb, wall_ns, mono_ns, sequence, drops)
@@ -406,18 +451,26 @@ class Recording:
             # Nothing more is taken, and frames still queued (an abort, or an encoder that could
             # not start) are let go at once.
             self._stop.set()
-            with self._finishing_lock:
-                self._current_segment = None
             while True:
                 try:
                     self._queue.get_nowait()
                 except queue.Empty:
                     break
             if current is not None:
-                if self._abort.is_set():
-                    current.abort()
-                else:
-                    current.finish(self._dropped_by_segment.pop(current.index, 0))
+                with self._finishing_lock:
+                    self._current_segment = None
+                    self._finishing_segments.add(current)
+                try:
+                    if self._abort.is_set():
+                        current.abort()
+                    else:
+                        current.finish(self._dropped_by_segment.pop(current.index, 0))
+                finally:
+                    with self._finishing_lock:
+                        self._finishing_segments.discard(current)
+            else:
+                with self._finishing_lock:
+                    self._current_segment = None
             for finisher in self._finishers:
                 finisher.join(self.close_timeout_s)
             # Every segment of this episode is published: the parent may let the camera close.
@@ -426,6 +479,7 @@ class Recording:
                     mode=0o600)
             except OSError:
                 pass
+            self._run_done.set()
 
 
 class LiveVideo:

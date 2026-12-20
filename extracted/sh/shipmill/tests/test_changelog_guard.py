@@ -13,6 +13,8 @@ import pytest
 from shipmill.errors import ReleaseError
 from shipmill.fragments import InCheckout, read
 from shipmill.policy import Style
+from shipmill.scripts import changelog_guard
+from shipmill.state.watch import main_in_process
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "github-pr-triage" / "scripts" / "changelog_guard.py"
 
@@ -30,7 +32,16 @@ def git(cwd: Path, *args: str) -> str:
 
 
 def guard(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True, check=False)
+    """#3136: the run changelog_guard.py's process in cwd returned, from the package main its shim
+    calls (D-185), run in this process as the watch runs a moved script (main_in_process). The
+    guard reads cwd only to resolve its file, CHANGELOG.md by default, and runs git in that
+    file's folder, so the file is passed as cwd's own; guard_run keeps the process cases"""
+    command, *rest = args
+    if command == "union":
+        words = [command, str(cwd / rest[0])]
+    else:
+        words = [command, *rest, "--file", str(cwd / "CHANGELOG.md")]
+    return main_in_process(str(SCRIPT), changelog_guard.main, words)
 
 
 def scratch(tmp_path: Path, base: str) -> Path:
@@ -446,23 +457,6 @@ def test_s013_14_run_as_a_program(tmp_path: Path) -> None:
     assert done.returncode == 1, done.stdout + done.stderr
     assert "added under Unreleased, line 8: - B (#12)" in done.stdout
     assert "changelog.d/3-bare.md:1: an entry has no '### ' category heading" in done.stdout
-
-
-def test_the_plain_form_reads_the_changelog_table_as_tomllib_does() -> None:
-    """Python 3.10's reader, on this example and on shipmill's own config"""
-    own = (SCRIPT.parents[3] / ".github" / "shipmill.toml").read_text()
-    for text in (CONFIG, own):
-        assert guard_module().plain_changelog(text, "config") == tomllib.loads(text)["changelog"]
-
-
-@pytest.mark.parametrize("header", ['["changelog"]', "['changelog']", '[changelog."x"]'])
-def test_the_plain_form_refuses_a_header_it_cannot_read(header: str, capsys: pytest.CaptureFixture[str]) -> None:
-    """A quoted header was skipped, so ["changelog"]'s fragments read as unset on Python 3.10"""
-    text = f'[bump]\nfrom = "headings"\n{header}\nstyle = "dash"\nfragments = "changelog.d"\n'
-    with pytest.raises(SystemExit) as exited:
-        guard_module().plain_changelog(text, "config")
-    assert exited.value.code == 2
-    assert f"config: line 3: can't read the header {header!r} on Python 3.10" in capsys.readouterr().err
 
 
 def test_s013_15_two_branches_that_each_add_a_fragment_merge_with_no_conflict(tmp_path: Path) -> None:

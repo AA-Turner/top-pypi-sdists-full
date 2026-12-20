@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
-from fnmatch import fnmatch
+from fnmatch import fnmatch, translate as fnmatch_translate
 from itertools import pairwise
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- git enumerates authored files without executing repository code.
 import tomllib
 from types import MappingProxyType
@@ -47,7 +51,7 @@ from .configs import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence, Set as AbstractSet
     from typing import TypeGuard
 
     from pydantic import JsonValue
@@ -262,6 +266,7 @@ _REFERENCE_SUFFIXES: Final = (
     ".yml",
 )
 _RULE_MAPPING_REFERENCE = re.compile(r"^\s*(?:-\s*)?(?:id|entry)\s*:\s*.*sarj", re.IGNORECASE)
+_RULE_MAPPING_REFERENCE_MULTILINE = re.compile(r"(?im)^[ \t]*(?:-\s*)?(?:id|entry)\s*:[^\r\n]*sarj")
 _SARJ_RULE_KEY_REFERENCE = re.compile(r"[\"']@sarj/[^\"']+[\"']\s*:")
 _STANDARD_BASELINE_NAMES: Final = frozenset({".sarj-python-baseline.json", "suppression-baseline.json"})
 _IGNORE_RETIRED_RULE_REFERENCES = "sarj-doctor-ignore-retired-rules"
@@ -298,6 +303,31 @@ _GIT_DISCOVERY_TIMEOUT: Final = timedelta(seconds=5)
 _MAX_PYRIGHT_CONFIGS: Final = 32
 
 
+@dataclass(slots=True)
+class _WalkContext:
+    root: Path
+    walked: tuple[Path, ...]
+    authored: tuple[Path, ...]
+    clean_retired_sources: set[Path]
+
+
+_REUSED_WALK: ContextVar[_WalkContext | None] = ContextVar("sarj_doctor_reused_walk", default=None)
+
+
+@contextmanager
+def reuse_walk(root: Path) -> Generator[_WalkContext]:
+    resolved = root.resolve()
+    walked = _walk(resolved)
+    exclusions = _doctor_exclusions(resolved)
+    authored = walked if not exclusions else _filter_excluded_paths(resolved, walked, exclusions)
+    context = _WalkContext(resolved, walked, authored, set())
+    token = _REUSED_WALK.set(context)
+    try:
+        yield context
+    finally:
+        _REUSED_WALK.reset(token)
+
+
 def _git_environment() -> dict[str, str]:
     return {
         name: value
@@ -329,25 +359,30 @@ def diagnose(root: Path) -> list[Finding]:
     installed = manifest.installed_versions()
     installed[_SARJ_PLUGIN] = manifest.typescript_peers()[_SARJ_PLUGIN]
     state = _load_manifest_state(root)
-    files = authored_files(root)
+    reused = _REUSED_WALK.get()
+    clean_retired_sources = (
+        reused.clean_retired_sources if reused is not None and reused.root == root.resolve() else None
+    )
+    resolved_files = authored_files(root)
     findings = [*_check_manifest(root, state=state)]
     if manifest.manifest_path(root).is_file():
         findings.extend(_check_commit_policy_manifest(root))
     findings.extend(_check_repository_launcher(root, state=state))
     findings.extend(_check_hook_manager(root, state=state))
-    findings.extend(_check_pin_files(root, files, installed))
+    findings.extend(_check_pin_files(root, resolved_files, installed))
     findings.extend(_check_legacy_in_project_launcher(root, state=state))
     if not _has_adopted_typescript(root, state=state):
-        findings.extend(_check_plugin(root, files))
-    findings.extend(check_retired_rules(root, files, state=state))
-    findings.extend(check_ruff_policy_authority(root, files))
-    findings.extend(_check_adoption_wiring(root, files, state=state))
-    findings.extend(_check_shellcheck(root, files, state=state))
+        findings.extend(_check_plugin(root, resolved_files))
+    findings.extend(check_retired_rules(root, resolved_files, state=state, clean_sources=clean_retired_sources))
+    findings.extend(check_ruff_policy_authority(root, resolved_files))
+    findings.extend(_check_adoption_wiring(root, resolved_files, state=state))
+    findings.extend(_check_shellcheck(root, resolved_files, state=state))
     from . import devops  # ruff: ignore[import-outside-top-level] -- native analysis dependencies initialize after adoption contracts.
 
-    findings.extend(devops.health_findings(root, files))
+    with devops.reuse_manifest(root, state.adopted if state.error is None else None):
+        findings.extend(devops.health_findings(root, resolved_files))
     findings.extend(_check_ci_gate(root, state=state))
-    findings.extend(_check_commit_policy_ci(root))
+    findings.extend(_check_commit_policy_ci(root, state=state))
     unique = dict.fromkeys(findings)
     return sorted(unique, key=lambda finding: (finding.where, finding.id, finding.detail))
 
@@ -453,13 +488,32 @@ def _check_commit_policy_hooks(root: Path) -> Iterator[Finding]:
 
 
 def authored_files(root: Path) -> tuple[Path, ...]:
+    reused = _REUSED_WALK.get()
+    if reused is not None and reused.root == root.resolve():
+        return reused.authored
+    walked = _walk(root)
     exclusions = _doctor_exclusions(root)
-    return tuple(path for path in _walk(root) if not _path_is_excluded(root, path, exclusions))
+    if not exclusions:
+        return walked
+    return _filter_excluded_paths(root, walked, exclusions)
 
 
-def _path_is_excluded(root: Path, path: Path, exclusions: Sequence[str]) -> bool:
-    relative = path.relative_to(root).as_posix()
-    return any(fnmatch(relative, pattern) for pattern in exclusions)
+def _relative_posix(root: Path, root_prefix: str, path: Path) -> str:
+    raw = str(path)
+    if raw.startswith(root_prefix):
+        relative = raw[len(root_prefix) :]
+        return relative.replace(os.sep, "/") if os.sep != "/" else relative
+    return path.relative_to(root).as_posix()
+
+
+def _filter_excluded_paths(root: Path, walked: tuple[Path, ...], exclusions: Sequence[str]) -> tuple[Path, ...]:
+    root_str = str(root)
+    root_prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    compiled = re.compile("|".join(f"(?:{fnmatch_translate(os.path.normcase(pattern))})" for pattern in exclusions))
+    normcase = os.path.normcase
+    if normcase("A") == "A":
+        return tuple(path for path in walked if compiled.match(_relative_posix(root, root_prefix, path)) is None)
+    return tuple(path for path in walked if compiled.match(normcase(_relative_posix(root, root_prefix, path))) is None)
 
 
 def diagnose_adoption_health(root: Path, selected: Sequence[Path] = ()) -> list[Finding]:
@@ -482,9 +536,10 @@ def diagnose_adoption_health(root: Path, selected: Sequence[Path] = ()) -> list[
     findings.extend(_check_shellcheck(root, files, state=state))
     from . import devops  # ruff: ignore[import-outside-top-level] -- native analysis dependencies initialize after adoption contracts.
 
-    findings.extend(devops.health_findings(root, files))
+    with devops.reuse_manifest(root, state.adopted if state.error is None else None):
+        findings.extend(devops.health_findings(root, files))
     findings.extend(_check_ci_gate(root, state=state))
-    findings.extend(_check_commit_policy_ci(root))
+    findings.extend(_check_commit_policy_ci(root, state=state))
     return sorted(dict.fromkeys(findings), key=lambda finding: (finding.where, finding.id, finding.detail))
 
 
@@ -507,9 +562,9 @@ def _check_shellcheck(root: Path, files: Sequence[Path], *, state: _ManifestStat
     adopted = _adopted_manifest(root, state)
     if adopted is None or "shellcheck" not in adopted.configs:
         return
-    from sarj_standards.libs.linting import textlint  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.linting only when this selected operation executes.
+    from sarj_standards.libs.linting.text_paths import shell_dialect  # ruff: ignore[import-outside-top-level] -- load lightweight path dialect check without importing full textlint rules.
 
-    eligible = tuple(path for path in files if textlint.shell_dialect(path) not in {None, "zsh"})
+    eligible = tuple(path for path in files if shell_dialect(path) not in {None, "zsh"})
     if not eligible:
         return
     from sarj_standards.libs.linting.devops_tools import NativeToolMissingError, checked_tool  # ruff: ignore[import-outside-top-level] -- native process imports initialize after adoption contracts.
@@ -606,7 +661,8 @@ def _check_hook_manager(root: Path, *, state: _ManifestState | None = None) -> I
     adopted = _adopted_manifest(root, state)
     if adopted is None or adopted.hook_manager == "none":
         return
-    if hooks.runs_direct_repo_standards_check(root):
+    hook_state = hooks.inspect_hook_configs(root)
+    if hook_state.direct_repo_standards:
         yield Finding(
             Level.DRIFT,
             "Git hooks",
@@ -617,8 +673,8 @@ def _check_hook_manager(root: Path, *, state: _ManifestState | None = None) -> I
     configured = {
         manager
         for manager, active in (
-            ("pre-commit", hooks.precommit_runs_staged_check(root)),
-            ("lefthook", hooks.lefthook_runs_staged_check(root)),
+            ("pre-commit", hook_state.precommit_runs_staged),
+            ("lefthook", hook_state.lefthook_runs_staged),
         )
         if active
     }
@@ -632,8 +688,8 @@ def _check_hook_manager(root: Path, *, state: _ManifestState | None = None) -> I
             "doctor.hooks.manager-conflict",
             f"rerun `code-standards setup --hooks {adopted.hook_manager}` to keep one hook owner",
         )
-    in_worktree = _git_worktree(root)
-    hooks_dir = _git_hooks_dir(root) if in_worktree else None
+    hooks_dir = _git_worktree_hooks_dir(root)
+    in_worktree = hooks_dir is not None
     installed = _installed_hook_managers(root, hooks_dir=hooks_dir) if in_worktree else frozenset[str]()
     commit_message_installed = (
         _installed_hook_managers(root, hook_type="commit-msg", hooks_dir=hooks_dir) if in_worktree else frozenset[str]()
@@ -653,9 +709,13 @@ def _check_hook_manager(root: Path, *, state: _ManifestState | None = None) -> I
             ),
         )
     if adopted.hook_manager == "pre-commit":
-        yield from _check_precommit_hooks(root, installed, commit_message_installed, in_worktree=in_worktree)
+        yield from _check_precommit_hooks(
+            root, installed, commit_message_installed, in_worktree=in_worktree, hook_state=hook_state
+        )
         return
-    yield from _check_lefthook_hooks(root, installed, commit_message_installed, in_worktree=in_worktree)
+    yield from _check_lefthook_hooks(
+        root, installed, commit_message_installed, in_worktree=in_worktree, hook_state=hook_state
+    )
 
 
 def _check_precommit_hooks(
@@ -664,9 +724,11 @@ def _check_precommit_hooks(
     commit_message_installed: frozenset[str],
     *,
     in_worktree: bool | None = None,
+    hook_state: hooks.HookConfigSnapshot | None = None,
 ) -> Iterator[Finding]:
     worktree = _git_worktree(root) if in_worktree is None else in_worktree
-    if hooks.precommit_runs_staged_check(root):
+    runs_staged = hooks.precommit_runs_staged_check(root) if hook_state is None else hook_state.precommit_runs_staged
+    if runs_staged:
         yield Finding(
             Level.OK,
             ".pre-commit-config.yaml",
@@ -689,7 +751,12 @@ def _check_precommit_hooks(
             "doctor.hooks.precommit",
             "run `code-standards update --offline`",
         )
-    if hooks.precommit_runs_commit_message_check(root):
+    runs_commit_message = (
+        hooks.precommit_runs_commit_message_check(root)
+        if hook_state is None
+        else hook_state.precommit_runs_commit_message
+    )
+    if runs_commit_message:
         yield Finding(
             Level.OK,
             ".pre-commit-config.yaml",
@@ -720,10 +787,12 @@ def _check_lefthook_hooks(
     commit_message_installed: frozenset[str],
     *,
     in_worktree: bool | None = None,
+    hook_state: hooks.HookConfigSnapshot | None = None,
 ) -> Iterator[Finding]:
     worktree = _git_worktree(root) if in_worktree is None else in_worktree
-    path = hooks.lefthook_config(root)
-    if path is not None and hooks.lefthook_runs_staged_check(root):
+    path = hooks.lefthook_config(root) if hook_state is None else hook_state.lefthook_path
+    runs_staged = hooks.lefthook_runs_staged_check(root) if hook_state is None else hook_state.lefthook_runs_staged
+    if path is not None and runs_staged:
         yield Finding(Level.OK, path.name, "runs the canonical staged check", "doctor.hooks.lefthook")
         if worktree and "lefthook" not in installed:
             yield Finding(
@@ -741,7 +810,12 @@ def _check_lefthook_hooks(
             "doctor.hooks.lefthook",
             "run `code-standards update --offline`",
         )
-    if path is not None and hooks.lefthook_runs_commit_message_check(root):
+    runs_commit_message = (
+        hooks.lefthook_runs_commit_message_check(root)
+        if hook_state is None
+        else hook_state.lefthook_runs_commit_message
+    )
+    if path is not None and runs_commit_message:
         yield Finding(
             Level.OK,
             path.name,
@@ -766,7 +840,7 @@ def _check_lefthook_hooks(
         )
 
 
-def _check_commit_policy_ci(root: Path) -> Iterator[Finding]:
+def _check_commit_policy_ci(root: Path, *, state: _ManifestState | None = None) -> Iterator[Finding]:
     repository_manifest = root / ".repo-standards" / "repository.toml"
     try:
         configured = load_repository_manifest(repository_manifest)
@@ -775,8 +849,9 @@ def _check_commit_policy_ci(root: Path) -> Iterator[Finding]:
     if configured.commit_message is None:
         return
     try:
-        expected = scaffold.managed_commit_policy_workflow(root)
-        embedded = scaffold.commit_policy_is_embedded(root)
+        adopted = state.adopted if state is not None and state.error is None else manifest.load_for_setup(root)
+        workflow_spec = scaffold.commit_policy_workflow_for_manifest(adopted)
+        expected, embedded = workflow_spec.workflow, workflow_spec.embedded
     except OSError, TypeError, ValueError:
         return
     if embedded:
@@ -859,9 +934,32 @@ def _workflow_steps(source: str) -> Iterator[MappingNode]:
             yield from (step for step in sequence_items(steps) if isinstance(step, MappingNode))
 
 
+def _git_worktree_hooks_dir(root: Path) -> Path | None:
+    if (git := shutil.which("git")) is None:
+        return None
+    try:
+        completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed executable and argv.
+            (git, "rev-parse", "--is-inside-work-tree", "--git-path", "hooks"),
+            cwd=root,
+            check=False,
+            capture_output=True,
+            env=_git_environment(),
+            text=True,
+            timeout=_GIT_DISCOVERY_TIMEOUT.total_seconds(),
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    if completed.returncode != 0:
+        return None
+    lines = completed.stdout.splitlines()
+    if len(lines) < len(("worktree", "hooks")) or lines[0].strip() != "true":
+        return None
+    hooks_path = Path(lines[1].strip())
+    return hooks_path if hooks_path.is_absolute() else root / hooks_path
+
+
 def _git_worktree(root: Path) -> bool:
-    git = shutil.which("git")
-    if git is None:
+    if (git := shutil.which("git")) is None:
         return False
     try:
         completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed executable and argv.
@@ -876,28 +974,6 @@ def _git_worktree(root: Path) -> bool:
     except OSError, subprocess.TimeoutExpired:
         return False
     return completed.returncode == 0 and completed.stdout.strip() == "true"
-
-
-def _git_hooks_dir(root: Path) -> Path | None:
-    git = shutil.which("git")
-    if git is None:
-        return None
-    try:
-        completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed executable and argv.
-            (git, "rev-parse", "--git-path", "hooks"),
-            cwd=root,
-            check=False,
-            capture_output=True,
-            env=_git_environment(),
-            text=True,
-            timeout=_GIT_DISCOVERY_TIMEOUT.total_seconds(),
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    if completed.returncode:
-        return None
-    hooks_path = Path(completed.stdout.strip())
-    return hooks_path if hooks_path.is_absolute() else root / hooks_path
 
 
 def _installed_hook_managers(
@@ -926,6 +1002,27 @@ def _installed_hook_managers(
     return frozenset(managers)
 
 
+def _git_hooks_dir(root: Path) -> Path | None:
+    if (git := shutil.which("git")) is None:
+        return None
+    try:
+        completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed executable and argv.
+            (git, "rev-parse", "--git-path", "hooks"),
+            cwd=root,
+            check=False,
+            capture_output=True,
+            env=_git_environment(),
+            text=True,
+            timeout=_GIT_DISCOVERY_TIMEOUT.total_seconds(),
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    if completed.returncode:
+        return None
+    hooks_path = Path(completed.stdout.strip())
+    return hooks_path if hooks_path.is_absolute() else root / hooks_path
+
+
 def _has_adopted_typescript(root: Path, *, state: _ManifestState | None = None) -> bool:
     adopted = _adopted_manifest(root, state)
     return adopted is not None and not set(manifest.TYPESCRIPT_CONFIGS).isdisjoint(adopted.configs)
@@ -944,18 +1041,32 @@ def _doctor_exclusions(root: Path) -> tuple[str, ...]:
 
 
 def check_retired_rules(
-    root: Path, files: Sequence[Path] | None = None, *, state: _ManifestState | None = None
+    root: Path,
+    files: Sequence[Path] | None = None,
+    *,
+    state: _ManifestState | None = None,
+    clean_sources: AbstractSet[Path] | None = None,
 ) -> Iterator[Finding]:
     retired = ledger.load().retired
     if not retired:
         return
+    matcher = ledger.retired_matcher(retired)
     configured_references = _configured_rule_reference_files(root, state=state)
+    configured_names = frozenset(path.name for path in configured_references)
     for path in _candidate_files(files if files is not None else _walk(root), _REFERENCE_SUFFIXES):
-        if path.name in {"rule-ledger.json", "code_ledger.json"}:
+        if path.name in {"rule-ledger.json", "code_ledger.json"} or (
+            clean_sources is not None and path in clean_sources
+        ):
             continue
+        raw = _read_bytes(path)
+        if not raw or not retired_suppressions.may_have_retired_bytes(path, raw, matcher):
+            continue
+        configured = path.name in configured_names and path.resolve() in configured_references
         counts = retired_rule_counts(
-            path, _read(path), configured=path.resolve() in configured_references, retired=retired
+            path, raw.decode("utf-8", errors="replace"), configured=configured, retired=retired
         )
+        if not counts:
+            continue
         for entry in retired:
             hits = counts.get(entry.id, 0)
             if hits:
@@ -978,12 +1089,15 @@ def retired_rule_counts(
 ) -> dict[str, int]:
     if retired_suppressions.supports(path):
         return retired_suppressions.reference_counts(path, text, retired=retired)
-    entries = ledger.load().retired if retired is None else retired
     references = _reference_text(text, configured=configured)
+    if not references:
+        return {}
+    entries = ledger.load().retired if retired is None else retired
+    matched = ledger.retired_matcher(entries).match_mentioned(references)
+    if not matched:
+        return {}
     return {
-        entry.id: hits
-        for entry in entries
-        if entry.mentioned(references) and (hits := len(entry.pattern.findall(references)))
+        entry.id: hits for entry in matched if entry.mentioned(references) and (hits := entry.count_matches(references))
     }
 
 
@@ -1001,14 +1115,35 @@ def _reference_text(text: str, *, configured: bool = False) -> str:
         return ""
     if configured:
         return text
-    if "sarj" not in text.lower():
+    lowered = text.lower()
+    if "sarj" not in lowered:
         return ""
+    has_marker = (
+        "sarj-noqa" in lowered
+        or "eslint-disable" in lowered
+        or "oxlint-disable" in lowered
+        or "--rule" in lowered
+        or "@sarj/" in text
+        or _RULE_MAPPING_REFERENCE_MULTILINE.search(text) is not None
+    )
+    if not has_marker:
+        return ""
+    if "\n" not in text and "\r" not in text:
+        directive = (
+            "sarj-noqa" in lowered or "eslint-disable" in lowered or "oxlint-disable" in lowered or "--rule" in lowered
+        )
+        mapped = bool(_RULE_MAPPING_REFERENCE.search(text) or _SARJ_RULE_KEY_REFERENCE.search(text))
+        return text if directive or mapped else ""
     lines: list[str] = []
-    for line in text.splitlines():
-        normalized = line.lower()
+    for line, normalized in zip(text.splitlines(), lowered.splitlines(), strict=True):
         if "sarj" not in normalized:
             continue
-        directive = any(marker in normalized for marker in ("sarj-noqa", "eslint-disable", "oxlint-disable", "--rule"))
+        directive = (
+            "sarj-noqa" in normalized
+            or "eslint-disable" in normalized
+            or "oxlint-disable" in normalized
+            or "--rule" in normalized
+        )
         mapped = bool(_RULE_MAPPING_REFERENCE.search(line) or _SARJ_RULE_KEY_REFERENCE.search(line))
         if directive or mapped:
             lines.append(line)
@@ -1236,7 +1371,11 @@ def _check_pin_files(root: Path, files: Sequence[Path], installed: Mapping[str, 
 
 def _check_pin_file(root: Path, path: Path, installed: Mapping[str, str]) -> Iterator[Finding]:
     original = _read(path)
-    if _is_github_workflow(path) and _rewrite_repo_standards_actions(original).contents != original:
+    if (
+        _is_github_workflow(path)
+        and "sarj-ai/repo-standards" in original
+        and _rewrite_repo_standards_actions(original).contents != original
+    ):
         yield Finding(
             Level.DRIFT,
             path.relative_to(root).as_posix(),
@@ -1244,8 +1383,8 @@ def _check_pin_file(root: Path, path: Path, installed: Mapping[str, str]) -> Ite
             "doctor.version.pin",
             "run `code-standards update`",
         )
-    migration = launcher.rewrite_legacy_repository_invocations(original)
-    if migration.contents != original:
+    migrated_legacy = launcher.rewrite_legacy_repository_invocations(original).contents != original
+    if migrated_legacy:
         yield Finding(
             Level.DRIFT,
             path.relative_to(root).as_posix(),
@@ -1253,9 +1392,23 @@ def _check_pin_file(root: Path, path: Path, installed: Mapping[str, str]) -> Ite
             "doctor.launcher.legacy",
             "run `code-standards doctor --repair`",
         )
+    if "sarj-" in original or "-standards" in original:
+        yield from _check_pin_entries(root, path, original, installed, skip_bootstrap=migrated_legacy)
+    if "npmPreapprovedPackages" in original or "minimumReleaseAgeExclude" in original:
+        yield from _check_preapproved_plugin_pins(root, path, original, installed)
+
+
+def _check_pin_entries(
+    root: Path,
+    path: Path,
+    original: str,
+    installed: Mapping[str, str],
+    *,
+    skip_bootstrap: bool,
+) -> Iterator[Finding]:
     for match in _PIN.finditer(original):
         name = match.group("name")
-        if name == launcher.BOOTSTRAP_PACKAGE and migration.contents != original:
+        if name == launcher.BOOTSTRAP_PACKAGE and skip_bootstrap:
             continue
         pinned = match.group("version")
         canonical = "code-standards" if name == "sarj-standards" else name
@@ -1279,6 +1432,14 @@ def _check_pin_file(root: Path, path: Path, installed: Mapping[str, str]) -> Ite
                 "doctor.version.pin",
                 "run `code-standards update`",
             )
+
+
+def _check_preapproved_plugin_pins(
+    root: Path,
+    path: Path,
+    original: str,
+    installed: Mapping[str, str],
+) -> Iterator[Finding]:
     for match in _PREAPPROVED_PLUGIN.finditer(original):
         pinned = match.group("version")
         current = installed.get(_SARJ_PLUGIN)
@@ -1328,21 +1489,22 @@ def _check_legacy_in_project_launcher(root: Path, *, state: _ManifestState | Non
 
 def _is_pin_site(path: Path) -> bool:
     name = path.name.lower()
-    if name in {
-        "pyproject.toml",
-        ".pre-commit-config.yaml",
-        ".pre-commit-config.yml",
-        "package.json",
-        "makefile",
-        "gnumakefile",
-        "lefthook.yml",
-        "lefthook.yaml",
-        *packagemanager.AGE_GATE_POLICY_NAMES,
-    }:
-        return True
-    if name.startswith("requirements") and path.suffix.lower() in {"", ".in", ".txt"}:
-        return True
-    if "scripts" in path.parts and path.suffix.lower() in {".py", ".sh"}:
+    if (
+        name
+        in {
+            "pyproject.toml",
+            ".pre-commit-config.yaml",
+            ".pre-commit-config.yml",
+            "package.json",
+            "makefile",
+            "gnumakefile",
+            "lefthook.yml",
+            "lefthook.yaml",
+            *packagemanager.AGE_GATE_POLICY_NAMES,
+        }
+        or (name.startswith("requirements") and path.suffix.lower() in {"", ".in", ".txt"})
+        or ("scripts" in path.parts and path.suffix.lower() in {".py", ".sh"})
+    ):
         return True
     return (
         ".github" in path.parts
@@ -1386,7 +1548,7 @@ def rewrite_version_pins(
         changed.add(_SARJ_PLUGIN)
         return f"{match.group('prefix')}{current}{match.group('suffix')}"
 
-    isolated = _UVX_STANDARDS.sub(isolate_launcher, text)
+    isolated = _UVX_STANDARDS.sub(isolate_launcher, text) if "uvx" in text else text
     if (
         any(name in isolated for name in ("code-standards", "sarj-standards"))
         and "actions/checkout@" in isolated
@@ -1400,15 +1562,18 @@ def rewrite_version_pins(
         if migrated != isolated:
             changed.add("code-standards")
             isolated = migrated
-    pinned = _PIN.sub(replacement, isolated)
-    preapprovals = manifest.typescript_age_gate_preapprovals()
-    if current_plugin := installed.get(_SARJ_PLUGIN):
-        preapprovals[_SARJ_PLUGIN] = current_plugin
-    pinned, age_gate_changed = _rewrite_age_gate_preapprovals(
-        pinned, preapprovals, retained_approvals=retained_approvals
-    )
-    pinned = _PREAPPROVED_PLUGIN.sub(preapproved_plugin, pinned)
-    changed.update(age_gate_changed)
+    pinned = _PIN.sub(replacement, isolated) if ("sarj-" in isolated or "-standards" in isolated) else isolated
+    has_yaml_age_gate = "npmPreapprovedPackages" in pinned or "minimumReleaseAgeExclude" in pinned
+    if has_yaml_age_gate or "min-release-age-exclude" in pinned:
+        preapprovals = manifest.typescript_age_gate_preapprovals()
+        if current_plugin := installed.get(_SARJ_PLUGIN):
+            preapprovals[_SARJ_PLUGIN] = current_plugin
+        pinned, age_gate_changed = _rewrite_age_gate_preapprovals(
+            pinned, preapprovals, retained_approvals=retained_approvals
+        )
+        changed.update(age_gate_changed)
+    if has_yaml_age_gate:
+        pinned = _PREAPPROVED_PLUGIN.sub(preapproved_plugin, pinned)
     return VersionPinRewrite(pinned, tuple(sorted(changed)))
 
 
@@ -1493,15 +1658,15 @@ def _managed_preapproval(value: str, managed: frozenset[str]) -> str | None:
 def plan_version_pin_updates(
     root: Path,
     installed: Mapping[str, str] | None = None,
+    *,
+    files: Sequence[Path] | None = None,
 ) -> tuple[VersionPinUpdate, ...]:
     versions = dict(manifest.installed_versions() if installed is None else installed)
     versions.setdefault(_SARJ_PLUGIN, manifest.typescript_peers()[_SARJ_PLUGIN])
-    exclusions = _doctor_exclusions(root)
+    candidates = authored_files(root) if files is None else files
     updates: list[VersionPinUpdate] = []
-    for path in _walk(root):
+    for path in candidates:
         if not _is_pin_site(path):
-            continue
-        if _path_is_excluded(root, path, exclusions):
             continue
         contents, packages = rewrite_file_version_pins(root, path, _read(path), versions)
         if packages:
@@ -1517,7 +1682,7 @@ def rewrite_file_version_pins(
     *,
     exclusions: Sequence[str] = (),
 ) -> VersionPinRewrite:
-    if _path_is_excluded(root, path, exclusions):
+    if exclusions and _path_is_excluded(root, path, exclusions):
         return VersionPinRewrite(contents, ())
     aliases = (
         _local_alias_preapprovals(path) if path.name in {"pnpm-workspace.yaml", ".yarnrc.yml"} else frozenset[str]()
@@ -1525,16 +1690,23 @@ def rewrite_file_version_pins(
     if aliases is None:
         return VersionPinRewrite(contents, ())
     contents, packages = rewrite_version_pins(contents, installed, retained_approvals=aliases)
-    if _is_github_workflow(path):
+    if _is_github_workflow(path) and "sarj-ai/repo-standards" in contents:
         action_update = _rewrite_repo_standards_actions(contents)
         contents = action_update.contents
         packages = tuple(sorted({*packages, *action_update.packages}))
-    if path.name == "package.json":
+    if path.name == "package.json" and _SARJ_PLUGIN in contents:
         plugin_version = installed.get(_SARJ_PLUGIN) or manifest.typescript_peers()[_SARJ_PLUGIN]
         contents, plugin_changed = _rewrite_package_plugin_pins(contents, plugin_version)
         if plugin_changed:
             packages = tuple(sorted({*packages, _SARJ_PLUGIN}))
     return VersionPinRewrite(contents, packages)
+
+
+def _path_is_excluded(root: Path, path: Path, exclusions: Sequence[str]) -> bool:
+    root_str = str(root)
+    root_prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    relative = _relative_posix(root, root_prefix, path)
+    return any(fnmatch(relative, pattern) for pattern in exclusions)
 
 
 def _is_github_workflow(path: Path) -> bool:
@@ -1789,7 +1961,7 @@ def _check_adoption_wiring(
 def _check_typescript_wiring(root: Path, typescript_root: Path | None, adopted: manifest.Manifest) -> Iterator[Finding]:
     if typescript_root is None or set(manifest.TYPESCRIPT_CONFIGS).isdisjoint(adopted.configs):
         return
-    files = _walk(typescript_root)
+    files = _walk(typescript_root, name_filter=_typescript_config_name)
     entrypoints = [typescript_root / name for name in OXLINT_CONFIG_NAMES if (typescript_root / name).is_file()]
     if len(entrypoints) > 1:
         yield Finding(
@@ -1839,6 +2011,16 @@ def _check_typescript_wiring(root: Path, typescript_root: Path | None, adopted: 
     yield from _check_typescript_scripts(root, packages)
     yield from _check_next_type_checks(root, _named(files, _NEXT_CONFIG_NAMES))
     yield from _check_tsconfigs(root, files)
+
+
+def _typescript_config_name(name: str) -> bool:
+    return (
+        name in OXLINT_CONFIG_NAMES
+        or name in LEGACY_ESLINT_CONFIG_NAMES
+        or name in _NEXT_CONFIG_NAMES
+        or name == "package.json"
+        or tsconfigs.is_tsconfig_name(name)
+    )
 
 
 def _named(files: Sequence[Path], names: Collection[str]) -> tuple[Path, ...]:
@@ -1958,9 +2140,10 @@ def _check_oxfmt_config(root: Path, typescript_root: Path) -> Iterator[Finding]:
 
 def _check_node_linker(root: Path, typescript_root: Path) -> Iterator[Finding]:
     package_root = packagemanager.workspace_root(typescript_root, root)
-    if packagemanager.detect(package_root) is not packagemanager.PackageManager.YARN:
-        return
-    if packagemanager.yarn_variant(package_root) is not packagemanager.YarnVariant.BERRY:
+    if (
+        packagemanager.detect(package_root) is not packagemanager.PackageManager.YARN
+        or packagemanager.yarn_variant(package_root) is not packagemanager.YarnVariant.BERRY
+    ):
         return
     yarnrc = package_root / ".yarnrc.yml"
     settings = manifest.as_table(parse_yaml(_read(yarnrc))) if yarnrc.is_file() else {}
@@ -1991,9 +2174,12 @@ def _check_pnpm_trust_lockfile(root: Path, typescript_root: Path) -> Iterator[Fi
         policy = _PnpmPolicy.model_validate(manifest.as_table(parse_yaml(_read(workspace))))
     except ValueError, yaml.YAMLError:
         return
-    if version is None or int(version.partition(".")[0]) < _PNPM_LOCKFILE_VERIFYING_MAJOR or policy.trust_lockfile:
-        return
-    if policy.minimum_release_age <= 0 and policy.trust_policy == "off":
+    if (
+        version is None
+        or int(version.partition(".")[0]) < _PNPM_LOCKFILE_VERIFYING_MAJOR
+        or policy.trust_lockfile
+        or (policy.minimum_release_age <= 0 and policy.trust_policy == "off")
+    ):
         return
     yield Finding(
         Level.WARN,
@@ -2666,7 +2852,10 @@ def _candidate_files(files: Sequence[Path], suffixes: Sequence[str]) -> Iterator
             yield path
 
 
-def _walk(root: Path) -> tuple[Path, ...]:
+def _walk(root: Path, *, name_filter: Callable[[str], bool] | None = None) -> tuple[Path, ...]:
+    reused = _REUSED_WALK.get()
+    if reused is not None and reused.root == root.resolve():
+        return reused.walked if name_filter is None else tuple(path for path in reused.walked if name_filter(path.name))
     git = shutil.which("git")
     try:
         completed = (
@@ -2684,8 +2873,11 @@ def _walk(root: Path) -> tuple[Path, ...]:
     except OSError, subprocess.TimeoutExpired:
         completed = None
     if completed is not None and completed.returncode == 0:
-        return _git_discovered_files(root, completed.stdout)
+        return _git_discovered_files(root, completed.stdout, name_filter=name_filter)
+    return _filesystem_walk(root, name_filter=name_filter)
 
+
+def _filesystem_walk(root: Path, *, name_filter: Callable[[str], bool] | None) -> tuple[Path, ...]:
     found: list[Path] = []
     for parent, directories, names in os.walk(root):
         here = Path(parent)
@@ -2694,29 +2886,70 @@ def _walk(root: Path) -> tuple[Path, ...]:
             for name in directories
             if name not in _SKIP_DIRS and not (here.name in _SKILL_ARTIFACT_ROOTS and name == "skills")
         )
-        found.extend(path for name in sorted(names) if not (path := here / name).is_symlink() and path.is_file())
+        found.extend(
+            path
+            for name in sorted(names)
+            if (name_filter is None or name_filter(name)) and not (path := here / name).is_symlink() and path.is_file()
+        )
     return tuple(found)
 
 
-def _git_discovered_files(root: Path, output: bytes) -> tuple[Path, ...]:
-    found: list[Path] = []
+def _git_discovered_files(
+    root: Path, output: bytes, *, name_filter: Callable[[str], bool] | None = None
+) -> tuple[Path, ...]:
+    root_str = str(root)
+    root_prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    posix_sort = os.sep == "/" and os.path.normcase("A") == "A"
+    entries: list[_DiscoveredFile] = []
     for raw in output.split(b"\0"):
-        if not raw:
-            continue
-        path = root / raw.decode("utf-8", errors="surrogateescape")
-        relative = path.relative_to(root)
-        if (
-            not any(part in _SKIP_DIRS for part in relative.parts)
-            and not _is_skill_artifact(relative)
-            and not path.is_symlink()
-            and path.is_file()
+        if name_filter is not None and not name_filter(
+            raw.rsplit(b"/", 1)[-1].decode("utf-8", errors="surrogateescape")
         ):
-            found.append(path)
-    return tuple(sorted(found))
+            continue
+        discovered = _git_discovered_entry(raw, root_prefix=root_prefix, posix_sort=posix_sort)
+        if discovered is not None:
+            entries.append(discovered)
+    if posix_sort:
+        entries.sort(key=itemgetter(0))
+        return tuple(Path(item.full_path) for item in entries)
+    return tuple(sorted(Path(item.full_path) for item in entries))
+
+
+class _DiscoveredFile(NamedTuple):
+    parts: tuple[str, ...]
+    full_path: str
+
+
+def _git_discovered_entry(raw: bytes, *, root_prefix: str, posix_sort: bool) -> _DiscoveredFile | None:
+    if not raw:
+        return None
+    rel_text = raw.decode("utf-8", errors="surrogateescape")
+    parts = rel_text.split("/")
+    if not _SKIP_DIRS.isdisjoint(parts) or (
+        (".agents" in parts or ".claude" in parts) and "skills" in parts and _parts_are_skill_artifact(parts)
+    ):
+        return None
+    full_str = root_prefix + (rel_text if posix_sort else rel_text.replace("/", os.sep))
+    try:
+        mode = os.lstat(full_str).st_mode
+    except OSError:
+        return None
+    return _DiscoveredFile(tuple(parts), full_str) if stat.S_ISREG(mode) else None
+
+
+def _parts_are_skill_artifact(parts: Sequence[str]) -> bool:
+    return any(parent in _SKILL_ARTIFACT_ROOTS and child == "skills" for parent, child in pairwise(parts))
 
 
 def _is_skill_artifact(path: Path) -> bool:
     return any(root in _SKILL_ARTIFACT_ROOTS and child == "skills" for root, child in pairwise(path.parts))
+
+
+def _read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
 
 
 def _read(path: Path) -> str:

@@ -6,7 +6,7 @@ from gymnasium_robotics.core import GoalEnv
 from gymnasium_robotics.envs.maze import maps
 from gymnasium_robotics.envs.multiagent_mujoco import mamujoco_v1
 
-__version__ = "1.4.2"
+__version__ = "1.4.3"
 
 
 def register_robotics_envs():
@@ -1081,7 +1081,7 @@ def register_robotics_envs():
 
     for reward_type in ["sparse", "dense"]:
         suffix = "Sparse" if reward_type == "sparse" else ""
-        version = "v1"
+        version = "v2"
         kwargs = {
             "reward_type": reward_type,
         }

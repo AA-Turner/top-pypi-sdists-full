@@ -42,6 +42,8 @@ mod latex_section_short_title;
 mod latex_tikz_pgf_envs;
 #[path = "latex_verbatim_envs.rs"]
 mod latex_verbatim_envs;
+#[path = "locale_caption.rs"]
+mod locale_caption;
 #[path = "md_atx_heading_indent.rs"]
 mod md_atx_heading_indent;
 #[path = "md_compact_dl_markers.rs"]
@@ -134,6 +136,8 @@ mod msrv;
 mod org_angle_links;
 #[path = "org_brace_subscript.rs"]
 mod org_brace_subscript;
+#[path = "org_bracket_link.rs"]
+mod org_bracket_link;
 #[path = "org_caption.rs"]
 mod org_caption;
 #[path = "org_clock_line.rs"]
@@ -180,6 +184,8 @@ mod org_macros;
 mod org_planning_case;
 #[path = "org_radio_targets.rs"]
 mod org_radio_targets;
+#[path = "org_site_excerpts.rs"]
+mod org_site_excerpts;
 #[path = "org_special_block.rs"]
 mod org_special_block;
 #[path = "org_table_rule.rs"]
@@ -290,6 +296,8 @@ mod rst_two_space_bullet_marker;
 mod safety_props;
 #[path = "safety_splice.rs"]
 mod safety_splice;
+#[path = "salvage_fixpoint.rs"]
+mod salvage_fixpoint;
 #[path = "same_line_lowercase_proper_noun.rs"]
 mod same_line_lowercase_proper_noun;
 #[path = "sentence_delim_props.rs"]

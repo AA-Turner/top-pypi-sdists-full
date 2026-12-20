@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "10.0.0.dev4096"
+version = "10.0.0.dev4115"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -284,6 +284,7 @@ markers = [
     "inaddon_only: HAOS inaddon mode only - exercises is_running_in_addon()=True paths; #1349",
     "haos_stdio_only: HAOS stdio mode only - exercises the installed ha-mcp command over a real stdio subprocess transport; #2233",
     "haos_tls: final HAOS embedded scenario that restarts Core with HTTPS in the existing worker VM, then restores HTTP; #2241",
+    "leaves_integration_loaded: sets up an integration Home Assistant keeps loaded until Core restarts, so it runs as the last work of its worker; #3405",
     "haos_embedded_only: HAOS embedded mode only (HAOS_TEST_MODE=embedded) - the server shares Home Assistant's process and event loop; #2357",
     "not_on_embedded: skip on the embedded backend (E2E_BACKEND=embedded) - provably redundant with the lane's own in-process ha_mcp_server session backend; #1527",
     "not_on_haos_embedded: skip on the haos_embedded backend (HAOS_TEST_MODE=embedded) - provably redundant with the lane's own session backend, which enables the entry once and drives the in-process server for the whole suite; #1527",
@@ -364,8 +365,8 @@ upload_to_vcs_release = false
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.12.2",
-    "pytest-homeassistant==2026.12.2",
+    "homeassistant==2026.12.3",
+    "pytest-homeassistant==2026.12.3",
     "websockets>=15.0.1",
     "docker>=7.1.0",
     "mypy>=1.17.0",
@@ -393,7 +394,7 @@ dev = [
     "ha-silabs-firmware-client==0.4.0",
     "hass-nabucasa==2.9.1",
     "hassil==3.13.1",
-    "home-assistant-frontend==20261125.5",
+    "home-assistant-frontend==20261125.7",
     "home-assistant-intents==2026.12.1",
     "ical==14.3.1",
     "infrared-protocols==10.9.0",

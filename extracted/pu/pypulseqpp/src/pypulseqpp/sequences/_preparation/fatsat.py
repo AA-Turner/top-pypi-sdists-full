@@ -174,9 +174,9 @@ class FatSaturation(RfModule):
     gx_spoil, gy_spoil, gz_spoil : GradEvent
         Spoiler gradient of each axis.
     freq_offset_ppm : float
-        The fat offset the pulse carries (ppm).
+        Fat saturation frequency offset (ppm).
     freq_offset_hz : float
-        The offset at ``system.B0`` (Hz); informational, the pulse carries
+        Frequency offset at ``system.B0`` (Hz); informational, since the pulse specifies
         ``freq_offset_ppm``.
 
     Raises
@@ -207,9 +207,9 @@ class FatSaturation(RfModule):
     >>> [event.type for event in fatsat.blocks[0]]
     ['rf']
 
-    The pulse with its spoiler, and the longitudinal magnetisation left
-    across the spectrum. The band sits at the fat resonance for the field
-    the module was designed at, and water at zero offset is untouched:
+    RF pulse, spoiler gradient and longitudinal magnetisation profile.
+    The saturation band is centred at the fat resonance for the specified
+    field strength; the water resonance is at zero offset:
 
     .. plot::
        :include-source: false

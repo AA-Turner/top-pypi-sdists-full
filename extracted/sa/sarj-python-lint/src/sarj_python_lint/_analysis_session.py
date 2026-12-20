@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, final
 
 from sarj_python_lint._python_target import PythonTargetFacts
@@ -9,6 +7,7 @@ from sarj_python_lint.rules._first_party import FirstPartyFacts
 from sarj_python_lint.rules._local_source import LocalSourceFacts
 from sarj_python_lint.rules._nominal_project import NominalProjectFacts
 from sarj_python_lint.rules._paths import GeneratedPathFacts
+from sarj_python_lint.vendor_boundary_options import VendorBoundaryFacts
 
 
 if TYPE_CHECKING:
@@ -21,6 +20,9 @@ class AnalysisSession:
     def __init__(self, *, source_inputs: PreparedSourceInputs | None = None) -> None:
         self.project: ProjectIndexSet | None = None
         self.source_inputs = source_inputs
+        self.lazy_project_sources = source_inputs is None
+        self.single_file_analysis = False
+        self.judged_rule_codes: frozenset[str] = frozenset()
         self.first_party = FirstPartyFacts()
         self.fastapi_access = FastapiAccessFacts()
         self.local_source = (
@@ -30,3 +32,4 @@ class AnalysisSession:
         self.generated_paths = GeneratedPathFacts()
         self.nominal_project = NominalProjectFacts(self.generated_paths)
         self.feature_flags = FeatureFlagFacts()
+        self.vendor_boundaries = VendorBoundaryFacts()

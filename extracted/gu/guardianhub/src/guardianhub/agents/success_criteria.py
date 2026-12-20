@@ -20,7 +20,7 @@ The step and judged checks decide the run's verdict (judge): done when every one
 DNA's evaluators (evals), the most specific level of eval routing (tool-registry POST /evals/resolve). A sentence is
 never checked. Places that need text (prompts, the graph store) take texts().
 
-Pure functions. Design: local_ai_guardian docs/plans/active/declared-dna-from-sentinel-specs.md.
+Pure functions. Design: local_ai_guardian docs/plans/completed/declared-dna-from-sentinel-specs.md.
 """
 from __future__ import annotations
 

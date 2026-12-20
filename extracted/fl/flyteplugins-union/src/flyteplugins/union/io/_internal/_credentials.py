@@ -620,7 +620,7 @@ def _assume_role_with_web_identity(params: Dict[str, str], *, region: Optional[s
 def _parse_expiry(value: str) -> Optional[datetime]:
     """Parse the expiry the AWS CLI prints, tolerating its trailing Z."""
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         _logger.debug("[volume] could not parse credential expiry %r", value)
         return None

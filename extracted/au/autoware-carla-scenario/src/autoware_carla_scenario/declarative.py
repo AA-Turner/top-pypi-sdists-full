@@ -563,7 +563,12 @@ class DeclarativeScenario(BaseScenario):
         if match is None:
             from .route.search import find_route_matches  # noqa: PLC0415
 
-            matches = find_route_matches(spec, lanelet_map, routing_graph)
+            matches = find_route_matches(
+                spec,
+                lanelet_map,
+                routing_graph,
+                lanelet2_path=manager.lanelet2_path if spec.needs_sight else None,
+            )
             if not matches:
                 raise ValueError(
                     f"DeclarativeScenario '{self._document.id}': no route of "
@@ -579,13 +584,16 @@ class DeclarativeScenario(BaseScenario):
             # Unexpanded, the run counts the matches itself (those the ego
             # cannot be placed on included, which an expansion skips).
             self._case_count = len(matches)
-            placed_on = RouteFrame(match, lanelet_map, routing_graph)
+            placed_on = RouteFrame(
+                match, lanelet_map, routing_graph, features=manager.features
+            )
             (spawn_id, spawn_s), goal = ego_placement(
                 placed_on,
                 spec.ego_spawn_s,
                 spec.ego_goal,
                 spec.ego_goal_margin,
                 d_lane=spec.ego_spawn_d_lane,
+                side=spec.ego_spawn_side,
             )
             placed_at = spec.ego_spawn_s
             # The route places the ego along it; across the lane and turned
@@ -668,7 +676,10 @@ class DeclarativeScenario(BaseScenario):
         for index, stop in enumerate(stops):
             pose = resolve_route_pose(
                 RouteLanePose(
-                    ds=stop.ds, offset=stop.offset, anchor=stop.anchor or "start"
+                    ds=stop.ds,
+                    offset=stop.offset,
+                    anchor=stop.anchor or "start",
+                    side=stop.side,
                 ),
                 frame,
             )
@@ -1302,7 +1313,7 @@ def _spawn_pose(entity: Entity) -> Lanelet2Pose:
     spawn = entity.spawn
     return Lanelet2Pose(
         lanelet_id=spawn.lanelet_id,
-        s=spawn.s.value,
+        s=float(spawn.s.value),
         t=spawn.t,
         heading=spawn.heading,
     )

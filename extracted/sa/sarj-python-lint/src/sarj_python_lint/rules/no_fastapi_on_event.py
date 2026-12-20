@@ -47,7 +47,7 @@ class NoFastapiOnEvent(Rule):
         category=RuleCategory.CORRECTNESS,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Decorators on proven FastAPI, APIRouter, Starlette, and Starlette Router values or their `.router` are checked.",
+            "Decorators (`on_event`) and `add_event_handler` calls on proven FastAPI, APIRouter, Starlette, and Starlette Router values or their `.router` are checked (positional or `event_type=` keyword).",
             "Factory-returned applications and dynamically selected event names are intentionally not inferred.",
         ),
         examples={
@@ -97,31 +97,81 @@ def _scope_diagnostics(
     findings: list[Diagnostic] = []
     for statement in statements:
         _update_app_names(statement, app_names, imports)
-        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        findings.extend(
-            Diagnostic(
-                path=path,
-                line=decorator.lineno,
-                col=decorator.col_offset + 1,
-                code="SARJ427",
-                message=(
-                    "FastAPI/Starlette on_event is deprecated. Put startup and shutdown work in an async lifespan "
-                    "context manager and pass it to the application constructor."
-                ),
-            )
-            for decorator in statement.decorator_list
-            if _is_on_event_decorator(decorator, app_names)
-        )
-        findings.extend(
-            _scope_diagnostics(
-                path,
-                statement.body,
-                imports,
-                extra_app_names=_annotated_app_parameters(statement.args, imports),
-            )
-        )
+        findings.extend(_statement_diagnostics(path, statement, app_names, imports))
     return findings
+
+
+def _statement_diagnostics(
+    path: Path,
+    statement: ast.stmt,
+    app_names: AbstractSet[str],
+    imports: ImportIndex,
+) -> list[Diagnostic]:
+    match statement:
+        case ast.Expr(value=value) if _is_add_event_handler_call(value, app_names):
+            return [
+                Diagnostic(
+                    path=path,
+                    line=value.lineno,
+                    col=value.col_offset + 1,
+                    code="SARJ427",
+                    message=(
+                        "FastAPI/Starlette add_event_handler is deprecated. Put startup and shutdown work in an async "
+                        "lifespan context manager and pass it to the application constructor."
+                    ),
+                )
+            ]
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
+            findings = [
+                Diagnostic(
+                    path=path,
+                    line=decorator.lineno,
+                    col=decorator.col_offset + 1,
+                    code="SARJ427",
+                    message=(
+                        "FastAPI/Starlette on_event is deprecated. Put startup and shutdown work in an async lifespan "
+                        "context manager and pass it to the application constructor."
+                    ),
+                )
+                for decorator in statement.decorator_list
+                if _is_on_event_decorator(decorator, app_names)
+            ]
+            findings.extend(
+                _scope_diagnostics(
+                    path,
+                    statement.body,
+                    imports,
+                    extra_app_names=_annotated_app_parameters(statement.args, imports),
+                )
+            )
+            return findings
+        case ast.ClassDef(body=body):
+            return _scope_diagnostics(path, body, imports)
+        case _:
+            return [
+                finding
+                for child_block in _nested_blocks(statement)
+                for finding in _scope_diagnostics(path, child_block, imports, extra_app_names=frozenset(app_names))
+            ]
+
+
+def _nested_blocks(statement: ast.stmt) -> Sequence[Sequence[ast.stmt]]:
+    match statement:
+        case ast.If() | ast.For() | ast.AsyncFor() | ast.While():
+            return (statement.body, statement.orelse)
+        case ast.With() | ast.AsyncWith():
+            return (statement.body,)
+        case ast.Try() | ast.TryStar():
+            return (
+                statement.body,
+                *(handler.body for handler in statement.handlers),
+                statement.orelse,
+                statement.finalbody,
+            )
+        case ast.Match(cases=cases):
+            return tuple(case.body for case in cases)
+        case _:
+            return ()
 
 
 def _update_app_names(statement: ast.stmt, names: set[str], imports: ImportIndex) -> None:
@@ -176,10 +226,23 @@ def _is_on_event_decorator(node: ast.expr, app_names: AbstractSet[str]) -> bool:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "on_event"
         and _is_proven_receiver(node.func.value, app_names)
-        and len(node.args) == 1
-        and isinstance(node.args[0], ast.Constant)
-        and node.args[0].value in _EVENT_NAMES
+        and _event_type_arg(node) in _EVENT_NAMES
     )
+
+
+def _is_add_event_handler_call(node: ast.expr, app_names: AbstractSet[str]) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "add_event_handler"
+        and _is_proven_receiver(node.func.value, app_names)
+        and _event_type_arg(node) in _EVENT_NAMES
+    )
+
+
+def _event_type_arg(call: ast.Call) -> str | None:
+    arg = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == "event_type"), None)
+    return arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
 
 
 def _is_proven_receiver(node: ast.expr, app_names: AbstractSet[str]) -> bool:

@@ -541,6 +541,8 @@ def reference_scores(
         k = _fp4_keys(k, q.shape[-1], key_group)
     elif k.dtype == torch.int8:
         k = _s8_keys(k)
+    elif k.dtype == torch.float8_e4m3fn:
+        k = _fp8_keys(k, q.shape[-1], key_group)
     else:
         k = k.float()
     if key_rope is not None:
@@ -669,6 +671,14 @@ def _s8_slots(x: torch.Tensor) -> torch.Tensor:
     codes = torch.round(g * inv).clamp(-127, 127).to(torch.int8).flatten(-2)
     scales = (amax / 127.0).squeeze(-1).contiguous().view(torch.int8)
     return torch.cat((codes, scales), -1)
+
+
+def _fp8_keys(slots: torch.Tensor, dim: int, group: int) -> torch.Tensor:
+    """FP32 keys from float8_e4m3fn slots (D code bytes + D/group fp32 scales)."""
+    codes = slots[:, :dim].float()
+    n_scales = dim // group
+    scales = slots[:, dim : dim + 4 * n_scales].contiguous().view(torch.uint8).view(torch.float32)
+    return (codes.unflatten(-1, (-1, group)) * scales.unsqueeze(-1)).flatten(-2)
 
 
 def _s8_keys(slots: torch.Tensor) -> torch.Tensor:

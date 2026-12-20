@@ -189,7 +189,8 @@ bool CSRNodeGroupScanState::tryScanCachedTuplesPacked(RelTableScanState& tableSc
     return true;
 }
 
-void CSRNodeGroup::captureLiveScanPin(const UniqLock& lock, CSRNodeGroupScanPin& pin) const {
+void CSRNodeGroup::captureLiveScanPin(const SharedMutexUniqLock& lock,
+    CSRNodeGroupScanPin& pin) const {
     if (!scanPagePin) {
         scanPagePin = PageReclaimDeferral::create();
     }
@@ -202,8 +203,8 @@ void CSRNodeGroup::captureLiveScanPin(const UniqLock& lock, CSRNodeGroupScanPin&
     pin.persistent = persistentChunkGroup;
 }
 
-void CSRNodeGroup::captureRoutedScanPin(const UniqLock& lock, const Transaction* transaction,
-    CSRNodeGroupScanPin& pin) const {
+void CSRNodeGroup::captureRoutedScanPin(const SharedMutexUniqLock& lock,
+    const Transaction* transaction, CSRNodeGroupScanPin& pin) const {
     if (transaction != nullptr) {
         const auto startTS = transaction->getStartTS();
         for (const auto& entry : retainedSnapshots) {
@@ -805,12 +806,34 @@ NodeGroupScanResult CSRNodeGroup::scanCommittedInMemRandom(const Transaction* tr
 
 void CSRNodeGroup::rollbackInsert(row_idx_t startRow) {
     NodeGroup::rollbackInsert(startRow);
-    // appendChunkedCSRGroup mutates csrIndex outside versioned storage. When every
-    // in-memory row is rolled back, drop the index so the next COPY cannot append
-    // onto stale row ranges and inflate counts after a later COMMIT.
+    // append / appendChunkedCSRGroup mutates csrIndex outside versioned storage.
+    // Drop or truncate csrIndex entries >= startRow so later appends cannot collide
+    // with rolled-back row ranges or leave rowIndices unsorted.
+    const auto lock = chunkedGroups.lock();
+    if (!csrIndex) {
+        return;
+    }
     if (startRow == 0) {
-        const auto lock = chunkedGroups.lock();
         csrIndex.reset();
+        return;
+    }
+    auto& index = getCSRIndexForAppend(lock);
+    for (auto& nodeCSRIndex : index.indices) {
+        if (nodeCSRIndex.rowIndices.empty()) {
+            continue;
+        }
+        if (nodeCSRIndex.isSequential) {
+            const auto seqStart = nodeCSRIndex.rowIndices[0];
+            const auto seqLen = nodeCSRIndex.rowIndices[1];
+            if (seqStart >= startRow) {
+                nodeCSRIndex.clear();
+            } else if (seqStart + seqLen > startRow) {
+                nodeCSRIndex.rowIndices[1] = startRow - seqStart;
+            }
+        } else {
+            std::erase_if(nodeCSRIndex.rowIndices,
+                [startRow](row_idx_t row) { return row != INVALID_ROW_IDX && row >= startRow; });
+        }
     }
 }
 
@@ -848,7 +871,7 @@ void CSRNodeGroup::append(const Transaction* transaction, const std::vector<colu
 
 // A scan pins the index under the group lock (captureLiveScanPin) and reads it without the lock,
 // so an append edits it under the lock, and edits a copy when a scan holds it.
-CSRIndex& CSRNodeGroup::getCSRIndexForAppend(const UniqLock& /*lock*/) {
+CSRIndex& CSRNodeGroup::getCSRIndexForAppend(const SharedMutexUniqLock& /*lock*/) {
     if (!csrIndex) {
         csrIndex = std::make_shared<CSRIndex>();
     } else if (csrIndex.use_count() > 1) {
@@ -891,21 +914,32 @@ void CSRNodeGroup::updateCSRIndex(CSRIndex& index, offset_t boundNodeOffsetInGro
             nodeCSRIndex.rowIndices[1] = length;
         }
     } else {
+        // In the common single-writer append path, startRow exceeds all existing
+        // rowIndices, so push_back preserves sorted order in O(length) time instead
+        // of re-sorting on every append (which made N appends to one node O(N^2 log N);
+        // see #1750). Fall back to sorting only if an out-of-order append occurs (e.g.
+        // concurrent writers acquiring chunkedGroups.lock() out of startRow order).
         nodeCSRIndex.isSequential = false;
+        const bool alreadySorted =
+            nodeCSRIndex.rowIndices.empty() || nodeCSRIndex.rowIndices.back() < startRow;
         for (auto j = 0u; j < length; j++) {
             nodeCSRIndex.rowIndices.push_back(startRow + j);
         }
-        std::sort(nodeCSRIndex.rowIndices.begin(), nodeCSRIndex.rowIndices.end());
+        if (!alreadySorted) {
+            std::sort(nodeCSRIndex.rowIndices.begin(), nodeCSRIndex.rowIndices.end());
+        }
     }
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const): Semantically non-const.
 void CSRNodeGroup::update(const Transaction* transaction, CSRNodeGroupScanSource source,
-    row_idx_t rowIdxInGroup, column_id_t columnID, const ValueVector& propertyVector) {
+    row_idx_t rowIdxInGroup, column_id_t columnID, const ValueVector& propertyVector,
+    const VersionRecordHandler* versionRecordHandler) {
     switch (source) {
     case CSRNodeGroupScanSource::COMMITTED_PERSISTENT: {
         DASSERT(persistentChunkGroup);
-        return persistentChunkGroup->update(transaction, rowIdxInGroup, columnID, propertyVector);
+        return persistentChunkGroup->update(transaction, rowIdxInGroup, columnID, propertyVector,
+            versionRecordHandler);
     }
     case CSRNodeGroupScanSource::COMMITTED_IN_MEMORY: {
         DASSERT(csrIndex);
@@ -918,7 +952,8 @@ void CSRNodeGroup::update(const Transaction* transaction, CSRNodeGroupScanSource
             return;
         }
         const auto chunkedGroup = chunkedGroups.getGroup(lock, chunkIdx);
-        return chunkedGroup->update(transaction, rowInChunk, columnID, propertyVector);
+        return chunkedGroup->update(transaction, rowInChunk, columnID, propertyVector,
+            versionRecordHandler);
     }
     default: {
         UNREACHABLE_CODE;
@@ -927,6 +962,40 @@ void CSRNodeGroup::update(const Transaction* transaction, CSRNodeGroupScanSource
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const): Semantically non-const.
+bool CSRNodeGroup::lookupRow(const Transaction* transaction, CSRNodeGroupScanSource source,
+    row_idx_t rowIdxInGroup, const TableScanState& state, NodeGroupScanState& nodeGroupScanState,
+    sel_t posInOutput) const {
+    switch (source) {
+    case CSRNodeGroupScanSource::COMMITTED_PERSISTENT: {
+        DASSERT(persistentChunkGroup);
+        for (auto i = 0u; i < state.columnIDs.size(); ++i) {
+            if (state.columnIDs[i] == INVALID_COLUMN_ID ||
+                state.columnIDs[i] == ROW_IDX_COLUMN_ID) {
+                continue;
+            }
+            persistentChunkGroup->getColumnChunk(state.columnIDs[i])
+                .initializeScanState(nodeGroupScanState.chunkStates[i], state.columns[i]);
+        }
+        return persistentChunkGroup->lookup(transaction, state, nodeGroupScanState, rowIdxInGroup,
+            posInOutput);
+    }
+    case CSRNodeGroupScanSource::COMMITTED_IN_MEMORY: {
+        auto [chunkIdx, rowInChunk] = StorageUtils::getQuotientRemainder(rowIdxInGroup,
+            StorageConfig::CHUNKED_NODE_GROUP_CAPACITY);
+        const auto lock = chunkedGroups.lock();
+        if (chunkIdx >= chunkedGroups.getNumGroups(lock)) {
+            return false;
+        }
+        const auto chunkedGroup = chunkedGroups.getGroup(lock, chunkIdx);
+        return chunkedGroup->lookup(transaction, state, nodeGroupScanState, rowInChunk,
+            posInOutput);
+    }
+    default: {
+        return false;
+    }
+    }
+}
+
 bool CSRNodeGroup::delete_(const Transaction* transaction, CSRNodeGroupScanSource source,
     row_idx_t rowIdxInGroup) {
     switch (source) {
@@ -951,6 +1020,31 @@ bool CSRNodeGroup::delete_(const Transaction* transaction, CSRNodeGroupScanSourc
         return false;
     }
     }
+}
+
+bool CSRNodeGroup::isCommittedRowDeleted(const Transaction* transaction,
+    CSRNodeGroupScanSource source, row_idx_t rowIdxInGroup) const {
+    switch (source) {
+    case CSRNodeGroupScanSource::COMMITTED_PERSISTENT: {
+        DASSERT(persistentChunkGroup);
+        return persistentChunkGroup->isDeleted(transaction, rowIdxInGroup);
+    }
+    case CSRNodeGroupScanSource::COMMITTED_IN_MEMORY: {
+        auto [chunkIdx, rowInChunk] = StorageUtils::getQuotientRemainder(rowIdxInGroup,
+            StorageConfig::CHUNKED_NODE_GROUP_CAPACITY);
+        const auto lock = chunkedGroups.lock();
+        // Like delete_ and update, treat a stale index as a missing row (#611).
+        if (chunkIdx >= chunkedGroups.getNumGroups(lock)) {
+            return true;
+        }
+        return chunkedGroups.getGroup(lock, chunkIdx)->isDeleted(transaction, rowInChunk);
+    }
+    case CSRNodeGroupScanSource::UNCOMMITTED:
+    case CSRNodeGroupScanSource::NONE: {
+        UNREACHABLE_CODE;
+    }
+    }
+    UNREACHABLE_CODE;
 }
 
 void CSRNodeGroup::addColumn(TableAddColumnState& addColumnState, PageAllocator* pageAllocator,
@@ -1152,7 +1246,8 @@ void CSRNodeGroup::checkpoint(MemoryManager&, NodeGroupCheckpointState& state) {
     }
 }
 
-void CSRNodeGroup::reclaimStorage(PageAllocator& pageAllocator, const UniqLock& lock) const {
+void CSRNodeGroup::reclaimStorage(PageAllocator& pageAllocator,
+    const SharedMutexUniqLock& lock) const {
     NodeGroup::reclaimStorage(pageAllocator, lock);
     if (persistentChunkGroup) {
         persistentChunkGroup->reclaimStorage(pageAllocator);
@@ -1177,7 +1272,8 @@ static std::unique_ptr<ChunkedCSRNodeGroup> createNewPersistentChunkGroup(
     return newGroup;
 }
 
-void CSRNodeGroup::checkpointInMemAndOnDisk(const UniqLock& lock, NodeGroupCheckpointState& state) {
+void CSRNodeGroup::checkpointInMemAndOnDisk(const SharedMutexUniqLock& lock,
+    NodeGroupCheckpointState& state) {
     // TODO(Guodong): Should skip early here if no changes in the node group, so we avoid scanning
     // the csr header. Case: No insertions/deletions in persistent chunk and no in-mem chunks.
     auto& csrState = state.cast<CSRNodeGroupCheckpointState>();
@@ -1247,7 +1343,7 @@ void CSRNodeGroup::checkpointInMemAndOnDisk(const UniqLock& lock, NodeGroupCheck
     finalizeCheckpoint(lock);
 }
 
-std::vector<CSRRegion> CSRNodeGroup::collectLeafRegionsAndCSRLength(const UniqLock& lock,
+std::vector<CSRRegion> CSRNodeGroup::collectLeafRegionsAndCSRLength(const SharedMutexUniqLock& lock,
     const CSRNodeGroupCheckpointState& csrState) const {
     std::vector<CSRRegion> leafRegions;
     constexpr auto numLeafRegions =
@@ -1274,7 +1370,24 @@ void CSRNodeGroup::redistributeCSRRegions(const CSRNodeGroupCheckpointState& csr
     csrState.newHeader->finalizeCSRRegionEndOffsets(rightCSROffsetOfRegions);
 }
 
-void CSRNodeGroup::checkpointColumn(const UniqLock& lock, idx_t columnIdx,
+// Repacking may move a gap, but no list may change its rows.
+[[maybe_unused]] static bool keepsCSRLists(const InMemChunkedCSRHeader& oldHeader,
+    const InMemChunkedCSRHeader& newHeader, const CSRRegion& region) {
+    for (auto nodeOffset = region.leftNodeOffset; nodeOffset <= region.rightNodeOffset;
+         nodeOffset++) {
+        const auto length = oldHeader.getCSRLength(nodeOffset);
+        if (length != newHeader.getCSRLength(nodeOffset)) {
+            return false;
+        }
+        if (length > 0 &&
+            oldHeader.getStartCSROffset(nodeOffset) != newHeader.getStartCSROffset(nodeOffset)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void CSRNodeGroup::checkpointColumn(const SharedMutexUniqLock& lock, idx_t columnIdx,
     const CSRNodeGroupCheckpointState& csrState, const std::vector<CSRRegion>& regions) const {
     // csrState.columns and CSRRegion::hasUpdates are positional; the persistent group is indexed
     // by column ID.
@@ -1284,7 +1397,9 @@ void CSRNodeGroup::checkpointColumn(const UniqLock& lock, idx_t columnIdx,
     chunkCheckpointStates.reserve(regions.size());
     for (auto& region : regions) {
         if (!region.needCheckpointColumn(columnIdx)) {
-            // Skip checkpoint for the column if it has no changes in the region.
+            // Skip checkpoint for the column if it has no changes in the region. Its rows stay
+            // where they are, so the region's lists must not have moved.
+            DASSERT(keepsCSRLists(*csrState.oldHeader, *csrState.newHeader, region));
             continue;
         }
         auto regionCheckpointStates =
@@ -1500,9 +1615,9 @@ static void fillCSRGaps(CheckpointReadCursor& readCursor, CheckpointWriteCursor&
     readCursor.advance(numOldGapsRemaining);
 }
 
-std::vector<ChunkCheckpointState> CSRNodeGroup::checkpointColumnInRegion(const UniqLock& lock,
-    column_id_t columnID, Column* column, const CSRNodeGroupCheckpointState& csrState,
-    const CSRRegion& region) const {
+std::vector<ChunkCheckpointState> CSRNodeGroup::checkpointColumnInRegion(
+    const SharedMutexUniqLock& lock, column_id_t columnID, Column* column,
+    const CSRNodeGroupCheckpointState& csrState, const CSRRegion& region) const {
     const auto* txn = csrState.transaction ? csrState.transaction : &DUMMY_CHECKPOINT_TRANSACTION;
     const auto leftCSROffset = csrState.oldHeader->getStartCSROffset(region.leftNodeOffset);
     DASSERT(leftCSROffset == csrState.newHeader->getStartCSROffset(region.leftNodeOffset));
@@ -1589,13 +1704,13 @@ void CSRNodeGroup::checkpointCSRHeaderColumns(const CSRNodeGroupCheckpointState&
         csrState.pageAllocator);
 }
 
-void CSRNodeGroup::collectRegionChangesAndUpdateHeaderLength(const UniqLock& lock,
+void CSRNodeGroup::collectRegionChangesAndUpdateHeaderLength(const SharedMutexUniqLock& lock,
     CSRRegion& region, const CSRNodeGroupCheckpointState& csrState) const {
     collectInMemRegionChangesAndUpdateHeaderLength(lock, region, csrState);
     collectOnDiskRegionChangesAndUpdateHeaderLength(lock, region, csrState);
 }
 
-void CSRNodeGroup::collectInMemRegionChangesAndUpdateHeaderLength(const UniqLock& lock,
+void CSRNodeGroup::collectInMemRegionChangesAndUpdateHeaderLength(const SharedMutexUniqLock& lock,
     CSRRegion& region, const CSRNodeGroupCheckpointState& csrState) const {
     const auto* txn = csrState.transaction ? csrState.transaction : &DUMMY_CHECKPOINT_TRANSACTION;
     row_idx_t numInsertionsInRegion = 0u;
@@ -1637,7 +1752,7 @@ void CSRNodeGroup::collectInMemRegionChangesAndUpdateHeaderLength(const UniqLock
     region.sizeChange += static_cast<int64_t>(numInsertionsInRegion);
 }
 
-void CSRNodeGroup::collectOnDiskRegionChangesAndUpdateHeaderLength(const UniqLock&,
+void CSRNodeGroup::collectOnDiskRegionChangesAndUpdateHeaderLength(const SharedMutexUniqLock&,
     CSRRegion& region, const CSRNodeGroupCheckpointState& csrState) const {
     collectPersistentUpdatesInRegion(region, csrState);
     int64_t numDeletionsInRegion = 0u;
@@ -1669,7 +1784,7 @@ void CSRNodeGroup::collectPersistentUpdatesInRegion(CSRRegion& region,
     for (auto i = 0u; i < csrState.columnIDs.size(); i++) {
         auto columnID = csrState.columnIDs[i];
         if (persistentChunkGroup->hasAnyUpdates(txn, columnID, leftCSROffset,
-                rightCSROffset - leftCSROffset + 1)) {
+                rightCSROffset - leftCSROffset)) {
             region.hasUpdates[i] = true;
         }
     }
@@ -1697,7 +1812,8 @@ static DataChunk initScanDataChunk(const CSRNodeGroupCheckpointState& csrState,
     return dataChunk;
 }
 
-void CSRNodeGroup::checkpointInMemOnly(const UniqLock& lock, NodeGroupCheckpointState& state) {
+void CSRNodeGroup::checkpointInMemOnly(const SharedMutexUniqLock& lock,
+    NodeGroupCheckpointState& state) {
     const auto* txn = state.transaction ? state.transaction : &DUMMY_CHECKPOINT_TRANSACTION;
     auto numRels = 0u;
     for (auto& chunkedGroup : chunkedGroups.getAllGroups(lock)) {
@@ -1813,7 +1929,7 @@ void CSRNodeGroup::checkpointInMemOnly(const UniqLock& lock, NodeGroupCheckpoint
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const): Semantically non-const.
-void CSRNodeGroup::populateCSRLengthInMemOnly(const UniqLock& lock, offset_t numNodes,
+void CSRNodeGroup::populateCSRLengthInMemOnly(const SharedMutexUniqLock& lock, offset_t numNodes,
     const CSRNodeGroupCheckpointState& csrState) {
     const auto* txn = csrState.transaction ? csrState.transaction : &DUMMY_CHECKPOINT_TRANSACTION;
     for (auto offset = 0u; offset < numNodes; offset++) {
@@ -1860,6 +1976,14 @@ std::vector<CSRRegion> CSRNodeGroup::mergeRegionsToCheckpoint(
     while (leafRegionIdx < numLeafRegions) {
         auto region = leafRegions[leafRegionIdx];
         if (!region.needCheckpoint()) {
+            leafRegionIdx++;
+            continue;
+        }
+        if (!region.hasDeletionsOrInsertions()) {
+            // Updates don't change the region's size, so it never needs a wider region, and its
+            // lists must keep their rows: checkpointColumn rewrites only its updated columns. A
+            // later region that does grow may still absorb it below, with every column rewritten.
+            mergedRegions.push_back(region);
             leafRegionIdx++;
             continue;
         }
@@ -1915,7 +2039,7 @@ bool CSRNodeGroup::isWithinDensityBound(const InMemChunkedCSRHeader& header,
     return ratio <= getHighDensity(region.level);
 }
 
-void CSRNodeGroup::finalizeCheckpoint(const UniqLock& lock) {
+void CSRNodeGroup::finalizeCheckpoint(const SharedMutexUniqLock& lock) {
     // Clean up versions and in mem chunked groups.
     if (persistentChunkGroup) {
         persistentChunkGroup->resetNumRowsFromChunks();

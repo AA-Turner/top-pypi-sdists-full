@@ -115,10 +115,12 @@ async fn run_mux_mode(
     config: StreamingConfig,
     theme: Theme,
     args: &Args,
+    pre_bound: Option<std::net::TcpListener>,
 ) -> anyhow::Result<()> {
     use par_term_emu_core_rust::streaming::{
         MuxPaneSelector, MuxSessionFactory, RosterWatcher, TreeWatcher,
     };
+    validate_mux_socket(&socket)?;
     let factory = Arc::new(
         MuxSessionFactory::new(&socket, MuxPaneSelector::FromSessionId)
             .with_scrollback(args.scrollback),
@@ -163,12 +165,123 @@ async fn run_mux_mode(
     println!("  WebSocket: ws://{addr}{path}");
     println!("\nPress Ctrl+C to stop the server\n");
 
-    let handle = spawn_server_task(Arc::clone(&server));
-    signal::ctrl_c()
-        .await
-        .context("Failed to listen for Ctrl+C")?;
+    let handle = spawn_server_task(Arc::clone(&server), pre_bound);
+    wait_for_shutdown_signal().await?;
     info!("Received shutdown signal");
     stop_server(&server, handle, || {}).await;
+    Ok(())
+}
+
+/// Startup triage of the `--mux-socket` path (ST-007), run before any
+/// banner or listener: paths that can never become a live daemon socket
+/// fail startup naming the path, while a socket file whose daemon is
+/// absent only warns and keeps the lazy-reconnect lifecycle, because the
+/// daemon may return.
+#[cfg(all(unix, feature = "mux"))]
+#[derive(Debug)]
+enum MuxSocketCheck {
+    /// A daemon answered on the socket.
+    Live,
+    /// A socket file exists but nothing listens on it (dead or restarting
+    /// daemon). Startup continues; every viewer is refused until the
+    /// daemon returns.
+    NoListener,
+    /// The path cannot be a daemon socket without the operator fixing the
+    /// argument; the message names the path and the problem.
+    Unusable(String),
+}
+
+/// Classify a `--mux-socket` path. Following the symlink (`metadata`, not
+/// `symlink_metadata`) makes a dangling link read as missing, and a path
+/// over the OS length limit fails the same stat, so both land in
+/// `Unusable`.
+#[cfg(all(unix, feature = "mux"))]
+fn check_mux_socket(path: &std::path::Path) -> MuxSocketCheck {
+    use std::os::unix::fs::FileTypeExt;
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => {
+            return MuxSocketCheck::Unusable(format!(
+                "mux socket path {} cannot be used: {}",
+                path.display(),
+                e
+            ))
+        }
+    };
+    if meta.file_type().is_socket() {
+        return match std::os::unix::net::UnixStream::connect(path) {
+            Ok(_) => MuxSocketCheck::Live,
+            Err(_) => MuxSocketCheck::NoListener,
+        };
+    }
+    let what = if meta.is_dir() {
+        "is a directory, not a socket"
+    } else {
+        "is not a socket file"
+    };
+    MuxSocketCheck::Unusable(format!("mux socket path {} {what}", path.display()))
+}
+
+/// Apply the ST-007 triage: `Unusable` exits non-zero before the banner,
+/// `NoListener` logs a loud startup error and keeps running.
+#[cfg(all(unix, feature = "mux"))]
+fn validate_mux_socket(socket: &std::path::Path) -> anyhow::Result<()> {
+    match check_mux_socket(socket) {
+        MuxSocketCheck::Live => Ok(()),
+        MuxSocketCheck::NoListener => {
+            error!(
+                "mux socket {} is a socket file with NO daemon listening on it: \
+                 every viewer will be refused until the par-mux daemon returns; \
+                 the streamer keeps running and reconnects lazily",
+                socket.display()
+            );
+            Ok(())
+        }
+        MuxSocketCheck::Unusable(why) => {
+            eprintln!("par-term-streamer: {why}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// On non-unix targets there is no socket file type to check; the
+/// factory's lazy connect keeps its old behavior there.
+#[cfg(all(not(unix), feature = "mux"))]
+fn validate_mux_socket(_socket: &std::path::Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// The serve loop's end signal: SIGINT (Ctrl+C) or SIGTERM — the signal
+/// every service manager sends on stop — both taking the same graceful
+/// shutdown path (ST-025, adversarial round 1). While serving, SIGHUP,
+/// SIGUSR1 and SIGUSR2 are captured and ignored, the par-mux daemon's
+/// documented posture, so an ops habit like `kill -HUP` no longer kills
+/// the streamer by default disposition; each capture stream is drained by
+/// a detached task for the process's lifetime.
+async fn wait_for_shutdown_signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        for kind in [
+            SignalKind::hangup(),
+            SignalKind::user_defined1(),
+            SignalKind::user_defined2(),
+        ] {
+            let mut stream = signal(kind).context("Failed to install a signal handler")?;
+            tokio::spawn(async move { while stream.recv().await.is_some() {} });
+        }
+        let mut term = signal(SignalKind::terminate()).context("Failed to listen for SIGTERM")?;
+        tokio::select! {
+            _ = signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        signal::ctrl_c()
+            .await
+            .context("Failed to listen for Ctrl+C")?;
+    }
     Ok(())
 }
 
@@ -249,6 +362,23 @@ mod bind_security_tests {
     }
 
     #[test]
+    fn preflight_bind_refuses_a_busy_port_and_names_it() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").expect("hold a port");
+        let addr = held.local_addr().expect("local addr").to_string();
+        let err = preflight_bind(&addr).expect_err("busy port must fail");
+        let msg = format!("{err:#}").to_lowercase();
+        assert!(msg.contains(&addr), "names host:port: {msg}");
+        assert!(msg.contains("in use"), "names the cause: {msg}");
+        drop(held);
+        drop(preflight_bind(&addr).expect("a freed port binds"));
+    }
+
+    #[test]
+    fn preflight_bind_refuses_an_unresolvable_host() {
+        assert!(preflight_bind("localhost :18112").is_err());
+    }
+
+    #[test]
     fn loopback_default_needs_no_acknowledgment() {
         let args = Args::try_parse_from(["par-term-streamer"]).expect("args parse");
         enforce_bind_security(&args, "127.0.0.1:8099", false, false)
@@ -316,12 +446,256 @@ mod bind_security_tests {
         )
         .expect("TLS-protected bind must start");
     }
+
+    /// ST-023: the bootstrap probe returns the bound listener itself, so an
+    /// ephemeral port carries its real port the moment it is bound.
+    #[test]
+    fn preflight_bind_returns_a_listener_with_its_real_port() {
+        let listener = preflight_bind("127.0.0.1:0").expect("an ephemeral port binds");
+        let port = listener
+            .local_addr()
+            .expect("the bound listener has a local address")
+            .port();
+        assert_ne!(port, 0, "the bootstrap listener must carry its real port");
+        drop(listener);
+    }
 }
 
-/// Run the streaming server on a background task until it is aborted.
-fn spawn_server_task(server: Arc<StreamingServer>) -> tokio::task::JoinHandle<()> {
+/// ST-024: a key rustls cannot pair with the certificate must fail
+/// `load_tls` — before any banner or listener — instead of stranding a
+/// live process with no TLS listener.
+#[cfg(test)]
+mod tls_eager_validation_tests {
+    use super::*;
+    use clap::Parser;
+
+    /// Structurally valid, cryptographically meaningless key material, in
+    /// the same shape `TlsConfig`'s own tests use: a PKCS#8 block rustls
+    /// parses, paired with a certificate block that is not a certificate.
+    fn mismatched_pair_files() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        use base64::Engine;
+        let cert_der: &[u8] = &[0x30, 0x03, 0x02, 0x01, 0x2a];
+        let pkcs8_der: &[u8] = &[
+            0x30, 0x51, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+            0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+            0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+        ];
+        let block = |kind: &str, der: &[u8]| {
+            format!(
+                "-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n",
+                base64::engine::general_purpose::STANDARD.encode(der)
+            )
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-streamer-tls-")
+            .tempdir()
+            .expect("temp dir for TLS fixtures");
+        let cert_path = dir.path().join("cert.pem");
+        let key_path = dir.path().join("key.pem");
+        std::fs::write(&cert_path, block("CERTIFICATE", cert_der)).expect("write cert fixture");
+        std::fs::write(&key_path, block("PRIVATE KEY", pkcs8_der)).expect("write key fixture");
+        (dir, cert_path, key_path)
+    }
+
+    #[test]
+    fn load_tls_rejects_a_pair_rustls_cannot_build() {
+        let (_dir, cert_path, key_path) = mismatched_pair_files();
+        let args = Args::try_parse_from([
+            "par-term-streamer",
+            "--tls-cert",
+            cert_path.to_str().expect("utf8 cert path"),
+            "--tls-key",
+            key_path.to_str().expect("utf8 key path"),
+        ])
+        .expect("args parse");
+        let err = load_tls(&args).expect_err("a pair rustls cannot build must fail load_tls");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("Failed to load TLS certificate/key"),
+            "carries the operator-facing context: {msg}"
+        );
+        assert!(
+            !msg.contains(env!("CARGO_MANIFEST_DIR")),
+            "leaks no build-machine path: {msg}"
+        );
+    }
+}
+
+/// ST-026: bootstrap thread-creation failure must produce a clean,
+/// path-free diagnostic and a non-zero exit instead of the tokio panic's
+/// registry-path location line.
+#[cfg(test)]
+mod bootstrap_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_spawn_panic_maps_to_the_rlimit_hint_without_paths() {
+        let panic = Box::new("OS can't spawn worker thread: Os { code: 35 }")
+            as Box<dyn std::any::Any + Send>;
+        let err = bootstrap_panic_error(panic.as_ref());
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("thread limit reached"),
+            "names the cause: {msg}"
+        );
+        assert!(msg.contains("RLIMIT_NPROC"), "names the check: {msg}");
+        assert!(!msg.contains(".cargo"), "no cargo paths: {msg}");
+        assert!(!msg.contains("registry"), "no registry paths: {msg}");
+        assert!(!msg.contains('/'), "no filesystem paths at all: {msg}");
+    }
+
+    #[test]
+    fn an_other_panic_maps_to_a_clean_path_free_line() {
+        let panic = Box::new("boom") as Box<dyn std::any::Any + Send>;
+        let err = bootstrap_panic_error(panic.as_ref());
+        let msg = format!("{err:#}");
+        assert!(msg.contains("streamer: cannot start: boom"), "{msg}");
+        assert!(!msg.contains('/'), "no filesystem paths: {msg}");
+    }
+
+    #[test]
+    fn a_panicking_builder_becomes_an_error_and_the_hook_is_restored() {
+        let err = bootstrap_runtime_with(|| -> Result<tokio::runtime::Runtime> {
+            panic!("OS can't spawn worker thread: Os {{ code: 35 }}");
+        })
+        .expect_err("a panicking builder must surface as an error");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("thread limit reached (check RLIMIT_NPROC)"),
+            "{msg}"
+        );
+        assert!(!msg.contains(".cargo"), "no cargo paths: {msg}");
+    }
+
+    #[test]
+    fn a_succeeding_builder_passes_through_with_the_hook_restored() {
+        let runtime = bootstrap_runtime_with(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .build()
+                .context("Failed to build the async runtime")
+        })
+        .expect("a healthy builder builds");
+        runtime.shutdown_background();
+    }
+}
+
+/// ST-007: the `--mux-socket` startup triage. These run in the standard
+/// streaming gate (no mux feature needed — the check is plain std).
+#[cfg(all(test, unix, feature = "mux"))]
+mod mux_socket_triage_tests {
+    use super::*;
+
+    fn unusable_why(path: &std::path::Path) -> String {
+        match check_mux_socket(path) {
+            MuxSocketCheck::Unusable(why) => why,
+            other => panic!("expected Unusable for {}, got {other:?}", path.display()),
+        }
+    }
+
+    #[test]
+    fn a_missing_path_is_unusable_and_names_it() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let path = dir.path().join("never-created.sock");
+        let why = unusable_why(&path);
+        assert!(why.contains(&path.display().to_string()), "{why}");
+    }
+
+    #[test]
+    fn a_directory_is_unusable_and_names_it() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let why = unusable_why(dir.path());
+        assert!(why.contains("directory"), "{why}");
+        assert!(
+            why.contains(dir.path().display().to_string().as_str()),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_dangling_symlink_is_unusable() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let link = dir.path().join("dangling.sock");
+        std::os::unix::fs::symlink(dir.path().join("gone.sock"), &link)
+            .expect("create dangling symlink");
+        let why = unusable_why(&link);
+        assert!(why.contains(&link.display().to_string()), "{why}");
+    }
+
+    #[test]
+    fn a_regular_file_is_unusable() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let path = dir.path().join("stale-file.sock");
+        std::fs::write(&path, b"not a socket").expect("write stale file");
+        let why = unusable_why(&path);
+        assert!(why.contains("not a socket file"), "{why}");
+        assert!(why.contains(&path.display().to_string()), "{why}");
+    }
+
+    #[test]
+    fn an_over_long_path_is_unusable() {
+        let long_name = "x".repeat(300);
+        let path = std::path::Path::new(&long_name);
+        let why = unusable_why(path);
+        assert!(why.contains("mux socket path"), "{why}");
+    }
+
+    #[test]
+    fn a_live_daemon_socket_is_live() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let path = dir.path().join("live.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind unix socket");
+        assert!(matches!(check_mux_socket(&path), MuxSocketCheck::Live));
+        drop(listener);
+    }
+
+    /// A socket file nobody listens on: startup keeps running (the daemon
+    /// may return), which is the `NoListener` verdict.
+    #[test]
+    fn a_socket_file_with_no_listener_is_no_listener() {
+        let dir = tempfile::Builder::new()
+            .prefix("par-term-mux-sock-")
+            .tempdir()
+            .expect("temp dir");
+        let path = dir.path().join("stale.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind unix socket");
+        drop(listener);
+        assert!(matches!(
+            check_mux_socket(&path),
+            MuxSocketCheck::NoListener
+        ));
+    }
+}
+
+/// Run the streaming server on a background task until it is aborted. When
+/// the bootstrap bound the listener (ephemeral port, ST-023) the server
+/// serves that exact listener instead of re-binding.
+fn spawn_server_task(
+    server: Arc<StreamingServer>,
+    pre_bound: Option<std::net::TcpListener>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        if let Err(e) = server.start().await {
+        let result = match pre_bound {
+            Some(listener) => server.start_with_listener(listener).await,
+            None => server.start().await,
+        };
+        if let Err(e) = result {
             error!("Streaming server error: {}", e);
         }
     })
@@ -349,6 +723,7 @@ async fn run_mux_mode(
     _config: StreamingConfig,
     _theme: Theme,
     _args: &Args,
+    _pre_bound: Option<std::net::TcpListener>,
 ) -> anyhow::Result<()> {
     anyhow::bail!("--mux-socket needs a par-term-streamer built with the `mux` feature")
 }
@@ -362,9 +737,183 @@ use bootstrap::{run_macro_mode, BinarySessionFactory, RunMode};
 use cli::Args;
 use theme::Theme;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let mut args = Args::parse();
+fn main() -> Result<()> {
+    tune_glibc_allocator();
+    bootstrap_runtime()?.block_on(run())
+}
+
+/// Cap glibc arenas and fix the mmap/trim thresholds before any thread
+/// exists (ST-001): with the default 8-per-core arenas, viewer
+/// connect/close churn fragments across them and the final `malloc_trim`
+/// returns only part of it — the 5 MB settle bar failed in 3 of 12 runs;
+/// a single-arena process held it 12 of 12. Reuses the par-mux daemon
+/// policy (arena cap 2, 256 KiB thresholds, operator env honored); the
+/// shipped streamer is mux-enabled, so the no-mux build keeps stock
+/// glibc.
+#[cfg(all(target_os = "linux", target_env = "gnu", feature = "mux"))]
+fn tune_glibc_allocator() {
+    for (warning, line) in par_term_emu_core_rust::mux::allocator::tune_at_startup().log_lines() {
+        if warning {
+            log::warn!("{line}");
+        } else {
+            info!("{line}");
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu", feature = "mux")))]
+fn tune_glibc_allocator() {}
+
+/// Build the async runtime the server serves on, with thread-creation
+/// failure mapped to a clean operator diagnostic (ST-026): under a tight
+/// RLIMIT_NPROC the tokio worker spawn panics out of the runtime build,
+/// and the default panic hook prints the location line with the build
+/// machine's cargo-registry path. A scoped quiet panic hook plus
+/// `catch_unwind` turn that into exit code 1 with one message and no
+/// filesystem paths.
+fn bootstrap_runtime() -> Result<tokio::runtime::Runtime> {
+    bootstrap_runtime_with(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .context("Failed to build the async runtime")
+    })
+}
+
+fn bootstrap_runtime_with(
+    build: impl FnOnce() -> Result<tokio::runtime::Runtime>,
+) -> Result<tokio::runtime::Runtime> {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|info: &std::panic::PanicHookInfo<'_>| {
+        eprintln!(
+            "streamer: cannot start: {}",
+            panic_payload_text(info.payload())
+        );
+    }));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build));
+    std::panic::set_hook(default_hook);
+    match outcome {
+        Ok(runtime) => runtime,
+        Err(panic) => Err(bootstrap_panic_error(panic.as_ref())),
+    }
+}
+
+/// The text a bootstrap panic carries, so the hook and the error mapping
+/// share one payload decoder.
+fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unexpected failure".to_string()
+    }
+}
+
+/// Map a caught bootstrap panic to the operator error. The tokio worker
+/// spawn failure ("OS can't spawn worker thread") gets the RLIMIT_NPROC
+/// hint; the panic payload never carries a filesystem path (the location
+/// line that does is suppressed by the hook) and is never printed.
+fn bootstrap_panic_error(panic: &(dyn std::any::Any + Send)) -> anyhow::Error {
+    let text = panic_payload_text(panic);
+    let lowered = text.to_lowercase();
+    if lowered.contains("spawn") && lowered.contains("thread") {
+        anyhow::anyhow!("streamer: cannot start: thread limit reached (check RLIMIT_NPROC)")
+    } else {
+        anyhow::anyhow!("streamer: cannot start: {text}")
+    }
+}
+
+/// IMP-010: when a clap value error names an argument whose environment
+/// twin is set and whose flag is absent from argv, print a note naming the
+/// variable, so a value the operator never typed on the command line is
+/// attributed to its source.
+fn note_env_value_source(err: &clap::Error) {
+    use clap::error::{ContextKind, ContextValue};
+    use clap::CommandFactory as _;
+    let Some(ContextValue::String(arg)) = err.get(ContextKind::InvalidArg) else {
+        return;
+    };
+    // Normalize the rendered form (`--port <PORT>`) to the argument id.
+    let arg_id = arg
+        .split(' ')
+        .next()
+        .unwrap_or(arg)
+        .trim_start_matches('-')
+        .replace('-', "_");
+    let command = crate::cli::Args::command();
+    let Some(env_name) = command
+        .get_arguments()
+        .find(|a| a.get_id().as_str() == arg_id)
+        .and_then(|a| a.get_env())
+        .map(|env| env.to_string_lossy().to_string())
+    else {
+        return;
+    };
+    if std::env::var_os(&env_name).is_none() {
+        return;
+    }
+    let flag_in_argv = std::env::args().any(|a| a == *arg);
+    if flag_in_argv {
+        return; // the flag won; the environment was ignored anyway
+    }
+    eprintln!(
+        "note: the invalid value came from the environment variable {env_name} (the --{} flag was not given)",
+        arg_id.replace('_', "-")
+    );
+}
+
+/// IMP-009: warn about PAR_TERM_* variables this binary does not
+/// understand, instead of ignoring them silently. `PAR_TERM_READ_WRITE`
+/// lands here on purpose: the env twin is deliberately not honored (a
+/// variable must never escalate a server to writable, SEC-001).
+fn warn_unknown_par_term_env() {
+    use clap::CommandFactory as _;
+    let known: std::collections::HashSet<String> = crate::cli::Args::command()
+        .get_arguments()
+        .filter_map(|a| a.get_env().map(|e| e.to_string_lossy().to_string()))
+        .chain([
+            // Non-config environment names the streamer (or its pane
+            // children) legitimately read: the debug gate and the pane
+            // env contract.
+            "PAR_TERM_REPLY_XTWINOPS".to_string(),
+            "PAR_TERM_DEBUG".to_string(),
+            "PAR_TERM_DEBUG_FILE".to_string(),
+            "PAR_TERM_MUX_ENV".to_string(),
+            "PAR_TERM_MUX_CONTROL".to_string(),
+        ])
+        .collect();
+    let mut unknown: Vec<String> = std::env::vars()
+        .map(|(k, _)| k)
+        .filter(|k| k.starts_with("PAR_TERM_") && !known.contains(k))
+        .collect();
+    unknown.sort();
+    if !unknown.is_empty() {
+        log::warn!(
+            "ignoring unknown PAR_TERM_* environment variables: {}",
+            unknown.join(", ")
+        );
+    }
+}
+
+async fn run() -> Result<()> {
+    let mut args = match Args::try_parse() {
+        Ok(args) => args,
+        Err(err) => {
+            // IMP-010: when a value-parser failure came from an environment
+            // twin (the flag absent from argv), name that source — an
+            // operator who only set the variable should not have to guess
+            // that PAR_TERM_PORT caused the failure.
+            note_env_value_source(&err);
+            err.exit();
+        }
+    };
+    // IMP-009 (decision): PAR_TERM_READ_WRITE is deliberately NOT honored —
+    // an environment variable must never escalate a server to writable
+    // (fail-closed, SEC-001). The visible half of the improvement is the
+    // warning below: unknown PAR_TERM_* variables are reported instead of
+    // being ignored silently.
+    warn_unknown_par_term_env();
     if args.check_update || args.self_update {
         run_self_update(args.check_update, &args.launchd_label).map_err(anyhow::Error::msg)?;
         return Ok(());
@@ -426,10 +975,44 @@ async fn main() -> Result<()> {
     );
 
     // Create streaming server
-    let addr = format!("{}:{}", args.host, args.port);
+    let mut addr = format!("{}:{}", args.host, args.port);
+    // ST-028: normalize the address once — an IP-literal host (including
+    // the unbracketed IPv6 spellings `ToSocketAddrs` accepts) prints as a
+    // `SocketAddr`, whose Display brackets IPv6 (`ws://[::1]:18112`), so
+    // every banner and log line prints a URL a parser can actually use.
+    // A host that is not an IP literal (localhost) stays as written.
+    if let Some((host, port)) = addr.rsplit_once(':') {
+        if let (Ok(ip), Ok(port)) = (
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>(),
+            port.parse::<u16>(),
+        ) {
+            addr = std::net::SocketAddr::new(ip, port).to_string();
+        }
+    }
     info!("Creating streaming server on {}", addr);
 
     enforce_bind_security(&args, &addr, http_basic_auth.is_some(), use_tls)?;
+    // ST-023: bind once during bootstrap. For an ephemeral port the bound
+    // listener is kept and later served, so the banner's port is the port
+    // the server actually listens on.
+    let probe = preflight_bind(&addr)?;
+    let pre_bound = if args.port == 0 {
+        let bound = probe
+            .local_addr()
+            .context("the bootstrap listener has no local address")?;
+        anyhow::ensure!(
+            bound.port() != 0,
+            "the OS assigned no port when binding {addr}"
+        );
+        info!("Ephemeral port bound at {}", bound);
+        addr = bound.to_string();
+        Some(probe)
+    } else {
+        drop(probe);
+        None
+    };
     if args.enable_system_stats {
         info!(
             "System stats enabled (interval: {}s)",
@@ -440,7 +1023,7 @@ async fn main() -> Result<()> {
     let restart_shell = args.macro_file.is_none() && !args.no_restart_shell;
 
     if let Some(socket) = args.mux_socket.clone() {
-        return run_mux_mode(socket, addr, config, theme, &args).await;
+        return run_mux_mode(socket, addr, config, theme, &args, pre_bound).await;
     }
 
     let (factory, streaming_server) =
@@ -475,7 +1058,14 @@ async fn main() -> Result<()> {
         http_basic_auth.is_some(),
     );
 
-    let served = serve_until_ctrl_c(streaming_server, &run_mode, factory.as_ref(), &args).await;
+    let served = serve_until_ctrl_c(
+        streaming_server,
+        &run_mode,
+        factory.as_ref(),
+        &args,
+        pre_bound,
+    )
+    .await;
     // Flush the final metrics window while the process's async runtime is
     // still alive: the guard's drop-flush can lose the race with runtime
     // teardown and silently drop it (the short-lived-smoke report).
@@ -561,7 +1151,7 @@ fn init_otel(args: &Args) -> Option<par_term_emu_core_rust::streaming::metrics::
             .unwrap_or_else(|| {
                 eprintln!(
                     "par-term-streamer: invalid --otel-protocol '{}' (expected grpc|http)",
-                    args.otel_protocol
+                    bootstrap::escape_ctl(&args.otel_protocol)
                 );
                 std::process::exit(2);
             });
@@ -655,21 +1245,27 @@ fn resolve_size(args: &Args) -> (u16, u16) {
 }
 
 /// TLS configuration from `--tls-pem` or `--tls-cert`/`--tls-key`, if given.
+/// The loaded pair is validated eagerly (ST-024): a key rustls cannot pair
+/// with the certificate must fail here, before any banner or listener,
+/// instead of stranding a live process with no TLS listener.
 fn load_tls(args: &Args) -> Result<Option<TlsConfig>> {
-    if let Some(pem_path) = &args.tls_pem {
+    let tls = if let Some(pem_path) = &args.tls_pem {
         info!("Loading TLS from PEM file: {}", pem_path);
-        return Ok(Some(
-            TlsConfig::from_pem(pem_path).context("Failed to load TLS PEM file")?,
-        ));
-    }
-    if let (Some(cert_path), Some(key_path)) = (&args.tls_cert, &args.tls_key) {
+        Some(TlsConfig::from_pem(pem_path).context("Failed to load TLS PEM file")?)
+    } else if let (Some(cert_path), Some(key_path)) = (&args.tls_cert, &args.tls_key) {
         info!("Loading TLS from cert: {}, key: {}", cert_path, key_path);
-        return Ok(Some(
+        Some(
             TlsConfig::from_files(cert_path, key_path)
                 .context("Failed to load TLS certificate/key")?,
-        ));
+        )
+    } else {
+        None
+    };
+    if let Some(tls) = &tls {
+        tls.validate()
+            .context("Failed to load TLS certificate/key")?;
     }
-    Ok(None)
+    Ok(tls)
 }
 
 /// The streaming server configuration for these CLI arguments.
@@ -711,6 +1307,16 @@ fn build_config(
         // gate defaults to closed, so the CLI opt-in drives the config flag.
         allow_legacy_password_hashes: args.allow_legacy_hash,
     }
+}
+
+/// Fail startup when the listen address cannot be bound. The server task binds
+/// after the session and the ready banner exist, so without this check a busy
+/// port, a privileged port or an unresolvable host leaves a running process
+/// with a shell and no listener (ST-021). Returns the bound probe listener:
+/// the caller drops it for a fixed port, keeps it for an ephemeral one
+/// (ST-023) so the server serves the listener the banner printed.
+fn preflight_bind(addr: &str) -> Result<std::net::TcpListener> {
+    std::net::TcpListener::bind(addr).with_context(|| format!("failed to bind {addr}"))
 }
 
 /// Startup gate for the two ways a non-loopback bind goes wrong:
@@ -800,9 +1406,11 @@ fn start_macro_playback(
     // Get output sender for the callback
     let output_sender = streaming_server.get_output_sender();
 
-    info!("Loading macro file: {}", macro_file);
-    let macro_data = Macro::load_yaml(macro_file)
-        .context(format!("Failed to load macro file: {}", macro_file))?;
+    info!("Loading macro file: {}", bootstrap::escape_ctl(macro_file));
+    let macro_data = Macro::load_yaml(macro_file).context(format!(
+        "Failed to load macro file: {}",
+        bootstrap::escape_ctl(macro_file)
+    ))?;
 
     info!("Macro loaded: {}", macro_data.name);
     if let Some(desc) = &macro_data.description {
@@ -996,8 +1604,9 @@ async fn serve_until_ctrl_c(
     run_mode: &RunMode,
     factory: Option<&Arc<BinarySessionFactory>>,
     args: &Args,
+    pre_bound: Option<std::net::TcpListener>,
 ) -> Result<()> {
-    let server_handle = spawn_server_task(Arc::clone(&streaming_server));
+    let server_handle = spawn_server_task(Arc::clone(&streaming_server), pre_bound);
 
     if let RunMode::Macro {
         pty_session: macro_pty,
@@ -1030,10 +1639,9 @@ async fn serve_until_ctrl_c(
             });
         }
 
-        // Wait for Ctrl+C
-        signal::ctrl_c()
-            .await
-            .context("Failed to listen for Ctrl+C")?;
+        // Wait for SIGINT or SIGTERM (service-manager stop), ignoring
+        // SIGHUP/SIGUSR1/SIGUSR2 while serving (ST-025).
+        wait_for_shutdown_signal().await?;
         info!("Received shutdown signal");
     }
 

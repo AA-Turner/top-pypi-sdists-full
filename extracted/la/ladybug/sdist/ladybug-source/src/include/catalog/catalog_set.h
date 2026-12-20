@@ -46,6 +46,9 @@ public:
     // reconstructed from child creation records; this copy supplies MVCC and undo.
     TableCatalogEntry* copyTableEntryForWrite(transaction::Transaction* transaction,
         const std::string& name);
+    // Versioned update of a constraint entry's cached tableName (used by ALTER TABLE RENAME).
+    void updateConstraintTableName(transaction::Transaction* transaction, const std::string& name,
+        const std::string& newTableName);
 
     CatalogEntrySet getEntries(const transaction::Transaction* transaction);
     CatalogEntry* getEntryOfOID(const transaction::Transaction* transaction, common::oid_t oid);
@@ -56,6 +59,10 @@ public:
     // takes, so the head cannot be freed while it is read.
     void readHeadEntryOfOID(common::oid_t oid,
         const std::function<void(const CatalogEntry*)>& read) const;
+    // Returns true if any non-deleted head entry matching `predicate` was created by another
+    // transaction after `transaction`'s snapshot (committed or uncommitted).
+    bool hasUnseenLiveHeadEntry(const transaction::Transaction* transaction,
+        const std::function<bool(const CatalogEntry&)>& predicate) const;
 
     void serialize(common::Serializer serializer) const;
     void serializeSnapshot(common::Serializer serializer,
@@ -78,6 +85,12 @@ public:
         std::shared_lock lck{mtx};
         return nextOID;
     }
+
+    // Reclaims obsolete committed version-chain nodes strictly older than `horizon` (or all
+    // superseded versions when `horizon == INVALID_TRANSACTION`), and erases fully obsolete
+    // deleted chains. Never touches uncommitted entries or their immediate prev pointers.
+    size_t pruneObsoleteVersions(common::transaction_t horizon);
+    size_t getTotalVersionChainNodes() const;
 
 private:
     bool containsEntryNoLock(const transaction::Transaction* transaction,

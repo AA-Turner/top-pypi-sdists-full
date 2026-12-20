@@ -1,19 +1,6 @@
 use super::*;
-
-#[test]
-fn compile_pattern_anchors_the_whole_string() {
-    // Anchoring gives `re.fullmatch` semantics: the whole string must match,
-    // and the non-capturing wrap keeps an alternation from escaping it.
-    let alternation = compile_pattern("a|b").expect("valid pattern");
-    assert!(alternation.is_match("a"));
-    assert!(alternation.is_match("b"));
-    assert!(!alternation.is_match("xa"));
-    assert!(!alternation.is_match("ab"));
-    let digits = compile_pattern("[0-9]+").expect("valid pattern");
-    assert!(digits.is_match("123"));
-    assert!(!digits.is_match("12a"));
-    assert!(!digits.is_match(""));
-}
+use crate::check::pattern::PATTERN_SIZE_LIMIT;
+use valgebra_core::SeqShape;
 
 /// A pattern no index holds compiles once on a thread, a refusal among them,
 /// and answers every text after from what it kept, until the query forgets it.
@@ -39,19 +26,6 @@ fn a_pattern_no_index_holds_compiles_once_until_forgotten() {
     assert!(matches_unindexed("a.*", "a"));
 }
 
-/// A counted Unicode class written as an ordinary bound compiles: the program
-/// is past the crate's default and inside [`PATTERN_SIZE_LIMIT`], and one four
-/// times larger is refused.
-#[test]
-fn a_counted_unicode_class_compiles_within_the_pattern_size_limit() {
-    let word = compile_pattern(r"\w{1,255}").expect("a counted class compiles");
-    assert!(word.is_match(&"é".repeat(255)));
-    assert!(!word.is_match(&"a".repeat(256)));
-    assert!(!word.is_match(""));
-    assert!(compile_pattern(r"\w{1,255}@\w{1,255}").is_ok());
-    assert!(compile_pattern(r"\w{1,1000}").is_err());
-}
-
 /// A validator's patterns are bounded together by what each keeps: within an
 /// allowance of one program's bound two counted Unicode classes fit, and a
 /// third is refused with the pattern that takes them past it named. A text met
@@ -70,7 +44,8 @@ fn a_schemas_patterns_compile_within_one_allowance_together() {
                 .into(),
         )
     };
-    let within_one = |schema: &Schema| compile_patterns_within(PATTERN_SIZE_LIMIT, schema, &[]);
+    let within_one =
+        |schema: &Schema| compile_patterns_within(PATTERN_SIZE_LIMIT, &schema.patterns());
     let two = words(2);
     let compiled = within_one(&two).expect("two counted classes fit");
     assert_eq!(compiled.len(), 2);
@@ -95,8 +70,9 @@ fn a_schemas_patterns_compile_within_one_allowance_together() {
         ]
         .into(),
     );
-    let compiled = compile_patterns(&thrice, &[refined(r"\w{1,255}x0")])
-        .expect("two programs, each charged once");
+    let defined = refined(r"\w{1,255}x0");
+    let held = [thrice.patterns(), defined.patterns()].concat();
+    let compiled = compile_patterns(&held).expect("two programs, each charged once");
     assert_eq!(compiled.len(), 4);
     let identifiers = Schema::Union(
         (0..16)
@@ -108,33 +84,13 @@ fn a_schemas_patterns_compile_within_one_allowance_together() {
         within_one(&identifiers).is_err(),
         "past one program's bound"
     );
-    let held = compile_patterns_within(PATTERNS_HELD, &identifiers, &[]);
+    let held = compile_patterns_within(PATTERNS_HELD, &identifiers.patterns());
     assert_eq!(held.map(|compiled| compiled.len()).ok(), Some(16));
-    let invalid = compile_patterns(&refined("(unclosed"), &[]).expect_err("no pattern");
+    let invalid = compile_patterns(&["(unclosed"]).expect_err("no pattern");
     assert!(
         invalid.starts_with("invalid regular expression"),
         "{invalid}"
     );
-}
-
-#[test]
-fn compile_pattern_rejects_an_invalid_pattern() {
-    assert!(compile_pattern("(unclosed").is_err());
-}
-
-#[test]
-fn compile_pattern_refuses_a_pattern_that_parses_only_wrapped() {
-    // `a)|(b` closes the wrapper's group and opens one the wrapper closes, so
-    // the anchored form parses, and its alternation escapes both anchors: it
-    // matched `xxb`. The pattern alone does not parse, and neither does this.
-    for pattern in ["a)|(b", ")|(", "a)(b"] {
-        assert!(compile_pattern(pattern).is_err(), "{pattern} compiled");
-    }
-    // A verbose pattern ending in a comment parses alone and not wrapped, which
-    // is the other way round, and it compiles.
-    let commented = compile_pattern("(?x) a # a note").expect("a verbose pattern");
-    assert!(commented.is_match("a"));
-    assert!(!commented.is_match("xa"));
 }
 
 /// A union of literals finds a value among its constants' addresses by the
@@ -551,8 +507,6 @@ mod interpreter {
 /// compiles again.
 #[test]
 fn validators_holding_one_text_hold_one_program() {
-    let refined =
-        |pattern: &str| Schema::refine(Schema::Str, vec![Constraint::Regex(pattern.to_owned())]);
     let text = r"^\w{1,40}held$";
     let program_of = |compiled: &RegexIndex| {
         compiled
@@ -561,14 +515,14 @@ fn validators_holding_one_text_hold_one_program() {
             .map(Arc::clone)
             .expect("one pattern, one program")
     };
-    let first = compile_patterns(&refined(text), &[]).expect("a pattern that builds");
-    let second = compile_patterns(&refined(text), &[]).expect("a pattern that builds");
+    let first = compile_patterns(&[text]).expect("a pattern that builds");
+    let second = compile_patterns(&[text]).expect("a pattern that builds");
     let held = program_of(&first);
     assert!(Arc::ptr_eq(&held, &program_of(&second)));
     let gone = Arc::downgrade(&held);
     drop((held, first, second));
     assert!(gone.upgrade().is_none(), "the table keeps no program alive");
-    let again = compile_patterns(&refined(text), &[]).expect("a pattern that builds");
+    let again = compile_patterns(&[text]).expect("a pattern that builds");
     assert!(program_of(&again).is_match("éheld"));
 }
 
@@ -675,4 +629,168 @@ fn a_float_leaf_of_order_bounds_is_an_interval() {
         Interval::of(&Leaf::Not(Box::new(floats(&[order(Ge, 0.0)])))),
         None
     );
+}
+
+fn field(name: &str, schema: Schema, required: bool) -> valgebra_core::Field {
+    valgebra_core::Field {
+        name: name.into(),
+        schema,
+        required,
+    }
+}
+
+/// The keys a record read among alternatives asks for first are those of the
+/// required fields reaching a reference, where it reads another field before
+/// them and holds no tag, a required field decided by its own value. An
+/// optional field decided by its own value is no tag: a value it admits by its
+/// absence goes on to the reference.
+#[test]
+fn a_record_asks_first_for_its_references_where_no_tag_refuses_first() {
+    let list = || Schema::list(SeqShape::homogeneous(Schema::Int));
+    let reference = || Schema::Ref(DefIx::new(0));
+    let read = |fields: &[valgebra_core::Field]| {
+        let (order, asked) = read_order(fields);
+        (order.to_vec(), asked.to_vec())
+    };
+    assert_eq!(
+        read(&[field("a", reference(), true), field("b", list(), true)]),
+        (vec![1, 0], vec![0])
+    );
+    assert_eq!(
+        read(&[field("a", reference(), true), field("t", Schema::Int, true)]),
+        (vec![1, 0], vec![]),
+        "only a tag is read before the reference"
+    );
+    assert_eq!(
+        read(&[
+            field("a", reference(), true),
+            field("b", list(), true),
+            field("t", Schema::Int, true),
+        ]),
+        (vec![2, 1, 0], vec![]),
+        "the tag refuses a value without its key first"
+    );
+    assert_eq!(
+        read(&[
+            field("a", reference(), true),
+            field("t", Schema::Int, false)
+        ]),
+        (vec![1, 0], vec![0]),
+        "an optional tag admits a value without its key"
+    );
+    assert_eq!(
+        read(&[field("a", reference(), false), field("b", list(), true)]),
+        (vec![1, 0], vec![]),
+        "an optional reference refuses no value without its key"
+    );
+    assert_eq!(
+        read(&[field("a", list(), true), field("b", reference(), true)]),
+        (vec![], vec![]),
+        "an order that is the declared one asks for nothing"
+    );
+}
+
+// The plans a built index holds, which a live interpreter builds.
+#[cfg(feature = "interpreter-tests")]
+mod alternatives {
+    use super::*;
+    use valgebra_core::{CollKind, Openness};
+
+    /// A record reads an order of its own only where it is read among
+    /// alternatives ([`order_alternatives`]): under a member of a union, the
+    /// operand of a complement or a clause of a map that has two, and anywhere
+    /// below one of them, through fields, elements, intersections, refinements
+    /// and references, a recursive one included. Anywhere else it reads its
+    /// declared order after its early fields: here the tag, which the order
+    /// reads first.
+    #[test]
+    fn a_record_reads_its_own_order_only_among_alternatives() {
+        Python::attach(|py| {
+            let list = |element| Schema::list(SeqShape::homogeneous(element));
+            // A list declared before a tag, which an order reads first.
+            let record = Schema::record(
+                vec![
+                    field("a", list(Schema::Int), true),
+                    field("t", Schema::Int, true),
+                ],
+                Openness::Closed,
+            );
+            let Schema::KeyedMap { fields, .. } = &record else {
+                panic!("a record is a keyed map");
+            };
+            let at = fields.as_ptr() as usize;
+            // The second definition is a union reaching itself, which the walk
+            // enters once marked.
+            let defs = [
+                record.clone(),
+                Schema::Union(vec![record.clone(), list(Schema::Ref(DefIx::new(1)))].into()),
+            ];
+            let reading = |schema: &Schema| {
+                let index = build_index(py, schema, &defs, &[]);
+                let plan = index.records.get(&at).expect("the record's plan");
+                (plan.ordered, plan.ahead.to_vec())
+            };
+            let union = |member: Schema| Schema::Union(vec![member, Schema::NoneType].into());
+            let clause = |key, value| MapClause { key, value };
+            let both = |schema: Schema| Schema::Intersection(vec![schema, Schema::ANYTHING].into());
+            let reference = || Schema::Ref(DefIx::new(0));
+            let set = |schema: Schema| Schema::Coll {
+                container: CollKind::FrozenSet,
+                element: Arc::new(schema),
+            };
+            let refined = |schema: Schema| Schema::Refine {
+                base: Arc::new(schema),
+                constraints: Vec::new().into(),
+            };
+            let attributes = |schema: Schema| Schema::AttrRecord {
+                fields: vec![valgebra_core::Attribute {
+                    name: "r".into(),
+                    schema,
+                }]
+                .into(),
+            };
+            let pair = |schema: Schema| Schema::tuple(SeqShape::fixed([schema, Schema::Int]));
+            let holding =
+                |schema: Schema| Schema::record(vec![field("r", schema, true)], Openness::Closed);
+            let among = [
+                union(record.clone()),
+                Schema::Complement(Arc::new(record.clone())),
+                Schema::keyed_map(
+                    vec![],
+                    vec![
+                        clause(Schema::Str, record.clone()),
+                        clause(Schema::Int, Schema::Int),
+                    ],
+                ),
+                union(holding(record.clone())),
+                union(list(record.clone())),
+                union(both(record.clone())),
+                union(reference()),
+                holding(union(reference())),
+                union(set(record.clone())),
+                union(refined(record.clone())),
+                union(attributes(record.clone())),
+                union(pair(record.clone())),
+                Schema::Ref(DefIx::new(1)),
+            ];
+            for schema in &among {
+                assert_eq!(reading(schema), (true, vec![1, 0]), "{schema:?}");
+            }
+            let alone = [
+                record.clone(),
+                holding(record.clone()),
+                list(record.clone()),
+                both(record.clone()),
+                Schema::keyed_map(vec![], vec![clause(Schema::Str, record.clone())]),
+                reference(),
+                set(record.clone()),
+                refined(record.clone()),
+                attributes(record.clone()),
+                pair(record.clone()),
+            ];
+            for schema in &alone {
+                assert_eq!(reading(schema), (false, vec![1]), "{schema:?}");
+            }
+        });
+    }
 }

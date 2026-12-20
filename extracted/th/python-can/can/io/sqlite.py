@@ -9,9 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Generator, Iterator
-from typing import Any
-
-from typing_extensions import TypeAlias
+from typing import Any, TypeAlias
 
 from can.listener import BufferedReader
 from can.message import Message
@@ -180,8 +178,7 @@ class SqliteWriter(MessageWriter, BufferedReader):
         conn = sqlite3.connect(file)
 
         # create table structure
-        conn.cursor().execute(
-            f"""CREATE TABLE IF NOT EXISTS {table_name}
+        conn.cursor().execute(f"""CREATE TABLE IF NOT EXISTS {table_name}
             (
               ts REAL,
               arbitration_id INTEGER,
@@ -190,8 +187,7 @@ class SqliteWriter(MessageWriter, BufferedReader):
               error INTEGER,
               dlc INTEGER,
               data BLOB
-            )"""
-        )
+            )""")
         conn.commit()
 
         return conn

@@ -82,8 +82,11 @@ def compress_into_slot(
     if slot_mapping.numel() == 0:
         return
     layout = codec.shared_kv_slot_layout()
+    from tkv.config import should_use_triton_engine
+
     if (
-        pad_slot is not None
+        not should_use_triton_engine(kv_cache.device)
+        and pad_slot is not None
         and supports_k4_latent(codec._k_bw, lora, rope)
         and codec.norm_bytes == 2
         and kv_cache.is_cuda
@@ -239,14 +242,16 @@ def fused_decode(
     ``window_span`` (4D verify queries only) is this rank's (offset, count) of
     the verify window under sequence-sharded KV
     (:func:`tkv.kernels.turbo_attn_decode_mla.tq_mla_batch_mtp_decode`)."""
-    from tkv.kernels.turbo_attn_decode_mla import tq_mla_batch_decode, tq_mla_batch_mtp_decode
+    from tkv.config import should_use_triton_engine
 
+    use_triton = should_use_triton_engine(ql_nope.device)
     if ql_nope.dim() not in (3, 4):
         raise RuntimeError(f"fused_decode: expected 3D or 4D ql_nope, got {tuple(ql_nope.shape)}")
     if window_span is not None and ql_nope.dim() != 4:
         raise ValueError("fused_decode: window_span applies to 4D (verify) queries only")
     if (
-        ql_nope.ndim == q_pe.ndim == 3
+        not use_triton
+        and ql_nope.ndim == q_pe.ndim == 3
         and supports_k4_latent(codec._k_bw, ql_nope.shape[-1], q_pe.shape[-1])
         and ql_nope.shape[:2] == q_pe.shape[:2]
         and ql_nope.numel()
@@ -266,31 +271,60 @@ def fused_decode(
         q_pe = q_pe.contiguous().to(torch.bfloat16)
         q_nope_rot = codec.rotate_query(ql_nope, scale=1.0)
 
-    kernel = tq_mla_batch_mtp_decode if ql_nope.dim() == 4 else tq_mla_batch_decode
     lse = (
         torch.empty(ql_nope.shape[:-1], dtype=torch.float32, device=ql_nope.device)
         if return_lse
         else None
     )
-    out_rot = kernel(
-        q_nope_rot,
-        q_pe,
-        kv_cache,
-        codec.k_centroids,
-        block_table,
-        seq_lens,
-        scale=scale,
-        page_size=page_size,
-        k_bit_width=int(codec._k_bw),
-        **(
-            {"out": torch.empty_like(q_nope_rot, dtype=torch.float32)} if ql_nope.dim() == 3 else {}
-        ),
-        attn_sink=attn_sink,
-        max_seq_len=max_seq_len,
-        lse_out=lse,
-        **({"page_metadata": page_metadata} if page_metadata is not None else {}),
-        **({"window_span": window_span} if window_span is not None else {}),
-    )
+    if use_triton:
+        from tkv.kernels.triton_mla_attn import triton_mla_decode
+
+        layout = codec.shared_kv_slot_layout()
+        out_rot = triton_mla_decode(
+            q_nope_rot,
+            q_pe,
+            kv_cache,
+            codec.k_centroids,
+            block_table,
+            seq_lens,
+            scale=scale,
+            page_size=page_size,
+            k_bit_width=int(codec._k_bw),
+            k_packed_dim=layout.k_packed_dim,
+            norm_off=layout.k_packed_dim,
+            rope_off=layout.norm_end,
+            attn_sink=attn_sink,
+            lse_out=lse,
+            window_span=window_span,
+        )
+    else:
+        from tkv.kernels.turbo_attn_decode_mla import (
+            tq_mla_batch_decode,
+            tq_mla_batch_mtp_decode,
+        )
+
+        kernel = tq_mla_batch_mtp_decode if ql_nope.dim() == 4 else tq_mla_batch_decode
+        out_rot = kernel(
+            q_nope_rot,
+            q_pe,
+            kv_cache,
+            codec.k_centroids,
+            block_table,
+            seq_lens,
+            scale=scale,
+            page_size=page_size,
+            k_bit_width=int(codec._k_bw),
+            **(
+                {"out": torch.empty_like(q_nope_rot, dtype=torch.float32)}
+                if ql_nope.dim() == 3
+                else {}
+            ),
+            attn_sink=attn_sink,
+            max_seq_len=max_seq_len,
+            lse_out=lse,
+            **({"page_metadata": page_metadata} if page_metadata is not None else {}),
+            **({"window_span": window_span} if window_span is not None else {}),
+        )
     # Un-rotate NoPE output: out_orig = (out_rot.float() @ k_R_inv) * s_k.
     # codec.unrotate_output is V-side; shared K=V so both the rotation and
     # the per-channel scale come from the K side. Dropping the scale is a
@@ -319,7 +353,9 @@ def gather_dequant(
     use_kernel: bool = True,
 ) -> None:
     "Gather and dequantize prefill tokens from the cache into dst."
-    if use_kernel:
+    from tkv.config import should_use_triton_engine
+
+    if use_kernel and not should_use_triton_engine(kv_cache.device):
         from tkv.kernels.cuda_mla_dequant_gather import (
             tq_gather_and_dequant_mla,
         )

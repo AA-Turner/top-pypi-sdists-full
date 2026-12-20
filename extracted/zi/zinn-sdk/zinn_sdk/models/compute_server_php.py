@@ -25,6 +25,9 @@ class ComputeServerPhp:
         offered (list[str]): The PHP versions a new site may pick, newest first.
         reason (ComputeServerPhpReasonType1 | ComputeServerPhpReasonType2Type1 | ComputeServerPhpReasonType3Type1 |
             None): Why there is no reading; null on a reading.
+        server_default (str): CP-G6. The server's own default for new sites; empty when it follows the product line's
+            default (then `default` equals `line_default`).
+        line_default (str): The product line's default PHP version, used when `server_default` is empty.
     """
 
     managed: bool
@@ -33,6 +36,8 @@ class ComputeServerPhp:
     default_installed: bool | None
     offered: list[str]
     reason: ComputeServerPhpReasonType1 | ComputeServerPhpReasonType2Type1 | ComputeServerPhpReasonType3Type1 | None
+    server_default: str
+    line_default: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +62,10 @@ class ComputeServerPhp:
         else:
             reason = self.reason
 
+        server_default = self.server_default
+
+        line_default = self.line_default
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,6 +76,8 @@ class ComputeServerPhp:
                 "default_installed": default_installed,
                 "offered": offered,
                 "reason": reason,
+                "server_default": server_default,
+                "line_default": line_default,
             }
         )
 
@@ -129,6 +140,10 @@ class ComputeServerPhp:
 
         reason = _parse_reason(d.pop("reason"))
 
+        server_default = d.pop("server_default")
+
+        line_default = d.pop("line_default")
+
         compute_server_php = cls(
             managed=managed,
             installed=installed,
@@ -136,6 +151,8 @@ class ComputeServerPhp:
             default_installed=default_installed,
             offered=offered,
             reason=reason,
+            server_default=server_default,
+            line_default=line_default,
         )
 
         compute_server_php.additional_properties = d

@@ -563,7 +563,7 @@ def _steps_aggregate(action: Dict[str, Any], rows: List[Dict[str, Any]], failed_
                      failed_receipt: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if failed_at is None:
         return {'status': 'succeeded', 'action': action['name'], 'steps': rows}
-    any_landed = any(row['status'] in ('ok', 'partial') for row in rows)
+    any_landed = any(row['status'] in ('ok', 'partial', 'applied_unverified') for row in rows)
     return {
         'status': 'partial' if any_landed else 'failed',
         'action': action['name'],
@@ -594,7 +594,7 @@ def _run_steps_action(base: Any, action: Dict[str, Any], document_handle: Any,
             return _steps_aggregate(action, rows, index, receipt)
         # Truthfulness: a partially-landed step (or failed verification) must
         # not roll up into a clean succeeded — stop and report partial.
-        if receipt.get('status') == 'partial' or receipt.get('verificationPassed') is False:
+        if receipt.get('status') in ('partial', 'applied_unverified') or receipt.get('verificationPassed') is False:
             return {
                 'status': 'partial',
                 'action': action['name'],
@@ -626,7 +626,7 @@ async def _run_steps_action_async(base: Any, action: Dict[str, Any], document_ha
             return _steps_aggregate(action, rows, index, receipt)
         # Truthfulness: a partially-landed step (or failed verification) must
         # not roll up into a clean succeeded — stop and report partial.
-        if receipt.get('status') == 'partial' or receipt.get('verificationPassed') is False:
+        if receipt.get('status') in ('partial', 'applied_unverified') or receipt.get('verificationPassed') is False:
             return {
                 'status': 'partial',
                 'action': action['name'],

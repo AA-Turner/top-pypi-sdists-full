@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 """ """
+
 import asyncio
 import logging
 import os
@@ -85,6 +86,12 @@ class ListenerTest(BusTest):
         notifier.remove_listener(a_listener)
         self.assertNotIn(a_listener, notifier.listeners)
 
+    def testRemoveUnknownListenerFromNotifier(self):
+        notifier = can.Notifier(self.bus, [], 0.1)
+        notifier.stop()
+        with self.assertRaises(ValueError):
+            notifier.remove_listener(can.Printer())
+
     def testPlayerTypeResolution(self):
         def test_filetype_to_instance(extension, klass):
             print(f"testing: {extension}")
@@ -156,6 +163,45 @@ class ListenerTest(BusTest):
         self.assertIsNotNone(a_listener.get_message(0.1))
         a_listener.stop()
         self.assertIsNotNone(a_listener.get_message(0.1))
+
+
+class BufferedReaderPollingTest(unittest.TestCase):
+    def test_zero_timeout_returns_none_when_empty(self):
+        reader = can.BufferedReader()
+        self.assertIsNone(reader.get_message(timeout=0))
+
+    def test_zero_timeout_drains_messages_in_order(self):
+        reader = can.BufferedReader()
+        first = can.Message(arbitration_id=1)
+        second = can.Message(arbitration_id=2)
+        reader(first)
+        reader(second)
+        self.assertIs(reader.get_message(timeout=0), first)
+        self.assertIs(reader.get_message(timeout=0), second)
+        self.assertIsNone(reader.get_message(timeout=0))
+
+    def test_stopped_reader_drains_without_waiting(self):
+        reader = can.BufferedReader()
+        message = can.Message(arbitration_id=1)
+        reader(message)
+        reader.stop()
+        self.assertIs(reader.get_message(timeout=0), message)
+        self.assertIsNone(reader.get_message(timeout=0))
+        with self.assertRaises(RuntimeError):
+            reader(message)
+
+
+class AsyncBufferedReaderTest(unittest.IsolatedAsyncioTestCase):
+    async def test_get_message_raises_error_and_stop_rejects_new_errors(self):
+        reader = can.AsyncBufferedReader()
+        failure = can.CanOperationError("receive failed")
+        reader.on_error(failure)
+        reader.stop()
+        reader.on_error(can.CanOperationError("after stop"))
+        with self.assertRaises(can.CanOperationError) as caught:
+            await reader.get_message()
+        self.assertIs(caught.exception, failure)
+        self.assertTrue(reader.buffer.empty())
 
 
 def test_deprecated_loop_arg(recwarn):

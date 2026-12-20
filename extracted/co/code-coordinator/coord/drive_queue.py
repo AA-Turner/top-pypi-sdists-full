@@ -5057,9 +5057,20 @@ def is_merged_partial_remainder_upstream_parked(dep_repo: str, dep_issue: int) -
     """Real seam for #4268: whether *dep*'s merged-partial remainder is
     durably parked as an upstream tracker
     (:func:`coord.board_doctor_followthrough.upstream_parked_keys`,
-    #4079c) — the one follow-through disposition that leaves *dep*'s own
-    issue open FOREVER, so a predicted/order-only edge to it would
-    otherwise never release without an operator's manual remove+add.
+    #4079c).
+
+    Before #4457's rework this was the one follow-through disposition
+    that left *dep*'s own issue open FOREVER, so a predicted/order-only
+    edge to it would otherwise never release without an operator's manual
+    remove+add. `run_followthrough` no longer produces that disposition as
+    a terminal (non-dry-run) outcome — a `BLOCKED_ON_UPSTREAM` remainder
+    now gets filed as its own follow-up issue, with its own `after=` edge
+    onto the upstream ref, same as any other remainder — so *dep* stays
+    parked only for the MIGRATION window: a row a sweep recorded before
+    that rework, until the next sweep that reaches it resolves it through
+    the ordinary flow and records something else instead. Kept rather than
+    deleted so a predicted/order-only edge into that window still defers
+    instead of reading the still-open parent as unsatisfiable.
 
     A remainder that instead gets filed as its own follow-up issue
     (:data:`~coord.board_doctor_followthrough.ACTION_FILED`) closes *dep*
@@ -5082,6 +5093,28 @@ def is_merged_partial_remainder_upstream_parked(dep_repo: str, dep_issue: int) -
     # since this runs inside a rare but still per-dep, per-tick check.
     decisions = board_doctor_decisions(repo=dep_repo, issue=dep_issue)
     return entry_key(dep_repo, dep_issue) in upstream_parked_keys(decisions)
+
+
+def merged_partial_remainder_upstream_park_ref(dep_repo: str, dep_issue: int) -> str | None:
+    """The upstream issue ref (``"repo#N"``, #4450) *dep*'s merged-partial
+    remainder was parked on, if :func:`is_merged_partial_remainder_
+    upstream_parked` is ``True`` for it AND the park actually named a real
+    upstream issue (:func:`coord.board_doctor_followthrough.
+    upstream_parked_refs`) — ``None`` for a ``not-a-gap`` park (nothing
+    filed to name) or a *dep* that is not parked at all.
+
+    Purely cosmetic: read only by `_resolve_prereqs`'s deferral message and
+    :func:`coord.board_doctor.merged_partial_dependent_holds`'s hold reason,
+    to name the remedy instead of the bare "remainder not yet filed" text —
+    never consulted for the release decision itself, which stays exactly
+    `is_merged_partial_remainder_upstream_parked`'s own boolean (#2096: one
+    question, one answer — this is not a second one).
+    """
+    from coord.board_doctor_followthrough import upstream_parked_refs  # noqa: PLC0415
+    from coord.state import board_doctor_decisions  # noqa: PLC0415
+
+    decisions = board_doctor_decisions(repo=dep_repo, issue=dep_issue)
+    return upstream_parked_refs(decisions).get(entry_key(dep_repo, dep_issue))
 
 
 _RELEASE_DEPS_CACHE: dict[tuple[str, int], dict[str, frozenset[str]]] = {}
@@ -5356,7 +5389,7 @@ def _resolve_prereqs(
     parked as an upstream tracker needs nothing from that remainder
     beyond the code already on the default branch, which the merge
     already put there — so THAT edge satisfies, even though *dep*'s own
-    issue stays open forever. A plain operator ``--after``/epic
+    issue stays open for now. A plain operator ``--after``/epic
     ``{after:}`` edge is unaffected: it keeps the pre-#4268 deferral,
     waiting for *dep*'s issue to actually close. Both default to real
     reads (an audit-log query and a decision-log query) rather than a
@@ -5364,6 +5397,15 @@ def _resolve_prereqs(
     branch they guard is rare (only a dep that is BOTH merged-partial AND
     still open) — unlike the common-case checks this function runs for
     every ``waiting`` entry on every tick.
+
+    #4457 narrowed how long "still open" can last: `dep`'s own follow-
+    through no longer parks it open forever once its `BLOCKED_ON_UPSTREAM`
+    gap is filed/linked — it closes `dep` and moves the remainder to its
+    own follow-up issue instead, same as any other merged-partial row. A
+    `dep` this branch actually finds parked is therefore only ever one a
+    sweep recorded before that rework, waiting for the next sweep to reach
+    and migrate it — this order-only short-circuit still matters for that
+    window, just not permanently.
 
     #4346: EVERY place below that would otherwise treat *dep* as landed
     purely off a close/merge witness — never an actual-release one — first
@@ -5388,28 +5430,67 @@ def _resolve_prereqs(
     if entry.key in cycle_keys:
         return _Verdict(False, True, cycle_keys[entry.key])
 
-    def _ordering_only_release(dep: str) -> bool:
-        """Whether *dep*'s merged-partial-and-open edge may release early
-        because it is predicted/order-only AND *dep*'s remainder is
-        upstream-parked — see this function's own docstring. An exception
-        from either real check (a DB read) reads as "not yet resolved",
-        the same fail-closed posture :func:`merged_partial_dependent_holds`
-        already takes for its own uncertain live read.
+    def _ordering_only_facts(dep: str) -> tuple[bool, bool]:
+        """``(order_only, parked)`` for this entry's edge to *dep*: whether
+        the edge is predicted/order-only, and whether *dep*'s remainder is
+        upstream-parked — see this function's own docstring. Each read
+        fails closed on its own (an exception reads as ``False``), the same
+        posture :func:`merged_partial_dependent_holds` takes for its own
+        uncertain live reads, so the deferral text can report which of the
+        two facts actually blocked the release.
         """
         parsed = parse_key(dep)
         if parsed is None:
-            return False
-        dep_repo, dep_issue = parsed
+            return False, False
         ordering_check = is_ordering_only_after or is_ordering_only_after_edge
         parked_check = (
             is_remainder_upstream_parked or is_merged_partial_remainder_upstream_parked
         )
         try:
-            if not ordering_check(entry.repo, entry.issue, dep):
-                return False
-            return parked_check(dep_repo, dep_issue)
+            order_only = bool(ordering_check(entry.repo, entry.issue, dep))
         except Exception:  # noqa: BLE001 — uncertain reads as unresolved
-            return False
+            order_only = False
+        try:
+            parked = bool(parked_check(*parsed))
+        except Exception:  # noqa: BLE001 — uncertain reads as unresolved
+            parked = False
+        return order_only, parked
+
+    def _merged_partial_wait_reason(
+        dep: str, merged_phrase: str, *, order_only: bool, parked: bool,
+    ) -> str:
+        """The deferral text for an ``after=`` edge to a still-open
+        merged-partial *dep* that `_ordering_only_facts` did not release.
+
+        A parked *dep* names its upstream issue
+        (:func:`merged_partial_remainder_upstream_park_ref`, or a generic
+        "an upstream issue" when the park recorded no ref) and the
+        ``--order-only`` remedy. An order-only edge to a *dep* that does
+        not read as parked says so, so an operator can tell a missing park
+        record from a missing order-only record. Anything else keeps the
+        plain #4177 text.
+        """
+        if parked:
+            ref = None
+            parsed = parse_key(dep)
+            if parsed is not None:
+                try:
+                    ref = merged_partial_remainder_upstream_park_ref(*parsed)
+                except Exception:  # noqa: BLE001 — the ref is cosmetic
+                    ref = None
+            return (
+                f"waiting on {dep} ({merged_phrase} — remainder parked on "
+                f"upstream {ref or 'an upstream issue'} rather than filed as "
+                f"its own follow-up; add --order-only to {entry.key}'s edge "
+                "if it doesn't need the remainder itself, #4268)"
+            )
+        if order_only:
+            return (
+                f"waiting on {dep} ({merged_phrase} — remainder not yet "
+                f"filed, #4177; {entry.key}'s edge is order-only but {dep} "
+                "has no upstream-park record, so #4268 cannot release it)"
+            )
+        return f"waiting on {dep} ({merged_phrase} — remainder not yet filed, #4177)"
 
     for dep in entry.after:
         hold = (held_gates or {}).get(dep)
@@ -5432,16 +5513,21 @@ def _resolve_prereqs(
         #
         # #4268: UNLESS this entry's own edge to *dep* is predicted/
         # order-only AND *dep*'s remainder is durably parked on upstream —
-        # see `_ordering_only_release`'s docstring just above this loop.
+        # see `_ordering_only_facts`'s docstring just above this loop.
         if facts.merged_partial and facts.open:
-            if _ordering_only_release(dep):
+            order_only, parked = _ordering_only_facts(dep)
+            if order_only and parked:
                 continue
             return _Verdict(
                 False,
                 False,
-                f"waiting on {dep} (merged, but ISSUE_RESOLUTION: partial "
-                "and its own issue is still open — remainder not yet "
-                "filed, #4177)",
+                _merged_partial_wait_reason(
+                    dep,
+                    "merged, but ISSUE_RESOLUTION: partial and its own "
+                    "issue is still open",
+                    order_only=order_only,
+                    parked=parked,
+                ),
             )
         if facts.landed or (facts.already_done and not facts.reopened):
             # #3931: `already_done` — *dep* parked `refused_premise` on the
@@ -5484,13 +5570,15 @@ def _resolve_prereqs(
             # issue even while that lag is in effect. Same deferral as the
             # `facts.merged_partial` check above, just reached by the OTHER
             # signal — and the identical #4268 ordering-only exception.
-            if _ordering_only_release(dep):
+            order_only, parked = _ordering_only_facts(dep)
+            if order_only and parked:
                 continue
             return _Verdict(
                 False,
                 False,
-                f"waiting on {dep} (merged-partial, remainder not yet "
-                "filed, #4177)",
+                _merged_partial_wait_reason(
+                    dep, "merged-partial", order_only=order_only, parked=parked,
+                ),
             )
         if dep_state in STATE_DONE_LIKE:
             # #2715: the queue's OWN row for *dep* already knows it

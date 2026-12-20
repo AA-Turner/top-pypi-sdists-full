@@ -305,22 +305,22 @@ impl Validator {
         // is refused below rather than validating as a value nothing matches.
         //
         // One walk per tree reads all three facts the checks below are asked
-        // on; the checks keep their order, so the error a caller sees is the
-        // same whichever of them a schema breaks first. The root's is taken
-        // first and kept, since its count is the one a build naming this
-        // validator holds ([`root_nodes`](Self::root_nodes)).
+        // on, and the patterns compiled after them; the checks keep their
+        // order, so the error a caller sees is the same whichever of them a
+        // schema breaks first. The root's is taken first and kept, since its
+        // count is the one a build naming this validator holds
+        // ([`root_nodes`](Self::root_nodes)).
         let is_open: &dyn Fn(u64) -> bool = &definition_is_open;
-        let root = schema.measure(is_open);
-        let whole =
-            definitions
-                .iter()
-                .map(|tree| tree.measure(is_open))
-                .fold(root, |whole, tree| Measure {
-                    depth: whole.depth.max(tree.depth),
-                    nodes: whole.nodes.saturating_add(tree.nodes),
-                    escaped_self_ref: whole.escaped_self_ref || tree.escaped_self_ref,
-                    holds_a_pattern: whole.holds_a_pattern || tree.holds_a_pattern,
-                });
+        let mut held = Vec::new();
+        let root = schema.measure(is_open, &mut held);
+        let whole = definitions
+            .iter()
+            .map(|tree| tree.measure(is_open, &mut held))
+            .fold(root, |whole, tree| Measure {
+                depth: whole.depth.max(tree.depth),
+                nodes: whole.nodes.saturating_add(tree.nodes),
+                escaped_self_ref: whole.escaped_self_ref || tree.escaped_self_ref,
+            });
         let depth = whole.depth;
         if depth > MAX_SCHEMA_DEPTH {
             return Err(PyValueError::new_err(format!(
@@ -359,10 +359,10 @@ impl Validator {
             ));
         }
         // Most schemas hold no pattern, and the walk above has said so.
-        let patterns = if whole.holds_a_pattern {
-            compile_patterns(&schema, &definitions).map_err(PyValueError::new_err)?
-        } else {
+        let patterns = if held.is_empty() {
             RegexIndex::default()
+        } else {
+            compile_patterns(&held).map_err(PyValueError::new_err)?
         };
         Ok(Validator::holding(
             schema,
@@ -1250,19 +1250,19 @@ impl Validator {
 mod tests;
 
 /// The inclusion of `subject` in `supertype` over the pool and the definitions
-/// the oracle reads, in three answers: the deciders', and where both decline, the
-/// membership of each value of a subject of finitely many
-/// ([`finite`](crate::finite)), and failing that, a value guessed from the
-/// subject's spelling or aimed outside the supertype's that the subject admits
-/// and the supertype refuses ([`witness`](crate::witness)), which refutes and
-/// proves nothing.
+/// the oracle reads, in three answers: the deciders', with the pair read by values
+/// where the rules decline it, before the readings past them
+/// ([`read_by_values`]): the membership of each value of a subject of finitely
+/// many ([`finite`](crate::finite)), and failing that, a value the subject admits
+/// and the supertype refuses, searched for in the two spellings
+/// ([`difference`](crate::difference)), which refutes and proves nothing.
 ///
 /// The value readings ask the walks, which run in Python and spend no decision
 /// step, so the finite one is asked only of a subject of at most
 /// [`FINITE_VALUES`](crate::finite::FINITE_VALUES) constants each its whole
-/// set, the guessing one of at most
-/// [`WITNESS_VALUES`](crate::witness::WITNESS_VALUES) guesses, and both only
-/// where every walk they ask reads every atom as the relation would.
+/// set, the search spends at most
+/// [`DIFFERENCE_STEPS`](crate::difference::DIFFERENCE_STEPS) steps, and both run
+/// only where every walk they ask reads every atom as the relation would.
 /// Each value is asked in three answers, as a literal's membership is: a walk
 /// that stopped on one -- past the depth bound, say -- has not put it outside
 /// the supertype, and read as a refusal it would refute an inclusion that
@@ -1275,12 +1275,41 @@ fn relation_between(
     literals: &[Py<PyAny>],
     definitions: &[Schema],
 ) -> PyResult<Relation> {
-    let relation = subject.subtype_relation_under(supertype, oracle, definitions);
+    let mut raised = None;
+    let relation = subject.subtype_relation_beside(supertype, oracle, definitions, || {
+        read_by_values(py, oracle, subject, supertype, literals, definitions).unwrap_or_else(
+            |err| {
+                raised = Some(err);
+                // A decided answer ends the asking; the error is what the caller reads.
+                Relation::Fails
+            },
+        )
+    });
+    if let Some(err) = raised {
+        return Err(err);
+    }
+    oracle.answer(relation)
+}
+
+/// The pair read by values, where the rules decline it: the membership of each
+/// value of a subject of finitely many, and failing that, a value searched for in
+/// both spellings at once, which refutes the pair where the subject admits it and
+/// the supertype refuses it and proves nothing where none is found.
+///
+/// Asked before the readings past the rules, which decline every pair a value
+/// refutes ([`Schema::subtype_relation_beside`]). A fatal signal a probe of the
+/// rules raised is answered first, before a walk runs.
+fn read_by_values(
+    py: Python<'_>,
+    oracle: &PoolRelations<'_, '_>,
+    subject: &Schema,
+    supertype: &Schema,
+    literals: &[Py<PyAny>],
+    definitions: &[Schema],
+) -> PyResult<Relation> {
     oracle.answer(())?;
-    if relation != Relation::Unknown
-        || !crate::finite::walked_alike(py, supertype, literals, definitions)
-    {
-        return Ok(relation);
+    if !crate::finite::walked_alike(py, oracle, supertype, literals, definitions) {
+        return Ok(Relation::Unknown);
     }
     if let Some(values) = crate::finite::values_of(py, subject, literals)? {
         let admitted = oracle.admits_every(supertype, &values);
@@ -1291,15 +1320,16 @@ fn relation_between(
             None => Relation::Unknown,
         });
     }
-    // A subject of more values than the finite reading builds is guessed at
-    // instead, from its own spelling and from the supertype's negation: a value
-    // it admits and the supertype refuses refutes the pair, and a pair no guess
-    // refutes stays undecided.
-    if !crate::finite::walked_alike(py, subject, literals, definitions) {
-        return Ok(relation);
+    if !crate::finite::walked_alike(py, oracle, subject, literals, definitions) {
+        return Ok(Relation::Unknown);
     }
-    let guesses = crate::witness::guesses_against(py, subject, supertype, literals, definitions)?;
-    let found = oracle.finds_outside(subject, supertype, &guesses);
+    let value =
+        crate::difference::a_value_outside(py, oracle, subject, supertype, literals, definitions)?;
+    let found = value.is_some_and(|value| oracle.finds_outside(subject, supertype, &value));
     oracle.answer(())?;
-    Ok(if found { Relation::Fails } else { relation })
+    Ok(if found {
+        Relation::Fails
+    } else {
+        Relation::Unknown
+    })
 }

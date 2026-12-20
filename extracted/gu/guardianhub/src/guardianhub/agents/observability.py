@@ -38,14 +38,30 @@ def tracing_enabled() -> bool:
     return os.getenv("MISSION_TRACING_ENABLED", "true").strip().lower() == "true"
 
 
+# Trace ids of mission runs this process has worked on (the Langfuse export keeps their spans)
+_MISSION_TRACES: "dict[str, None]" = {}
+
+
 def mission_trace_id(session_id: Optional[str]) -> Optional[str]:
+    """The trace of the run the session belongs to (context_utils.trace_root: a gate's or a dispatch's session is
+    bound to its run), fixed by the run's id."""
     if not session_id:
         return None
+    from guardianhub.observability.context_utils import trace_root
+    seed = trace_root(str(session_id)) or str(session_id)
     try:
         from langfuse import Langfuse
-        return Langfuse.create_trace_id(seed=str(session_id))
+        hex_id = Langfuse.create_trace_id(seed=seed)
     except Exception:
-        return hashlib.sha256(str(session_id).encode()).hexdigest()[:32]
+        hex_id = hashlib.sha256(seed.encode()).hexdigest()[:32]
+    _MISSION_TRACES[hex_id] = None
+    if len(_MISSION_TRACES) > 20000:
+        _MISSION_TRACES.pop(next(iter(_MISSION_TRACES)))
+    return hex_id
+
+
+def is_mission_trace(trace_hex: str) -> bool:
+    return trace_hex in _MISSION_TRACES
 
 
 def current_trace_id() -> Optional[str]:
@@ -86,8 +102,12 @@ def mission_trace(session_id: Optional[str], agent: Optional[str], user_id: Opti
     """The mission trace's attributes. Every span of a mission sets the same ones: each phase and step span is a
     root span of the trace, and Langfuse names a trace after whichever root span it reads last unless the span says
     otherwise (on 1 Dec every mission trace was named `lifecycle.completion`)."""
-    return {"name": f"mission:{agent or 'agent'}", "session_id": session_id, "user_id": user_id,
-            "tags": [t for t in (tags or []) if t] or None}
+    from guardianhub.observability.context_utils import is_bound, run_session, trace_root
+    if is_bound(session_id):
+        # Part of a run Sutram traces: Sutram names the trace; the agent only adds its tags
+        return {"session_id": run_session(trace_root(session_id)), "tags": [t for t in (tags or []) if t] or None}
+    return {"name": f"mission:{agent or 'agent'}", "session_id": run_session(session_id) if session_id else None,
+            "user_id": user_id, "tags": [t for t in (tags or []) if t] or None}
 
 
 def start_span(name: str, session_id: Optional[str], input: Any = None, metadata: Optional[Dict] = None,
@@ -99,6 +119,7 @@ def start_span(name: str, session_id: Optional[str], input: Any = None, metadata
         return None
     try:
         ctx = {"trace_id": trace_id}
+        parent_span_id = parent_span_id or _agent_parent(session_id, tenant_id)
         if parent_span_id:
             ctx["parent_span_id"] = parent_span_id
         span = lf.start_span(trace_context=ctx, name=name, input=preview(input), metadata=metadata)
@@ -127,8 +148,9 @@ def start_generation(name: str, model: Optional[str], messages: Any, model_param
         return None
     try:
         ctx = {"trace_id": trace_id}
-        if mission.get("span_id"):
-            ctx["parent_span_id"] = mission["span_id"]
+        parent = mission.get("span_id") or _agent_parent(mission["session_id"], mission.get("tenant_id"))
+        if parent:
+            ctx["parent_span_id"] = parent
         params = {k: v for k, v in (model_parameters or {}).items() if v is not None} or None
         if mission.get("eval_marks") and (metadata or {}).get("response_model") in REPORT_MODELS:
             # eval_<name>: "1" for each evaluator chosen for the mission, on the debrief report only: an agent's own
@@ -351,3 +373,84 @@ def flush(tenant_id: Optional[str] = None) -> None:
             lf.flush()
         except Exception:
             pass
+
+
+
+# ---------------------------------------------------------------- the run's tree (plan dna-governance-and-one-trace, B2)
+# Spans whose ids are fixed (the run's root, each agent's span) are written through Langfuse's ingestion API, the only
+# way to give an observation a chosen id; OTel spans and Langfuse spans that name them as parent then hang under them.
+_RECORDED: "dict[str, None]" = {}
+
+
+def _ingest(lf, trace_body: Optional[Dict[str, Any]], span_body: Dict[str, Any]) -> bool:
+    from datetime import datetime, timezone
+    import uuid
+    from langfuse.api.resources.ingestion.types import (CreateSpanBody, IngestionEvent_SpanCreate,
+                                                        IngestionEvent_TraceCreate, TraceBody)
+    now = datetime.now(timezone.utc)
+    batch = []
+    if trace_body:
+        batch.append(IngestionEvent_TraceCreate(id=str(uuid.uuid4()), timestamp=now.isoformat(),
+                                                body=TraceBody(**trace_body)))
+    batch.append(IngestionEvent_SpanCreate(id=str(uuid.uuid4()), timestamp=now.isoformat(),
+                                           body=CreateSpanBody(start_time=now, **span_body)))
+    lf.api.ingestion.batch(batch=batch)
+    return True
+
+
+def record_span(session_id: Optional[str], span_hex_id: str, name: str, parent_hex: Optional[str] = None,
+                input: Any = None, metadata: Optional[Dict[str, Any]] = None, trace: Optional[Dict[str, Any]] = None,
+                tenant_id: Optional[str] = None, once: bool = True) -> bool:
+    """Write one observation with a fixed id into the session's run trace (and the trace's own attributes when given).
+    Once per process per id unless once=False. Never raises."""
+    if not session_id or not span_hex_id or (once and span_hex_id in _RECORDED):
+        return False
+    lf = _client(tenant_id)
+    trace_id = mission_trace_id(session_id)
+    if not lf or not trace_id:
+        return False
+    try:
+        body = {"id": span_hex_id, "trace_id": trace_id, "name": name, "input": preview(input),
+                "metadata": metadata, "parent_observation_id": parent_hex}
+        tb = {"id": trace_id, **{k: v for k, v in (trace or {}).items() if v is not None}} if trace else None
+        _ingest(lf, tb, {k: v for k, v in body.items() if v is not None})
+        _RECORDED[span_hex_id] = None
+        if len(_RECORDED) > 20000:
+            _RECORDED.pop(next(iter(_RECORDED)))
+        return True
+    except Exception as e:
+        logger.debug(f"[OBS] span {name} not recorded: {e}")
+        return False
+
+
+def record_run_root(root: str, name: str, input: Any = None, user_id: Optional[str] = None,
+                    tags: Optional[List[str]] = None, metadata: Optional[Dict[str, Any]] = None,
+                    tenant_id: Optional[str] = None) -> Optional[str]:
+    """Sutram: the run's root span (the anchor every unbound span of the run already names) and the trace's name,
+    session (the mission key) and user. Returns the root span's hex id."""
+    from guardianhub.observability.context_utils import root_anchor_span_id, run_session, span_hex
+    hex_id = span_hex(root_anchor_span_id(root))
+    record_span(root, hex_id, name, input=input, metadata=metadata, tenant_id=tenant_id, trace={
+        "name": name, "session_id": run_session(root), "user_id": user_id,
+        "tags": [t for t in (tags or []) if t] or None, "input": preview(input)})
+    return hex_id
+
+
+def child_span_hex(root: str, key: str) -> str:
+    """A fixed id for one of Sutram's gate or dispatch spans in the run (it becomes the agent's trace_parent)."""
+    return hashlib.sha256(f"{root}:{key}".encode()).hexdigest()[:16]
+
+
+def _agent_parent(session_id: Optional[str], tenant_id: Optional[str] = None) -> Optional[str]:
+    """For a session bound to a run: this agent's span (recorded once, under the run's gate or dispatch span); the
+    parent of the agent's phase and step spans. None for an unbound session."""
+    from guardianhub.observability.context_utils import (_service, agent_anchor_span_id, is_bound, root_anchor_span_id,
+                                                         span_hex, trace_parent, trace_root)
+    if not is_bound(session_id):
+        return None
+    hex_id = span_hex(agent_anchor_span_id(str(session_id)))
+    if hex_id not in _RECORDED:
+        parent = trace_parent(session_id) or span_hex(root_anchor_span_id(trace_root(session_id)))
+        record_span(session_id, hex_id, f"agent {_service()}", parent_hex=parent,
+                    metadata={"session_id": session_id, "service": _service()}, tenant_id=tenant_id)
+    return hex_id

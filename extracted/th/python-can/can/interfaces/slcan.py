@@ -4,10 +4,11 @@ Interface for slcan compatible interfaces (win32/linux).
 
 import io
 import logging
+import string as string_module
 import time
 import warnings
 from queue import SimpleQueue
-from typing import Any, Optional, Union, cast
+from typing import Any, cast
 
 from can import BitTiming, BitTimingFd, BusABC, CanProtocol, Message, typechecking
 from can.exceptions import (
@@ -33,6 +34,59 @@ except ImportError:
         "the serial module installed!"
     )
     serial = None
+
+
+def _decode_data(string: str, start: int, length: int) -> bytearray:
+    """Decode ``length`` data bytes from the hex digits at ``string[start:]``.
+
+    :raises ValueError:
+        If the digits are not valid hex or fewer than ``length`` bytes are present.
+        :meth:`bytearray.fromhex` skips whitespace, so a line cut short after an
+        even number of digits would otherwise decode to fewer bytes without error.
+    """
+    data = bytearray.fromhex(string[start : start + length * 2])
+    if len(data) != length:
+        raise ValueError(f"expected {length} data bytes, got {len(data)}")
+    return data
+
+
+# Some adapters, such as the Lawicel CANUSB, can append a millisecond timestamp of four
+# hex digits to every received frame, and keep that setting across power cycles.
+_TIMESTAMP_DIGITS = 4
+
+
+def _check_frame_line(
+    string: str, can_id: int, extended: bool, data_length: int
+) -> None:
+    """Check that a parsed frame line is exactly as long as its fields say.
+
+    The parser reads each field at a fixed offset, so a line that lost a character
+    can still parse, as a different frame: a character lost from the identifier
+    shifts the DLC and the data along, and a lost terminator joins two frames into
+    one that reads as the first alone.
+
+    :raises ValueError:
+        If the identifier is out of range, or the line holds more characters
+        than its identifier, DLC and data account for, other than an optional
+        timestamp.
+    """
+    id_digits = 8 if extended else 3
+    if can_id > (0x1FFFFFFF if extended else 0x7FF):
+        raise ValueError(f"identifier {can_id:#x} is out of range")
+
+    # The line ends with its terminator, which the count leaves out.
+    expected = 1 + id_digits + 1 + 2 * data_length
+    trailing = string[expected:-1]
+    if len(trailing) == _TIMESTAMP_DIGITS:
+        # Checked digit by digit, since int() would also accept a sign, spaces
+        # or underscores.
+        if not all(digit in string_module.hexdigits for digit in trailing):
+            raise ValueError(f"timestamp {trailing!r} is not hex")
+    elif trailing:
+        raise ValueError(
+            f"expected {expected} characters before the terminator, "
+            f"got {len(string) - 1}"
+        )
 
 
 class slcanBus(BusABC):
@@ -75,20 +129,22 @@ class slcanBus(BusABC):
         self,
         channel: typechecking.ChannelStr,
         tty_baudrate: int = 115200,
-        bitrate: Optional[int] = None,
-        timing: Optional[Union[BitTiming, BitTimingFd]] = None,
+        bitrate: int | None = None,
+        timing: BitTiming | BitTimingFd | None = None,
         sleep_after_open: float = _SLEEP_AFTER_SERIAL_OPEN,
         rtscts: bool = False,
-        listen_only: bool = False,
+        listen_only: bool | None = None,
         timeout: float = 0.001,
         **kwargs: Any,
     ) -> None:
         """
         :param str channel:
             port of underlying serial or usb device (e.g. ``/dev/ttyUSB0``, ``COM8``, ...)
-            Must not be empty. Can also end with ``@115200`` (or similarly) to specify the baudrate.
+            Must not be empty. Can also end with ``@115200`` (or similarly)
+            to specify the baudrate.
         :param int tty_baudrate:
-            baudrate of underlying serial or usb device (Ignored if set via the ``channel`` parameter)
+            baudrate of underlying serial or usb device
+            (Ignored if set via the ``channel`` parameter)
         :param bitrate:
             Bitrate in bit/s
         :param timing:
@@ -96,8 +152,9 @@ class slcanBus(BusABC):
             If this argument is set then it overrides the bitrate and btr arguments. The
             `f_clock` value of the timing instance must be set to 8_000_000 (8MHz)
             for standard CAN.
-            CAN FD and the :class:`~can.BitTimingFd` class have partial support according to the non-standard
-            slcan protocol implementation in the CANABLE 2.0 firmware: currently only data rates of 2M and 5M.
+            CAN FD and the :class:`~can.BitTimingFd` class have partial support according to
+            the non-standard slcan protocol implementation in the
+            CANABLE 2.0 firmware: currently only data rates of 2M and 5M.
         :param poll_interval:
             Poll interval in seconds when reading messages
         :param sleep_after_open:
@@ -106,7 +163,9 @@ class slcanBus(BusABC):
             turn hardware handshake (RTS/CTS) on and off
         :param listen_only:
             If True, open interface/channel in listen mode with ``L`` command.
-            Otherwise, the (default) ``O`` command is still used. See ``open`` method.
+            Otherwise, including ``None`` (the default), the ``O`` command is used
+            and the channel opens in normal mode. See ``open`` method.
+            In listen mode, :meth:`send` raises :class:`~can.exceptions.CanOperationError`.
         :param timeout:
             Timeout for the serial or usb device in seconds (default 0.001)
 
@@ -114,12 +173,12 @@ class slcanBus(BusABC):
         :raise CanInterfaceNotImplementedError: if the serial module is missing
         :raise CanInitializationError: if the underlying serial connection could not be established
         """
-        self._listen_only = listen_only
+        self._listen_only = bool(listen_only)
 
         if serial is None:
             raise CanInterfaceNotImplementedError("The serial module is not installed")
 
-        btr: Optional[str] = kwargs.get("btr", None)
+        btr: str | None = kwargs.get("btr", None)
         if btr is not None:
             warnings.warn(
                 "The 'btr' argument is deprecated since python-can v4.5.0 "
@@ -132,7 +191,7 @@ class slcanBus(BusABC):
         if not channel:  # if None or empty
             raise ValueError("Must specify a serial port.")
         if "@" in channel:
-            (channel, baudrate) = channel.split("@")
+            channel, baudrate = channel.split("@")
             tty_baudrate = int(baudrate)
 
         with error_check(exception_type=CanInitializationError):
@@ -166,7 +225,7 @@ class slcanBus(BusABC):
 
         super().__init__(channel, **kwargs)
 
-    def set_bitrate(self, bitrate: int, data_bitrate: Optional[int] = None) -> None:
+    def set_bitrate(self, bitrate: int, data_bitrate: int | None = None) -> None:
         """
         :param bitrate:
             Bitrate in bit/s
@@ -178,7 +237,7 @@ class slcanBus(BusABC):
         if bitrate in self._BITRATES:
             bitrate_code = self._BITRATES[bitrate]
         else:
-            bitrates = ", ".join(str(k) for k in self._BITRATES.keys())
+            bitrates = ", ".join(str(k) for k in self._BITRATES)
             raise ValueError(f"Invalid bitrate, choose one of {bitrates}.")
 
         # If data_bitrate is None, we set it to 0 which means no data bitrate
@@ -188,7 +247,7 @@ class slcanBus(BusABC):
         if data_bitrate in self._DATA_BITRATES:
             dbitrate_code = self._DATA_BITRATES[data_bitrate]
         else:
-            dbitrates = ", ".join(str(k) for k in self._DATA_BITRATES.keys())
+            dbitrates = ", ".join(str(k) for k in self._DATA_BITRATES)
             raise ValueError(f"Invalid data bitrate, choose one of {dbitrates}.")
 
         self.close()
@@ -211,30 +270,48 @@ class slcanBus(BusABC):
             self.serialPortOrig.write(string.encode() + self.LINE_TERMINATOR)
             self.serialPortOrig.flush()
 
-    def _read(self, timeout: Optional[float]) -> Optional[str]:
+    def _read(self, timeout: float | None) -> str | None:
         _timeout = serial.Timeout(timeout)
 
         with error_check("Could not read from serial device"):
             while True:
-                # Due to accessing `serialPortOrig.in_waiting` too often will reduce the performance.
-                # We read the `serialPortOrig.in_waiting` only once here.
-                in_waiting = self.serialPortOrig.in_waiting
-                for _ in range(max(1, in_waiting)):
-                    new_byte = self.serialPortOrig.read(1)
-                    if new_byte:
-                        self._buffer.extend(new_byte)
-                    else:
+                size = (
+                    self.serialPortOrig.in_waiting or 1
+                )  # read the `serialPortOrig.in_waiting` only once.
+                self._buffer.extend(
+                    self.serialPortOrig.read(size)
+                )  # read serial at once
+
+                i1 = self._buffer.find(
+                    self._OK
+                )  # bytearray.find() or byte.find() is in C level
+                # an ERROR byte only matters if it comes before the first OK byte,
+                # so limit the second search to avoid scanning the whole backlog
+                i2 = self._buffer.find(
+                    self._ERROR, 0, i1 if i1 >= 0 else len(self._buffer)
+                )
+
+                if i1 >= 0 and i2 >= 0:
+                    # python if/else branch is faster than min()/max() but ruff FURB136 rewrites it
+                    i = min(i2, i1)
+                elif i1 >= 0:
+                    i = i1
+                elif i2 >= 0:
+                    i = i2
+                else:
+                    if _timeout.expired():
                         break
+                    continue
 
-                    if new_byte in (self._ERROR, self._OK):
-                        string = self._buffer.decode()
-                        self._buffer.clear()
-                        return string
+                # Line noise can produce bytes that are not valid UTF-8. Raising
+                # here would leave them in the buffer, so every later read would
+                # fail on the same bytes. Replacement characters make the line
+                # fail to parse as a frame, so that it is dropped.
+                string = self._buffer[: i + 1].decode(errors="replace")
+                del self._buffer[: i + 1]
+                return string
 
-                if _timeout.expired():
-                    break
-
-            return None
+        return None
 
     def flush(self) -> None:
         self._buffer.clear()
@@ -250,9 +327,7 @@ class slcanBus(BusABC):
     def close(self) -> None:
         self._write("C")
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         canId = None
         remote = False
         extended = False
@@ -261,65 +336,77 @@ class slcanBus(BusABC):
         fdBrs = False
 
         if self._queue.qsize():
-            string: Optional[str] = self._queue.get_nowait()
+            string: str | None = self._queue.get_nowait()
         else:
             string = self._read(timeout)
 
-        if not string:
-            pass
-        elif string[0] in (
-            "T",
-            "x",  # x is an alternative extended message identifier for CANDapter
-        ):
-            # extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9])
-            extended = True
-            data = bytearray.fromhex(string[10 : 10 + dlc * 2])
-        elif string[0] == "t":
-            # normal frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4])
-            data = bytearray.fromhex(string[5 : 5 + dlc * 2])
-        elif string[0] == "r":
-            # remote frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4])
-            remote = True
-        elif string[0] == "R":
-            # remote extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9])
-            extended = True
-            remote = True
-        elif string[0] == "d":
-            # FD standard frame
-            canId = int(string[1:4], 16)
-            dlc = int(string[4], 16)
-            isFd = True
-            data = bytearray.fromhex(string[5 : 5 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "D":
-            # FD extended frame
-            canId = int(string[1:9], 16)
-            dlc = int(string[9], 16)
-            extended = True
-            isFd = True
-            data = bytearray.fromhex(string[10 : 10 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "b":
-            # FD with bitrate switch
-            canId = int(string[1:4], 16)
-            dlc = int(string[4], 16)
-            isFd = True
-            fdBrs = True
-            data = bytearray.fromhex(string[5 : 5 + CAN_FD_DLC[dlc] * 2])
-        elif string[0] == "B":
-            # FD extended with bitrate switch
-            canId = int(string[1:9], 16)
-            dlc = int(string[9], 16)
-            extended = True
-            isFd = True
-            fdBrs = True
-            data = bytearray.fromhex(string[10 : 10 + CAN_FD_DLC[dlc] * 2])
+        try:
+            if not string:
+                pass
+            elif string[0] in (
+                "T",
+                "x",  # x is an alternative extended message identifier for CANDapter
+            ):
+                # extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9])
+                extended = True
+                data = _decode_data(string, 10, dlc)
+            elif string[0] == "t":
+                # normal frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4])
+                data = _decode_data(string, 5, dlc)
+            elif string[0] == "r":
+                # remote frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4])
+                remote = True
+            elif string[0] == "R":
+                # remote extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9])
+                extended = True
+                remote = True
+            elif string[0] == "d":
+                # FD standard frame
+                canId = int(string[1:4], 16)
+                dlc = int(string[4], 16)
+                isFd = True
+                data = _decode_data(string, 5, CAN_FD_DLC[dlc])
+            elif string[0] == "D":
+                # FD extended frame
+                canId = int(string[1:9], 16)
+                dlc = int(string[9], 16)
+                extended = True
+                isFd = True
+                data = _decode_data(string, 10, CAN_FD_DLC[dlc])
+            elif string[0] == "b":
+                # FD with bitrate switch
+                canId = int(string[1:4], 16)
+                dlc = int(string[4], 16)
+                isFd = True
+                fdBrs = True
+                data = _decode_data(string, 5, CAN_FD_DLC[dlc])
+            elif string[0] == "B":
+                # FD extended with bitrate switch
+                canId = int(string[1:9], 16)
+                dlc = int(string[9], 16)
+                extended = True
+                isFd = True
+                fdBrs = True
+                data = _decode_data(string, 10, CAN_FD_DLC[dlc])
+
+            if string and canId is not None:
+                _check_frame_line(
+                    string, canId, extended, 0 if data is None else len(data)
+                )
+        except (IndexError, ValueError) as exception:
+            # A frame line that is cut short or contains invalid characters is
+            # corrupted serial input, not a fault of this bus: log it, drop it and
+            # keep receiving instead of letting one bad line stop a Notifier.
+            logger.warning("dropping malformed slcan frame %r: %s", string, exception)
+            return None, False
 
         if canId is not None:
             msg = Message(
@@ -335,7 +422,9 @@ class slcanBus(BusABC):
             return msg, False
         return None, False
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         if timeout != self.serialPortOrig.write_timeout:
             self.serialPortOrig.write_timeout = timeout
         if msg.is_remote_frame:
@@ -381,9 +470,7 @@ class slcanBus(BusABC):
         except Exception as exception:
             raise CanOperationError("Cannot fetch fileno") from exception
 
-    def get_version(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[int], Optional[int]]:
+    def get_version(self, timeout: float | None) -> tuple[int | None, int | None]:
         """Get HW and SW version of the slcan interface.
 
         :param timeout:
@@ -411,7 +498,7 @@ class slcanBus(BusABC):
                 break
         return None, None
 
-    def get_serial_number(self, timeout: Optional[float]) -> Optional[str]:
+    def get_serial_number(self, timeout: float | None) -> str | None:
         """Get serial number of the slcan interface.
 
         :param timeout:

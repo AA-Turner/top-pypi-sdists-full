@@ -108,6 +108,10 @@ class SignatureMethod(FragmentLookupMixin, InvalidInputErrorMixin, Enum):
     ECDSA_SHA3_384 = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-384"
     ECDSA_SHA3_512 = "http://www.w3.org/2021/04/xmldsig-more#ecdsa-sha3-512"
     DSA_SHA256 = "http://www.w3.org/2009/xmldsig11#dsa-sha256"
+    EDDSA_ED25519 = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed25519"
+    "Pure Ed25519 over canonicalized SignedInfo, as specified in RFC 9231 section 2.3.12."
+    EDDSA_ED448 = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448"
+    "Pure Ed448 with an empty context, as specified in RFC 9231 section 2.3.12."
     ML_DSA_44 = "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44"
     ML_DSA_65 = "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65"
     ML_DSA_87 = "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87"
@@ -126,15 +130,16 @@ class SignatureMethod(FragmentLookupMixin, InvalidInputErrorMixin, Enum):
 
     DSA_SHA1 = "http://www.w3.org/2000/09/xmldsig#dsa-sha1"
     """
-    _`SHA1 deprecation`: SHA1 based algorithms are not secure for use in digital signatures. They are included for
-    legacy compatibility only and disabled by default. To verify SHA1 based signatures, use::
+    _`SHA1 deprecation`: SHA-1 is insecure for digital signatures. SignXML rejects SHA-1 when signing.
+    To verify an old signature, explicitly allow only the signature methods and digest algorithms
+    it requires in :class:`signxml.SignatureConfiguration`. For example, for an RSA-SHA1 signature
+    with SHA-1 reference digests, use::
 
-        XMLVerifier().verify(
-            expect_config=SignatureConfiguration(
-                signature_methods=...,
-                digest_algorithms=...
-            )
+        config = SignatureConfiguration(
+            signature_methods=frozenset({SignatureMethod.RSA_SHA1}),
+            digest_algorithms=frozenset({DigestAlgorithm.SHA1}),
         )
+        XMLVerifier().verify(data, x509_cert=certificate, expect_config=config)
     """
     HMAC_SHA1 = "http://www.w3.org/2000/09/xmldsig#hmac-sha1"
     "See `SHA1 deprecation`_."
@@ -205,3 +210,10 @@ digest_algorithm_implementations: dict[DigestAlgorithm | SignatureMethod, type[h
     SignatureMethod.SHA512_RSA_MGF1: hashes.SHA512,
     SignatureMethod.SHA1_RSA_MGF1: hashes.SHA1,
 }
+
+_sha1_algorithms = frozenset(alg for alg, impl in digest_algorithm_implementations.items() if impl is hashes.SHA1)
+
+
+def _check_signing_algorithms(*algorithms: SignatureMethod | DigestAlgorithm) -> None:
+    if not _sha1_algorithms.isdisjoint(algorithms):
+        raise InvalidInput("SHA1-based algorithms are not supported for signing")

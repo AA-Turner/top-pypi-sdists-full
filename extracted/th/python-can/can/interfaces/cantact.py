@@ -3,20 +3,25 @@ Interface for CANtact devices from Linklayer Labs
 """
 
 import logging
+import math
 import time
 from collections.abc import Sequence
-from typing import Any, Optional, Union
+from typing import Any
 from unittest.mock import Mock
 
 from can import BitTiming, BitTimingFd, BusABC, CanProtocol, Message
-
-from ..exceptions import (
+from can.exceptions import (
     CanInitializationError,
     CanInterfaceNotImplementedError,
+    CanOperationError,
     error_check,
 )
-from ..typechecking import AutoDetectedConfig
-from ..util import check_or_adjust_timing_clock, deprecated_args_alias
+from can.typechecking import AutoDetectedConfig
+from can.util import (
+    _warn_listen_only_deprecated,
+    check_or_adjust_timing_clock,
+    deprecated_args_alias,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +48,8 @@ class CantactBus(BusABC):
             return []
 
         channels: list[AutoDetectedConfig] = []
-        for i in range(0, interface.channel_count()):
-            channels.append({"interface": "cantact", "channel": f"ch:{i}"})
+        for i in range(interface.channel_count()):
+            channels.append({"interface": "cantact", "channel": i})
         return channels
 
     @deprecated_args_alias(
@@ -55,8 +60,9 @@ class CantactBus(BusABC):
         channel: int,
         bitrate: int = 500_000,
         poll_interval: float = 0.01,
-        monitor: bool = False,
-        timing: Optional[Union[BitTiming, BitTimingFd]] = None,
+        monitor: bool | None = None,
+        timing: BitTiming | BitTimingFd | None = None,
+        listen_only: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -64,15 +70,33 @@ class CantactBus(BusABC):
             Channel number (zero indexed, labeled on multi-channel devices)
         :param int bitrate:
             Bitrate in bits/s
-        :param bool monitor:
-            If true, operate in listen-only monitoring mode
+        :param monitor:
+            If true, operate in listen-only monitoring mode.
+            If ``listen_only`` is also given with a contradicting value,
+            :class:`ValueError` is raised.
+
+            .. deprecated:: 4.7.0
+                Use ``listen_only`` instead.
         :param timing:
             Optional :class:`~can.BitTiming` instance to use for custom bit timing setting.
             If this argument is set then it overrides the bitrate argument. The
             `f_clock` value of the timing instance must be set to 24_000_000 (24MHz)
             for standard CAN.
             CAN FD and the :class:`~can.BitTimingFd` class are not supported.
+        :param listen_only:
+            If true, operate in listen-only monitoring mode. In this mode,
+            :meth:`send` raises :class:`~can.exceptions.CanOperationError`.
+            If ``None`` (the default), the monitor mode of the device is left
+            unchanged.
         """
+        if monitor is not None:
+            _warn_listen_only_deprecated("The 'monitor' argument", "'listen_only'")
+            if listen_only is not None and listen_only != bool(monitor):
+                raise ValueError(
+                    f"monitor={monitor!r} contradicts listen_only={listen_only!r}"
+                )
+            listen_only = bool(monitor)
+        self._listen_only = bool(listen_only)
 
         if kwargs.get("_testing", False):
             self.interface = MockInterface()
@@ -113,7 +137,8 @@ class CantactBus(BusABC):
                 self.interface.set_bitrate(int(channel), int(bitrate))
 
             self.interface.set_enabled(int(channel), True)
-            self.interface.set_monitor(int(channel), monitor)
+            if listen_only is not None:
+                self.interface.set_monitor(int(channel), listen_only)
             self.interface.start()
 
         super().__init__(
@@ -123,19 +148,19 @@ class CantactBus(BusABC):
             **kwargs,
         )
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
-        if timeout is None:
-            raise TypeError(
-                f"{self.__class__.__name__} expects a numeric `timeout` value."
-            )
-
-        with error_check("Cannot receive message"):
-            frame = self.interface.recv(int(timeout * 1000))
-        if frame is None:
-            # timeout occurred
-            return None, False
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
+        # cantact takes the timeout as u64 milliseconds and holds the GIL while
+        # it waits, so wait in steps of at most 200 ms until the timeout expires.
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with error_check("Cannot receive message"):
+                left = 0.2 if deadline is None else deadline - time.monotonic()
+                frame = self.interface.recv(math.ceil(min(max(left, 0), 0.2) * 1000))
+            if frame is not None:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                # timeout occurred
+                return None, False
 
         msg = Message(
             arbitration_id=frame["id"],
@@ -149,7 +174,9 @@ class CantactBus(BusABC):
         )
         return msg, False
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         with error_check("Cannot send message"):
             self.interface.send(
                 self.channel,
@@ -166,7 +193,7 @@ class CantactBus(BusABC):
             self.interface.stop()
 
 
-def mock_recv(timeout: int) -> Optional[dict[str, Any]]:
+def mock_recv(timeout: int) -> dict[str, Any] | None:
     if timeout > 0:
         return {
             "id": 0x123,

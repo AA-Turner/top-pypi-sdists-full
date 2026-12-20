@@ -486,9 +486,7 @@ def _gradle_build_root(module: Path, repository: Path) -> Path:
 
 def _read_detection_source(path: Path) -> str | None:
     try:
-        if is_link_like(path):
-            return None
-        if path.stat().st_size > _MAX_DETECTION_SOURCE_BYTES:
+        if is_link_like(path) or path.stat().st_size > _MAX_DETECTION_SOURCE_BYTES:
             return None
         return _strip_detection_comments(path.read_text(encoding="utf-8"))
     except OSError, UnicodeError:
@@ -2254,13 +2252,14 @@ def _canonicalize_local_hook_block(
 def _owned_hook_spans(text: str) -> tuple[tuple[int, int], ...]:
     lines = text.splitlines(keepends=True)
     semantic_ids = tuple(str(hook["id"]) for hook in _owned_hook_mappings(text))
+    semantic_id_set = frozenset(semantic_ids)
     textual: list[tuple[str, int, int]] = []
     for index, line in enumerate(lines):
         match = re.match(
             r"^(?P<indent>\s*)-\s+id:\s+['\"]?(?P<id>[^\s'\"#]+)['\"]?\s*(?:#.*)?$",
             line.rstrip("\r\n"),
         )
-        if match is None or match["id"] not in semantic_ids:
+        if match is None or match["id"] not in semantic_id_set:
             continue
         textual.append(
             (
@@ -2672,12 +2671,18 @@ def standards_check_workflows(root: Path) -> tuple[Path, ...]:
     )
 
 
+_YAML_FOLDED_OR_MULTILINE_RUN: Final = re.compile(
+    r"""(?m)(?:^|[\s{,])['"]?run['"]?\s*:\s*(?:>[+-]?\d*(?:\s*(?:#.*)?)?$|['"]|(?:#.*)?$)"""
+)
+_YAML_ANCHOR: Final = re.compile(r"(?:^|[\s:,\[{])&[A-Za-z0-9_-]")
+
+
 def _workflow_runs_standards_check(path: Path, *, source_checkout: bool) -> bool:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    if "code-standards" not in text and "sarj-standards" not in text:
+    if not _workflow_text_may_run_standards_check(text):
         return False
     try:
         parsed: object = parse_yaml(text)
@@ -2689,8 +2694,36 @@ def _workflow_runs_standards_check(path: Path, *, source_checkout: bool) -> bool
     )
 
 
+def _workflow_text_may_run_standards_check(text: str) -> bool:
+    if ("code-standards" not in text and "sarj-standards" not in text) or ("check" not in text and "\\" not in text):
+        return False
+    if _YAML_FOLDED_OR_MULTILINE_RUN.search(text) is not None or _YAML_ANCHOR.search(text) is not None:
+        return True
+    lines = text.replace("\\\n", " ").splitlines()
+    return any(
+        _line_may_continue_standards_check(lines, index, line)
+        for index, line in enumerate(lines)
+        if "code-standards" in line or "sarj-standards" in line
+    )
+
+
+def _line_may_continue_standards_check(lines: Sequence[str], index: int, line: str) -> bool:
+    if "check" in line or line.count('"') % 2 == 1 or line.count("'") % 2 == 1:
+        return True
+    if index + 1 >= len(lines):
+        return False
+    next_line = lines[index + 1]
+    if not next_line.strip():
+        return False
+    return (len(next_line) - len(next_line.lstrip(" "))) > (len(line) - len(line.lstrip(" ")))
+
+
 def _run_value_executes_standards_check(command: str, *, source_checkout: bool) -> bool:
+    if "code-standards" not in command and "sarj-standards" not in command:
+        return False
     for line in command.replace("\\\n", " ").splitlines():
+        if "code-standards" not in line and "sarj-standards" not in line:
+            continue
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         lexer.commenters = "#"
@@ -2761,17 +2794,26 @@ def managed_ci_runner(root: Path) -> str:
     return _configured_runner(manifest.load_for_setup(root))
 
 
+@dataclass(frozen=True, slots=True)
+class CommitPolicyWorkflow:
+    workflow: str
+    embedded: bool
+
+
+def commit_policy_workflow_for_manifest(adopted: manifest.Manifest | None) -> CommitPolicyWorkflow:
+    runner = _configured_runner(adopted)
+    embedded = adopted is not None and adopted.ci_commit_policy == "embedded"
+    workflow = commit_policy_merge_group_workflow(runner) if embedded else commit_policy_github_workflow(runner)
+    return CommitPolicyWorkflow(workflow=workflow, embedded=embedded)
+
+
 def commit_policy_is_embedded(root: Path) -> bool:
     adopted = manifest.load_for_setup(root)
     return adopted is not None and adopted.ci_commit_policy == "embedded"
 
 
 def managed_commit_policy_workflow(root: Path) -> str:
-    adopted = manifest.load_for_setup(root)
-    runner = _configured_runner(adopted)
-    if adopted is not None and adopted.ci_commit_policy == "embedded":
-        return commit_policy_merge_group_workflow(runner)
-    return commit_policy_github_workflow(runner)
+    return commit_policy_workflow_for_manifest(manifest.load_for_setup(root)).workflow
 
 
 def _configured_runner(adopted: manifest.Manifest | None) -> str:

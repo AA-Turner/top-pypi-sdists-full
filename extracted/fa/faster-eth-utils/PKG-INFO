@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: faster-eth-utils
-Version: 5.3.30
+Version: 5.3.31
 Summary: A faster fork of eth-utils: Common utility functions for python code that interacts with Ethereum. Implemented in C.
 Home-page: https://github.com/BobTheBuidler/faster-eth-utils
 Author: The Ethereum Foundation
@@ -28,7 +28,7 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Requires-Python: >=3.10, <4
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: cchecksum==0.4.6
+Requires-Dist: cchecksum==0.5.2
 Requires-Dist: eth-hash>=0.3.1
 Requires-Dist: eth-typing==5.2.1
 Requires-Dist: eth-utils==5.3.1
@@ -36,12 +36,13 @@ Requires-Dist: mypy-extensions>=0.4.2
 Requires-Dist: toolz>0.8.2; implementation_name == "pypy"
 Requires-Dist: cytoolz>=0.10.1; implementation_name == "cpython"
 Requires-Dist: pydantic<3,>=2.0.0
+Requires-Dist: safe-pysha3>=1.0.0
 Provides-Extra: dev
 Requires-Dist: build>=1.5.0; extra == "dev"
 Requires-Dist: bump_my_version>=0.19.0; extra == "dev"
 Requires-Dist: eth-hash[pycryptodome]; extra == "dev"
 Requires-Dist: ipython; extra == "dev"
-Requires-Dist: mypy[mypyc]<2.5,>=2.4; extra == "dev"
+Requires-Dist: mypy[mypyc]<2.6,>=2.5; extra == "dev"
 Requires-Dist: pre-commit>=3.4.0; extra == "dev"
 Requires-Dist: tox>=4.54.0; extra == "dev"
 Requires-Dist: twine; extra == "dev"
@@ -51,7 +52,7 @@ Requires-Dist: sphinx-autobuild>=2021.3.14; extra == "dev"
 Requires-Dist: sphinx_rtd_theme>=1.0.0; extra == "dev"
 Requires-Dist: towncrier<26,>=24; extra == "dev"
 Requires-Dist: hypothesis>=4.43.0; extra == "dev"
-Requires-Dist: mypy[mypyc]<2.5,>=2.4; extra == "dev"
+Requires-Dist: mypy[mypyc]<2.6,>=2.5; extra == "dev"
 Requires-Dist: pytest-xdist>=2.4.0; extra == "dev"
 Requires-Dist: pytest>=7.0.0; extra == "dev"
 Provides-Extra: docs
@@ -61,17 +62,17 @@ Requires-Dist: sphinx_rtd_theme>=1.0.0; extra == "docs"
 Requires-Dist: towncrier<26,>=24; extra == "docs"
 Provides-Extra: test
 Requires-Dist: hypothesis>=4.43.0; extra == "test"
-Requires-Dist: mypy[mypyc]<2.5,>=2.4; extra == "test"
+Requires-Dist: mypy[mypyc]<2.6,>=2.5; extra == "test"
 Requires-Dist: pytest-xdist>=2.4.0; extra == "test"
 Requires-Dist: pytest>=7.0.0; extra == "test"
 Provides-Extra: codspeed
-Requires-Dist: pytest-codspeed<5.1,>=5.0.3; extra == "codspeed"
+Requires-Dist: pytest-codspeed<5.2,>=5.1; extra == "codspeed"
 Requires-Dist: pytest-test-groups; extra == "codspeed"
 Requires-Dist: pytest>=7.0.0; extra == "codspeed"
 Provides-Extra: benchmark
 Requires-Dist: eth-utils==5.3.1; extra == "benchmark"
-Requires-Dist: pytest-benchmark<5.3,>=5.2; extra == "benchmark"
-Requires-Dist: pytest-codspeed<5.1,>=5.0.3; extra == "benchmark"
+Requires-Dist: pytest-benchmark<5.4,>=5.3; extra == "benchmark"
+Requires-Dist: pytest-codspeed<5.2,>=5.1; extra == "benchmark"
 Requires-Dist: pytest-test-groups; extra == "benchmark"
 Requires-Dist: pytest>=7.0.0; extra == "benchmark"
 Dynamic: author

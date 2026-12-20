@@ -104,6 +104,14 @@ class MPTTOptions:
     def __iter__(self):
         return ((k, v) for k, v in self.__dict__.items() if k[0] != "_")
 
+    @property
+    def tree_fields(self):
+        """
+        The names of the four tree fields. The order is the order in which
+        the metaclass adds them to models, keep it stable for migrations.
+        """
+        return (self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr)
+
     # Helper methods for accessing tree attributes on models.
     def get_raw_field_value(self, instance, field_name):
         """
@@ -362,14 +370,7 @@ class MPTTModelBase(ModelBase):
 
                 mptt_meta = cls._mptt_meta
                 indexed_attrs = (mptt_meta.tree_id_attr,)
-                field_names = (
-                    mptt_meta.left_attr,
-                    mptt_meta.right_attr,
-                    mptt_meta.tree_id_attr,
-                    mptt_meta.level_attr,
-                )
-
-                for field_name in field_names:
+                for field_name in mptt_meta.tree_fields:
                     if field_name not in existing_field_names:
                         field = models.PositiveIntegerField(
                             db_index=field_name in indexed_attrs, editable=False
@@ -707,22 +708,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Returns this model instance's next sibling in the tree, or
         ``None`` if it doesn't have a next sibling.
         """
-        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
-        if self.is_root_node():
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent=None,
-                tree_id__gt=self._mpttfield("tree_id"),
-            )
-        else:
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent__pk=getattr(self, self._mptt_meta.parent_attr + "_id"),
-                left__gt=self._mpttfield("right"),
-            )
-
-        siblings = qs[:1]
-        return (siblings and siblings[0]) or None
+        return self._get_sibling(True, filter_args, filter_kwargs)
 
     @raise_if_unsaved
     def get_previous_sibling(self, *filter_args, **filter_kwargs):
@@ -730,25 +716,36 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Returns this model instance's previous sibling in the tree, or
         ``None`` if it doesn't have a previous sibling.
         """
-        opts = self._mptt_meta
-        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
-        if self.is_root_node():
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent=None,
-                tree_id__lt=self._mpttfield("tree_id"),
-            )
-            qs = qs.order_by("-" + opts.tree_id_attr)
-        else:
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent__pk=getattr(self, opts.parent_attr + "_id"),
-                right__lt=self._mpttfield("left"),
-            )
-            qs = qs.order_by("-" + opts.right_attr)
+        return self._get_sibling(False, filter_args, filter_kwargs)
 
-        siblings = qs[:1]
-        return (siblings and siblings[0]) or None
+    def _get_sibling(self, after, filter_args=(), filter_kwargs=None, manager=None):
+        """
+        Returns the next (``after``) or previous sibling, or ``None``.
+
+        Tree writes pass their unfiltered ``manager``, so that siblings
+        hidden by the default manager's filter are found too (#853).
+        """
+        opts = self._mptt_meta
+        tm = manager or self._db_tree_manager
+        qs = tm.filter(*filter_args, **(filter_kwargs or {}))
+        if self.is_root_node():
+            siblings = {"parent": None}
+            tree_id = self._mpttfield("tree_id")
+            bound = {"tree_id__gt": tree_id} if after else {"tree_id__lt": tree_id}
+            order = opts.tree_id_attr
+        else:
+            siblings = {"parent__pk": getattr(self, opts.parent_attr + "_id")}
+            bound = (
+                {"left__gt": self._mpttfield("right")}
+                if after
+                else {"right__lt": self._mpttfield("left")}
+            )
+            # Siblings don't overlap, so lft and rght give the same order.
+            order = opts.left_attr
+        qs = tm._mptt_filter(qs, **siblings, **bound)
+        # Order explicitly: the order decides which node is returned, and a
+        # custom get_queryset() may not keep the tree order.
+        return qs.order_by(order if after else "-" + order).first()
 
     @raise_if_unsaved
     def get_root(self):
@@ -896,12 +893,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         from django.db.models.fields import AutoField
 
         field_names = []
-        internal_fields = (
-            self._mptt_meta.left_attr,
-            self._mptt_meta.right_attr,
-            self._mptt_meta.tree_id_attr,
-            self._mptt_meta.level_attr,
-        )
+        internal_fields = self._mptt_meta.tree_fields
         for field in self._meta.concrete_fields:
             if (
                 (field.name not in internal_fields)
@@ -1017,14 +1009,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # in _make_sibling_of_root_node corrupts the tree (#687).
                     # Skip inside delay_mptt_updates(): the tracking layer
                     # manages tree state there independently.
-                    self.refresh_from_db(
-                        fields=[
-                            opts.left_attr,
-                            opts.right_attr,
-                            opts.tree_id_attr,
-                            opts.level_attr,
-                        ]
-                    )
+                    self._mptt_refresh_fields(opts.tree_fields)
                 parent = getattr(self, opts.parent_attr)
                 opts.set_raw_field_value(self, opts.parent_attr, old_parent_id)
                 try:
@@ -1116,12 +1101,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             else:
                 # Anything else in the tree fields is stale, e.g. the original's
                 # position when copying a node with pk = None.
-                for attr in (
-                    opts.left_attr,
-                    opts.right_attr,
-                    opts.level_attr,
-                    opts.tree_id_attr,
-                ):
+                for attr in opts.tree_fields:
                     setattr(self, attr, None)
                 parent = getattr(self, opts.parent_attr)
 
@@ -1184,10 +1164,13 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 self._mptt_meta.left_attr,
                 self._mptt_meta.tree_id_attr,
             ]
-            self.refresh_from_db(fields=fields_to_refresh)
+            self._mptt_refresh_fields(fields_to_refresh)
         except self.__class__.DoesNotExist:
-            # In case the object was already deleted, we don't want to throw an exception
-            pass
+            # Already deleted, e.g. together with an ancestor, which closed
+            # the gap. Closing it again with our outdated tree fields would
+            # corrupt the tree. Django's delete() still runs for signals and
+            # related rows.
+            return super().delete(*args, **kwargs)
         tree_width = self._mpttfield("right") - self._mpttfield("left") + 1
         target_right = self._mpttfield("right")
         tree_id = self._mpttfield("tree_id")
@@ -1206,6 +1189,25 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     delete.alters_data = True
 
+    def _mptt_refresh_fields(self, fields):
+        """
+        Load the given fields from the database. Unlike ``refresh_from_db()``
+        this doesn't instantiate the model: a custom ``__init__`` or a
+        ``post_init`` handler reading another (deferred) field there would
+        make ``refresh_from_db()`` copy that field's database value over
+        unsaved changes, too.
+        """
+        attnames = [self._meta.get_field(field).attname for field in fields]
+        values = (
+            type(self)
+            ._base_manager.using(self._state.db)
+            .filter(pk=self.pk)
+            .values(*attnames)
+            .get()
+        )
+        for attname, value in values.items():
+            setattr(self, attname, value)
+
     def _mptt_refresh(self):
         if not self.pk:
             return
@@ -1214,12 +1216,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         values = (
             manager.using(self._state.db)
             .filter(pk=self.pk)
-            .values(
-                opts.left_attr,
-                opts.right_attr,
-                opts.level_attr,
-                opts.tree_id_attr,
-            )[0]
+            .values(*opts.tree_fields)[0]
         )
         for k, v in values.items():
             setattr(self, k, v)

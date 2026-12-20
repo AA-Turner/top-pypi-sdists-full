@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_serializer, field_validator, ConfigDict
 from .registry.registry import register_model
+from .governance import DNAGovernance
 
 
 from enum import Enum
@@ -79,6 +80,11 @@ class MissionBlueprintDNA(BaseModel):
         description="Guardrails (e.g., 'No service restarts without human approval')"
     )
 
+    # Runtime governance (models/governance.py): the gateway profile that governs this DNA's missions (wins over the
+    # purpose / lineage match) and rules that may only tighten it. The policy itself lives on the profile.
+    governance: Optional[DNAGovernance] = Field(
+        default=None, description="{profile, overrides}: the gateway profile governing these missions, tightened")
+
     # NEW: Escalation path if the mission fails or safety is breached
     escalation_policy: Optional[str] = Field(default="SRE_LEAD_NOTIFY", description="Who to alert on failure")
 
@@ -118,11 +124,6 @@ class MissionBlueprintDNA(BaseModel):
     last_evolved_at: Optional[datetime] = None
     reflection_count: int = Field(default=0)
 
-    model_config = ConfigDict(
-        # We ensure tenant_id is always present in serialized outputs
-        extra='forbid'
-    )
-
     # 🟢 THE PURE V2 WAY:
     # Force ISO format during ANY JSON serialization attempt
     @field_serializer('created_at', 'last_evolved_at')
@@ -131,9 +132,11 @@ class MissionBlueprintDNA(BaseModel):
 
 
 
-    # This ensures that if someone calls dict(model), it still tries to stay safe
+    # One model_config: a second one replaced the first, so extra='forbid' never applied and unknown fields were
+    # dropped silently. Still 'ignore' (stored DNAs carry extra keys); the fields that matter are typed.
     model_config = ConfigDict(
         populate_by_name=True,
+        extra='ignore',
         json_schema_extra={
             "example": {
                 "template_id": "TPL-RECON-SRE",

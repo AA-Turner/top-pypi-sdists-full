@@ -1239,8 +1239,8 @@ def deployments_create(
     preset: str | None = typer.Option(
         None,
         "--preset",
-        help="π0.5: bimanual_yam, so101, arx5 or custom; FLUX 3 Action: bimanual_xarm7; ABC-VLA, "
-        "Xiaomi-Robotics-1 and Long-WAM: bimanual_yam or custom; GR00T N1.7: bimanual_yam, "
+        help="π0.5: bimanual_yam, so101, arx5 or custom; FLUX 3 Action: bimanual_xarm7; ABC-VLA "
+        "and Xiaomi-Robotics-1: bimanual_yam or custom; GR00T N1.7: bimanual_yam, "
         "so101 or custom; MolmoAct2: so101, bimanual_yam, droid or custom.",
     ),
     camera: list[str] | None = _CAMERA_OPTION,
@@ -1295,7 +1295,7 @@ def deployments_create(
     ),
     rtc: str | None = typer.Option(
         None, "--rtc", help="π0.5: off, test-time or trained; ABC-VLA, Xiaomi-Robotics-1 and "
-        "MolmoAct2: off or trained; GR00T N1.7, Long-WAM and Praxis-1: off (default: detected)."
+        "MolmoAct2: off or trained; GR00T N1.7 and Praxis-1: off (default: detected)."
     ),
     rtc_prefix: int | None = typer.Option(
         None, "--rtc-prefix", help="ABC-VLA, Xiaomi-Robotics-1 and MolmoAct2: with trained RTC, "

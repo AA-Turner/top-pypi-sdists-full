@@ -400,6 +400,7 @@ inline void sparse_index_score(const TopkVariant& v,
   const bool round_bf16 = ints[6] != 0;
   const bool fp4 = keys.scalar_type() == at::kByte;
   const bool s8 = keys.scalar_type() == at::kChar;
+  const bool fp8 = keys.scalar_type() == at::kFloat8_e4m3fn;
   TORCH_CHECK(q.dim() == 3 && q.stride(2) == 1, "q must be (tokens, heads, dim), contiguous in dim");
   TORCH_CHECK(q.scalar_type() == at::kFloat || q.scalar_type() == at::kBFloat16
                   || q.scalar_type() == at::kHalf,
@@ -412,6 +413,13 @@ inline void sparse_index_score(const TopkVariant& v,
                     && keys.stride(0) % 8 == 0 && ((uintptr_t)keys.data_ptr() & 7u) == 0u,
                 "int8 keys must be int8 (pages, slot bytes) holding dim codes and dim / 32 "
                 "float32 scales (sparse_index_key_store), slots 8-byte aligned");
+  } else if (fp8) {
+    TORCH_CHECK(key_group > 0 && key_group % 8 == 0 && D % key_group == 0,
+                "FP8 keys take a scale group that is a multiple of 8 and divides dim");
+    TORCH_CHECK(keys.dim() == 2 && keys.stride(1) == 1 && keys.size(1) >= D + 4 * (D / key_group)
+                    && keys.stride(0) % 4 == 0 && ((uintptr_t)keys.data_ptr() & 3u) == 0u,
+                "FP8 keys must be float8_e4m3fn (pages, slot bytes) holding dim code bytes and "
+                "dim / key_group float32 scales, slots 4-byte aligned");
   } else if (fp4) {
     TORCH_CHECK(key_group > 0 && key_group % 8 == 0 && D % key_group == 0,
                 "FP4 keys take a scale group that is a multiple of 8 and divides dim");
@@ -455,7 +463,7 @@ inline void sparse_index_score(const TopkVariant& v,
   a.q_dtype = q.scalar_type() == at::kBFloat16 ? 1 : (q.scalar_type() == at::kHalf ? 2 : 0);
   a.keys = keys.data_ptr();
   a.key_s0 = keys.stride(0);
-  a.key_fmt = s8 ? 2 : (fp4 ? 1 : 0);
+  a.key_fmt = s8 ? 2 : (fp8 ? 3 : (fp4 ? 1 : 0));
   a.key_group = (int)key_group;
   a.unit = (int)unit;
   a.round_bf16 = round_bf16 ? 1 : 0;
@@ -647,6 +655,28 @@ inline void sparse_index_score(const TopkVariant& v,
   a.resident = resident;
   const int64_t groups = gs.size(0);
   const int64_t words = ws.numel();
+  auto fits = [&](const void* kern, size_t bytes) {
+    if (bytes > 48u * 1024u) {
+      return false;
+    }
+    int occ = 0;
+    if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, kern, v.m.threads, bytes)
+        != cudaSuccess) {
+      (void)cudaGetLastError();
+      return false;
+    }
+    return occ >= resident_occ;
+  };
+  auto carve_ring = [&]() {
+    const void* kern = v.k[kTopkIndexScoreRing];
+    if (!v.ring_carved.exchange(true)) {
+      cudaFuncSetAttribute(kern, cudaFuncAttributePreferredSharedMemoryCarveout,
+                           (int)cudaSharedmemCarveoutMaxShared);
+    }
+    return kern;
+  };
+  const size_t acc = (size_t)rows_pad * (v.m.score_cols + 4) * 4;
+  const size_t bins = (size_t)v.m.max_bins * 4;
   if (words >= T * ucols) {
     // Every row fits whole: score each tile in a CTA of its own and select
     // over the materialised rows, which is what a step of few groups needs
@@ -672,43 +702,27 @@ inline void sparse_index_score(const TopkVariant& v,
       int role = kTopkIndexScore;
       size_t launch_smem = smem;
       size_t head = qbytes;
-      auto fits = [&](const void* kern, size_t bytes) {
-        if (bytes > 48u * 1024u) {
-          return false;
-        }
-        int occ = 0;
-        if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, kern, v.m.threads, bytes)
-            != cudaSuccess) {
-          (void)cudaGetLastError();
-          return false;
-        }
-        return occ >= resident_occ;
-      };
-      auto carve_ring = [&]() {
-        const void* kern = v.k[kTopkIndexScoreRing];
-        if (!v.ring_carved.exchange(true)) {
-          cudaFuncSetAttribute(kern, cudaFuncAttributePreferredSharedMemoryCarveout,
-                               (int)cudaSharedmemCarveoutMaxShared);
-        }
-        return kern;
-      };
-      const size_t acc = (size_t)rows_pad * (v.m.score_cols + 4) * 4;
-      const size_t bins = (size_t)v.m.max_bins * 4;
       const size_t l0_bytes = group == 1 ? (size_t)kIndexL0Bins * 4 : 0;
-      if (a.vec8 && a.key_fmt == 2 && a.ids_in == nullptr) {
-        // int8 slots ring through as many as fit without costing a resident
-        // CTA (TqIndexScoreArgs::ring_n), the level-0 histogram first: it
-        // saves a pass over the scores and a grid barrier.
+      if (((a.vec8 && a.key_fmt == 2) || (a.key_fmt == 3 && D == 128 && key_group == 128))
+          && a.ids_in == nullptr) {
+        // int8 and fp8 slots ring through as many as fit without costing a
+        // resident CTA (TqIndexScoreArgs::ring_n), the level-0 histogram
+        // first: it saves a pass over the scores and a grid barrier.
         const void* kern = carve_ring();
-        const size_t slot = (size_t)v.m.score_cols * kIndexS8Slot;
-        const size_t qhead = qbytes + (size_t)rows_pad * kIndexS8Slot;
+        const size_t slot =
+            (size_t)v.m.score_cols * (a.key_fmt == 2 ? kIndexS8Slot : kIndexFp8SmemStride);
+        const size_t qhead =
+            a.key_fmt == 2 ? (size_t)rows_pad * kIndexS8Slot + 256u : qbytes + 512u;
+        const size_t acc_ring =
+            ((a.key_fmt == 2 || a.key_fmt == 3) && H == 4) ? (size_t)group * v.m.score_cols * 4
+                                                           : acc;
         int best_n = 0;
         size_t best_smem = 0;
         bool best_l0 = false;
         for (const bool with_l0 : {true, false}) {
           for (int n = 4; n >= 2 && best_n == 0; --n) {
             const size_t bytes =
-                qhead + std::max((size_t)n * slot + acc, bins) + (with_l0 ? l0_bytes : 0);
+                qhead + std::max((size_t)n * slot + acc_ring, bins) + (with_l0 ? l0_bytes : 0);
             if ((with_l0 ? l0_bytes > 0 : true) && fits(kern, bytes)) {
               best_n = n;
               best_smem = bytes;
@@ -742,7 +756,7 @@ inline void sparse_index_score(const TopkVariant& v,
       // One-token groups sum their level-0 histogram while scoring
       // (TqIndexScoreArgs::l0_off), past the key tile(s), when it costs no
       // resident CTA: one pass and one grid barrier fewer.
-      if (l0_bytes > 0 && !(role == kTopkIndexScoreRing && a.key_fmt == 2)) {
+      if (l0_bytes > 0 && !(role == kTopkIndexScoreRing && (a.key_fmt == 2 || a.key_fmt == 3))) {
         if (fits(v.k[role], launch_smem + l0_bytes)) {
           a.l0_off = (int)(launch_smem - head);
           launch_smem += l0_bytes;
@@ -781,8 +795,30 @@ inline void sparse_index_score(const TopkVariant& v,
               " to hold every row whole");
   a.cand_cap = (int)std::min(cap, max_cap);
   a.n_chunks = (int)chunks;
+  int role = kTopkIndexScore;
+  size_t launch_smem = smem;
+  if (((a.vec8 && a.key_fmt == 2) || (a.key_fmt == 3 && D == 128 && key_group == 128))
+      && a.ids_in == nullptr) {
+    const void* kern = carve_ring();
+    const size_t slot =
+        (size_t)v.m.score_cols * (a.key_fmt == 2 ? kIndexS8Slot : kIndexFp8SmemStride);
+    const size_t qhead =
+        a.key_fmt == 2 ? (size_t)rows_pad * kIndexS8Slot + 256u : qbytes + 512u;
+    const size_t acc_ring = (H == 4) ? (size_t)group * v.m.score_cols * 4 : acc;
+    const size_t tail_bytes = std::max(acc_ring, bins);
+    for (int n = 4; n >= 2; --n) {
+      const size_t bytes = qhead + (size_t)n * slot + tail_bytes;
+      if (fits(kern, bytes)) {
+        role = kTopkIndexScoreRing;
+        a.ring = (int)slot;
+        a.ring_n = n;
+        launch_smem = bytes;
+        break;
+      }
+    }
+  }
   cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-  v.launch(kTopkIndexScore, dim3((int)groups, a.n_chunks), dim3(v.m.threads), smem, stream, a);
+  v.launch(role, dim3((int)groups, a.n_chunks), dim3(v.m.threads), launch_smem, stream, a);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 

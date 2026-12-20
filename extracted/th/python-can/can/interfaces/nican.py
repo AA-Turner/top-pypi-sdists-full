@@ -16,7 +16,6 @@ TODO: We could implement this interface such that setting other filters
 import ctypes
 import logging
 import sys
-from typing import Optional
 
 import can.typechecking
 from can import (
@@ -65,6 +64,7 @@ CanData = ctypes.c_ubyte * 8
 
 
 class RxMessageStruct(ctypes.Structure):
+    _layout_ = "ms"
     _pack_ = 1
     _fields_ = [
         ("timestamp", ctypes.c_ulonglong),
@@ -135,7 +135,7 @@ def get_error_message(status_code: int) -> str:
 if sys.platform == "win32":
     try:
         nican = ctypes.windll.LoadLibrary("nican")
-    except Exception as e:
+    except OSError as e:
         nican = None
         logger.error("Failed to load NI-CAN driver: %s", e)
     else:
@@ -187,8 +187,8 @@ class NicanBus(BusABC):
     def __init__(
         self,
         channel: str,
-        can_filters: Optional[can.typechecking.CanFilters] = None,
-        bitrate: Optional[int] = None,
+        can_filters: can.typechecking.CanFilters | None = None,
+        bitrate: int | None = None,
         log_errors: bool = True,
         **kwargs,
     ) -> None:
@@ -279,9 +279,7 @@ class NicanBus(BusABC):
             **kwargs,
         )
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         """
         Read a message from a NI-CAN bus.
 
@@ -330,7 +328,7 @@ class NicanBus(BusABC):
         )
         return msg, True
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         """
         Send a message to NI-CAN.
 

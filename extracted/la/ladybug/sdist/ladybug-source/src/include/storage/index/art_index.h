@@ -1,9 +1,12 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "common/type_utils.h"
@@ -32,6 +35,26 @@ public:
     const std::vector<uint8_t>& getBytes() const { return bytes; }
 
     static ArtKey encode(common::ValueVector* vector, uint64_t vectorPos);
+    // For a FLOAT or DOUBLE zero, the other zero's key (see setOtherZeroKey); empty for other
+    // values.
+    static ArtKey encodeOtherZero(common::ValueVector* vector, uint64_t vectorPos);
+    // The key of a range bound, moved to the side of the two zeros its comparison includes (see
+    // setZeroBoundKey).
+    static ArtKey encodeBound(common::ValueVector* vector, uint64_t vectorPos, bool inclusive,
+        bool isLowerBound);
+
+    // Exact, prefix-free, order-preserving (for scalar/string/id/interval types) key part
+    // encoding used by composite UNIQUE constraint ART indexes. Normalizes -0.0 to +0.0 and
+    // keeps NaN bit-exact. Returns false when the value at vectorPos is NULL.
+    static bool appendExactKeyPart(std::vector<uint8_t>& out, const common::ValueVector* vector,
+        uint64_t vectorPos);
+    // Exact 16-byte encoding of a nodeID_t (tableID then offset), identical to what
+    // appendExactKeyPart emits for PhysicalTypeID::INTERNAL_ID.
+    static void appendNodeIDKeyPart(std::vector<uint8_t>& out, common::nodeID_t nodeID);
+    // Encodes a composite key from single-selected vectors (each vector has selSize == 1 and
+    // uses its own selVector[0]). Returns nullopt if any vector is null or has a NULL value.
+    static std::optional<std::vector<uint8_t>> encodeCompositeSelected(
+        const std::vector<common::ValueVector*>& vectors);
 
 private:
     std::vector<uint8_t> bytes;
@@ -67,7 +90,29 @@ public:
     explicit ArtPrimaryKeyIndex(IndexInfo indexInfo, std::unique_ptr<IndexStorageInfo> storageInfo);
     ~ArtPrimaryKeyIndex() override;
 
+    static constexpr const char* UNIQUE_INDEX_TYPE_NAME = "ART_UNIQUE";
+
     static std::unique_ptr<ArtPrimaryKeyIndex> createNewIndex(IndexInfo indexInfo);
+    static std::unique_ptr<ArtPrimaryKeyIndex> createUniqueConstraintIndex(std::string name,
+        common::table_id_t tableID);
+
+    // Direct unique-key operations for UNIQUE constraint ART indexes (O(|key|) lookup/insert/erase,
+    // supporting composite keys and arbitrary physical types without O(N) offset scans).
+    bool containsKey(const std::vector<uint8_t>& key) const;
+    bool insertUniqueKey(const std::vector<uint8_t>& key);
+    bool eraseUniqueKey(const std::vector<uint8_t>& key);
+    bool isEmpty() const;
+    void forEachKey(const std::function<void(const std::vector<uint8_t>&)>& callback) const;
+    void stealTreeFrom(ArtPrimaryKeyIndex& other);
+    bool isDirty() const;
+    void markDirty();
+    void clearDirty();
+    void ensureMaterialized();
+    void finalizeCheckpoint();
+    PageRange getTreePageRange() const;
+    uint64_t getCommitVersion() const;
+    void bumpCommitVersion();
+    uint64_t getAllocatedNodeCount() const;
 
     std::unique_ptr<Index::InsertState> initInsertState(main::ClientContext*,
         visible_func isVisible) override;
@@ -85,7 +130,7 @@ public:
         visible_func) override {
         return std::make_unique<DeleteState>();
     }
-    void delete_(transaction::Transaction*, const common::ValueVector& nodeIDVector,
+    void delete_(transaction::Transaction* transaction, const common::ValueVector& nodeIDVector,
         DeleteState&) override;
 
     bool lookupPrimaryKey(const transaction::Transaction* transaction,
@@ -94,12 +139,38 @@ public:
     bool lookupAll(const transaction::Transaction* transaction, common::ValueVector* keyVector,
         uint64_t vectorPos, std::vector<common::offset_t>& results,
         visible_func isVisible) override;
+    // Number of entries lookupAll would visit for the key, ignoring visibility: a floating-point
+    // zero is also counted under its other sign.
+    uint64_t countKey(common::ValueVector* keyVector, uint64_t vectorPos);
     bool scanPrimaryKeyRange(common::ValueVector* lowerBoundVector, uint64_t lowerBoundPos,
         bool lowerInclusive, common::ValueVector* upperBoundVector, uint64_t upperBoundPos,
         bool upperInclusive, common::idx_t maxResults, std::vector<common::offset_t>& results,
         visible_func isVisible) override;
+    // Streams deduplicated visible offsets in key order in bounded pages of up to `pageSize`,
+    // invoking `consumePage(page)` for each page and stopping immediately when it returns false.
+    bool scanPrimaryKeyRangePaged(common::ValueVector* lowerBoundVector, uint64_t lowerBoundPos,
+        bool lowerInclusive, common::ValueVector* upperBoundVector, uint64_t upperBoundPos,
+        bool upperInclusive, common::idx_t pageSize, visible_func isVisible,
+        const std::function<bool(std::vector<common::offset_t>&)>& consumePage);
+    // Number of entries scanPrimaryKeyRange would visit, ignoring visibility, counted up to limit.
+    uint64_t countPrimaryKeyRange(common::ValueVector* lowerBoundVector, uint64_t lowerBoundPos,
+        bool lowerInclusive, common::ValueVector* upperBoundVector, uint64_t upperBoundPos,
+        bool upperInclusive, uint64_t limit);
     void discardPrimaryKey(common::ValueVector* keyVector) override;
     void discardPrimaryKeyAt(common::ValueVector* keyVector, uint64_t pos) override;
+    // Removes a single (key, offset) entry without affecting other MVCC versions under the same
+    // key (used when rolling back failed COPY/INSERT PK inserts).
+    void discardPrimaryKeyOffset(common::ValueVector* keyVector, uint64_t pos,
+        common::offset_t offset);
+    // Prunes dead or superseded (key, offset) entries during checkpoint. Returns true if any entry
+    // was removed. When clearDeadFlag is true (e.g. unpinned checkpoint with no retention horizon),
+    // clears mayHaveDeadEntries after pruning.
+    bool pruneEntries(
+        const std::function<bool(const std::vector<uint8_t>&, common::offset_t)>& keepEntry,
+        bool clearDeadFlag);
+    bool hasPotentialDeadEntries() const;
+    void markMayHaveDeadEntries();
+    void clearMayHaveDeadEntries();
 
     void checkpoint(main::ClientContext*, PageAllocator&, ShadowFile&) override;
     void rollbackCheckpoint() override;
@@ -118,6 +189,12 @@ public:
         static const IndexType ART_INDEX_TYPE{"ART", IndexConstraintType::PRIMARY,
             IndexDefinitionType::BUILTIN, load};
         return ART_INDEX_TYPE;
+    }
+
+    static IndexType getUniqueIndexType() {
+        static const IndexType ART_UNIQUE_INDEX_TYPE{UNIQUE_INDEX_TYPE_NAME,
+            IndexConstraintType::UNIQUE, IndexDefinitionType::BUILTIN, load};
+        return ART_UNIQUE_INDEX_TYPE;
     }
 
 private:
@@ -142,7 +219,7 @@ private:
         std::vector<uint8_t> prefix;
         Kind kind = Kind::NODE4;
         uint16_t count = 0;
-        SmallChildren small;
+        SmallChildren smallChildren;
         std::unique_ptr<Node48Children> node48;
         std::unique_ptr<Node256Children> node256;
 
@@ -160,13 +237,15 @@ private:
         }
     };
 
+    static constexpr uint64_t INITIAL_NODE_BLOCK_CAPACITY = 64;
     static constexpr uint64_t NODE_BLOCK_CAPACITY = 16 * 1024;
 
     struct NodeBlock {
         Node* nodes = nullptr;
         uint64_t used = 0;
+        uint64_t capacity = 0;
 
-        NodeBlock();
+        explicit NodeBlock(uint64_t capacity);
         ~NodeBlock();
         NodeBlock(const NodeBlock&) = delete;
         NodeBlock& operator=(const NodeBlock&) = delete;
@@ -180,19 +259,38 @@ private:
     Node* findOrCreateLeaf(const std::vector<uint8_t>& key);
     bool lookup(const ArtKey& key, common::offset_t& result, const visible_func& isVisible) const;
     const Node* findLeaf(const ArtKey& key) const;
+    const Node* findLeafBytes(const std::vector<uint8_t>& bytes) const;
     void appendVisibleOffsets(const Node& node, std::vector<common::offset_t>& results,
         const visible_func& isVisible) const;
-    bool eraseInternal(Node& node, const std::vector<uint8_t>& key, uint64_t depth);
+    bool eraseInternal(Node& node, const std::vector<uint8_t>& key, uint64_t depth, bool& erased);
     void erase(const ArtKey& key);
-    static void eraseOffsetFromLeaf(Node& node, common::offset_t offset);
+    static bool eraseOffsetFromLeaf(Node& node, common::offset_t offset);
+    // Calls visit(byte, child) on every child of the node and removes the children it reports
+    // empty.
+    template<typename F>
+    void pruneChildren(Node& node, F&& visit);
     static void resetNodePayload(Node& node);
-    bool eraseOffsetInternal(Node& node, common::offset_t offset);
+    // Removes the offset from the leaf of the key only.
+    bool eraseOffsetUnderKey(Node& node, const std::vector<uint8_t>& key, uint64_t depth,
+        common::offset_t offset);
+    bool pruneEntriesInternal(Node& node, std::vector<uint8_t>& key,
+        const std::function<bool(const std::vector<uint8_t>&, common::offset_t)>& keepEntry,
+        bool& prunedAny);
     Node* allocateNode();
+    void releaseNode(Node* node);
     void recordKindChange(Node& node, Node::Kind newKind);
-    void collectRange(const Node& node, std::vector<uint8_t>& key, const ArtKey* lowerBound,
+    // Calls visit(byte, child) on the node's children in key order until it returns false.
+    template<typename F>
+    static void forEachChildInKeyOrder(const Node& node, F&& visit);
+    bool collectRange(const Node& node, std::vector<uint8_t>& key, const ArtKey* lowerBound,
         bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive,
-        common::idx_t maxResults, std::vector<common::offset_t>& results,
-        visible_func isVisible) const;
+        const visible_func& isVisible, std::unordered_set<common::offset_t>* seenOffsets,
+        const std::function<bool(common::offset_t)>& emit) const;
+    void countRange(const Node& node, std::vector<uint8_t>& key, const ArtKey* lowerBound,
+        bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive, uint64_t limit,
+        uint64_t& count) const;
+    void collectAllKeys(const Node& node, std::vector<uint8_t>& key,
+        const std::function<void(const std::vector<uint8_t>&)>& callback) const;
     void clear();
     uint64_t calculateSerializedTreeSize(const Node& node) const;
     void serializeTree(const Node& node, common::Serializer& serializer) const;
@@ -200,19 +298,26 @@ private:
     void loadTree(READER& reader, Node& node);
     void loadEntries(const ArtPrimaryKeyIndexStorageInfo& storageInfo);
     void materializeDiskTree();
+    // Whether a disk-backed index has a tree to read; its file handle is set whenever it does.
+    bool hasDiskTree() const;
 
 private:
     Node root;
     std::vector<NodeBlock> nodeBlocks;
+    std::vector<Node*> freeNodes;
     uint64_t numAllocatedNodes = 1;
     std::array<uint64_t, 4> numNodesByKind{1, 0, 0, 0};
     FileHandle* diskFileHandle = nullptr;
     PageRange diskTreePageRange;
     uint64_t diskTreeSize = 0;
     bool diskBacked = false;
+    bool dirty = true;
+    uint64_t commitVersion = 0;
     PageRange checkpointRollbackTreePageRange;
     uint64_t checkpointRollbackTreeSize = 0;
+    bool checkpointRollbackDirty = true;
     bool hasCheckpointRollbackState = false;
+    bool mayHaveDeadEntries = false;
     mutable std::mutex mutex;
 };
 

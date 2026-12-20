@@ -119,9 +119,7 @@ class VolumeNoIndex(VolumeUsageError):
 
 
 class SandboxSessionError(RuntimeUserError):
-    """A sandbox session could not be started, or ended before it was ready.
-    A ``flyte.errors`` *user* error: the task that started the session fails
-    as its own, and isn't retried as a system failure would be."""
+    """A sandbox could not be started, reached, or resumed."""
 
     _code = "SandboxSessionError"
 
@@ -130,34 +128,47 @@ class SandboxSessionError(RuntimeUserError):
 
 
 class SandboxSessionEnded(SandboxSessionError):
-    """A call into a sandbox failed because its session has ended: its
-    microVM was lost (e.g. its node restarted), it ran past its maximum
-    duration, or it was aborted. The message says which. A kind of
-    :class:`SandboxSessionError`."""
+    """A call failed because the sandbox ended (for example, it was lost, ran
+    past ``max_duration``, or was aborted).
+
+    Subclass of :class:`SandboxSessionError`.
+    """
 
     _code = "SandboxSessionEnded"
 
 
 class SandboxNotFound(SandboxSessionError):
-    """There is no sandbox of that name, and the call (``create=False``)
-    makes none. A kind of :class:`SandboxSessionError`."""
+    """No sandbox with that name exists (raised by ``env.connect(..., create=False)``).
+
+    Subclass of :class:`SandboxSessionError`.
+    """
 
     _code = "SandboxNotFound"
 
 
 class SandboxNotSupported(SandboxSessionError):
-    """The platform's SandboxService does not offer this yet: restoring a
-    sandbox whose run has ended (``ResumeSandbox``), or listing a sandbox's
-    runs (``ListSandboxRuns``). Raised rather than guessed at, so a caller
-    can tell "not yet" from a failure. A kind of :class:`SandboxSessionError`."""
+    """This sandbox operation is not enabled on the current Union platform.
+
+    Subclass of :class:`SandboxSessionError`.
+    """
 
     _code = "SandboxNotSupported"
 
 
-class SandboxUsageError(RuntimeUserError):
-    """A sandbox session was used in a way that can't work: started outside a
-    task, with a flyte that has no sessions, or used after its ``async with``
-    block ended. A ``flyte.errors`` *user* error."""
+class SandboxProcessError(SandboxSessionError):
+    """A command's stream broke or ended abnormally, or the sandbox has no command with that ``id``.
+
+    Subclass of :class:`SandboxSessionError`.
+    """
+
+    _code = "SandboxProcessError"
+
+
+class SandboxUsageError(RuntimeUserError, ValueError):
+    """Invalid argument or disallowed operation on a sandbox (for example, bad options or calling a closed sandbox).
+
+    Also a ``ValueError``.
+    """
 
     _code = "SandboxUsageError"
 
@@ -166,9 +177,11 @@ class SandboxUsageError(RuntimeUserError):
 
 
 class SandboxCommandFailed(RuntimeUserError):
-    """A command run with ``sb.run(...)`` exited with a nonzero code (``check``
-    is on by default). ``.result`` is its :class:`~flyteplugins.union.sandbox.CommandResult`:
-    the exit code, stdout and stderr. A ``flyte.errors`` *user* error."""
+    """A command exited with a nonzero status when ``check=True`` (the default).
+
+    ``.result`` holds the :class:`~flyteplugins.union.sandbox.CommandResult`
+    with ``exit_code``, ``stdout``, and ``stderr``.
+    """
 
     _code = "SandboxCommandFailed"
 
@@ -182,8 +195,10 @@ class SandboxCommandFailed(RuntimeUserError):
 
 
 class SandboxCommandTimedOut(SandboxCommandFailed):
-    """A command ran past its ``timeout`` and was stopped. A kind of
-    :class:`SandboxCommandFailed`."""
+    """A command exceeded its ``timeout`` and was stopped.
+
+    Subclass of :class:`SandboxCommandFailed`.
+    """
 
     _code = "SandboxCommandTimedOut"
 

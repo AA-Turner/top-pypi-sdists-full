@@ -12,7 +12,7 @@ from base64 import b64decode, b64encode
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
-from functools import partial
+from functools import cache, partial
 from glob import glob
 from pathlib import Path
 from typing import ClassVar
@@ -22,7 +22,7 @@ from xml.etree import ElementTree as stdlibElementTree
 import cryptography.exceptions
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import dsa, ec, padding, rsa, utils
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, mldsa, padding, rsa, utils
 from lxml import etree
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -47,7 +47,7 @@ from signxml import (
     namespaces,
     processor,
 )
-from signxml.util import SigningSettings, ds_tag
+from signxml.util import SigningSettings, ds_tag, xades_tag
 from signxml.xades import (
     XAdESDataObjectFormat,
     XAdESSignatureConfiguration,
@@ -58,18 +58,9 @@ from signxml.xades import (
 )
 
 
-def _mldsa_test_keys():
-    try:
-        from cryptography.hazmat.primitives.asymmetric import mldsa
-    except ImportError:
-        return {}
-
+def _generate_test_keys(*key_types):
     keys = {}
-    for algorithm, key_type in (
-        (SignatureMethod.ML_DSA_44, mldsa.MLDSA44PrivateKey),
-        (SignatureMethod.ML_DSA_65, mldsa.MLDSA65PrivateKey),
-        (SignatureMethod.ML_DSA_87, mldsa.MLDSA87PrivateKey),
-    ):
+    for algorithm, key_type in key_types:
         try:
             keys[algorithm] = key_type.generate()
         except cryptography.exceptions.UnsupportedAlgorithm:
@@ -77,9 +68,54 @@ def _mldsa_test_keys():
     return keys
 
 
-class XMLSignerWithSHA1(XMLSigner):
-    def check_deprecated_methods(self):
-        pass
+def _eddsa_test_keys():
+    return _generate_test_keys(
+        (SignatureMethod.EDDSA_ED25519, ed25519.Ed25519PrivateKey),
+        (SignatureMethod.EDDSA_ED448, ed448.Ed448PrivateKey),
+    )
+
+
+def _mldsa_test_keys():
+    return _generate_test_keys(
+        (SignatureMethod.ML_DSA_44, mldsa.MLDSA44PrivateKey),
+        (SignatureMethod.ML_DSA_65, mldsa.MLDSA65PrivateKey),
+        (SignatureMethod.ML_DSA_87, mldsa.MLDSA87PrivateKey),
+    )
+
+
+def _test_certificate(key, common_name="SignXML test", *, issuer=None, ca=False, now=None, serial=None, extensions=()):
+    name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, common_name)])
+    issuer_name, issuer_key = (name, key) if issuer is None else issuer
+    algorithm = hashes.SHA256() if isinstance(issuer_key, ec.EllipticCurvePrivateKey) else None
+    now = now or datetime.now(timezone.utc)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(issuer_name)
+        .public_key(key.public_key())
+        .serial_number(serial or x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+        .add_extension(_key_usage(digital_signature=not ca, key_cert_sign=ca, crl_sign=ca), critical=True)
+    )
+    for extension in extensions:
+        builder = builder.add_extension(extension, critical=False)
+    return builder.sign(issuer_key, algorithm)
+
+
+def _key_usage(digital_signature=False, key_cert_sign=False, crl_sign=False):
+    return x509.KeyUsage(
+        digital_signature=digital_signature,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=key_cert_sign,
+        crl_sign=crl_sign,
+        encipher_only=False,
+        decipher_only=False,
+    )
 
 
 sha1_ok = SignatureConfiguration(signature_methods=list(SignatureMethod), digest_algorithms=list(DigestAlgorithm))
@@ -91,8 +127,7 @@ xades_sha1_ok = XAdESSignatureConfiguration(
 )
 example_cert_verification_time = datetime(2015, 1, 1, tzinfo=timezone.utc)
 example_cert_config = SignatureConfiguration(verification_time=example_cert_verification_time)
-sha1_ok_example_cert = replace(sha1_ok, verification_time=example_cert_verification_time)
-xades_sha1_ok_example_cert = replace(xades_sha1_ok, verification_time=example_cert_verification_time)
+xades_example_cert = XAdESSignatureConfiguration(verification_time=example_cert_verification_time)
 
 
 def get_cert_midpoint_verification_time(cert_text):
@@ -154,13 +189,32 @@ parser.resolvers.add(URIResolver())
 interop_dir = os.path.join(os.path.dirname(__file__), "interop")
 
 
+@cache
+def _rsa_signing_chain():
+    # Reserve the 1024-bit example.pem and example.key for legacy verification and rejection tests.
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    # Legacy XAdES serial numbers must fit libxml2's xsd:integer range.
+    ca_cert = _test_certificate(ca_key, "Test CA", ca=True, now=example_cert_verification_time, serial=1)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = _test_certificate(
+        key,
+        "*.example.com",
+        issuer=(ca_cert.subject, ca_key),
+        now=example_cert_verification_time,
+        serial=2,
+        extensions=[
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+            x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]),
+        ],
+    )
+    pem = serialization.Encoding.PEM
+    private_key = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return cert.public_bytes(pem), private_key, ca_cert.public_bytes(pem)
+
+
 class LoadExampleKeys:
     def load_example_keys(self):
-        with open(os.path.join(os.path.dirname(__file__), "example.pem"), "rb") as fh:
-            crt = fh.read()
-        with open(os.path.join(os.path.dirname(__file__), "example.key"), "rb") as fh:
-            key = fh.read()
-        return crt, key
+        return _rsa_signing_chain()[:2]
 
     def load_example_ecdsa_keys(self):
         with open(os.path.join(os.path.dirname(__file__), "example_ecdsa.pem"), "rb") as fh:
@@ -286,6 +340,32 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
                 with self.assertRaises(InvalidDigest):
                     XMLVerifier().verify(root, hmac_key=b"secret", expect_config=config)
 
+    def test_enveloped_signature_tail(self):
+        root = etree.fromstring(
+            b'<data>before<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#" Id="placeholder"/>after</data>'
+        )
+        signed = XMLSigner(signature_algorithm=SignatureMethod.HMAC_SHA256).sign(root, key=b"secret")
+        config = SignatureConfiguration(require_x509=False)
+        result = XMLVerifier().verify(signed, hmac_key=b"secret", expect_config=config)
+        self.assertEqual(result.signed_data, b"<data>beforeafter</data>")
+        self.assertIsNone(result.signature_xml.tail)
+
+        signed.find(ds_tag("Signature")).tail = "tampered"
+        with self.assertRaises(InvalidDigest):
+            XMLVerifier().verify(signed, hmac_key=b"secret", expect_config=config)
+
+    def test_signature_tail_outside_reference(self):
+        root = etree.fromstring(b'<root><data Id="part">hello</data></root>')
+        signed = XMLSigner(signature_algorithm=SignatureMethod.HMAC_SHA256).sign(
+            root, key=b"secret", reference_uri="#part"
+        )
+        signed.find(ds_tag("Signature")).tail = "outside the signed fragment"
+        result = XMLVerifier().verify(
+            signed, hmac_key=b"secret", expect_config=SignatureConfiguration(require_x509=False)
+        )
+        self.assertEqual(result.signed_data, b'<data Id="part">hello</data>')
+        self.assertIsNone(result.signature_xml.tail)
+
     def test_reference_transform_isolation(self):
         source = (
             b'<data xmlns:ds="http://www.w3.org/2000/09/xmldsig#" ID="data">'
@@ -380,7 +460,6 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
             XMLVerifier().verify(root, hmac_key=b"demo-key", expect_config=config)
 
     def test_example_multi(self):
-        cert, _ = self.load_example_keys()
         with open(os.path.join(os.path.dirname(__file__), "example.pem")) as fh:
             cert = fh.read()
         example_file = os.path.join(os.path.dirname(__file__), "example-125.xml")
@@ -392,7 +471,6 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
         )
 
     def test_example_multi_unspecified_reference_count(self):
-        cert, _ = self.load_example_keys()
         with open(os.path.join(os.path.dirname(__file__), "example.pem")) as fh:
             cert = fh.read()
         example_file = os.path.join(os.path.dirname(__file__), "example-125.xml")
@@ -452,10 +530,8 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
 
 
 class TestDSASignatureEncoding(unittest.TestCase):
-    def test_dsa_sha1_matches_phaos_signature_width(self):
-        # Phaos XML Toolkit supplies a signed document and its private key.
-        # Use its wire format as an independent oracle: our verifier also accepts
-        # oversized, zero-padded components, so a round trip alone misses this bug.
+    def test_legacy_dsa_key_is_verification_only(self):
+        # Phaos XML Toolkit supplies a DSA-SHA1 signature and its 1024-bit key.
         fixture_dir = os.path.join(interop_dir, "phaos-xmldsig-three")
         root = etree.parse(os.path.join(fixture_dir, "signature-dsa-enveloped.xml")).getroot()
         with open(os.path.join(fixture_dir, "certs", "enc-dsa-key.der"), "rb") as fh:
@@ -464,41 +540,44 @@ class TestDSASignatureEncoding(unittest.TestCase):
             cert = fh.read()
         fixture_signature = b64decode(root.find(".//ds:SignatureValue", namespaces).text)
         self.assertEqual(len(fixture_signature), 40)
-        config = replace(sha1_ok, verification_time=datetime(2005, 1, 1, tzinfo=timezone.utc))
-        XMLVerifier().verify(root, x509_cert=cert, expect_config=config)
+        verification_time = datetime(2005, 1, 1, tzinfo=timezone.utc)
+        XMLVerifier().verify(root, x509_cert=cert, expect_config=replace(sha1_ok, verification_time=verification_time))
 
-        root.remove(root.find("ds:Signature", namespaces))
-        signed = XMLSignerWithSHA1(
-            signature_algorithm=SignatureMethod.DSA_SHA1,
-            digest_algorithm=DigestAlgorithm.SHA1,
-            c14n_algorithm=CanonicalizationMethod.CANONICAL_XML_1_0,
-        ).sign(root, key=key, cert=cert)
-        signature = b64decode(signed.find(".//ds:SignatureValue", namespaces).text)
-        self.assertEqual(len(signature), len(fixture_signature))
-        XMLVerifier().verify(signed, x509_cert=cert, expect_config=config)
+        callback = Mock()
+        external = ExternalSigningKey(public_key=key.public_key(), signer=callback)
+        signer = XMLSigner(signature_algorithm=SignatureMethod.DSA_SHA256)
+        for signing_key in (key, external):
+            with self.subTest(key_type=type(signing_key)), self.assertRaisesRegex(InvalidInput, "DSA-SHA256"):
+                signer.sign(etree.Element("Test"), key=signing_key)
+        with self.assertRaisesRegex(InvalidInput, "DSA-SHA256"):
+            external.sign(SigningRequest(b"SignedInfo", SignatureMethod.DSA_SHA256))
+        callback.assert_not_called()
 
     def test_dsa_sha256_signature_width(self):
-        key = dsa.generate_private_key(key_size=2048)
-        self.assertEqual(key.public_key().public_numbers().parameter_numbers.q.bit_length(), 256)
-        signed = XMLSigner(signature_algorithm=SignatureMethod.DSA_SHA256).sign(
-            etree.fromstring(b"<root>DSA-SHA256</root>"), key=key
-        )
-        signature = b64decode(signed.find(".//ds:SignatureValue", namespaces).text)
-        # Two 32-byte components; the 2048-bit modulus must not determine their width.
-        self.assertEqual(len(signature), 64)
-        XMLVerifier().verify(signed, require_x509=False)
+        for size in (2048, 3072):
+            with self.subTest(size=size):
+                key = dsa.generate_private_key(key_size=size)
+                self.assertEqual(key.parameters().parameter_numbers().q.bit_length(), 256)
+                signed = XMLSigner(signature_algorithm=SignatureMethod.DSA_SHA256).sign(
+                    etree.fromstring(b"<root>DSA-SHA256</root>"), key=key
+                )
+                signature = b64decode(signed.find(".//ds:SignatureValue", namespaces).text)
+                # The two components are each the width of q, regardless of the size of p.
+                self.assertEqual(len(signature), 64)
+                XMLVerifier().verify(signed, require_x509=False)
 
 
 class TestSignXML(unittest.TestCase, LoadExampleKeys):
-    def setUp(self):
-        self.example_xml_files = (
+    @classmethod
+    def setUpClass(cls):
+        cls.example_xml_files = (
             os.path.join(os.path.dirname(__file__), "example.xml"),
             os.path.join(os.path.dirname(__file__), "example2.xml"),
         )
-        self.keys = {
+        cls.keys = {
             "hmac": b"secret",
             "rsa": rsa.generate_private_key(public_exponent=65537, key_size=2048),
-            "dsa": dsa.generate_private_key(key_size=1024),
+            "dsa": dsa.generate_private_key(key_size=2048),
             "ecdsa": ec.generate_private_key(curve=ec.SECP384R1()),
         }
 
@@ -506,14 +585,17 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
         self.assertEqual(SignatureMethod.RSA_SHA256.value, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256")
         self.assertEqual(SignatureConstructionMethod.enveloped, methods.enveloped)
         with self.assertRaisesRegex(InvalidInput, "Unknown signature construction method"):
-            XMLSignerWithSHA1(method=None)
+            XMLSigner(method=None)
 
         with self.assertRaisesRegex(InvalidInput, "must be an XML element"):
             XMLSigner(signature_algorithm="hmac-sha256").sign("x", key=b"abc")
 
-        digest_algs = list(DigestAlgorithm)
-        mldsa_keys = _mldsa_test_keys()
-        sig_algs = [sm for sm in SignatureMethod if not sm.name.startswith("ML_DSA_") or sm in mldsa_keys]
+        config = SignatureConfiguration()
+        digest_algs = config.digest_algorithms
+        message_keys = {**_eddsa_test_keys(), **_mldsa_test_keys()}
+        sig_algs = [
+            sm for sm in config.signature_methods if not sm.name.startswith(("EDDSA_", "ML_DSA_")) or sm in message_keys
+        ]
         c14n_algs = {
             "http://www.w3.org/2001/10/xml-exc-c14n#",
             "http://www.w3.org/2001/10/xml-exc-c14n#WithComments",
@@ -530,18 +612,18 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
                     continue
                 print(digest_alg.name, sig_alg.name, c14n_alg, method, type(d))
                 reset_tree(d, method)
-                signer = XMLSignerWithSHA1(
+                signer = XMLSigner(
                     method=method,
                     signature_algorithm=sig_alg,
                     digest_algorithm=digest_alg,
                     c14n_algorithm=c14n_alg,
                 )
                 sig_alg_type = "rsa" if "RSA_MGF1" in sig_alg.name else sig_alg.name.split("_")[0].lower()
-                key = mldsa_keys[sig_alg] if sig_alg in mldsa_keys else self.keys[sig_alg_type]
+                key = message_keys[sig_alg] if sig_alg in message_keys else self.keys[sig_alg_type]
                 signed = signer.sign(d, key=key, reference_uri="URI" if method == methods.detached else None)
                 # print(etree.tostring(signed))
                 hmac_key = self.keys["hmac"] if sig_alg_type == "hmac" else None
-                expect_config = hmac_only if sig_alg_type == "hmac" else sha1_ok
+                expect_config = hmac_only if sig_alg_type == "hmac" else config
                 verify_kwargs = {
                     "require_x509": False,
                     "hmac_key": hmac_key,
@@ -617,11 +699,26 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
         for _ in executor.map(test_case, itertools.product(digest_algs, sig_algs, methods, c14n_algs)):
             pass
 
+    def test_reject_short_rsa_signing_keys(self):
+        pem = Path(__file__).with_name("example.key").read_bytes()
+        key = serialization.load_pem_private_key(pem, password=None)
+        self.assertEqual(key.key_size, 1024)
+        callback = Mock()
+        external = ExternalSigningKey(public_key=key.public_key(), signer=callback)
+        for algorithm in (SignatureMethod.RSA_SHA256, SignatureMethod.SHA256_RSA_MGF1):
+            signer = XMLSigner(signature_algorithm=algorithm)
+            for signing_key in (pem, key, external):
+                with self.subTest(algorithm=algorithm, key_type=type(signing_key)):
+                    with self.assertRaisesRegex(InvalidInput, "at least 2048 bits"):
+                        signer.sign(etree.Element("Test"), key=signing_key)
+            with self.assertRaisesRegex(InvalidInput, "at least 2048 bits"):
+                external.sign(SigningRequest(b"SignedInfo", algorithm))
+        callback.assert_not_called()
+
     def test_x509_certs(self):
         verifier = get_no_dsig_key_usage_ee_policy_verifier_for_year(2015)
         tree = etree.parse(self.example_xml_files[0])
-        ca_pem_file = os.path.join(os.path.dirname(__file__), "example-ca.pem").encode("utf-8")
-        crt, key = self.load_example_keys()
+        crt, key, ca_cert = _rsa_signing_chain()
         for method in methods.enveloped, methods.enveloping:
             data = tree.getroot()
             reset_tree(data, method)
@@ -639,8 +736,11 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
                 verifier.verify(signed_data, x509_cert=crt, cert_subject_name="test")
 
             # FIXME: create new test case with reconfigured CA/EKU
-            with self.assertRaisesRegex(InvalidCertificate, "required EKU not found"):
-                verifier.verify(signed_data, ca_pem_file=ca_pem_file)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                ca_pem_file = Path(temp_dir) / "ca.pem"
+                ca_pem_file.write_bytes(ca_cert)
+                with self.assertRaisesRegex(InvalidCertificate, "required EKU not found"):
+                    verifier.verify(signed_data, ca_pem_file=ca_pem_file)
 
             with self.assertRaisesRegex(InvalidCertificate, "required EKU not found"):
                 verifier.verify(signed_data)
@@ -648,19 +748,6 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
             # TODO: negative: verify with wrong cert, wrong CA
 
     def test_x509_cert_chain_verification_time(self):
-        def make_key_usage(digital_signature=False, key_cert_sign=False, crl_sign=False):
-            return x509.KeyUsage(
-                digital_signature=digital_signature,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                key_cert_sign=key_cert_sign,
-                crl_sign=crl_sign,
-                encipher_only=False,
-                decipher_only=False,
-            )
-
         tree = etree.parse(self.example_xml_files[0])
         ca_key = ec.generate_private_key(ec.SECP384R1())
         ca_name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "SignXML Test CA")])
@@ -673,7 +760,7 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
             .not_valid_before(datetime(2020, 1, 1, tzinfo=timezone.utc))
             .not_valid_after(datetime(2030, 1, 1, tzinfo=timezone.utc))
             .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-            .add_extension(make_key_usage(key_cert_sign=True, crl_sign=True), critical=True)
+            .add_extension(_key_usage(key_cert_sign=True, crl_sign=True), critical=True)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
             .sign(ca_key, hashes.SHA384())
         )
@@ -688,7 +775,7 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
             .not_valid_before(datetime(2020, 1, 1, tzinfo=timezone.utc))
             .not_valid_after(datetime(2021, 1, 1, tzinfo=timezone.utc))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(make_key_usage(digital_signature=True), critical=True)
+            .add_extension(_key_usage(digital_signature=True), critical=True)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
             .sign(ca_key, hashes.SHA384())
@@ -784,19 +871,6 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
                 XMLSigner().sign(data, key=key, cert=cert)
 
     def test_x509_cert_chain_requires_digital_signature_key_usage(self):
-        def make_key_usage(digital_signature=False, key_cert_sign=False, crl_sign=False):
-            return x509.KeyUsage(
-                digital_signature=digital_signature,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                key_cert_sign=key_cert_sign,
-                crl_sign=crl_sign,
-                encipher_only=False,
-                decipher_only=False,
-            )
-
         verifier = get_verifier_for_year(2027)
         tree = etree.parse(self.example_xml_files[0])
         ca_key = ec.generate_private_key(ec.SECP384R1())
@@ -810,7 +884,7 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
             .not_valid_before(datetime(2026, 1, 1))
             .not_valid_after(datetime(2030, 1, 1))
             .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
-            .add_extension(make_key_usage(key_cert_sign=True, crl_sign=True), critical=True)
+            .add_extension(_key_usage(key_cert_sign=True, crl_sign=True), critical=True)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
             .sign(ca_key, hashes.SHA384())
         )
@@ -826,7 +900,7 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
                 .not_valid_before(datetime(2026, 1, 1))
                 .not_valid_after(datetime(2030, 1, 1))
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-                .add_extension(make_key_usage(digital_signature=digital_signature), critical=True)
+                .add_extension(_key_usage(digital_signature=digital_signature), critical=True)
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
                 .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
                 .sign(ca_key, hashes.SHA384())
@@ -1634,17 +1708,111 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
         with self.assertRaisesRegex(InvalidInput, "Digest algorithm SHA256 forbidden by configuration"):
             verifier.verify(signed, x509_cert=cert, expect_config=config)
 
-    def test_sha1_policy(self):
-        data = etree.parse(self.example_xml_files[0]).getroot()
-        cert, key = self.load_example_keys()
-        with self.assertRaisesRegex(InvalidInput, "SHA1-based algorithms are not supported"):
-            XMLSigner(signature_algorithm=SignatureMethod.RSA_SHA1)
-        signer = XMLSignerWithSHA1(signature_algorithm=SignatureMethod.RSA_SHA1, digest_algorithm=DigestAlgorithm.SHA1)
-        signed = signer.sign(data, cert=cert, key=key)
-        verifier = XMLVerifier()
-        with self.assertRaisesRegex(InvalidInput, "Signature method RSA_SHA1 forbidden by configuration"):
-            verifier.verify(signed, x509_cert=cert)
-        verifier.verify(signed, x509_cert=cert, expect_config=sha1_ok_example_cert)
+    def test_signer_rejects_sha1(self):
+        for method in SignatureMethod:
+            if "SHA1" in method.name:
+                with self.subTest(method=method), self.assertRaisesRegex(InvalidInput, "SHA1"):
+                    XMLSigner(signature_algorithm=method)
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            XMLSigner(digest_algorithm=DigestAlgorithm.SHA1)
+
+    def test_sha1_verification_requires_explicit_algorithms(self):
+        signed = (Path(interop_dir) / "TR2012" / "signature-enveloping-p256_sha1.xml").read_bytes()
+        verify = partial(XMLVerifier().verify, signed, require_x509=False)
+        signatures = frozenset({SignatureMethod.ECDSA_SHA1})
+        digests = frozenset({DigestAlgorithm.SHA1})
+        with self.assertRaisesRegex(InvalidInput, "Signature method ECDSA_SHA1 forbidden by configuration"):
+            verify()
+        with self.assertRaisesRegex(InvalidInput, "Signature method ECDSA_SHA1 forbidden by configuration"):
+            verify(expect_config=SignatureConfiguration(digest_algorithms=digests))
+        with self.assertRaisesRegex(InvalidInput, "Digest algorithm SHA1 forbidden by configuration"):
+            verify(expect_config=SignatureConfiguration(signature_methods=signatures))
+        verify(expect_config=SignatureConfiguration(signature_methods=signatures, digest_algorithms=digests))
+
+
+class TestEdDSA(unittest.TestCase):
+    config = SignatureConfiguration(require_x509=False)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = _eddsa_test_keys()
+        if not cls.keys:
+            raise unittest.SkipTest("EdDSA is unavailable in the cryptography backend")
+
+    def test_pure_signatures(self):
+        for algorithm, fragment in (
+            (SignatureMethod.EDDSA_ED25519, "eddsa-ed25519"),
+            (SignatureMethod.EDDSA_ED448, "eddsa-ed448"),
+        ):
+            with self.subTest(algorithm=algorithm):
+                if algorithm not in self.keys:
+                    self.skipTest(f"{fragment} is unavailable in the cryptography backend")
+                key = self.keys[algorithm]
+                pem = key.private_bytes(
+                    serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+                )
+                signer = XMLSigner(
+                    signature_algorithm=fragment,
+                    c14n_algorithm=CanonicalizationMethod.EXCLUSIVE_XML_CANONICALIZATION_1_0,
+                )
+                signed = signer.sign(etree.Element("Test"), key=pem)
+                info = signed.find(".//ds:SignedInfo", namespaces)
+                uri = info.find("ds:SignatureMethod", namespaces).get("Algorithm")
+                self.assertEqual(uri, f"http://www.w3.org/2021/04/xmldsig-more#{fragment}")
+                signature = b64decode(signed.find(".//ds:SignatureValue", namespaces).text)
+                key.public_key().verify(signature, etree.tostring(info, method="c14n", exclusive=True))
+                encoded_key = signed.find(".//dsig11:DEREncodedKeyValue", namespaces)
+                self.assertEqual(serialization.load_der_public_key(b64decode(encoded_key.text)), key.public_key())
+                result = XMLVerifier().verify(etree.tostring(signed), expect_config=self.config)
+                self.assertEqual(serialization.load_pem_public_key(result.signature_key), key.public_key())
+
+    def test_algorithm_and_key_matching(self):
+        ed25519_method, ed448_method = SignatureMethod.EDDSA_ED25519, SignatureMethod.EDDSA_ED448
+        for algorithm, key in self.keys.items():
+            with self.subTest(algorithm=algorithm):
+                other = ed448_method if algorithm == ed25519_method else ed25519_method
+                with self.assertRaises(InvalidInput):
+                    XMLSigner(signature_algorithm=other).sign(etree.Element("Test"), key=key)
+                signed = XMLSigner(signature_algorithm=algorithm).sign(etree.Element("Test"), key=key)
+                config = replace(self.config, signature_methods=frozenset({other}))
+                with self.assertRaisesRegex(InvalidInput, "forbidden"):
+                    XMLVerifier().verify(signed, expect_config=config)
+                signed.find(".//ds:SignatureMethod", namespaces).set("Algorithm", other.value)
+                with self.assertRaises(InvalidInput):
+                    XMLVerifier().verify(signed, expect_config=self.config)
+
+    def test_unsupported_variants_and_context(self):
+        for variant in ("eddsa-ed25519ph", "eddsa-ed25519ctx", "eddsa-ed448ph"):
+            with self.subTest(variant=variant), self.assertRaises(InvalidInput):
+                XMLSigner(signature_algorithm=variant)
+        for algorithm, key in self.keys.items():
+            with self.subTest(algorithm=algorithm):
+                with self.assertRaises(InvalidInput):
+                    XMLSigner(signature_algorithm=algorithm, signature_context=b"context")
+                signed = XMLSigner(signature_algorithm=algorithm).sign(etree.Element("Test"), key=key)
+                method = signed.find(".//ds:SignatureMethod", namespaces)
+                etree.SubElement(method, f"{{{namespaces.dsig_more26}}}SignatureContext").text = b64encode(b"context")
+                with self.assertRaisesRegex(InvalidInput, "[Cc]ontext"):
+                    XMLVerifier().verify(signed, expect_config=self.config)
+
+    def test_external_provider(self):
+        for algorithm, key in self.keys.items():
+            with self.subTest(algorithm=algorithm):
+                callback = Mock(side_effect=lambda request, key=key: key.sign(request.data))
+                external = ExternalSigningKey(public_key=key.public_key(), signer=callback)
+                signer = XMLSigner(signature_algorithm=algorithm)
+                signed = signer.sign(etree.Element("Test"), key=external)
+                XMLVerifier().verify(signed, expect_config=self.config)
+                callback.assert_called_once()
+                request = callback.call_args.args[0]
+                self.assertEqual(request.signature_algorithm, algorithm)
+                with self.assertRaises(InvalidInput):
+                    _ = request.digest
+                with self.assertRaises(InvalidInput):
+                    _ = request.hash_algorithm
+                callback.side_effect = lambda request: b"invalid"
+                with self.assertRaises(InvalidSignature):
+                    signer.sign(etree.Element("Test"), key=external)
 
 
 class TestMLDSA(unittest.TestCase):
@@ -1755,24 +1923,8 @@ class TestMLDSA(unittest.TestCase):
         with self.assertRaises(InvalidSignature):
             signer.sign(etree.Element("Test"), key=key)
 
-    @unittest.skipUnless(
-        hasattr(x509.oid.PublicKeyAlgorithmOID, "ML_DSA_44"), "ML-DSA certificates require cryptography 49"
-    )
     def test_certificate(self):
-        from cryptography.hazmat.primitives.asymmetric import mldsa
-
-        name = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "ML-DSA test")])
-        now = datetime.now(timezone.utc)
-        cert = (
-            x509.CertificateBuilder()
-            .subject_name(name)
-            .issuer_name(name)
-            .public_key(self.key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - timedelta(days=1))
-            .not_valid_after(now + timedelta(days=1))
-            .sign(self.key, None)
-        )
+        cert = _test_certificate(self.key)
         signer = XMLSigner(signature_algorithm=self.algorithm)
         for add_key in (False, True):
             with self.subTest(always_add_key_value=add_key):
@@ -1830,7 +1982,7 @@ class TestExternalSigning(unittest.TestCase):
 
     def test_asymmetric_methods_with_message_and_digest_providers(self):
         for algorithm in SignatureMethod:
-            if "SHA1" in algorithm.name or algorithm.name.startswith(("HMAC_", "ML_DSA_")):
+            if "SHA1" in algorithm.name or algorithm.name.startswith(("HMAC_", "EDDSA_", "ML_DSA_")):
                 continue
             private_key = self.rsa_key
             if algorithm.name.startswith("ECDSA_"):
@@ -1922,6 +2074,22 @@ class TestExternalSigning(unittest.TestCase):
                         )
                     signed = XMLSigner().sign(etree.fromstring(b"<Test/>"), key=key, cert=cert, key_info=key_info)
                     XMLVerifier().verify(etree.tostring(signed), x509_cert=self.cert)
+
+    def test_rejects_sha1_before_provider_call(self):
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            SigningRequest(data=b"SignedInfo", signature_algorithm=SignatureMethod.RSA_SHA1)
+
+        callback = Mock()
+        key = ExternalSigningKey(public_key=self.rsa_key.public_key(), signer=callback)
+        signer = XMLSigner()
+        signer.sign_alg = SignatureMethod.RSA_SHA1
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            signer.sign(etree.Element("Test"), key=key)
+        signer = XMLSigner()
+        signer.digest_alg = DigestAlgorithm.SHA1
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            signer.sign(etree.Element("Test"), key=key)
+        callback.assert_not_called()
 
     def test_rejects_configuration_errors_before_provider_call(self):
         callback = Mock()
@@ -2041,10 +2209,122 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
             x509_cert=cert,
             expect_references=3,
             expect_signature_policy=self.signature_policy,
-            expect_config=xades_sha1_ok_example_cert,
+            expect_config=xades_example_cert,
         )
         self.assertIsInstance(verify_results[1], XAdESVerifyResult)
         self.assertTrue(hasattr(verify_results[1], "signed_properties"))
+
+    def test_xades_eddsa_identifiers(self):
+        keys = _eddsa_test_keys()
+        if not keys:
+            self.skipTest("EdDSA is unavailable in the cryptography backend")
+        for method, key in keys.items():
+            cert = _test_certificate(key)
+            config = XAdESSignatureConfiguration(signature_methods=frozenset({method}))
+            denied = replace(config, signature_methods=frozenset({SignatureMethod.RSA_SHA256}))
+            etsi_uri = method.value.replace("#eddsa-", "#")
+            with self.assertRaises(InvalidInput):
+                XMLSigner(signature_algorithm=etsi_uri)
+            for uri in (method.value, etsi_uri):
+                for add_key in (True, False):
+                    with self.subTest(uri=uri, always_add_key_value=add_key):
+                        signer = XAdESSigner(signature_algorithm=uri)
+                        signed = signer.sign(etree.Element("Doc"), key=key, cert=[cert], always_add_key_value=add_key)
+                        self.assertEqual(signed.find(".//ds:SignatureMethod", namespaces).get("Algorithm"), uri)
+                        verify = partial(XAdESVerifier().verify, etree.tostring(signed), x509_cert=cert)
+                        payload, props, _ = verify(expect_config=config)
+                        self.assertEqual(payload.signed_xml.tag, "Doc")
+                        self.assertIsInstance(props, XAdESVerifyResult)
+                        with self.assertRaisesRegex(InvalidInput, "forbidden"):
+                            verify(expect_config=denied)
+
+    def test_xades_mldsa(self):
+        keys = _mldsa_test_keys()
+        if not keys:
+            self.skipTest("ML-DSA is unavailable in the cryptography backend")
+        for method, key in keys.items():
+            with self.subTest(method=method):
+                cert = _test_certificate(key)
+                config = XAdESSignatureConfiguration(signature_methods=frozenset({method}))
+                signed = XAdESSigner(signature_algorithm=method).sign(etree.Element("Doc"), key=key, cert=[cert])
+                payload, props, _ = XAdESVerifier().verify(signed, x509_cert=cert, expect_config=config)
+                self.assertEqual(payload.signed_xml.tag, "Doc")
+                self.assertIsInstance(props, XAdESVerifyResult)
+
+    def test_xades_mldsa_only_rejects_ec_signatures(self):
+        config = XAdESSignatureConfiguration(signature_methods=frozenset({SignatureMethod.ML_DSA_65}))
+        keys = {SignatureMethod.ECDSA_SHA256: ec.generate_private_key(ec.SECP256R1()), **_eddsa_test_keys()}
+        for method, key in keys.items():
+            cert = _test_certificate(key)
+            for uri in {method.value, method.value.replace("#eddsa-", "#")}:
+                with self.subTest(uri=uri):
+                    signed = XAdESSigner(signature_algorithm=uri).sign(etree.Element("Doc"), key=key, cert=[cert])
+                    verify = partial(XAdESVerifier().verify, signed, x509_cert=cert)
+                    self.assertEqual(verify()[0].signed_xml.tag, "Doc")
+                    with self.assertRaisesRegex(InvalidInput, f"Signature method {method.name} forbidden"):
+                        verify(expect_config=config)
+
+    def test_xades_mldsa_certificate_chain(self):
+        try:
+            root_key = mldsa.MLDSA65PrivateKey.generate()
+            issuer_key = mldsa.MLDSA65PrivateKey.generate()
+            key = mldsa.MLDSA65PrivateKey.generate()
+        except cryptography.exceptions.UnsupportedAlgorithm:
+            self.skipTest("ML-DSA is unavailable in the cryptography backend")
+        root = _test_certificate(root_key, "Root", ca=True)
+        method = SignatureMethod.ML_DSA_65
+        config = XAdESSignatureConfiguration(signature_methods=frozenset({method}))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ca_path = Path(temp_dir) / "ca.pem"
+            ca_path.write_bytes(root.public_bytes(serialization.Encoding.PEM))
+            for intermediate_key in (issuer_key, ec.generate_private_key(ec.SECP256R1())):
+                with self.subTest(issuer=type(intermediate_key).__name__):
+                    intermediate = _test_certificate(
+                        intermediate_key, "Intermediate", issuer=(root.subject, root_key), ca=True
+                    )
+                    leaf = _test_certificate(key, issuer=(intermediate.subject, intermediate_key))
+                    signed = XAdESSigner(signature_algorithm=method).sign(
+                        etree.Element("Doc"), key=key, cert=[leaf, intermediate]
+                    )
+                    payload, props, _ = XAdESVerifier().verify(signed, ca_pem_file=str(ca_path), expect_config=config)
+                    self.assertEqual(payload.signed_xml.tag, "Doc")
+                    self.assertIsInstance(props, XAdESVerifyResult)
+
+    def test_qualifying_properties_require_signature_id(self):
+        cert, key = self.load_example_keys()
+        signed = XAdESSigner().sign(etree.Element("Doc"), key=key, cert=cert)
+        signature = signed.find("ds:Signature", namespaces)
+        del signature.attrib["Id"]
+        with self.assertRaisesRegex(InvalidInput, "QualifyingProperties Target"):
+            XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_example_cert, validate_schema=False)
+
+    def test_signed_properties_type_belongs_to_its_reference(self):
+        def swap_types(sig_root, signing_settings):
+            payload, properties, _ = sig_root.findall("ds:SignedInfo/ds:Reference", namespaces)
+            payload.set("Type", properties.get("Type"))
+            properties.set("Type", "urn:example:payload")
+
+        cert, key = self.load_example_keys()
+        signer = XAdESSigner()
+        signer.signature_annotators.append(swap_types)
+        signed = signer.sign(etree.Element("Doc"), key=key, cert=cert)
+        with self.assertRaisesRegex(InvalidInput, "SignedProperties reference Type"):
+            XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_example_cert, validate_schema=False)
+
+    def test_xades_requires_x509(self):
+        cert, key = self.load_example_keys()
+        signed = XAdESSigner().sign(etree.Element("Doc"), key=key, cert=cert)
+        verify = partial(XAdESVerifier().verify, signed, x509_cert=cert, expect_config=xades_example_cert)
+        verify(require_x509=True)
+        for value in (False, None, 0, 1):
+            with self.subTest(value=value):
+                config = replace(xades_example_cert, require_x509=value)
+                with self.assertRaisesRegex(InvalidInput, "XAdES signatures require X509"):
+                    verify(expect_config=config)
+                with self.assertRaisesRegex(InvalidInput, "XAdES signatures require X509"):
+                    verify(require_x509=value)
+                with self.assertRaisesRegex(InvalidInput, "XAdES signatures require X509"):
+                    verify(expect_config=config, require_x509=True)
 
     def test_claimed_roles_match_signing_certificate_version(self):
         cert, key = self.load_example_keys()
@@ -2053,22 +2333,41 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
                 signer = XAdESSigner(claimed_roles=["author", "approver"])
                 signer.use_deprecated_legacy_signing_certificate = cert_tag == "SigningCertificate"
                 signed = signer.sign(etree.Element("Doc"), key=key, cert=cert)
-                results = XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_sha1_ok_example_cert)
+                results = XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_example_cert)
                 props = results[1].signed_properties
                 self.assertIsNotNone(props.find(f"xades:{cert_tag}", namespaces))
                 self.assertEqual(len(props.findall("*/xades:ClaimedRoles", namespaces)), 1)
                 roles = props.findall(f"xades:{role_tag}/xades:ClaimedRoles/xades:ClaimedRole", namespaces)
                 self.assertEqual([role.text for role in roles], ["author", "approver"])
 
-    def test_data_object_format_for_each_payload(self):
+    def test_data_object_format_for_payloads_and_key_info(self):
+        def add_commitment(properties, sig_root, signing_settings):
+            properties.append(
+                etree.fromstring(f"""
+                <CommitmentTypeIndication xmlns="{namespaces.xades}">
+                  <CommitmentTypeId><Identifier>urn:example:approval</Identifier></CommitmentTypeId>
+                  <AllSignedDataObjects/>
+                </CommitmentTypeIndication>""")
+            )
+
         cert, key = self.load_example_keys()
         doc = etree.fromstring(b'<Doc><A Id="a"/><B Id="b"/></Doc>')
-        signed = XAdESSigner().sign(doc, key=key, cert=cert, reference_uri=["#a", "#b"])
+        signer = XAdESSigner(data_object_format=self.data_object_format)
+        signer.signed_data_object_properties_annotators.append(add_commitment)
+        signed = signer.sign(doc, key=key, cert=cert, reference_uri=["#a", "#b"])
         references = signed.findall(".//ds:SignedInfo/ds:Reference", namespaces)
-        formats = signed.findall(".//xades:DataObjectFormat", namespaces)
-        self.assertEqual(len(formats), 2)
-        for index, data_format in enumerate(formats):
-            self.assertEqual(data_format.get("ObjectReference"), "#" + references[index].attrib["Id"])
+        config = replace(xades_example_cert, expect_references=4)
+        _, _, props, key_info = XAdESVerifier().verify(signed, x509_cert=cert, expect_config=config)
+        formats = props.signed_xml.findall("xades:SignedDataObjectProperties/xades:DataObjectFormat", namespaces)
+        self.assertEqual(len(formats), 3)
+        for reference, data_format in zip(references[:2], formats[:2]):
+            self.assertEqual(data_format.get("ObjectReference"), "#" + reference.attrib["Id"])
+            self.assertEqual(data_format.findtext("xades:MimeType", namespaces=namespaces), "text/xml")
+        self.assertEqual(references[-1].get("URI"), "#" + key_info.signed_xml.attrib["Id"])
+        self.assertEqual(formats[-1].get("ObjectReference"), "#" + references[-1].attrib["Id"])
+        self.assertEqual(formats[-1].findtext("xades:MimeType", namespaces=namespaces), "application/xml")
+        self.assertIsNone(formats[-1].find("xades:Description", namespaces))
+        self.assertEqual(formats[-1].getnext().tag, xades_tag("CommitmentTypeIndication"))
 
     def test_xades_roundtrip_with_c14n_algorithms(self):
         cert, key = self.load_example_keys()
@@ -2081,7 +2380,7 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
                 # ds:Signature declares both ds and xades, so the inclusive and exclusive forms of SignedProperties differ
                 doc = etree.fromstring(b'<Doc xmlns="urn:example"><A>1</A></Doc>')
                 signed_doc = XAdESSigner(c14n_algorithm=c14n_algorithm).sign(doc, key=key, cert=cert)
-                XAdESVerifier().verify(signed_doc, x509_cert=cert, expect_config=xades_sha1_ok_example_cert)
+                XAdESVerifier().verify(signed_doc, x509_cert=cert, expect_config=xades_example_cert)
                 # With exclusive c14n, the SignedProperties and KeyInfo references must name it in ds:Transforms
                 for ref in signed_doc.findall(".//ds:SignedInfo/ds:Reference", namespaces=namespaces)[1:]:
                     transforms = ref.findall("ds:Transforms/ds:Transform", namespaces=namespaces)
@@ -2098,15 +2397,11 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
         reference = SignatureReference(URI="#doc", inclusive_ns_prefixes=["xs"])
         signer = XAdESSigner(c14n_algorithm=CanonicalizationMethod.EXCLUSIVE_XML_CANONICALIZATION_1_0)
         signed = signer.sign(doc, key=key, cert=cert, reference_uri=[reference])
-        results = XAdESVerifier().verify(
-            etree.tostring(signed), x509_cert=cert, expect_config=xades_sha1_ok_example_cert
-        )
+        results = XAdESVerifier().verify(etree.tostring(signed), x509_cert=cert, expect_config=xades_example_cert)
         self.assertEqual(results[0].signed_xml.nsmap["xs"], "http://www.w3.org/2001/XMLSchema")
 
     def test_xades_roundtrip_with_cert_chain(self):
-        cert, key = self.load_example_keys()
-        with open(os.path.join(os.path.dirname(__file__), "example-ca.pem"), "rb") as fh:
-            ca_cert = fh.read()
+        cert, key, ca_cert = _rsa_signing_chain()
         with open(os.path.join(os.path.dirname(__file__), "example.xml"), "rb") as fh:
             doc = etree.parse(fh)
         signer = XAdESSigner(
@@ -2128,14 +2423,13 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
             x509_cert=cert,
             expect_references=3,
             expect_signature_policy=self.signature_policy,
-            expect_config=xades_sha1_ok_example_cert,
+            expect_config=xades_example_cert,
         )
         self.assertIsInstance(verify_results[1], XAdESVerifyResult)
         self.assertTrue(hasattr(verify_results[1], "signed_properties"))
 
     def test_legacy_signing_certificate_chain(self):
-        cert, key = self.load_example_keys()
-        ca_cert = Path(__file__).with_name("example-ca.pem").read_bytes()
+        cert, key, ca_cert = _rsa_signing_chain()
         signer = XAdESSigner()
         signer.use_deprecated_legacy_signing_certificate = True
         signed = signer.sign(etree.Element("Doc"), key=key, cert=[cert, ca_cert])
@@ -2145,11 +2439,14 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
         entries = signing_certificate.findall("xades:Cert", namespaces)
         self.assertEqual(len(entries), 2)
         for entry, pem in zip(entries, [cert, ca_cert]):
-            method = entry.find("xades:CertDigest/ds:DigestMethod", namespaces)
-            self.assertEqual(method.get("Algorithm"), DigestAlgorithm.SHA1.value)
+            certificate = x509.load_pem_x509_certificate(pem)
+            digest = entry.find("xades:CertDigest", namespaces)
+            self.assertEqual(digest.find("ds:DigestMethod", namespaces).get("Algorithm"), DigestAlgorithm.SHA256.value)
+            value = b64decode(digest.findtext("ds:DigestValue", namespaces=namespaces))
+            self.assertEqual(value, certificate.fingerprint(hashes.SHA256()))
             serial = entry.findtext("xades:IssuerSerial/ds:X509SerialNumber", namespaces=namespaces)
-            self.assertEqual(serial, str(x509.load_pem_x509_certificate(pem).serial_number))
-        XAdESVerifier().verify(etree.tostring(signed), x509_cert=cert, expect_config=xades_sha1_ok_example_cert)
+            self.assertEqual(serial, str(certificate.serial_number))
+        XAdESVerifier().verify(etree.tostring(signed), x509_cert=cert, expect_config=xades_example_cert)
 
     def test_legacy_signing_certificate_digest_algorithm(self):
         cert, key = self.load_example_keys()
@@ -2163,7 +2460,34 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
         self.assertEqual(b64decode(digest.findtext("ds:DigestValue", namespaces=namespaces)), expected)
         for method in signed.findall(".//ds:Reference/ds:DigestMethod", namespaces):
             self.assertEqual(method.get("Algorithm"), DigestAlgorithm.SHA256.value)
-        XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_sha1_ok_example_cert)
+        XAdESVerifier().verify(signed, x509_cert=cert, expect_config=xades_example_cert)
+
+    def test_signer_rejects_sha1_certificate_and_policy_digests(self):
+        cert, key = self.load_example_keys()
+        signer = XAdESSigner()
+        signer.use_deprecated_legacy_signing_certificate = True
+        signer.legacy_signing_certificate_digest_algorithm = DigestAlgorithm.SHA1
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            signer.sign(etree.Element("Doc"), key=key, cert=cert)
+
+        policy = replace(self.signature_policy, DigestMethod=DigestAlgorithm.SHA1)
+        with self.assertRaisesRegex(InvalidInput, "SHA1"):
+            XAdESSigner(signature_policy=policy).sign(etree.Element("Doc"), key=key, cert=cert)
+
+    def test_sha1_property_digests_require_explicit_permission(self):
+        # Both signatures use RSA-SHA256 and SHA-256 references. Only the indicated property uses SHA-1.
+        for filename, prop in (("dk_tl-sn21.xml", "CertDigest"), ("xades-with-spUserNotice-refs.xml", "SigPolicyHash")):
+            with self.subTest(prop=prop):
+                doc = etree.parse(str(Path(__file__).parent / "xades" / filename))
+                cert = doc.findtext(".//ds:X509Certificate", namespaces=namespaces)
+                config = XAdESSignatureConfiguration(
+                    expect_references=2, verification_time=get_cert_midpoint_verification_time(cert)
+                )
+                verify = partial(XAdESVerifier().verify, doc, x509_cert=cert)
+                with self.assertRaisesRegex(InvalidInput, "Digest algorithm SHA1 forbidden by configuration"):
+                    verify(expect_config=config)
+                allowed = config.digest_algorithms | {DigestAlgorithm.SHA1}
+                verify(expect_config=replace(config, digest_algorithms=allowed))
 
     def test_legacy_issuer_names(self):
         signer = XAdESSigner()
@@ -2204,6 +2528,7 @@ class TestXAdES(unittest.TestCase, LoadExampleKeys):
             "cert-v2-wrong-digest": InvalidDigest,
             "wrong-sign-cert-digest": InvalidDigest,
             "sigPolStore-noDigest": InvalidInput,
+            "xades-extended-xl.xml": InvalidInput,  # Target="#Signature" differs from Id="signature".
         }
         for sig_file in glob(os.path.join(os.path.dirname(__file__), "xades", "*.xml")):
             print("Verifying", sig_file)
@@ -2251,7 +2576,7 @@ class TestXAdESInterop(unittest.TestCase):
     _xml_sec_fingerprint = "b77e6878076e42aeb916698199f27f2123c2561bced05f43ca1887405c30813d"
     _bsi_fingerprint = "c9152159e3b6bc39a2263a24c840a72615747018b86787fe847b988b5de92321"
 
-    def _verify(self, path, fingerprint, *, documents=None, policy=None):
+    def _fixture(self, path, fingerprint):
         data = (self._fixtures / path).read_bytes()
         root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
         cert_text = root.find(".//ds:KeyInfo/ds:X509Data/ds:X509Certificate", namespaces).text
@@ -2261,6 +2586,10 @@ class TestXAdESInterop(unittest.TestCase):
             expect_references=2,
             verification_time=get_cert_midpoint_verification_time(cert_text),
         )
+        return data, cert, config
+
+    def _verify(self, path, fingerprint, *, documents=None, policy=None):
+        data, cert, config = self._fixture(path, fingerprint)
         payload, properties = XAdESVerifier().verify(
             data,
             x509_cert=cert,
@@ -2271,6 +2600,31 @@ class TestXAdESInterop(unittest.TestCase):
         self.assertIsInstance(properties, XAdESVerifyResult)
         self.assertEqual(properties.signed_xml.tag, f"{{{namespaces.xades}}}SignedProperties")
         return payload, properties.signed_properties
+
+    def test_xpath_signature_exclusions(self):
+        # Fedict/fts-sign-validation@fb82d33640d87cb2a190f7599b7d2dbdf0ebd529, test_suite/data/signed_documents/ (MIT)
+        fedict_fingerprint = "dbc79be862d2af2f55825f86baf0ae5a027f93d04c4efb4888e2690b81df2515"
+        # structured-world/xml-sec@63e2ff6c69f1db0252056edb031307c9a2734c2e, interop/xades/fixtures/ (Apache-2.0)
+        for path, fingerprint, field, expected in (
+            ("fedict/Signed_ok.xml", fedict_fingerprint, "mesg", "Hello World"),
+            ("xml-sec/filter2-subtract.xml", self._xml_sec_fingerprint, "Box/Data", "Synthetic invoice 123"),
+        ):
+            with self.subTest(path=path):
+                data, cert, config = self._fixture(path, fingerprint)
+                verifier = XAdESVerifier()
+                with self.assertRaisesRegex(InvalidInput, "Unsupported transform algorithm"):
+                    verifier.verify(data, x509_cert=cert, expect_config=config)
+
+                config = replace(config, allow_xpath_signature_exclusion=True)
+                payload, properties = verifier.verify(data, x509_cert=cert, expect_config=config)
+                self.assertIsInstance(properties, XAdESVerifyResult)
+                self.assertEqual(payload.signed_xml.findtext(field), expected)
+                self.assertIsNone(payload.signed_xml.find(".//ds:Signature", namespaces))
+
+                with self.assertRaises(InvalidDigest):
+                    verifier.verify(
+                        data.replace(expected.encode(), b"changed", 1), x509_cert=cert, expect_config=config
+                    )
 
     def test_bsi_rsa_pss(self):
         verify = partial(self._verify, fingerprint=self._bsi_fingerprint)
@@ -2293,14 +2647,42 @@ class TestXAdESInterop(unittest.TestCase):
         with self.assertRaisesRegex(InvalidDigest, "certificate digest"):
             self._verify("xml-sec/certificate-digest-mismatch.xml", self._xml_sec_fingerprint)
 
-    @unittest.expectedFailure
+    def test_xades_unsigned_properties_schema(self):
+        root = etree.fromstring((self._fixtures / "xml-sec/enveloped.xml").read_bytes())
+        signature = root.find("ds:Signature", namespaces)
+        properties = signature.find("ds:Object/xades:QualifyingProperties", namespaces)
+        unsigned = etree.fromstring(
+            f"""<UnsignedProperties xmlns="{namespaces.xades}" xmlns:v="{namespaces.xades141}" xmlns:ds="{namespaces.ds}">
+                <UnsignedSignatureProperties>
+                    <v:AnyValidationData><CertificateValues/></v:AnyValidationData>
+                    <v:RenewedDigestsV2>
+                        <ds:CanonicalizationMethod Algorithm="{CanonicalizationMethod.CANONICAL_XML_1_1.value}"/>
+                        <ds:DigestMethod Algorithm="{DigestAlgorithm.SHA256.value}"/>
+                        <v:RecomputedDigestValue>
+                            <v:NewSDODigestValue>AQ==</v:NewSDODigestValue>
+                            <v:OriginalRefDigest>Ag==</v:OriginalRefDigest>
+                        </v:RecomputedDigestValue>
+                    </v:RenewedDigestsV2>
+                </UnsignedSignatureProperties>
+            </UnsignedProperties>"""
+        )
+        properties.append(unsigned)
+        verifier = XAdESVerifier()
+        verifier.validate_schema(signature)
+        for tag in ("AnyValidationData", "RenewedDigestsV2"):
+            with self.subTest(tag=tag):
+                node = unsigned.find(f".//xades141:{tag}", namespaces)
+                invalid = etree.SubElement(node, f"{{{namespaces.xades141}}}Unknown")
+                with self.assertRaises(etree.DocumentInvalid):
+                    verifier.validate_schema(signature)
+                node.remove(invalid)
+
     def test_xml_sec_wrong_target(self):
-        with self.assertRaises(InvalidInput):
+        with self.assertRaisesRegex(InvalidInput, "QualifyingProperties Target"):
             self._verify("xml-sec/wrong-target.xml", self._xml_sec_fingerprint)
 
-    @unittest.expectedFailure
     def test_xml_sec_missing_signed_properties_type(self):
-        with self.assertRaises(InvalidInput):
+        with self.assertRaisesRegex(InvalidInput, "SignedProperties reference Type"):
             self._verify("xml-sec/untyped-signed-properties.xml", self._xml_sec_fingerprint)
 
     def test_xroad_detached_policy(self):
@@ -2330,6 +2712,137 @@ class TestXAdESInterop(unittest.TestCase):
         )
         self.assertEqual(payload.signed_xml.tag, "{urn:oasis:names:tc:SAML:2.0:metadata}EntityDescriptor")
         self.assertIsNotNone(props.find("xades:SignaturePolicyIdentifier/xades:SignaturePolicyImplied", namespaces))
+
+
+class TestXAdESXPath(unittest.TestCase, LoadExampleKeys):
+    _xpath = "http://www.w3.org/TR/1999/REC-xpath-19991116"
+    _filter2 = "http://www.w3.org/2002/06/xmldsig-filter2"
+    _fixtures = Path(__file__).parent / "xades"
+
+    def _fixture(self, name):
+        if name == "TEST_S1a_C1a_InTL_VALID.xml":
+            path = self._fixtures / name
+            fingerprint = "a390d4d4774879ef567eb55875997a036ef3819e1ab515d3baaea29d62425d67"
+            count = 3
+        else:
+            # Generated for SignXML with XMLSec. Both signatures cover the text after each signature.
+            path = self._fixtures / "interop/xpath" / name
+            fingerprint = "1c57255040b6cf78d3b5acd529381c57eca6a5e81d52192e0f0617232506e785"
+            count = 2
+        data = path.read_bytes()
+        cert_text = etree.fromstring(data).findtext(".//ds:X509Certificate", namespaces=namespaces)
+        cert = x509.load_der_x509_certificate(b64decode(cert_text))
+        self.assertEqual(cert.fingerprint(hashes.SHA256()).hex(), fingerprint)
+        config = XAdESSignatureConfiguration(
+            expect_references=count, verification_time=get_cert_midpoint_verification_time(cert_text)
+        )
+        return data, cert, config
+
+    def test_signature_exclusions(self):
+        for name in ("TEST_S1a_C1a_InTL_VALID.xml", "enveloped.xml", "subtract.xml"):
+            with self.subTest(fixture=name):
+                data, cert, config = self._fixture(name)
+                opted_in = replace(config, allow_xpath_signature_exclusion=True)
+                verifier = XAdESVerifier()
+                results = verifier.verify(data, x509_cert=cert, expect_config=opted_in)
+                self.assertIsInstance(results[1], XAdESVerifyResult)
+                if config.expect_references == 3:
+                    self.assertEqual(results[0].signed_data, b"<Data><DataToSign>PLEASE SIGN ME!!!</DataToSign></Data>")
+                else:
+                    self.assertEqual(results[0].signed_data, b"<Report>First and last<Amount>120</Amount></Report>")
+                    with self.assertRaises(InvalidDigest):
+                        verifier.verify(data.replace(b"and ", b"or ", 1), x509_cert=cert, expect_config=opted_in)
+                self.assertIsNone(results[0].signed_xml.find(".//ds:Signature", namespaces))
+                with self.assertRaisesRegex(InvalidInput, "Unsupported transform"):
+                    verifier.verify(data, x509_cert=cert, expect_config=config)
+                with self.assertRaisesRegex(InvalidInput, "Unsupported transform"):
+                    XMLVerifier().verify(data, x509_cert=cert, expect_config=opted_in)
+
+    def test_xpath_namespace_binding(self):
+        data, cert, config = self._fixture("TEST_S1a_C1a_InTL_VALID.xml")
+        # Exclusive C14N omits this declaration, so the signature value still verifies.
+        data = data.replace(b'xmlns:dsig="http://www.w3.org/2000/09/xmldsig#"', b'xmlns:dsig="urn:other"', 1)
+        with self.assertRaisesRegex(InvalidInput, "XPath namespace"):
+            XAdESVerifier().verify(
+                data, x509_cert=cert, expect_config=replace(config, allow_xpath_signature_exclusion=True)
+            )
+
+    def _sign_with_transform(self, algorithm, expression, operation=None, *, c14n=True, change=None):
+        # Sign the modified SignedInfo so verification reaches the transform checks.
+        def annotate(sig_root, signing_settings):
+            refs = sig_root.findall("ds:SignedInfo/ds:Reference", namespaces)
+            transforms = refs[0].find(ds_tag("Transforms"))
+            transforms[0].set("Algorithm", algorithm)
+            tag = f"{{{self._filter2}}}XPath" if algorithm == self._filter2 else ds_tag("XPath")
+            node = etree.SubElement(transforms[0], tag, nsmap={"dsig": namespaces.ds})
+            node.text = expression
+            if operation:
+                node.set("Filter", operation)
+            if not c14n:
+                transforms.remove(transforms[1])
+            if change:
+                change(refs, transforms, node)
+
+        cert, key = self.load_example_keys()
+        signer = XAdESSigner(c14n_algorithm=CanonicalizationMethod.EXCLUSIVE_XML_CANONICALIZATION_1_0)
+        signer.signature_annotators.append(annotate)
+        signed = signer.sign(etree.fromstring(b'<Doc><Item Id="part"/></Doc>'), key=key, cert=cert)
+        return partial(
+            XAdESVerifier().verify,
+            signed,
+            x509_cert=cert,
+            expect_config=replace(xades_example_cert, allow_xpath_signature_exclusion=True),
+        )
+
+    def test_literal_exclusions(self):
+        for algorithm, expression, operation in (
+            (self._xpath, "not(ancestor-or-self::ds:Signature)", None),
+            (self._xpath, "not(ancestor-or-self::dsig:Signature)", None),
+            (self._filter2, "/descendant::ds:Signature", "subtract"),
+            (self._filter2, "//ds:Signature", "subtract"),
+        ):
+            for c14n in (True, False):
+                with self.subTest(expression=expression, c14n=c14n):
+                    verify = self._sign_with_transform(algorithm, expression, operation, c14n=c14n)
+                    self.assertEqual(verify()[0].signed_data, b'<Doc><Item Id="part"></Item></Doc>')
+
+    def test_reject_other_expressions(self):
+        for algorithm, expression, operation in (
+            (self._xpath, "true()", None),
+            (self._xpath, 'document("file:///outside.xml")', None),
+            (self._xpath, "not(ancestor-or-self::ds:Amount)", None),
+            (self._xpath, "not(ancestor-or-self::ds:Signature) ", None),
+            (self._xpath, "not(//ancestor-or-self::ds:Signature)", None),
+            (self._xpath, "//ds:Signature", None),
+            (self._filter2, "/descendant::dsig:Signature", "subtract"),
+            (self._filter2, "//dsig:Signature", "subtract"),
+            (self._filter2, "//ds:Signature", "union"),
+            (self._filter2, "//ds:Signature", "intersect"),
+            (self._filter2, "//ds:Signature", None),
+            (self._filter2, "//ds:Amount", "subtract"),
+        ):
+            with self.subTest(expression=expression, operation=operation):
+                verify = self._sign_with_transform(algorithm, expression, operation)
+                with self.assertRaises(InvalidInput):
+                    verify(validate_schema=False)
+
+    def test_xpath_scope(self):
+        for change in (
+            lambda refs, ts, node: etree.SubElement(node, "Other"),
+            lambda refs, ts, node: node.set("Filter", "subtract"),
+            lambda refs, ts, node: ts[0].set("Algorithm", self._filter2),
+            lambda refs, ts, node: ts.append(etree.fromstring(etree.tostring(ts[0]))),
+            lambda refs, ts, node: refs[0].set("URI", "#part"),
+            lambda refs, ts, node: refs[0].set("URI", "https://example.invalid/data"),
+            lambda refs, ts, node: refs[1].set("URI", "file:///outside.xml"),
+            lambda refs, ts, node: refs[1].set("URI", ""),
+        ):
+            with self.subTest(change=change):
+                verify = self._sign_with_transform(self._xpath, "not(ancestor-or-self::ds:Signature)", change=change)
+                resolver = Mock(side_effect=AssertionError("External access"))
+                with self.assertRaises(InvalidInput):
+                    verify(uri_resolver=resolver, validate_schema=False)
+                resolver.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -2,8 +2,10 @@
 
 #include "binder/expression/case_expression.h"
 #include "binder/expression/literal_expression.h"
+#include "common/exception/runtime.h"
 #include "common/types/value/nested.h"
 #include "common/types/value/value.h"
+#include "planner/operator/schema.h"
 #include "processor/expression_mapper.h"
 
 using namespace lbug::common;
@@ -110,7 +112,12 @@ static Value getConstantValue(const ExpressionEvaluator& evaluator) {
 std::optional<Value> ExpressionEvaluatorUtils::tryEvaluateConstantExpression(
     std::shared_ptr<binder::Expression> expression, main::ClientContext* clientContext) {
     ResultSet emptyResultSet{0};
-    auto evaluator = evaluateConstant(expression, clientContext, emptyResultSet);
+    std::unique_ptr<ExpressionEvaluator> evaluator;
+    try {
+        evaluator = evaluateConstant(expression, clientContext, emptyResultSet);
+    } catch (const RuntimeException&) {
+        return std::nullopt;
+    }
     const auto numValues = getNumNestedValues(*evaluator->resultVector);
     if (!numValues ||
         (*numValues > MAX_FOLDED_NESTED_VALUES && *numValues > getExpressionSize(*expression))) {
@@ -123,6 +130,18 @@ Value ExpressionEvaluatorUtils::evaluateConstantExpression(
     std::shared_ptr<binder::Expression> expression, main::ClientContext* clientContext) {
     ResultSet emptyResultSet{0};
     return getConstantValue(*evaluateConstant(expression, clientContext, emptyResultSet));
+}
+
+Value ExpressionEvaluatorUtils::evaluateParameterizedExpression(
+    std::shared_ptr<binder::Expression> expression, main::ClientContext* clientContext) {
+    // Given a schema, the mapper evaluates parameters instead of requiring constants; an empty one
+    // has nothing else in scope.
+    const planner::Schema emptySchema;
+    auto evaluator = ExpressionMapper(&emptySchema).getEvaluator(std::move(expression));
+    ResultSet emptyResultSet{0};
+    evaluator->init(emptyResultSet, clientContext);
+    evaluator->evaluate();
+    return getConstantValue(*evaluator);
 }
 
 } // namespace evaluator

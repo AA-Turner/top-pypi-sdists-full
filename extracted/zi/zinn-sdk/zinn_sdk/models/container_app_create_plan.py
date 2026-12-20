@@ -7,6 +7,7 @@ class ContainerAppCreatePlan(StrEnum):
     CTR_4G = "ctr_4g"
     CTR_512M = "ctr_512m"
     CTR_8G = "ctr_8g"
+    CTR_FREE = "ctr_free"
 
     def __str__(self) -> str:
         return str(self.value)

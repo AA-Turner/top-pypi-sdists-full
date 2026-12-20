@@ -102,7 +102,7 @@ def test_format_table_generator_matches_header():
     finally:
         sys.path.pop(0)
     text = (root / "vendor" / "Little-CMS" / "include" / "lcms2.h").read_text(encoding="utf-8")
-    assert (root / "lcms2" / "_ext" / "formats_table.h").read_text(encoding="utf-8") == _header.render_table(
+    assert (root / "lcms2" / "_native" / "formats_table.h").read_text(encoding="utf-8") == _header.render_table(
         text
     )
     assert set(_header.format_names(text)) == set(lcms2.FORMATS)
@@ -149,3 +149,23 @@ def test_profile_side_honours_intent_with_a_colour_space_endpoint():
 def test_preserve_black_needs_two_profiles():
     with pytest.raises(ValueError, match="preserve_black"):
         lcms2.convert([0.0, 0.0, 0.0], lcms2.spaces.srgb, "Coated CMYK", preserve_black=True)
+
+
+def test_option_error_grammar_matches_the_count():
+    with pytest.raises(ValueError, match=r"^intent needs an ICC"):
+        lcms2.convert([0.5, 0.2, 0.1], "oklab", "hsv", intent="perceptual")
+    with pytest.raises(ValueError, match=r"^bpc, gamut_check need an ICC"):
+        lcms2.convert([0.5, 0.2, 0.1], "oklab", "hsv", bpc=True, gamut_check=True)
+
+
+def test_explicit_defaults_between_colour_spaces_do_not_raise():
+    lcms2.convert(
+        [0.5, 0.2, 0.1], "oklab", "hsv", intent="relative", bpc=False, proof=None, gamut_check=False
+    )
+
+
+def test_unknown_option_raises_type_error_naming_convert():
+    with pytest.raises(TypeError, match=r"convert\(\).*'bogus'.*intent.*bpc"):
+        lcms2.convert([1.0, 0.0, 0.0], "sRGB", "Lab", bogus=1)
+    with pytest.raises(TypeError, match=r"convert\(\)"):
+        lcms2.convert([0.5, 0.2, 0.1], "oklab", "hsv", bogus=1)

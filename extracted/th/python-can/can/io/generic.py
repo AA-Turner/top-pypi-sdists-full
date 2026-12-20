@@ -20,13 +20,10 @@ from typing import (
     BinaryIO,
     Generic,
     Literal,
-    Optional,
+    Self,
     TextIO,
     TypeVar,
-    Union,
 )
-
-from typing_extensions import Self
 
 from ..listener import Listener
 from ..message import Message
@@ -71,9 +68,9 @@ class MessageWriter(AbstractContextManager["MessageWriter"], Listener, ABC):
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_value: Optional[BaseException],
-        traceback: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
     ) -> Literal[False]:
         """Exit the context manager and ensure proper cleanup."""
         self.stop()
@@ -110,7 +107,7 @@ class FileIOMessageWriter(SizedMessageWriter, Generic[_IoTypeVar]):
     file: _IoTypeVar
 
     @abstractmethod
-    def __init__(self, file: Union[StringPathLike, _IoTypeVar], **kwargs: Any) -> None:
+    def __init__(self, file: StringPathLike | _IoTypeVar, **kwargs: Any) -> None:
         pass
 
     def stop(self) -> None:
@@ -122,7 +119,7 @@ class FileIOMessageWriter(SizedMessageWriter, Generic[_IoTypeVar]):
         return self.file.tell()
 
 
-class TextIOMessageWriter(FileIOMessageWriter[Union[TextIO, TextIOWrapper]], ABC):
+class TextIOMessageWriter(FileIOMessageWriter[TextIO | TextIOWrapper], ABC):
     """Text-based message writer implementation.
 
     :param file: Text file to write to
@@ -132,19 +129,19 @@ class TextIOMessageWriter(FileIOMessageWriter[Union[TextIO, TextIOWrapper]], ABC
 
     def __init__(
         self,
-        file: Union[StringPathLike, TextIO, TextIOWrapper],
-        mode: "Union[OpenTextModeUpdating, OpenTextModeWriting]" = "w",
+        file: StringPathLike | TextIO | TextIOWrapper,
+        mode: "OpenTextModeUpdating | OpenTextModeWriting" = "w",
         **kwargs: Any,
     ) -> None:
         if isinstance(file, (str, os.PathLike)):
             encoding: str = kwargs.get("encoding", locale.getpreferredencoding(False))
             # pylint: disable=consider-using-with
-            self.file = Path(file).open(mode=mode, encoding=encoding)
+            self.file = Path(file).open(mode=mode, encoding=encoding)  # noqa: SIM115
         else:
             self.file = file
 
 
-class BinaryIOMessageWriter(FileIOMessageWriter[Union[BinaryIO, BufferedIOBase]], ABC):
+class BinaryIOMessageWriter(FileIOMessageWriter[BinaryIO | BufferedIOBase], ABC):
     """Binary file message writer implementation.
 
     :param file: Binary file to write to
@@ -152,15 +149,15 @@ class BinaryIOMessageWriter(FileIOMessageWriter[Union[BinaryIO, BufferedIOBase]]
     :param kwargs: Additional implementation specific arguments
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=unused-argument
         self,
-        file: Union[StringPathLike, BinaryIO, BufferedIOBase],
-        mode: "Union[OpenBinaryModeUpdating, OpenBinaryModeWriting]" = "wb",
+        file: StringPathLike | BinaryIO | BufferedIOBase,
+        mode: "OpenBinaryModeUpdating | OpenBinaryModeWriting" = "wb",
         **kwargs: Any,
     ) -> None:
         if isinstance(file, (str, os.PathLike)):
             # pylint: disable=consider-using-with,unspecified-encoding
-            self.file = Path(file).open(mode=mode)
+            self.file = Path(file).open(mode=mode)  # noqa: SIM115
         else:
             self.file = file
 
@@ -188,9 +185,9 @@ class MessageReader(AbstractContextManager["MessageReader"], Iterable[Message], 
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_value: Optional[BaseException],
-        traceback: Optional[TracebackType],
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
     ) -> Literal[False]:
         self.stop()
         return False
@@ -210,14 +207,14 @@ class FileIOMessageReader(MessageReader, Generic[_IoTypeVar]):
     file: _IoTypeVar
 
     @abstractmethod
-    def __init__(self, file: Union[StringPathLike, _IoTypeVar], **kwargs: Any) -> None:
+    def __init__(self, file: StringPathLike | _IoTypeVar, **kwargs: Any) -> None:
         pass
 
     def stop(self) -> None:
         self.file.close()
 
 
-class TextIOMessageReader(FileIOMessageReader[Union[TextIO, TextIOWrapper]], ABC):
+class TextIOMessageReader(FileIOMessageReader[TextIO | TextIOWrapper], ABC):
     """Text-based message reader implementation.
 
     :param file: Text file to read from
@@ -227,19 +224,19 @@ class TextIOMessageReader(FileIOMessageReader[Union[TextIO, TextIOWrapper]], ABC
 
     def __init__(
         self,
-        file: Union[StringPathLike, TextIO, TextIOWrapper],
+        file: StringPathLike | TextIO | TextIOWrapper,
         mode: "OpenTextModeReading" = "r",
         **kwargs: Any,
     ) -> None:
         if isinstance(file, (str, os.PathLike)):
             encoding: str = kwargs.get("encoding", locale.getpreferredencoding(False))
             # pylint: disable=consider-using-with
-            self.file = Path(file).open(mode=mode, encoding=encoding)
+            self.file = Path(file).open(mode=mode, encoding=encoding)  # noqa: SIM115
         else:
             self.file = file
 
 
-class BinaryIOMessageReader(FileIOMessageReader[Union[BinaryIO, BufferedIOBase]], ABC):
+class BinaryIOMessageReader(FileIOMessageReader[BinaryIO | BufferedIOBase], ABC):
     """Binary file message reader implementation.
 
     :param file: Binary file to read from
@@ -247,14 +244,14 @@ class BinaryIOMessageReader(FileIOMessageReader[Union[BinaryIO, BufferedIOBase]]
     :param kwargs: Additional implementation specific arguments
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=unused-argument
         self,
-        file: Union[StringPathLike, BinaryIO, BufferedIOBase],
+        file: StringPathLike | BinaryIO | BufferedIOBase,
         mode: "OpenBinaryModeReading" = "rb",
         **kwargs: Any,
     ) -> None:
         if isinstance(file, (str, os.PathLike)):
             # pylint: disable=consider-using-with,unspecified-encoding
-            self.file = Path(file).open(mode=mode)
+            self.file = Path(file).open(mode=mode)  # noqa: SIM115
         else:
             self.file = file

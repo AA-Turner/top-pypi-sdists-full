@@ -8,13 +8,16 @@ dynamic = ["version"]
 authors = [{ name = "unionai", email = "info@union.ai" }]
 description = "Union SDK - Proprietary extensions for Flyte"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # flyte provides, and pins, everything the two share: flyteidl2, rich-click,
 # connectrpc, httpx, pyyaml. Only what flyte does not ship is listed here.
 dependencies = [
     # Fork's action overrides need flyte 2.13.4, the first with the context-key overrides and their
-    # SDK helpers (flyte-sdk#1708).
-    "flyte>=2.13.4,<2.16.0",
+    # SDK helpers (flyte-sdk#1708). Sandbox pools need 2.14.0, whose flyteidl2 has WORKER_KIND_GVISOR.
+    # Sandbox sessions on a dataplane need flyte 2.16.1: 2.16.0 keeps an explicit endpoint when an
+    # API key is also given (flyte-sdk#1912), so a dataplane's sign-in is addressed at the dataplane,
+    # and 2.16.1 pins flyteidl2 2.0.59, the first with SelectClusterRequest's OPERATION_SANDBOX_SESSION.
+    "flyte>=2.16.1,<2.18.0",
     # ws_proxy (flyte-ws-proxy ssh ProxyCommand) speaks WebSocket over flyte's httpx.
     "httpx-ws>=0.6.0",
     # allow_volumes() builds a V1PodSpec, as flyte.PodTemplate.allow_fuse() does,
@@ -27,7 +30,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
     "License :: Other/Proprietary License",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -95,6 +97,7 @@ union-volume-exec = "flyteplugins.union.io._volume_exec:main"
 "create.api-key" = "flyteplugins.union.cli.api_key:create_api_key"
 "delete.api-key" = "flyteplugins.union.cli.api_key:delete_api_key"
 "get.api-key" = "flyteplugins.union.cli.api_key:get_api_key"
+"update.api-key" = "flyteplugins.union.cli.api_key:update_api_key"
 "create.role" = "flyteplugins.union.cli.role:create_role"
 "get.role" = "flyteplugins.union.cli.role:get_role"
 "delete.role" = "flyteplugins.union.cli.role:delete_role"
@@ -120,6 +123,13 @@ union-volume-exec = "flyteplugins.union.io._volume_exec:main"
 "get.cluster-pool" = "flyteplugins.union.cli.cluster_pool:get_cluster_pool"
 "update.cluster-pool" = "flyteplugins.union.cli.cluster_pool:update_cluster_pool"
 "delete.cluster-pool" = "flyteplugins.union.cli.cluster_pool:delete_cluster_pool"
+# The nodes that run an org's sandboxes in a cluster pool (the sandbox service's pools), and the
+# template their session disks are copied from.
+"create.sandbox-template" = "flyteplugins.union.cli.sandbox_pool:create_sandbox_template"
+"create.sandbox-pool" = "flyteplugins.union.cli.sandbox_pool:create_sandbox_pool"
+"get.sandbox-pool" = "flyteplugins.union.cli.sandbox_pool:get_sandbox_pool"
+"update.sandbox-pool" = "flyteplugins.union.cli.sandbox_pool:update_sandbox_pool"
+"delete.sandbox-pool" = "flyteplugins.union.cli.sandbox_pool:delete_sandbox_pool"
 "create.queue" = "flyteplugins.union.cli.queue:create_queue"
 "get.queue" = "flyteplugins.union.cli.queue:get_queue"
 "update.queue" = "flyteplugins.union.cli.queue:update_queue"
@@ -240,6 +250,8 @@ select = [
     "FURB",
     "RUF",
 ]
+# Timeouts are public parameters of the plugin's async APIs, not asyncio.timeout's job.
+ignore = ["ASYNC109"]
 
 [tool.ruff.lint.per-file-ignores]
 # Volume code wraps sync subprocess / pathlib ops in asyncio.to_thread inside
@@ -256,6 +268,8 @@ select = [
 # VolumeExplore lazy-imports flyte.io / msgpack / boto3 / the Volume model so
 # `import flyteplugins.union.remote` stays light for non-volume callers.
 "src/flyteplugins/union/remote/_volume_explore.py" = ["PLC0415"]
+# SandboxPool loads the template task (its environment imports the volume stack) only to make one.
+"src/flyteplugins/union/remote/_sandbox_pool.py" = ["PLC0415"]
 # _debug defers the ssh-debug import (launch_env) so `import flyteplugins.union` stays light.
 "src/flyteplugins/union/_debug.py" = ["PLC0415"]
 # `flyte fork` lazy-imports flyte / flyte.config inside command bodies so loading the

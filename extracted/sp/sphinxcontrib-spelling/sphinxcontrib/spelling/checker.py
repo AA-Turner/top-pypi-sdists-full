@@ -27,6 +27,7 @@ class SpellingChecker:
         tokenizer_lang="en_US",
         filters=None,
         context_line=False,
+        post_filters=None,
     ):
         if enchant_import_error is not None:
             raise RuntimeError(
@@ -36,6 +37,8 @@ class SpellingChecker:
             filters = []
         self.dictionary = enchant.DictWithPWL(lang, word_list_filename)
         self.tokenizer = get_tokenizer(tokenizer_lang, filters=filters)
+        if post_filters:
+            self.push_filters(post_filters)
         self.original_tokenizer = self.tokenizer
         self.suggest = suggest
         self.context_line = context_line
@@ -53,6 +56,11 @@ class SpellingChecker:
 
     def check(self, text):
         """Yields bad words and suggested alternate spellings."""
+        for word, suggestions, line, line_offset, _column in self.check_locations(text):
+            yield word, suggestions, line, line_offset
+
+    def check_locations(self, text):
+        """Yields bad words, suggestions, line text, line offset, and 1-based column."""
         for word, pos in self.tokenizer(text):
             correct = self.dictionary.check(word)
             if correct:
@@ -61,18 +69,28 @@ class SpellingChecker:
             suggestions = self.dictionary.suggest(word) if self.suggest else []
             line = line_of_index(text, pos) if self.context_line else ""
             line_offset = text.count("\n", 0, pos)
+            column = column_of_index(text, pos)
 
-            yield word, suggestions, line, line_offset
+            yield word, suggestions, line, line_offset, column
+
+
+def _line_start_of_index(text, index):
+    try:
+        return text.rindex("\n", 0, index) + 1
+    except ValueError:
+        return 0
 
 
 def line_of_index(text, index):
-    try:
-        line_start = text.rindex("\n", 0, index) + 1
-    except ValueError:
-        line_start = 0
+    line_start = _line_start_of_index(text, index)
     try:
         line_end = text.index("\n", index)
     except ValueError:
         line_end = len(text)
 
     return text[line_start:line_end]
+
+
+def column_of_index(text, index):
+    """Return the 1-based column number of index within its line."""
+    return index - _line_start_of_index(text, index) + 1

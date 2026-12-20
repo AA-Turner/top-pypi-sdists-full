@@ -31,6 +31,28 @@ from guardianhub.agents.managed_prompts import register_default, system_prompt
 # Langfuse-managed specialist prompts (guardianhub.agents.managed_prompts): code defaults, synced at startup
 register_default("specialist/tactical-risk", TACTICAL_RISK_PROMPT)
 PLANNER_PROMPT = register_default("specialist/planner", "You are the Architect. Generate a plan for: {goal}\n\n{constraints}")
+def _step_action(step: Any) -> str:
+    """A plan step's action name, on a SovereignStep (tool_name, alias action_name) or a plain dict."""
+    if isinstance(step, dict):
+        return str(step.get("action_name") or step.get("tool_name") or "")
+    return str(getattr(step, "tool_name", None) or getattr(step, "action_name", None) or "")
+
+
+def _unknown_actions(plan: Any, actions: Dict[str, str]) -> List[str]:
+    """Actions the plan's steps name that the agent does not have (none when the agent lists no actions)."""
+    if not actions:
+        return []
+    return sorted({a for a in (_step_action(s) for s in (getattr(plan, "steps", None) or [])) if a not in actions})
+
+
+# The agent's own actions, given to the planner: without them it made names up (19 Dec, research-service planned
+# five `search_web` steps; its action is `web_search`, and every step failed as "not registered")
+ACTIONS_BLOCK = "Use only these action_name values (this agent's actions):\n{actions}"
+UNKNOWN_ACTION_RETRY = ("Your plan used actions this agent does not have: {unknown}. Plan again using only the "
+                        "actions listed.\n\nGoal: {goal}")
+# Asked when the first answer had no steps: the model must plan the work, not do it
+EMPTY_PLAN_RETRY = ("Plan this goal as executable steps; do not answer it yourself. Your previous answer had no steps. "
+                    "Return at least one step (step_id, step_name, action_name, action_input).\n\nGoal: {goal}")
 from guardianhub.models.agent.contracts.attainment import AttainmentCheck,AttainmentReport
 from guardianhub.models.agent.contracts.debrief import SummaryBrief,IntelligenceReport
 from guardianhub.models.agent.contracts.learning import AfterActionReport , LearningAnchor
@@ -724,6 +746,24 @@ class SovereignSpecialistBase:
 
 
 
+    def plannable_actions(self) -> Dict[str, str]:
+        """The agent's own step actions (its muscle registry, without lifecycle activities): name -> first line of
+        its docstring. Empty when the agent has none, and then the planner is not restricted."""
+        registry = {}
+        try:
+            if hasattr(self.activities_instance, "get_muscle_registry"):
+                registry = self.activities_instance.get_muscle_registry() or {}
+        except Exception as e:
+            logger.debug(f"[PROPOSAL] muscle registry not read: {e}")
+        lifecycle = {str(v) for k, v in vars(ActivityRoles).items() if not k.startswith("_") and isinstance(v, str)}
+        out = {}
+        for name, method in registry.items():
+            if name in lifecycle:
+                continue
+            doc = (getattr(method, "__doc__", None) or "").strip().splitlines()
+            out[name] = doc[0].strip() if doc else ""
+        return out
+
     @activity.defn(name=ActivityRoles.PROPOSAL)
     @ledger_phase("proposal", "Mission proposal")
     async def formulate_mission_proposal(self, mission: MissionRequest) -> MacroPlan:
@@ -740,13 +780,45 @@ class SovereignSpecialistBase:
             # RECOMMENDED FIX
             from .learning import render_constraints
             constraints_block = render_constraints((mission.metadata or {}).get("constraints") or [])
+            planner_prompt = await system_prompt("specialist/planner", PLANNER_PROMPT, formatted=True)
+            actions = self.plannable_actions()
+            actions_note = ("\n\n" + ACTIONS_BLOCK.format(actions="\n".join(
+                f"- {name}: {doc}" if doc else f"- {name}" for name, doc in actions.items()))) if actions else ""
             plan = await ctx.llm.invoke_structured_model(
-                system_prompt_template=await system_prompt("specialist/planner", PLANNER_PROMPT, formatted=True),
+                system_prompt_template=planner_prompt,
                 context={"goal": mission.sub_objective, "constraints": constraints_block},  # 🎯 Hydrate properly
-                user_input=mission.sub_objective,
+                user_input=mission.sub_objective + actions_note,
                 response_model_name="MacroPlan",
                 model_key=settings.service.default_model_key
             )
+            # A plan with no steps is the model answering the goal instead of planning it (19 Dec, research-service:
+            # GST returns listed under "findings", 0 steps, and the mission waited on an empty proposal): ask once more
+            if not getattr(plan, "steps", None):
+                logger.warning(f"📋 [PROPOSAL] {self.name}: the planner returned no steps; asking once more")
+                plan = await ctx.llm.invoke_structured_model(
+                    system_prompt_template=planner_prompt,
+                    context={"goal": mission.sub_objective, "constraints": constraints_block},
+                    user_input=EMPTY_PLAN_RETRY.format(goal=mission.sub_objective) + actions_note,
+                    response_model_name="MacroPlan",
+                    model_key=settings.service.default_model_key
+                )
+            unknown = _unknown_actions(plan, actions)
+            if unknown:
+                logger.warning(f"📋 [PROPOSAL] {self.name}: the plan used actions it does not have {unknown}; "
+                               f"asking once more")
+                plan = await ctx.llm.invoke_structured_model(
+                    system_prompt_template=planner_prompt,
+                    context={"goal": mission.sub_objective, "constraints": constraints_block},
+                    user_input=UNKNOWN_ACTION_RETRY.format(unknown=", ".join(unknown),
+                                                           goal=mission.sub_objective) + actions_note,
+                    response_model_name="MacroPlan",
+                    model_key=settings.service.default_model_key
+                )
+                still = _unknown_actions(plan, actions)
+                if still:
+                    # A step nobody can run only fails later; without it the workflow stops on a plan with no steps
+                    logger.error(f"📋 [PROPOSAL] {self.name}: dropping steps with unknown actions {still}")
+                    plan.steps = [s for s in plan.steps if _step_action(s) not in still]
             logger.info(f"📋 [PROPOSAL] Generated plan with {len(plan.steps)} steps")
             logger.info(f"📋 [PROPOSAL] Plan confidence: {plan.confidence_score:.2f}")
             return plan
@@ -984,6 +1056,10 @@ class SovereignSpecialistBase:
                 "session_id": manifest.session_id,
                 "report": sanitized_report,
                 "status": manifest.mission_status,
+                # Sutram refuses a callback without one (HTTP 420); agents with their own completion send this
+                # (19 Dec: research-service's missions ended unacknowledged)
+                "handshake_status": "Mission_Completed",
+                "mission_request_id": getattr(manifest, "mission_request_id", None) or manifest.mission_id,
                 "trace_id": manifest.trace_id,
                 "completed_at": activity.datetime.now().isoformat()
             }
@@ -1333,12 +1409,33 @@ class SovereignSpecialistBase:
         except Exception as e:
             logger.warning(f"⚠️ [BUDGET] {session_id}: usage not readable ({type(e).__name__}: {e})")
             return {"band": None, "error": f"{type(e).__name__}: {e}"}
-        lim = budget_gate.limits(arg.get("metadata"), os.getenv("MISSION_BUDGET_USD", budget_gate.DEFAULT_BUDGET_USD),
-                                 os.getenv("MISSION_BUDGET_TOKENS", budget_gate.DEFAULT_BUDGET_TOKENS))
-        check = {"usage": usage, "limits": lim, "checkpoint": checkpoint, "shadow": True,
-                 **budget_gate.band(usage, lim)}
+        # The limits and what happens past them: the runtime policy (agents/governance.py: the gateway profile,
+        # tightened by the DNA, else the legacy keys budget_usd / budget_tokens, else this agent's env defaults)
+        from . import governance
+        resolved = governance.policy(arg.get("metadata"), agent_defaults={"budget": {
+            "usd": os.getenv("MISSION_BUDGET_USD", budget_gate.DEFAULT_BUDGET_USD),
+            "tokens": os.getenv("MISSION_BUDGET_TOKENS", budget_gate.DEFAULT_BUDGET_TOKENS)}})
+        usd, tokens = governance.budget_limits(resolved)
+        lim = {"usd": usd, "tokens": tokens}
+        on_over = (resolved["policy"].get("budget") or {}).get("on_over") or "warn"
+        enforce = governance.enforced(resolved)
+        check = {"usage": usage, "limits": lim, "checkpoint": checkpoint, **budget_gate.band(usage, lim),
+                 "mode": resolved["policy"].get("mode"), "on_over": on_over, "profile": resolved.get("profile")}
+        check["shadow"] = not (enforce and on_over == "hold")
+        check["hold"] = check["band"] == "over" and not check["shadow"]
         line = budget_gate.summary(check)
         logger.info(f"💰 [BUDGET] {session_id} at {checkpoint}: {check['band']}, {line}")
+        if checkpoint == "planning" and ledger_enabled() and session_id and tenant_id:
+            # Which rules this run is under, and where each came from (the verdict can say what held it)
+            try:
+                gs = governance.summary(resolved)
+                await MissionLedgerClient(tenant_id).put_step(
+                    session_id, "lifecycle.governance", status="COMPLETED", attained=True,
+                    step_name="Runtime governance", tool_name="check_mission_budget", agent_name=self.name,
+                    summary=(f"{gs['mode']} under {gs['profile'] or 'no profile'}"
+                             f"{' (' + gs['matched_by'] + ')' if gs.get('matched_by') else ''}")[:500], data=gs)
+            except Exception as e:
+                logger.warning(f"⚠️ [GOVERNANCE] ledger row not written: {e}")
         if arg.get("final"):
             s = budget_gate.budget_score(check)
             obs.score(session_id, s["name"], s["value"], comment=s["comment"], data_type=s["data_type"],

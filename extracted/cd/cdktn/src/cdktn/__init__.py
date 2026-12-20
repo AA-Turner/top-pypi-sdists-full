@@ -6070,6 +6070,157 @@ class _IAssetPackagingProxy:
 typing.cast(typing.Any, IAssetPackaging).__jsii_proxy_class__ = lambda : _IAssetPackagingProxy
 
 
+@jsii.interface(jsii_type="cdktn.IForeignTokenResolver")
+class IForeignTokenResolver(typing_extensions.Protocol):
+    '''(experimental) Lets cdktn resolve tokens that were created by another token system, for example the tokens of aws-cdk-lib when both libraries share one construct tree.
+
+    ``claimsString``, ``claimsNumber`` and ``claimsList`` must be cheap, side effect
+    free predicates that return true only for values holding a marker of the
+    foreign system. ``resolve`` translates a claimed value into a value cdktn can
+    resolve itself (a cdktn token, or a string mixing cdktn tokens and
+    literals), which cdktn then resolves as usual. Literal text of a claimed
+    string must be preserved. Returning the claimed value unchanged is allowed;
+    it is then left as is. For a list, unchanged means the same array
+    reference: an equal copy counts as a translation.
+
+    ``resolve`` must be stable: for the same foreign token it must return the same
+    cdktn token object on every call, across resolve passes (memoize it).
+    Cross-stack references are recorded on the token instance during the
+    preparing pass; a resolver returning a fresh token each time silently
+    renders the local address instead of the remote state reference. A
+    translation that is itself still claimed is translated again; each
+    translation counts towards the resolve depth limit, so a cycle throws a
+    circular reference error.
+
+    :stability: experimental
+    '''
+
+    @jsii.member(jsii_name="claimsList")
+    def claims_list(self, value: typing.Sequence[typing.Any]) -> builtins.bool:
+        '''(experimental) Whether the list (of strings or numbers) is, or contains, an encoded foreign list token.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        ...
+
+    @jsii.member(jsii_name="claimsNumber")
+    def claims_number(self, value: jsii.Number) -> builtins.bool:
+        '''(experimental) Whether the number is an encoded foreign token.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        ...
+
+    @jsii.member(jsii_name="claimsString")
+    def claims_string(self, value: builtins.str) -> builtins.bool:
+        '''(experimental) Whether the string contains foreign token markers.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        ...
+
+    @jsii.member(jsii_name="resolve")
+    def resolve(self, value: typing.Any, context: "IResolveContext") -> typing.Any:
+        '''(experimental) Translate a claimed string, number or list into a cdktn value.
+
+        :param value: a value for which the matching ``claims*`` method returned true.
+        :param context: the context in which the value is being resolved.
+
+        :stability: experimental
+        '''
+        ...
+
+
+class _IForeignTokenResolverProxy:
+    '''(experimental) Lets cdktn resolve tokens that were created by another token system, for example the tokens of aws-cdk-lib when both libraries share one construct tree.
+
+    ``claimsString``, ``claimsNumber`` and ``claimsList`` must be cheap, side effect
+    free predicates that return true only for values holding a marker of the
+    foreign system. ``resolve`` translates a claimed value into a value cdktn can
+    resolve itself (a cdktn token, or a string mixing cdktn tokens and
+    literals), which cdktn then resolves as usual. Literal text of a claimed
+    string must be preserved. Returning the claimed value unchanged is allowed;
+    it is then left as is. For a list, unchanged means the same array
+    reference: an equal copy counts as a translation.
+
+    ``resolve`` must be stable: for the same foreign token it must return the same
+    cdktn token object on every call, across resolve passes (memoize it).
+    Cross-stack references are recorded on the token instance during the
+    preparing pass; a resolver returning a fresh token each time silently
+    renders the local address instead of the remote state reference. A
+    translation that is itself still claimed is translated again; each
+    translation counts towards the resolve depth limit, so a cycle throws a
+    circular reference error.
+
+    :stability: experimental
+    '''
+
+    __jsii_type__: typing.ClassVar[str] = "cdktn.IForeignTokenResolver"
+
+    @jsii.member(jsii_name="claimsList")
+    def claims_list(self, value: typing.Sequence[typing.Any]) -> builtins.bool:
+        '''(experimental) Whether the list (of strings or numbers) is, or contains, an encoded foreign list token.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__a738cce86c9ab59b555beec3feb749dfabc1c12d44c23dad76138d2664fe5017)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast(builtins.bool, jsii.invoke(self, "claimsList", [value]))
+
+    @jsii.member(jsii_name="claimsNumber")
+    def claims_number(self, value: jsii.Number) -> builtins.bool:
+        '''(experimental) Whether the number is an encoded foreign token.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__0ea271712f991ca131a6399a26d3cf6e69b22674409b0394d779dc21af3f6875)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast(builtins.bool, jsii.invoke(self, "claimsNumber", [value]))
+
+    @jsii.member(jsii_name="claimsString")
+    def claims_string(self, value: builtins.str) -> builtins.bool:
+        '''(experimental) Whether the string contains foreign token markers.
+
+        :param value: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__5846f97946bc7a48ddd6358604d5adb0503158c34ffcd71785a1eeeb52b06e30)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        return typing.cast(builtins.bool, jsii.invoke(self, "claimsString", [value]))
+
+    @jsii.member(jsii_name="resolve")
+    def resolve(self, value: typing.Any, context: "IResolveContext") -> typing.Any:
+        '''(experimental) Translate a claimed string, number or list into a cdktn value.
+
+        :param value: a value for which the matching ``claims*`` method returned true.
+        :param context: the context in which the value is being resolved.
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c20640aa162b9e2a9b0a8135c773899de6b9dfcc584ae8e1f3b40349ef83ba37)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+            check_type(argname="argument context", value=context, expected_type=type_hints["context"])
+        return typing.cast(typing.Any, jsii.invoke(self, "resolve", [value, context]))
+
+# Adding a "__jsii_proxy_class__(): typing.Type" function to the interface
+typing.cast(typing.Any, IForeignTokenResolver).__jsii_proxy_class__ = lambda : _IForeignTokenResolverProxy
+
+
 @jsii.interface(jsii_type="cdktn.IFragmentConcatenator")
 class IFragmentConcatenator(typing_extensions.Protocol):
     '''(experimental) Function used to concatenate symbols in the target document language.
@@ -6773,6 +6924,22 @@ class IResolveContext(typing_extensions.Protocol):
         ...
 
     @builtins.property
+    @jsii.member(jsii_name="suppressKeyTemplateEscaping")
+    def suppress_key_template_escaping(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) True when object keys will be serialized by an expression builder (e.g. ``tfExpression``), so literal template escaping in ``resolve()`` should be skipped to avoid double-escaping.
+
+        :stability: experimental
+        '''
+        ...
+
+    @suppress_key_template_escaping.setter
+    def suppress_key_template_escaping(
+        self,
+        value: typing.Optional[builtins.bool],
+    ) -> None:
+        ...
+
+    @builtins.property
     @jsii.member(jsii_name="warnEscapes")
     def warn_escapes(self) -> typing.Optional[builtins.bool]:
         '''(experimental) True when ${} should not be included in the string to be resolved, outputs a warning.
@@ -6881,6 +7048,25 @@ class _IResolveContextProxy:
             type_hints = cached_type_hints(_typecheckingstub__57649b2d58965efe4844ab6a3583cfe01431a6274584587137289ce9bb1fff6e)
             check_type(argname="argument value", value=value, expected_type=type_hints["value"])
         jsii.set(self, "suppressBraces", value) # pyright: ignore[reportArgumentType]
+
+    @builtins.property
+    @jsii.member(jsii_name="suppressKeyTemplateEscaping")
+    def suppress_key_template_escaping(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) True when object keys will be serialized by an expression builder (e.g. ``tfExpression``), so literal template escaping in ``resolve()`` should be skipped to avoid double-escaping.
+
+        :stability: experimental
+        '''
+        return typing.cast(typing.Optional[builtins.bool], jsii.get(self, "suppressKeyTemplateEscaping"))
+
+    @suppress_key_template_escaping.setter
+    def suppress_key_template_escaping(
+        self,
+        value: typing.Optional[builtins.bool],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__f2702869602192c0b2ead7707115e532555851aa3b566e209ab5c5e2ba53fbb2)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "suppressKeyTemplateEscaping", value) # pyright: ignore[reportArgumentType]
 
     @builtins.property
     @jsii.member(jsii_name="warnEscapes")
@@ -9634,6 +9820,1774 @@ class Op(metaclass=jsii.JSIIMeta, jsii_type="cdktn.Op"):
             check_type(argname="argument left", value=left, expected_type=type_hints["left"])
             check_type(argname="argument right", value=right, expected_type=type_hints["right"])
         return typing.cast(jsii.Number, jsii.sinvoke(cls, "sub", [left, right]))
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAesGcmMethodConfig",
+    jsii_struct_bases=[],
+    name_mapping={"keys": "keys", "aad": "aad"},
+)
+class OpenTofuAesGcmMethodConfig:
+    def __init__(
+        self,
+        *,
+        keys: "OpenTofuKeyProvider",
+        aad: typing.Optional[typing.Sequence[jsii.Number]] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuAesGcmMethod}.
+
+        :param keys: (experimental) The key provider the method encrypts with. Its key must be 16, 24 or 32 bytes long.
+        :param aad: (experimental) Additional authenticated data, as bytes. Decryption fails unless it matches the value used for encryption. Default: - none
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__af7f1cf33d712bfb0e80667a31cdcc31880ae9b03d6d866d566b843f03bd71e2)
+            check_type(argname="argument keys", value=keys, expected_type=type_hints["keys"])
+            check_type(argname="argument aad", value=aad, expected_type=type_hints["aad"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "keys": keys,
+        }
+        if aad is not None:
+            self._values["aad"] = aad
+
+    @builtins.property
+    def keys(self) -> "OpenTofuKeyProvider":
+        '''(experimental) The key provider the method encrypts with.
+
+        Its key must be 16, 24 or 32 bytes long.
+
+        :stability: experimental
+        '''
+        result = self._values.get("keys")
+        assert result is not None, "Required property 'keys' is missing"
+        return typing.cast("OpenTofuKeyProvider", result)
+
+    @builtins.property
+    def aad(self) -> typing.Optional[typing.List[jsii.Number]]:
+        '''(experimental) Additional authenticated data, as bytes.
+
+        Decryption fails unless it matches the value used for encryption.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("aad")
+        return typing.cast(typing.Optional[typing.List[jsii.Number]], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAesGcmMethodConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAwsKmsAssumeRoleConfig",
+    jsii_struct_bases=[],
+    name_mapping={
+        "role_arn": "roleArn",
+        "duration": "duration",
+        "external_id": "externalId",
+        "policy": "policy",
+        "policy_arns": "policyArns",
+        "session_name": "sessionName",
+        "tags": "tags",
+        "transitive_tag_keys": "transitiveTagKeys",
+    },
+)
+class OpenTofuAwsKmsAssumeRoleConfig:
+    def __init__(
+        self,
+        *,
+        role_arn: builtins.str,
+        duration: typing.Optional[builtins.str] = None,
+        external_id: typing.Optional[builtins.str] = None,
+        policy: typing.Optional[builtins.str] = None,
+        policy_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
+        session_name: typing.Optional[builtins.str] = None,
+        tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        transitive_tag_keys: typing.Optional[typing.Sequence[builtins.str]] = None,
+    ) -> None:
+        '''(experimental) The role {@link OpenTofuAwsKmsKeyProvider} assumes.
+
+        :param role_arn: (experimental) The ARN of the role to assume.
+        :param duration: (experimental) How long the role session lasts, between ``15m`` and ``12h``. Default: - set by AWS
+        :param external_id: (experimental) The external ID to pass when assuming the role. Default: - none
+        :param policy: (experimental) An IAM policy JSON document that narrows the role's permissions. Default: - none
+        :param policy_arns: (experimental) ARNs of IAM policies that narrow the role's permissions. Default: - none
+        :param session_name: (experimental) The session name. Default: - none
+        :param tags: (experimental) Session tags. Default: - none
+        :param transitive_tag_keys: (experimental) Keys of the session tags to pass on to roles assumed later in a chain. Default: - none
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__4f92b7924723e9a496dfc84004aad51c0d6c2a6013d178db7acf4986eb503105)
+            check_type(argname="argument role_arn", value=role_arn, expected_type=type_hints["role_arn"])
+            check_type(argname="argument duration", value=duration, expected_type=type_hints["duration"])
+            check_type(argname="argument external_id", value=external_id, expected_type=type_hints["external_id"])
+            check_type(argname="argument policy", value=policy, expected_type=type_hints["policy"])
+            check_type(argname="argument policy_arns", value=policy_arns, expected_type=type_hints["policy_arns"])
+            check_type(argname="argument session_name", value=session_name, expected_type=type_hints["session_name"])
+            check_type(argname="argument tags", value=tags, expected_type=type_hints["tags"])
+            check_type(argname="argument transitive_tag_keys", value=transitive_tag_keys, expected_type=type_hints["transitive_tag_keys"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "role_arn": role_arn,
+        }
+        if duration is not None:
+            self._values["duration"] = duration
+        if external_id is not None:
+            self._values["external_id"] = external_id
+        if policy is not None:
+            self._values["policy"] = policy
+        if policy_arns is not None:
+            self._values["policy_arns"] = policy_arns
+        if session_name is not None:
+            self._values["session_name"] = session_name
+        if tags is not None:
+            self._values["tags"] = tags
+        if transitive_tag_keys is not None:
+            self._values["transitive_tag_keys"] = transitive_tag_keys
+
+    @builtins.property
+    def role_arn(self) -> builtins.str:
+        '''(experimental) The ARN of the role to assume.
+
+        :stability: experimental
+        '''
+        result = self._values.get("role_arn")
+        assert result is not None, "Required property 'role_arn' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def duration(self) -> typing.Optional[builtins.str]:
+        '''(experimental) How long the role session lasts, between ``15m`` and ``12h``.
+
+        :default: - set by AWS
+
+        :stability: experimental
+        '''
+        result = self._values.get("duration")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def external_id(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The external ID to pass when assuming the role.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("external_id")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def policy(self) -> typing.Optional[builtins.str]:
+        '''(experimental) An IAM policy JSON document that narrows the role's permissions.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("policy")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def policy_arns(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) ARNs of IAM policies that narrow the role's permissions.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("policy_arns")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def session_name(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The session name.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("session_name")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def tags(self) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
+        '''(experimental) Session tags.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("tags")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+
+    @builtins.property
+    def transitive_tag_keys(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Keys of the session tags to pass on to roles assumed later in a chain.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("transitive_tag_keys")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAwsKmsAssumeRoleConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig",
+    jsii_struct_bases=[],
+    name_mapping={
+        "duration": "duration",
+        "policy": "policy",
+        "policy_arns": "policyArns",
+        "role_arn": "roleArn",
+        "session_name": "sessionName",
+        "web_identity_token": "webIdentityToken",
+        "web_identity_token_file": "webIdentityTokenFile",
+    },
+)
+class OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig:
+    def __init__(
+        self,
+        *,
+        duration: typing.Optional[builtins.str] = None,
+        policy: typing.Optional[builtins.str] = None,
+        policy_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
+        role_arn: typing.Optional[builtins.str] = None,
+        session_name: typing.Optional[builtins.str] = None,
+        web_identity_token: typing.Optional[builtins.str] = None,
+        web_identity_token_file: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''(experimental) The role {@link OpenTofuAwsKmsKeyProvider} assumes with a web identity token.
+
+        :param duration: (experimental) How long the role session lasts, e.g. ``1h``. Default: - set by AWS
+        :param policy: (experimental) An IAM policy JSON document that narrows the role's permissions. Default: - none
+        :param policy_arns: (experimental) ARNs of IAM policies that narrow the role's permissions. Default: - none
+        :param role_arn: (experimental) The ARN of the role to assume. Default: - the AWS_ROLE_ARN environment variable
+        :param session_name: (experimental) The session name. Default: - none
+        :param web_identity_token: (experimental) The web identity token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - ``webIdentityTokenFile``
+        :param web_identity_token_file: (experimental) A file containing the web identity token. Default: - the AWS_WEB_IDENTITY_TOKEN_FILE environment variable
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9a41f7c9c62a97d0d79966f1b50c87c6c718b2d0509e3651f5abd9b42765d1ab)
+            check_type(argname="argument duration", value=duration, expected_type=type_hints["duration"])
+            check_type(argname="argument policy", value=policy, expected_type=type_hints["policy"])
+            check_type(argname="argument policy_arns", value=policy_arns, expected_type=type_hints["policy_arns"])
+            check_type(argname="argument role_arn", value=role_arn, expected_type=type_hints["role_arn"])
+            check_type(argname="argument session_name", value=session_name, expected_type=type_hints["session_name"])
+            check_type(argname="argument web_identity_token", value=web_identity_token, expected_type=type_hints["web_identity_token"])
+            check_type(argname="argument web_identity_token_file", value=web_identity_token_file, expected_type=type_hints["web_identity_token_file"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if duration is not None:
+            self._values["duration"] = duration
+        if policy is not None:
+            self._values["policy"] = policy
+        if policy_arns is not None:
+            self._values["policy_arns"] = policy_arns
+        if role_arn is not None:
+            self._values["role_arn"] = role_arn
+        if session_name is not None:
+            self._values["session_name"] = session_name
+        if web_identity_token is not None:
+            self._values["web_identity_token"] = web_identity_token
+        if web_identity_token_file is not None:
+            self._values["web_identity_token_file"] = web_identity_token_file
+
+    @builtins.property
+    def duration(self) -> typing.Optional[builtins.str]:
+        '''(experimental) How long the role session lasts, e.g. ``1h``.
+
+        :default: - set by AWS
+
+        :stability: experimental
+        '''
+        result = self._values.get("duration")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def policy(self) -> typing.Optional[builtins.str]:
+        '''(experimental) An IAM policy JSON document that narrows the role's permissions.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("policy")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def policy_arns(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) ARNs of IAM policies that narrow the role's permissions.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("policy_arns")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def role_arn(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The ARN of the role to assume.
+
+        :default: - the AWS_ROLE_ARN environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("role_arn")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def session_name(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The session name.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("session_name")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def web_identity_token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The web identity token.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - ``webIdentityTokenFile``
+
+        :stability: experimental
+        '''
+        result = self._values.get("web_identity_token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def web_identity_token_file(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file containing the web identity token.
+
+        :default: - the AWS_WEB_IDENTITY_TOKEN_FILE environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("web_identity_token_file")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAwsKmsEndpointsConfig",
+    jsii_struct_bases=[],
+    name_mapping={"iam": "iam", "sts": "sts"},
+)
+class OpenTofuAwsKmsEndpointsConfig:
+    def __init__(
+        self,
+        *,
+        iam: typing.Optional[builtins.str] = None,
+        sts: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''(experimental) Custom endpoints for the AWS services {@link OpenTofuAwsKmsKeyProvider} calls besides KMS.
+
+        :param iam: (experimental) The IAM endpoint. Default: - the default endpoint
+        :param sts: (experimental) The STS endpoint. Default: - the default endpoint
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__d6f44b3f01060e6951c25b6c26527012625b17d63ed5556619b4f403a1c248e7)
+            check_type(argname="argument iam", value=iam, expected_type=type_hints["iam"])
+            check_type(argname="argument sts", value=sts, expected_type=type_hints["sts"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if iam is not None:
+            self._values["iam"] = iam
+        if sts is not None:
+            self._values["sts"] = sts
+
+    @builtins.property
+    def iam(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The IAM endpoint.
+
+        :default: - the default endpoint
+
+        :stability: experimental
+        '''
+        result = self._values.get("iam")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def sts(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The STS endpoint.
+
+        :default: - the default endpoint
+
+        :stability: experimental
+        '''
+        result = self._values.get("sts")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAwsKmsEndpointsConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuEncryption(
+    _constructs_77d1e7e8.Construct,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuEncryption",
+):
+    '''(experimental) OpenTofu's state and plan encryption (``terraform { encryption { ... } }``) for the stack it is added to.
+
+    The block is written to the stack's ``settings.tofu.json`` (``settings.tofu`` with HCL output), which Terraform never
+    reads, and needs ``targetVersions.opentofu`` to be ``>=1.8.0`` or narrower. Losing the key loses the state. Existing
+    unencrypted state needs an ``unencrypted`` method as ``fallback`` to migrate.
+
+    :see: https://opentofu.org/docs/language/state/encryption/
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        scope: "_constructs_77d1e7e8.Construct",
+        id: builtins.str,
+        *,
+        plan: typing.Optional[typing.Union["OpenTofuEncryptionTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+        remote_state: typing.Optional[typing.Union["OpenTofuEncryptionRemoteStateTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+        remote_state_sources: typing.Optional[typing.Sequence[typing.Union["OpenTofuEncryptionRemoteStateSource", typing.Dict[builtins.str, typing.Any]]]] = None,
+        state: typing.Optional[typing.Union["OpenTofuEncryptionTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+    ) -> None:
+        '''
+        :param scope: - a stack, or a construct inside one, that doesn't have an OpenTofuEncryption yet.
+        :param id: - the construct id.
+        :param plan: (experimental) How the stack's plan files are encrypted. Default: - plan files aren't encrypted
+        :param remote_state: (experimental) How the state that the stack's remote state data sources read is decrypted, including the ones cdktn adds for cross-stack references, unless ``remoteStateSources`` covers them. Default: - remote state is read unencrypted
+        :param remote_state_sources: (experimental) How the state of particular remote state data sources is decrypted, e.g. stacks with their own keys. Default: - all remote state is decrypted as ``remoteState`` says
+        :param state: (experimental) How the stack's state is encrypted. Default: - the state isn't encrypted
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__9c18ba82566bb999efbe04eab9664a842028c29cf6bf21382a53a4ca2e9fdb61)
+            check_type(argname="argument scope", value=scope, expected_type=type_hints["scope"])
+            check_type(argname="argument id", value=id, expected_type=type_hints["id"])
+        config = OpenTofuEncryptionConfig(
+            plan=plan,
+            remote_state=remote_state,
+            remote_state_sources=remote_state_sources,
+            state=state,
+        )
+
+        jsii.create(self.__class__, self, [scope, id, config])
+
+    @jsii.member(jsii_name="isOpenTofuEncryption")
+    @builtins.classmethod
+    def is_open_tofu_encryption(cls, x: typing.Any) -> builtins.bool:
+        '''(experimental) Checks whether the given value is an OpenTofuEncryption.
+
+        :param x: - any value.
+
+        :return: true if ``x`` is an OpenTofuEncryption
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__0fcfc102a782c93fcdfce2aa9de6a08c203ad28eb22ebe8c95c2512efb085ced)
+            check_type(argname="argument x", value=x, expected_type=type_hints["x"])
+        return typing.cast(builtins.bool, jsii.sinvoke(cls, "isOpenTofuEncryption", [x]))
+
+    @jsii.member(jsii_name="withKeys")
+    @builtins.classmethod
+    def with_keys(
+        cls,
+        scope: "_constructs_77d1e7e8.Construct",
+        id: builtins.str,
+        *,
+        keys: "OpenTofuKeyProvider",
+        migrate_from_unencrypted: typing.Optional[builtins.bool] = None,
+    ) -> "OpenTofuEncryption":
+        '''(experimental) Encrypts the stack's state and plan files with AES-GCM, and decrypts remote state the same way, e.g. for stacks that share a passphrase.
+
+        Unless ``migrateFromUnencrypted`` is set, remote state has no unencrypted fallback, so OpenTofu fails to read any
+        unencrypted remote state the stack uses, including data sources for state that cdktn doesn't manage. Decrypt
+        those differently with {@link addRemoteStateSource}.
+
+        :param scope: - a stack, or a construct inside one, that doesn't have an OpenTofuEncryption yet.
+        :param id: - the construct id.
+        :param keys: (experimental) The key provider to encrypt with.
+        :param migrate_from_unencrypted: (experimental) Whether the stack has existing unencrypted state. If so, unencrypted state and remote state are still read, and the state isn't enforced. Remove this once the state has been applied encrypted. Default: false
+
+        :return: the encryption
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__b636ca376bf4db58bbd7988332fcee4177fe12f2f6f7ed5937b618194ffb9eb4)
+            check_type(argname="argument scope", value=scope, expected_type=type_hints["scope"])
+            check_type(argname="argument id", value=id, expected_type=type_hints["id"])
+        options = OpenTofuEncryptionWithKeysOptions(
+            keys=keys, migrate_from_unencrypted=migrate_from_unencrypted
+        )
+
+        return typing.cast("OpenTofuEncryption", jsii.sinvoke(cls, "withKeys", [scope, id, options]))
+
+    @jsii.member(jsii_name="addRemoteStateSource")
+    def add_remote_state_source(
+        self,
+        *,
+        data_source: typing.Optional["TerraformRemoteState"] = None,
+        from_stack: typing.Optional["TerraformStack"] = None,
+        method: "OpenTofuEncryptionMethod",
+        fallback: typing.Optional["OpenTofuEncryptionMethod"] = None,
+    ) -> None:
+        '''(experimental) Decrypts the state of one remote state data source differently from ``remoteState``.
+
+        :param data_source: (experimental) A remote state data source in this stack. Default: - the source is ``fromStack``
+        :param from_stack: (experimental) The stack whose outputs this stack references, for the data source cdktn adds for those references. Nothing is written if the stack doesn't reference it. Default: - the source is ``dataSource``
+        :param method: (experimental) The method to decrypt with.
+        :param fallback: (experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state. Default: - no fallback
+
+        :stability: experimental
+        '''
+        source = OpenTofuEncryptionRemoteStateSource(
+            data_source=data_source,
+            from_stack=from_stack,
+            method=method,
+            fallback=fallback,
+        )
+
+        return typing.cast(None, jsii.invoke(self, "addRemoteStateSource", [source]))
+
+    @builtins.property
+    @jsii.member(jsii_name="plan")
+    def plan(self) -> typing.Optional["OpenTofuEncryptionTarget"]:
+        '''(experimental) How the stack's plan files are encrypted.
+
+        :stability: experimental
+        '''
+        return typing.cast(typing.Optional["OpenTofuEncryptionTarget"], jsii.get(self, "plan"))
+
+    @plan.setter
+    def plan(self, value: typing.Optional["OpenTofuEncryptionTarget"]) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__7597f0e573a80c10e26a799838298244d4e76d1bb370882bd3bd3ce9a598ab56)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "plan", value) # pyright: ignore[reportArgumentType]
+
+    @builtins.property
+    @jsii.member(jsii_name="remoteState")
+    def remote_state(self) -> typing.Optional["OpenTofuEncryptionRemoteStateTarget"]:
+        '''(experimental) How the state that the stack's remote state data sources read is decrypted, unless a remote state source covers them.
+
+        :stability: experimental
+        '''
+        return typing.cast(typing.Optional["OpenTofuEncryptionRemoteStateTarget"], jsii.get(self, "remoteState"))
+
+    @remote_state.setter
+    def remote_state(
+        self,
+        value: typing.Optional["OpenTofuEncryptionRemoteStateTarget"],
+    ) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__68e5f84d2129c650c6397ec6f84bbe34f91584ff21b49a6bc3a3be3e5f0e7bb1)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "remoteState", value) # pyright: ignore[reportArgumentType]
+
+    @builtins.property
+    @jsii.member(jsii_name="state")
+    def state(self) -> typing.Optional["OpenTofuEncryptionTarget"]:
+        '''(experimental) How the stack's state is encrypted.
+
+        :stability: experimental
+        '''
+        return typing.cast(typing.Optional["OpenTofuEncryptionTarget"], jsii.get(self, "state"))
+
+    @state.setter
+    def state(self, value: typing.Optional["OpenTofuEncryptionTarget"]) -> None:
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__2bea9b26a5d056595e76e6ba8463bb4545f4e585b2eafe60df3b33d2190c64cd)
+            check_type(argname="argument value", value=value, expected_type=type_hints["value"])
+        jsii.set(self, "state", value) # pyright: ignore[reportArgumentType]
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuEncryptionConfig",
+    jsii_struct_bases=[],
+    name_mapping={
+        "plan": "plan",
+        "remote_state": "remoteState",
+        "remote_state_sources": "remoteStateSources",
+        "state": "state",
+    },
+)
+class OpenTofuEncryptionConfig:
+    def __init__(
+        self,
+        *,
+        plan: typing.Optional[typing.Union["OpenTofuEncryptionTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+        remote_state: typing.Optional[typing.Union["OpenTofuEncryptionRemoteStateTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+        remote_state_sources: typing.Optional[typing.Sequence[typing.Union["OpenTofuEncryptionRemoteStateSource", typing.Dict[builtins.str, typing.Any]]]] = None,
+        state: typing.Optional[typing.Union["OpenTofuEncryptionTarget", typing.Dict[builtins.str, typing.Any]]] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuEncryption}.
+
+        :param plan: (experimental) How the stack's plan files are encrypted. Default: - plan files aren't encrypted
+        :param remote_state: (experimental) How the state that the stack's remote state data sources read is decrypted, including the ones cdktn adds for cross-stack references, unless ``remoteStateSources`` covers them. Default: - remote state is read unencrypted
+        :param remote_state_sources: (experimental) How the state of particular remote state data sources is decrypted, e.g. stacks with their own keys. Default: - all remote state is decrypted as ``remoteState`` says
+        :param state: (experimental) How the stack's state is encrypted. Default: - the state isn't encrypted
+
+        :stability: experimental
+        '''
+        if isinstance(plan, dict):
+            plan = OpenTofuEncryptionTarget(**plan)
+        if isinstance(remote_state, dict):
+            remote_state = OpenTofuEncryptionRemoteStateTarget(**remote_state)
+        if isinstance(state, dict):
+            state = OpenTofuEncryptionTarget(**state)
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__8edfad08816cec361df423e2ac61e3eca53a244d5ebc7caa3ec5c4733899c375)
+            check_type(argname="argument plan", value=plan, expected_type=type_hints["plan"])
+            check_type(argname="argument remote_state", value=remote_state, expected_type=type_hints["remote_state"])
+            check_type(argname="argument remote_state_sources", value=remote_state_sources, expected_type=type_hints["remote_state_sources"])
+            check_type(argname="argument state", value=state, expected_type=type_hints["state"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if plan is not None:
+            self._values["plan"] = plan
+        if remote_state is not None:
+            self._values["remote_state"] = remote_state
+        if remote_state_sources is not None:
+            self._values["remote_state_sources"] = remote_state_sources
+        if state is not None:
+            self._values["state"] = state
+
+    @builtins.property
+    def plan(self) -> typing.Optional["OpenTofuEncryptionTarget"]:
+        '''(experimental) How the stack's plan files are encrypted.
+
+        :default: - plan files aren't encrypted
+
+        :stability: experimental
+        '''
+        result = self._values.get("plan")
+        return typing.cast(typing.Optional["OpenTofuEncryptionTarget"], result)
+
+    @builtins.property
+    def remote_state(self) -> typing.Optional["OpenTofuEncryptionRemoteStateTarget"]:
+        '''(experimental) How the state that the stack's remote state data sources read is decrypted, including the ones cdktn adds for cross-stack references, unless ``remoteStateSources`` covers them.
+
+        :default: - remote state is read unencrypted
+
+        :stability: experimental
+        '''
+        result = self._values.get("remote_state")
+        return typing.cast(typing.Optional["OpenTofuEncryptionRemoteStateTarget"], result)
+
+    @builtins.property
+    def remote_state_sources(
+        self,
+    ) -> typing.Optional[typing.List["OpenTofuEncryptionRemoteStateSource"]]:
+        '''(experimental) How the state of particular remote state data sources is decrypted, e.g. stacks with their own keys.
+
+        :default: - all remote state is decrypted as ``remoteState`` says
+
+        :stability: experimental
+        '''
+        result = self._values.get("remote_state_sources")
+        return typing.cast(typing.Optional[typing.List["OpenTofuEncryptionRemoteStateSource"]], result)
+
+    @builtins.property
+    def state(self) -> typing.Optional["OpenTofuEncryptionTarget"]:
+        '''(experimental) How the stack's state is encrypted.
+
+        :default: - the state isn't encrypted
+
+        :stability: experimental
+        '''
+        result = self._values.get("state")
+        return typing.cast(typing.Optional["OpenTofuEncryptionTarget"], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuEncryptionConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuEncryptionMethod(
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuEncryptionMethod",
+):
+    '''(experimental) An encryption method for {@link OpenTofuEncryption }.
+
+    The methods that the encryption's targets use are written to
+    the ``encryption`` block, so they don't need to be added anywhere. Each method OpenTofu ships has its own class, such
+    as {@link OpenTofuAesGcmMethod }.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        type: builtins.str,
+        name: builtins.str,
+        config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+    ) -> None:
+        '''
+        :param type: - the method type.
+        :param name: - a name for the method, unique among methods of the same type.
+        :param config: - the method's attributes, named as OpenTofu names them; undefined for a method that is declared outside the stack
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__ba65be6add70591ffa97f58c1eb8bd92d440cb4e9de7dd4670b33942e7c300b5)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument config", value=config, expected_type=type_hints["config"])
+        jsii.create(self.__class__, self, [type, name, config])
+
+    @jsii.member(jsii_name="custom")
+    @builtins.classmethod
+    def custom(
+        cls,
+        type: builtins.str,
+        name: builtins.str,
+        config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+    ) -> "OpenTofuEncryptionMethod":
+        '''(experimental) A method of any type, with its attributes written as given.
+
+        Nested objects are written as object attributes, not
+        blocks, and key providers as references to them.
+
+        :param type: - the method type.
+        :param name: - a name for the method, unique among methods of the same type.
+        :param config: - the method's attributes, named as in the OpenTofu documentation, e.g. ``keys``.
+
+        :return: the method
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__2260936ce35f1d97876aea39849e69e2c90ae3bc63e14310c90022b557ea1228)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument config", value=config, expected_type=type_hints["config"])
+        return typing.cast("OpenTofuEncryptionMethod", jsii.sinvoke(cls, "custom", [type, name, config]))
+
+    @jsii.member(jsii_name="fromEnvironment")
+    @builtins.classmethod
+    def from_environment(
+        cls,
+        type: builtins.str,
+        name: builtins.str,
+    ) -> "OpenTofuEncryptionMethod":
+        '''(experimental) A method that is declared outside the stack, e.g. in the ``TF_ENCRYPTION`` environment variable, so it is referenced but not written.
+
+        :param type: - the method type.
+        :param name: - the method's name.
+
+        :return: the method
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__1e7b5dddb712b07eab05b0dc708faee34e12d42d37c8d12d8850dd53920d737e)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        return typing.cast("OpenTofuEncryptionMethod", jsii.sinvoke(cls, "fromEnvironment", [type, name]))
+
+    @builtins.property
+    @jsii.member(jsii_name="name")
+    def name(self) -> builtins.str:
+        '''(experimental) The method's name.
+
+        :stability: experimental
+        '''
+        return typing.cast(builtins.str, jsii.get(self, "name"))
+
+    @builtins.property
+    @jsii.member(jsii_name="type")
+    def type(self) -> builtins.str:
+        '''(experimental) The method type, e.g. ``aes_gcm``.
+
+        :stability: experimental
+        '''
+        return typing.cast(builtins.str, jsii.get(self, "type"))
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuEncryptionRemoteStateTarget",
+    jsii_struct_bases=[],
+    name_mapping={"method": "method", "fallback": "fallback"},
+)
+class OpenTofuEncryptionRemoteStateTarget:
+    def __init__(
+        self,
+        *,
+        method: "OpenTofuEncryptionMethod",
+        fallback: typing.Optional["OpenTofuEncryptionMethod"] = None,
+    ) -> None:
+        '''(experimental) How OpenTofu decrypts the state that ``terraform_remote_state`` data sources read.
+
+        :param method: (experimental) The method to decrypt with.
+        :param fallback: (experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state. Default: - no fallback
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__1fb0c1e65a0f342424cd8a969158893f63b50b510295a7e7b7b2fc020968feb2)
+            check_type(argname="argument method", value=method, expected_type=type_hints["method"])
+            check_type(argname="argument fallback", value=fallback, expected_type=type_hints["fallback"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "method": method,
+        }
+        if fallback is not None:
+            self._values["fallback"] = fallback
+
+    @builtins.property
+    def method(self) -> "OpenTofuEncryptionMethod":
+        '''(experimental) The method to decrypt with.
+
+        :stability: experimental
+        '''
+        result = self._values.get("method")
+        assert result is not None, "Required property 'method' is missing"
+        return typing.cast("OpenTofuEncryptionMethod", result)
+
+    @builtins.property
+    def fallback(self) -> typing.Optional["OpenTofuEncryptionMethod"]:
+        '''(experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state.
+
+        :default: - no fallback
+
+        :stability: experimental
+        '''
+        result = self._values.get("fallback")
+        return typing.cast(typing.Optional["OpenTofuEncryptionMethod"], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuEncryptionRemoteStateTarget(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuEncryptionTarget",
+    jsii_struct_bases=[OpenTofuEncryptionRemoteStateTarget],
+    name_mapping={"method": "method", "fallback": "fallback", "enforced": "enforced"},
+)
+class OpenTofuEncryptionTarget(OpenTofuEncryptionRemoteStateTarget):
+    def __init__(
+        self,
+        *,
+        method: "OpenTofuEncryptionMethod",
+        fallback: typing.Optional["OpenTofuEncryptionMethod"] = None,
+        enforced: typing.Optional[builtins.bool] = None,
+    ) -> None:
+        '''(experimental) How OpenTofu encrypts the stack's state or plan files.
+
+        :param method: (experimental) The method to decrypt with.
+        :param fallback: (experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state. Default: - no fallback
+        :param enforced: (experimental) Whether OpenTofu refuses to write unencrypted data. OpenTofu rejects an ``unencrypted`` method in an enforced target, so leave this off while migrating. Default: false
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__dee5d522c3f773db45eea23548e94cc19f712c80fb74a40ddf17437069c4d26d)
+            check_type(argname="argument method", value=method, expected_type=type_hints["method"])
+            check_type(argname="argument fallback", value=fallback, expected_type=type_hints["fallback"])
+            check_type(argname="argument enforced", value=enforced, expected_type=type_hints["enforced"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "method": method,
+        }
+        if fallback is not None:
+            self._values["fallback"] = fallback
+        if enforced is not None:
+            self._values["enforced"] = enforced
+
+    @builtins.property
+    def method(self) -> "OpenTofuEncryptionMethod":
+        '''(experimental) The method to decrypt with.
+
+        :stability: experimental
+        '''
+        result = self._values.get("method")
+        assert result is not None, "Required property 'method' is missing"
+        return typing.cast("OpenTofuEncryptionMethod", result)
+
+    @builtins.property
+    def fallback(self) -> typing.Optional["OpenTofuEncryptionMethod"]:
+        '''(experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state.
+
+        :default: - no fallback
+
+        :stability: experimental
+        '''
+        result = self._values.get("fallback")
+        return typing.cast(typing.Optional["OpenTofuEncryptionMethod"], result)
+
+    @builtins.property
+    def enforced(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether OpenTofu refuses to write unencrypted data.
+
+        OpenTofu rejects an ``unencrypted`` method in an enforced
+        target, so leave this off while migrating.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("enforced")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuEncryptionTarget(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuEncryptionWithKeysOptions",
+    jsii_struct_bases=[],
+    name_mapping={
+        "keys": "keys",
+        "migrate_from_unencrypted": "migrateFromUnencrypted",
+    },
+)
+class OpenTofuEncryptionWithKeysOptions:
+    def __init__(
+        self,
+        *,
+        keys: "OpenTofuKeyProvider",
+        migrate_from_unencrypted: typing.Optional[builtins.bool] = None,
+    ) -> None:
+        '''(experimental) Options for {@link OpenTofuEncryption.withKeys}.
+
+        :param keys: (experimental) The key provider to encrypt with.
+        :param migrate_from_unencrypted: (experimental) Whether the stack has existing unencrypted state. If so, unencrypted state and remote state are still read, and the state isn't enforced. Remove this once the state has been applied encrypted. Default: false
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__f6225ae9526d9e609ba2d6f6db1f68cc339468f0813c8537f8ba6b66eb2986bf)
+            check_type(argname="argument keys", value=keys, expected_type=type_hints["keys"])
+            check_type(argname="argument migrate_from_unencrypted", value=migrate_from_unencrypted, expected_type=type_hints["migrate_from_unencrypted"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "keys": keys,
+        }
+        if migrate_from_unencrypted is not None:
+            self._values["migrate_from_unencrypted"] = migrate_from_unencrypted
+
+    @builtins.property
+    def keys(self) -> "OpenTofuKeyProvider":
+        '''(experimental) The key provider to encrypt with.
+
+        :stability: experimental
+        '''
+        result = self._values.get("keys")
+        assert result is not None, "Required property 'keys' is missing"
+        return typing.cast("OpenTofuKeyProvider", result)
+
+    @builtins.property
+    def migrate_from_unencrypted(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether the stack has existing unencrypted state.
+
+        If so, unencrypted state and remote state are still read, and
+        the state isn't enforced. Remove this once the state has been applied encrypted.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("migrate_from_unencrypted")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuEncryptionWithKeysOptions(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuExternalMethod(
+    OpenTofuEncryptionMethod,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuExternalMethod",
+):
+    '''(experimental) Encrypts with programs you provide.
+
+    Needs OpenTofu 1.10 or later.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        decrypt_command: typing.Sequence[builtins.str],
+        encrypt_command: typing.Sequence[builtins.str],
+        keys: typing.Optional["OpenTofuKeyProvider"] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the method, unique among ``external`` methods.
+        :param decrypt_command: (experimental) The program that decrypts, and its arguments.
+        :param encrypt_command: (experimental) The program that encrypts, and its arguments. It follows OpenTofu's external method protocol.
+        :param keys: (experimental) A key provider whose key is passed to the programs. Default: - no key
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__fbd5ee74ca89d481efea1e4f610c8e33f5ea8c35219464d1b4a9f42159a49b96)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuExternalMethodConfig(
+            decrypt_command=decrypt_command, encrypt_command=encrypt_command, keys=keys
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuExternalMethodConfig",
+    jsii_struct_bases=[],
+    name_mapping={
+        "decrypt_command": "decryptCommand",
+        "encrypt_command": "encryptCommand",
+        "keys": "keys",
+    },
+)
+class OpenTofuExternalMethodConfig:
+    def __init__(
+        self,
+        *,
+        decrypt_command: typing.Sequence[builtins.str],
+        encrypt_command: typing.Sequence[builtins.str],
+        keys: typing.Optional["OpenTofuKeyProvider"] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuExternalMethod}.
+
+        :param decrypt_command: (experimental) The program that decrypts, and its arguments.
+        :param encrypt_command: (experimental) The program that encrypts, and its arguments. It follows OpenTofu's external method protocol.
+        :param keys: (experimental) A key provider whose key is passed to the programs. Default: - no key
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__6583cccd77fa8dd21cc30ead9c950d5e005630f6c5c1e281477d776eed3826c1)
+            check_type(argname="argument decrypt_command", value=decrypt_command, expected_type=type_hints["decrypt_command"])
+            check_type(argname="argument encrypt_command", value=encrypt_command, expected_type=type_hints["encrypt_command"])
+            check_type(argname="argument keys", value=keys, expected_type=type_hints["keys"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "decrypt_command": decrypt_command,
+            "encrypt_command": encrypt_command,
+        }
+        if keys is not None:
+            self._values["keys"] = keys
+
+    @builtins.property
+    def decrypt_command(self) -> typing.List[builtins.str]:
+        '''(experimental) The program that decrypts, and its arguments.
+
+        :stability: experimental
+        '''
+        result = self._values.get("decrypt_command")
+        assert result is not None, "Required property 'decrypt_command' is missing"
+        return typing.cast(typing.List[builtins.str], result)
+
+    @builtins.property
+    def encrypt_command(self) -> typing.List[builtins.str]:
+        '''(experimental) The program that encrypts, and its arguments.
+
+        It follows OpenTofu's external method protocol.
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypt_command")
+        assert result is not None, "Required property 'encrypt_command' is missing"
+        return typing.cast(typing.List[builtins.str], result)
+
+    @builtins.property
+    def keys(self) -> typing.Optional["OpenTofuKeyProvider"]:
+        '''(experimental) A key provider whose key is passed to the programs.
+
+        :default: - no key
+
+        :stability: experimental
+        '''
+        result = self._values.get("keys")
+        return typing.cast(typing.Optional["OpenTofuKeyProvider"], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuExternalMethodConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuKeyProvider(
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuKeyProvider",
+):
+    '''(experimental) A key provider for {@link OpenTofuEncryption }.
+
+    The key providers that the encryption's methods use are written to
+    the ``encryption`` block, so they don't need to be added anywhere. Each type OpenTofu ships has its own class, such
+    as {@link OpenTofuPbkdf2KeyProvider }.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        type: builtins.str,
+        name: builtins.str,
+        config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+    ) -> None:
+        '''
+        :param type: - the key provider type.
+        :param name: - a name for the key provider, unique among key providers of the same type.
+        :param config: - the key provider's attributes, named as OpenTofu names them; undefined for a key provider that is declared outside the stack
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__d66afc884e26d57755e6f0af7964e9582352155598dfb7c7ebaf7fbc9859aa7f)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument config", value=config, expected_type=type_hints["config"])
+        jsii.create(self.__class__, self, [type, name, config])
+
+    @jsii.member(jsii_name="custom")
+    @builtins.classmethod
+    def custom(
+        cls,
+        type: builtins.str,
+        name: builtins.str,
+        config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+    ) -> "OpenTofuKeyProvider":
+        '''(experimental) A key provider of any type, with its attributes written as given.
+
+        Nested objects are written as object
+        attributes, not blocks, and key providers as references to them.
+
+        Nothing is checked: not the attributes, and not which OpenTofu version the type and attributes need. Secrets,
+        such as an openbao ``token`` or an aws_kms ``secret_key``, are written verbatim, so read them from a sensitive
+        ``TerraformVariable``, or declare the key provider in ``TF_ENCRYPTION`` and use {@link fromEnvironment}.
+
+        :param type: - the key provider type, e.g. ``aws_kms``.
+        :param name: - a name for the key provider, unique among key providers of the same type.
+        :param config: - the key provider's attributes, named as in the OpenTofu documentation.
+
+        :return: the key provider
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__77d27a3dc2ad468cab7b2d6304e388b9e13c5358cd77113353796b474b8f35ac)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+            check_type(argname="argument config", value=config, expected_type=type_hints["config"])
+        return typing.cast("OpenTofuKeyProvider", jsii.sinvoke(cls, "custom", [type, name, config]))
+
+    @jsii.member(jsii_name="fromEnvironment")
+    @builtins.classmethod
+    def from_environment(
+        cls,
+        type: builtins.str,
+        name: builtins.str,
+    ) -> "OpenTofuKeyProvider":
+        '''(experimental) A key provider that is declared outside the stack, e.g. in the ``TF_ENCRYPTION`` environment variable, so it is referenced but not written.
+
+        :param type: - the key provider type.
+        :param name: - the key provider's name.
+
+        :return: the key provider
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__4dabeae2d99abf0d6bebd77bdff18343a80b4be34d16f3929b21b91e55916a6e)
+            check_type(argname="argument type", value=type, expected_type=type_hints["type"])
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        return typing.cast("OpenTofuKeyProvider", jsii.sinvoke(cls, "fromEnvironment", [type, name]))
+
+    @builtins.property
+    @jsii.member(jsii_name="name")
+    def name(self) -> builtins.str:
+        '''(experimental) The key provider's name.
+
+        :stability: experimental
+        '''
+        return typing.cast(builtins.str, jsii.get(self, "name"))
+
+    @builtins.property
+    @jsii.member(jsii_name="type")
+    def type(self) -> builtins.str:
+        '''(experimental) The key provider type, e.g. ``pbkdf2``.
+
+        :stability: experimental
+        '''
+        return typing.cast(builtins.str, jsii.get(self, "type"))
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuKeyProviderBaseConfig",
+    jsii_struct_bases=[],
+    name_mapping={"encrypted_metadata_alias": "encryptedMetadataAlias"},
+)
+class OpenTofuKeyProviderBaseConfig:
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''(experimental) Settings every OpenTofu key provider accepts.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__3fe421eabb2a180b8aea95599e9ebb41249be4d42a314e2cd7aa5a3622529082)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuKeyProviderBaseConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuOpenBaoKeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuOpenBaoKeyProvider",
+):
+    '''(experimental) Generates keys with the transit secrets engine of OpenBao.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        key_name: builtins.str,
+        address: typing.Optional[builtins.str] = None,
+        associated_data: typing.Optional[builtins.str] = None,
+        key_length: typing.Optional[jsii.Number] = None,
+        token: typing.Optional[builtins.str] = None,
+        transit_engine_path: typing.Optional[builtins.str] = None,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``openbao`` key providers.
+        :param key_name: (experimental) The name of the transit key.
+        :param address: (experimental) The OpenBao server's address. Default: - the BAO_ADDR environment variable
+        :param associated_data: (experimental) Associated data for the transit engine's encryption, base64-encoded, which decrypting needs too. Needs OpenTofu 1.13 or later. Default: - none
+        :param key_length: (experimental) The length of the generated key in bytes: 16, 32 or 64. Default: 32
+        :param token: (experimental) The OpenBao token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - the BAO_TOKEN environment variable
+        :param transit_engine_path: (experimental) The path the transit secrets engine is mounted at. Default: "/transit"
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__ae7adaeda201b329af57380108d48702c9f0f051152a1c68e87afbe2d817863a)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuOpenBaoKeyProviderConfig(
+            key_name=key_name,
+            address=address,
+            associated_data=associated_data,
+            key_length=key_length,
+            token=token,
+            transit_engine_path=transit_engine_path,
+            encrypted_metadata_alias=encrypted_metadata_alias,
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuOpenBaoKeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "key_name": "keyName",
+        "address": "address",
+        "associated_data": "associatedData",
+        "key_length": "keyLength",
+        "token": "token",
+        "transit_engine_path": "transitEnginePath",
+    },
+)
+class OpenTofuOpenBaoKeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        key_name: builtins.str,
+        address: typing.Optional[builtins.str] = None,
+        associated_data: typing.Optional[builtins.str] = None,
+        key_length: typing.Optional[jsii.Number] = None,
+        token: typing.Optional[builtins.str] = None,
+        transit_engine_path: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuOpenBaoKeyProvider}.
+
+        The address and token come from the BAO_ADDR and BAO_TOKEN
+        environment variables unless they are set here; read the token from a sensitive ``TerraformVariable``.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param key_name: (experimental) The name of the transit key.
+        :param address: (experimental) The OpenBao server's address. Default: - the BAO_ADDR environment variable
+        :param associated_data: (experimental) Associated data for the transit engine's encryption, base64-encoded, which decrypting needs too. Needs OpenTofu 1.13 or later. Default: - none
+        :param key_length: (experimental) The length of the generated key in bytes: 16, 32 or 64. Default: 32
+        :param token: (experimental) The OpenBao token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - the BAO_TOKEN environment variable
+        :param transit_engine_path: (experimental) The path the transit secrets engine is mounted at. Default: "/transit"
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c3e858bd1446da2bb2682d6762aea758a2e2902f34a93db174a78254e2b345f9)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument key_name", value=key_name, expected_type=type_hints["key_name"])
+            check_type(argname="argument address", value=address, expected_type=type_hints["address"])
+            check_type(argname="argument associated_data", value=associated_data, expected_type=type_hints["associated_data"])
+            check_type(argname="argument key_length", value=key_length, expected_type=type_hints["key_length"])
+            check_type(argname="argument token", value=token, expected_type=type_hints["token"])
+            check_type(argname="argument transit_engine_path", value=transit_engine_path, expected_type=type_hints["transit_engine_path"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "key_name": key_name,
+        }
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+        if address is not None:
+            self._values["address"] = address
+        if associated_data is not None:
+            self._values["associated_data"] = associated_data
+        if key_length is not None:
+            self._values["key_length"] = key_length
+        if token is not None:
+            self._values["token"] = token
+        if transit_engine_path is not None:
+            self._values["transit_engine_path"] = transit_engine_path
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def key_name(self) -> builtins.str:
+        '''(experimental) The name of the transit key.
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_name")
+        assert result is not None, "Required property 'key_name' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def address(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The OpenBao server's address.
+
+        :default: - the BAO_ADDR environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("address")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def associated_data(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Associated data for the transit engine's encryption, base64-encoded, which decrypting needs too.
+
+        Needs OpenTofu
+        1.13 or later.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("associated_data")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def key_length(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The length of the generated key in bytes: 16, 32 or 64.
+
+        :default: 32
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_length")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The OpenBao token.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - the BAO_TOKEN environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def transit_engine_path(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The path the transit secrets engine is mounted at.
+
+        :default: "/transit"
+
+        :stability: experimental
+        '''
+        result = self._values.get("transit_engine_path")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuOpenBaoKeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuPbkdf2KeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuPbkdf2KeyProvider",
+):
+    '''(experimental) Derives a key from a passphrase.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        chain: typing.Optional["OpenTofuKeyProvider"] = None,
+        hash_function: typing.Optional[builtins.str] = None,
+        iterations: typing.Optional[jsii.Number] = None,
+        key_length: typing.Optional[jsii.Number] = None,
+        passphrase: typing.Optional[builtins.str] = None,
+        salt_length: typing.Optional[jsii.Number] = None,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``pbkdf2`` key providers.
+        :param chain: (experimental) A key provider whose output is used as the passphrase. Needs OpenTofu 1.10 or later. Default: - the key comes from ``passphrase``
+        :param hash_function: (experimental) The hash function, ``sha256`` or ``sha512``. Default: "sha512"
+        :param iterations: (experimental) The number of iterations, at least 200000. Default: 600000
+        :param key_length: (experimental) The length of the generated key in bytes. Default: 32
+        :param passphrase: (experimental) The passphrase, at least 16 characters long. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file, and synth warns about it. Default: - the key comes from ``chain``
+        :param salt_length: (experimental) The length of the salt in bytes. Default: 32
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__7b8b63338a4f710f34482be09d3b4d83fdccb2dc3aa839d5e3217585d60a6ace)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuPbkdf2KeyProviderConfig(
+            chain=chain,
+            hash_function=hash_function,
+            iterations=iterations,
+            key_length=key_length,
+            passphrase=passphrase,
+            salt_length=salt_length,
+            encrypted_metadata_alias=encrypted_metadata_alias,
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuPbkdf2KeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "chain": "chain",
+        "hash_function": "hashFunction",
+        "iterations": "iterations",
+        "key_length": "keyLength",
+        "passphrase": "passphrase",
+        "salt_length": "saltLength",
+    },
+)
+class OpenTofuPbkdf2KeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        chain: typing.Optional["OpenTofuKeyProvider"] = None,
+        hash_function: typing.Optional[builtins.str] = None,
+        iterations: typing.Optional[jsii.Number] = None,
+        key_length: typing.Optional[jsii.Number] = None,
+        passphrase: typing.Optional[builtins.str] = None,
+        salt_length: typing.Optional[jsii.Number] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuPbkdf2KeyProvider}.
+
+        Set exactly one of ``passphrase`` and ``chain``.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param chain: (experimental) A key provider whose output is used as the passphrase. Needs OpenTofu 1.10 or later. Default: - the key comes from ``passphrase``
+        :param hash_function: (experimental) The hash function, ``sha256`` or ``sha512``. Default: "sha512"
+        :param iterations: (experimental) The number of iterations, at least 200000. Default: 600000
+        :param key_length: (experimental) The length of the generated key in bytes. Default: 32
+        :param passphrase: (experimental) The passphrase, at least 16 characters long. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file, and synth warns about it. Default: - the key comes from ``chain``
+        :param salt_length: (experimental) The length of the salt in bytes. Default: 32
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__bc2b192c8a7f003a336a016553f861e4664b38c6e8e57fc717839d2e907906c3)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument chain", value=chain, expected_type=type_hints["chain"])
+            check_type(argname="argument hash_function", value=hash_function, expected_type=type_hints["hash_function"])
+            check_type(argname="argument iterations", value=iterations, expected_type=type_hints["iterations"])
+            check_type(argname="argument key_length", value=key_length, expected_type=type_hints["key_length"])
+            check_type(argname="argument passphrase", value=passphrase, expected_type=type_hints["passphrase"])
+            check_type(argname="argument salt_length", value=salt_length, expected_type=type_hints["salt_length"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+        if chain is not None:
+            self._values["chain"] = chain
+        if hash_function is not None:
+            self._values["hash_function"] = hash_function
+        if iterations is not None:
+            self._values["iterations"] = iterations
+        if key_length is not None:
+            self._values["key_length"] = key_length
+        if passphrase is not None:
+            self._values["passphrase"] = passphrase
+        if salt_length is not None:
+            self._values["salt_length"] = salt_length
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def chain(self) -> typing.Optional["OpenTofuKeyProvider"]:
+        '''(experimental) A key provider whose output is used as the passphrase.
+
+        Needs OpenTofu 1.10 or later.
+
+        :default: - the key comes from ``passphrase``
+
+        :stability: experimental
+        '''
+        result = self._values.get("chain")
+        return typing.cast(typing.Optional["OpenTofuKeyProvider"], result)
+
+    @builtins.property
+    def hash_function(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The hash function, ``sha256`` or ``sha512``.
+
+        :default: "sha512"
+
+        :stability: experimental
+        '''
+        result = self._values.get("hash_function")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def iterations(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The number of iterations, at least 200000.
+
+        :default: 600000
+
+        :stability: experimental
+        '''
+        result = self._values.get("iterations")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def key_length(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The length of the generated key in bytes.
+
+        :default: 32
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_length")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def passphrase(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The passphrase, at least 16 characters long.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written
+        in plain text to the settings file, and synth warns about it.
+
+        :default: - the key comes from ``chain``
+
+        :stability: experimental
+        '''
+        result = self._values.get("passphrase")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def salt_length(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The length of the salt in bytes.
+
+        :default: 32
+
+        :stability: experimental
+        '''
+        result = self._values.get("salt_length")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuPbkdf2KeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuUnencryptedMethod(
+    OpenTofuEncryptionMethod,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuUnencryptedMethod",
+):
+    '''(experimental) Leaves the data unencrypted, as a ``fallback`` while migrating existing state, or as ``method`` while removing encryption.
+
+    :stability: experimental
+    '''
+
+    def __init__(self, name: builtins.str) -> None:
+        '''
+        :param name: - a name for the method, unique among ``unencrypted`` methods.
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__ddaeb5510d6f69fc7f959a00a6c9ab1aa0ac6d4cf157812e8e1b619cab1654db)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        jsii.create(self.__class__, self, [name])
 
 
 @jsii.data_type(
@@ -14529,6 +16483,19 @@ class TerraformEphemeralResource(
             check_type(argname="argument x", value=x, expected_type=type_hints["x"])
         return typing.cast(builtins.bool, jsii.sinvoke(cls, "isTerraformEphemeralResource", [x]))
 
+    @jsii.member(jsii_name="addDependsOn")
+    def add_depends_on(self, dependency: "ITerraformDependable") -> None:
+        '''(experimental) Adds a dependency on another element, rendered in ``depends_on`` after the existing entries of ``dependsOn``.
+
+        :param dependency: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__769367aaa667adb970d853781f352b58e5955d4422a733631021982c70fc1951)
+            check_type(argname="argument dependency", value=dependency, expected_type=type_hints["dependency"])
+        return typing.cast(None, jsii.invoke(self, "addDependsOn", [dependency]))
+
     @jsii.member(jsii_name="getAnyMapAttribute")
     def get_any_map_attribute(
         self,
@@ -15773,6 +17740,19 @@ class TerraformModule(
 
         jsii.create(self.__class__, self, [scope, id, options])
 
+    @jsii.member(jsii_name="addDependsOn")
+    def add_depends_on(self, dependency: "ITerraformDependable") -> None:
+        '''(experimental) Adds a dependency on another element, rendered in ``depends_on`` after the existing entries of ``dependsOn``.
+
+        :param dependency: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__258156061651f5396153e80f105f785f79c22969fde57ac59795da6284efb37a)
+            check_type(argname="argument dependency", value=dependency, expected_type=type_hints["dependency"])
+        return typing.cast(None, jsii.invoke(self, "addDependsOn", [dependency]))
+
     @jsii.member(jsii_name="addProvider")
     def add_provider(
         self,
@@ -16931,6 +18911,19 @@ class TerraformResource(
             check_type(argname="argument x", value=x, expected_type=type_hints["x"])
         return typing.cast(builtins.bool, jsii.sinvoke(cls, "isTerraformResource", [x]))
 
+    @jsii.member(jsii_name="addDependsOn")
+    def add_depends_on(self, dependency: "ITerraformDependable") -> None:
+        '''(experimental) Adds a dependency on another element, rendered in ``depends_on`` after the existing entries of ``dependsOn``.
+
+        :param dependency: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c9748ace200392248fd05a29b795f8c00ac44273435ddcfeb231ebb2d2efd784)
+            check_type(argname="argument dependency", value=dependency, expected_type=type_hints["dependency"])
+        return typing.cast(None, jsii.invoke(self, "addDependsOn", [dependency]))
+
     @jsii.member(jsii_name="addMoveTarget")
     def add_move_target(self, move_target: builtins.str) -> None:
         '''(experimental) Adds a user defined moveTarget string to this resource to be later used in .moveTo(moveTarget) to resolve the location of the move.
@@ -17096,6 +19089,22 @@ class TerraformResource(
             check_type(argname="argument id", value=id, expected_type=type_hints["id"])
             check_type(argname="argument provider", value=provider, expected_type=type_hints["provider"])
         return typing.cast(None, jsii.invoke(self, "importFrom", [id, provider]))
+
+    @jsii.member(jsii_name="instanceFqn")
+    def instance_fqn(
+        self,
+        key: typing.Union[builtins.str, jsii.Number],
+    ) -> builtins.str:
+        '''(experimental) Address of one instance of this resource when it was created with ``forEach`` or ``count``, usable wherever an ``fqn`` is, e.g. to reach an attribute of that instance with ``Fn.lookupNested(res.instanceFqn("key"), ["attr"])``, which renders ``type.id["key"].attr``. ``Fn.lookupNested(res.fqn, ["key", "attr"])`` would render ``type.id.key.attr``, which Terraform rejects for ``for_each``.
+
+        :param key: the ``for_each`` key (string) or ``count`` index (number); may be a token, in which case it renders as ``type.id[<expression>]``
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__3edbde4c4196f9502c115bb4d91b11904a573364bdc2e6a2c4885ad65923fbda)
+            check_type(argname="argument key", value=key, expected_type=type_hints["key"])
+        return typing.cast(builtins.str, jsii.invoke(self, "instanceFqn", [key]))
 
     @jsii.member(jsii_name="interpolationForAttribute")
     def interpolation_for_attribute(
@@ -17616,6 +19625,7 @@ class TerraformResourceImport:
     jsii_struct_bases=[],
     name_mapping={
         "create_before_destroy": "createBeforeDestroy",
+        "destroy": "destroy",
         "ignore_changes": "ignoreChanges",
         "postcondition": "postcondition",
         "precondition": "precondition",
@@ -17628,6 +19638,7 @@ class TerraformResourceLifecycle:
         self,
         *,
         create_before_destroy: typing.Optional[builtins.bool] = None,
+        destroy: typing.Optional[builtins.bool] = None,
         ignore_changes: typing.Optional[typing.Union[typing.Sequence[builtins.str], builtins.str]] = None,
         postcondition: typing.Optional[typing.Sequence[typing.Union["Postcondition", typing.Dict[builtins.str, typing.Any]]]] = None,
         precondition: typing.Optional[typing.Sequence[typing.Union["Precondition", typing.Dict[builtins.str, typing.Any]]]] = None,
@@ -17636,6 +19647,7 @@ class TerraformResourceLifecycle:
     ) -> None:
         '''
         :param create_before_destroy: 
+        :param destroy: (experimental) When false, destroying or replacing the resource removes it from state and leaves the real object in place ("forget"). Unlike ``preventDestroy``, which refuses to plan the destroy, the plan goes ahead. Removing the resource from the configuration deletes it on Terraform and forgets it on OpenTofu; use a ``removed`` block for that case. On OpenTofu, ``cdktn destroy`` reports a failure for a stack with such a resource: ``tofu destroy`` exits 1 after forgetting an object. ``false`` requires Terraform 1.16.3 or OpenTofu 1.12.4, checked against ``targetVersions`` at synth. Managed resources only: data sources reject it at synth. Default: true
         :param ignore_changes: 
         :param postcondition: 
         :param precondition: 
@@ -17647,6 +19659,7 @@ class TerraformResourceLifecycle:
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__407af3a931e3f84f33b666437dafcdf0ddc238de72b1b2b2a672009ed577428e)
             check_type(argname="argument create_before_destroy", value=create_before_destroy, expected_type=type_hints["create_before_destroy"])
+            check_type(argname="argument destroy", value=destroy, expected_type=type_hints["destroy"])
             check_type(argname="argument ignore_changes", value=ignore_changes, expected_type=type_hints["ignore_changes"])
             check_type(argname="argument postcondition", value=postcondition, expected_type=type_hints["postcondition"])
             check_type(argname="argument precondition", value=precondition, expected_type=type_hints["precondition"])
@@ -17655,6 +19668,8 @@ class TerraformResourceLifecycle:
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if create_before_destroy is not None:
             self._values["create_before_destroy"] = create_before_destroy
+        if destroy is not None:
+            self._values["destroy"] = destroy
         if ignore_changes is not None:
             self._values["ignore_changes"] = ignore_changes
         if postcondition is not None:
@@ -17672,6 +19687,29 @@ class TerraformResourceLifecycle:
         :stability: experimental
         '''
         result = self._values.get("create_before_destroy")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def destroy(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) When false, destroying or replacing the resource removes it from state and leaves the real object in place ("forget").
+
+        Unlike ``preventDestroy``,
+        which refuses to plan the destroy, the plan goes ahead. Removing the
+        resource from the configuration deletes it on Terraform and forgets it
+        on OpenTofu; use a ``removed`` block for that case.
+
+        On OpenTofu, ``cdktn destroy`` reports a failure for a stack with such a
+        resource: ``tofu destroy`` exits 1 after forgetting an object.
+
+        ``false`` requires Terraform 1.16.3 or OpenTofu 1.12.4, checked against
+        ``targetVersions`` at synth. Managed resources only: data sources reject
+        it at synth.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("destroy")
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
@@ -19463,6 +21501,25 @@ class Tokenization(metaclass=jsii.JSIIMeta, jsii_type="cdktn.Tokenization"):
             check_type(argname="argument obj", value=obj, expected_type=type_hints["obj"])
         return typing.cast(builtins.bool, jsii.sinvoke(cls, "isResolvable", [obj]))
 
+    @jsii.member(jsii_name="registerForeignTokenResolver")
+    @builtins.classmethod
+    def register_foreign_token_resolver(cls, resolver: "IForeignTokenResolver") -> None:
+        '''(experimental) Registers a resolver for tokens created by another token system.
+
+        The registry is process-global. With no resolver registered, resolution
+        is unchanged. Registering the same resolver object twice has no effect,
+        but a new object is a new registration: register once per process (a
+        module-level singleton), not once per stack or per synth.
+
+        :param resolver: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__e1b5d6aad5dc615a12bac25ac20195653758a5506a02da58595d9e4155483487)
+            check_type(argname="argument resolver", value=resolver, expected_type=type_hints["resolver"])
+        return typing.cast(None, jsii.sinvoke(cls, "registerForeignTokenResolver", [resolver]))
+
     @jsii.member(jsii_name="resolve")
     @builtins.classmethod
     def resolve(
@@ -19599,6 +21656,23 @@ class Tokenization(metaclass=jsii.JSIIMeta, jsii_type="cdktn.Tokenization"):
             type_hints = cached_type_hints(_typecheckingstub__302830f1188af486903646901f86420db21828660a2fb8cc252422c599146208)
             check_type(argname="argument x", value=x, expected_type=type_hints["x"])
         return typing.cast(builtins.str, jsii.sinvoke(cls, "stringifyNumber", [x]))
+
+    @jsii.member(jsii_name="unregisterForeignTokenResolver")
+    @builtins.classmethod
+    def unregister_foreign_token_resolver(
+        cls,
+        resolver: "IForeignTokenResolver",
+    ) -> None:
+        '''(experimental) Removes a resolver registered with ``registerForeignTokenResolver``.
+
+        :param resolver: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__16ddb75f03babc449da938862aab8a9b24d2d4afdaf7e12bf8c0c3fb211420db)
+            check_type(argname="argument resolver", value=resolver, expected_type=type_hints["resolver"])
+        return typing.cast(None, jsii.sinvoke(cls, "unregisterForeignTokenResolver", [resolver]))
 
 
 class TokenizedStringFragments(
@@ -26751,7 +28825,10 @@ class Fn(FnGenerated, metaclass=jsii.JSIIMeta, jsii_type="cdktn.Fn"):
     ) -> typing.Any:
         '''(experimental) returns a property access expression that accesses the property at the given path in the given inputMap.
 
-        For example lookupNested(x, ["a", "b", "c"]) will return a Terraform expression like x["a"]["b"]["c"]
+        For example lookupNested(x, ["a", "b", "c"]) will return a Terraform expression like x.a.b.c;
+        identifier-like strings and plain numbers render as attribute access (``.a``, ``.0``), anything else
+        in brackets (``["a-b"]``, ``[var.k]``). To address one instance of a ``for_each`` resource, use
+        ``res.instanceFqn("key")`` instead of putting the key in the path.
 
         :param input_map: -
         :param path: -
@@ -27105,6 +29182,1778 @@ class NumberListMap(
             type_hints = cached_type_hints(_typecheckingstub__2226bdf009964e1e76d0abd38167c0b3b45fc6d84c6cf0000b799d467b3d49e3)
             check_type(argname="argument value", value=value, expected_type=type_hints["value"])
         jsii.set(self, "terraformResource", value) # pyright: ignore[reportArgumentType]
+
+
+class OpenTofuAesGcmMethod(
+    OpenTofuEncryptionMethod,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuAesGcmMethod",
+):
+    '''(experimental) Encrypts with AES-GCM.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        keys: "OpenTofuKeyProvider",
+        aad: typing.Optional[typing.Sequence[jsii.Number]] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the method, unique among ``aes_gcm`` methods.
+        :param keys: (experimental) The key provider the method encrypts with. Its key must be 16, 24 or 32 bytes long.
+        :param aad: (experimental) Additional authenticated data, as bytes. Decryption fails unless it matches the value used for encryption. Default: - none
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__739fba080c8264189f4c0c6deb060817f330590a2efafcfb4fd011bc012616cc)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuAesGcmMethodConfig(keys=keys, aad=aad)
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+class OpenTofuAwsKmsKeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuAwsKmsKeyProvider",
+):
+    '''(experimental) Generates keys with AWS KMS.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        key_spec: builtins.str,
+        kms_key_id: builtins.str,
+        access_key: typing.Optional[builtins.str] = None,
+        allowed_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        assume_role: typing.Optional[typing.Union["OpenTofuAwsKmsAssumeRoleConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        assume_role_with_web_identity: typing.Optional[typing.Union["OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        custom_ca_bundle: typing.Optional[builtins.str] = None,
+        ec2_metadata_service_endpoint: typing.Optional[builtins.str] = None,
+        ec2_metadata_service_endpoint_mode: typing.Optional[builtins.str] = None,
+        encryption_context: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        endpoints: typing.Optional[typing.Union["OpenTofuAwsKmsEndpointsConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        forbidden_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        http_proxy: typing.Optional[builtins.str] = None,
+        https_proxy: typing.Optional[builtins.str] = None,
+        insecure: typing.Optional[builtins.bool] = None,
+        max_retries: typing.Optional[jsii.Number] = None,
+        no_proxy: typing.Optional[builtins.str] = None,
+        profile: typing.Optional[builtins.str] = None,
+        region: typing.Optional[builtins.str] = None,
+        retry_mode: typing.Optional[builtins.str] = None,
+        secret_key: typing.Optional[builtins.str] = None,
+        shared_config_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+        shared_credentials_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+        skip_credentials_validation: typing.Optional[builtins.bool] = None,
+        skip_metadata_api_check: typing.Optional[builtins.bool] = None,
+        skip_requesting_account_id: typing.Optional[builtins.bool] = None,
+        sts_region: typing.Optional[builtins.str] = None,
+        token: typing.Optional[builtins.str] = None,
+        use_dualstack_endpoint: typing.Optional[builtins.bool] = None,
+        use_fips_endpoint: typing.Optional[builtins.bool] = None,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``aws_kms`` key providers.
+        :param key_spec: (experimental) The data key spec, ``AES_256`` or ``AES_128``.
+        :param kms_key_id: (experimental) The ID, ARN or alias of the KMS key.
+        :param access_key: (experimental) The AWS access key. Default: - from the environment
+        :param allowed_account_ids: (experimental) The account IDs that are allowed, to guard against the wrong credentials. Default: - any account
+        :param assume_role: (experimental) The role to assume. Default: - no role
+        :param assume_role_with_web_identity: (experimental) The role to assume with a web identity token. Default: - no role
+        :param custom_ca_bundle: (experimental) A file of CA certificates to trust. Default: - the system's
+        :param ec2_metadata_service_endpoint: (experimental) The EC2 metadata service endpoint. Default: - the default endpoint
+        :param ec2_metadata_service_endpoint_mode: (experimental) The EC2 metadata service endpoint mode, ``IPv4`` or ``IPv6``. Default: - the AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE environment variable
+        :param encryption_context: (experimental) Key-value pairs that KMS binds to the data key; decrypting needs the same pairs. Needs OpenTofu 1.13 or later. Default: - none
+        :param endpoints: (experimental) Custom endpoints for IAM and STS. Default: - the default endpoints
+        :param forbidden_account_ids: (experimental) The account IDs that are refused. Default: - none
+        :param http_proxy: (experimental) The HTTP proxy. Default: - the HTTP_PROXY environment variable
+        :param https_proxy: (experimental) The HTTPS proxy. Default: - the HTTPS_PROXY environment variable
+        :param insecure: (experimental) Whether to skip verifying TLS certificates. Default: false
+        :param max_retries: (experimental) The maximum number of retries for an AWS API call. Default: 5
+        :param no_proxy: (experimental) Hosts that bypass the proxy. Default: - the NO_PROXY environment variable
+        :param profile: (experimental) The profile in the shared configuration and credentials files. Default: - from the environment
+        :param region: (experimental) The AWS region. Default: - from the environment
+        :param retry_mode: (experimental) How retries are made, ``standard`` or ``adaptive``. Default: - set by the AWS SDK
+        :param secret_key: (experimental) The AWS secret key. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param shared_config_files: (experimental) Paths to shared configuration files. Default: - ~/.aws/config
+        :param shared_credentials_files: (experimental) Paths to shared credentials files. Default: - ~/.aws/credentials
+        :param skip_credentials_validation: (experimental) Whether to skip validating the credentials through STS. Default: false
+        :param skip_metadata_api_check: (experimental) Whether to skip the EC2 metadata API check. Default: - the AWS_EC2_METADATA_DISABLED environment variable
+        :param skip_requesting_account_id: (experimental) Whether to skip looking up the account ID. Default: false
+        :param sts_region: (experimental) The region for STS calls. Default: - ``region``
+        :param token: (experimental) The AWS session token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param use_dualstack_endpoint: (experimental) Whether to use dual-stack endpoints. Default: false
+        :param use_fips_endpoint: (experimental) Whether to use FIPS endpoints. Default: false
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__4b94b391cc464870ed8fe068e6e400118566cdd52d0d7a9d930fb9f8abe2b264)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuAwsKmsKeyProviderConfig(
+            key_spec=key_spec,
+            kms_key_id=kms_key_id,
+            access_key=access_key,
+            allowed_account_ids=allowed_account_ids,
+            assume_role=assume_role,
+            assume_role_with_web_identity=assume_role_with_web_identity,
+            custom_ca_bundle=custom_ca_bundle,
+            ec2_metadata_service_endpoint=ec2_metadata_service_endpoint,
+            ec2_metadata_service_endpoint_mode=ec2_metadata_service_endpoint_mode,
+            encryption_context=encryption_context,
+            endpoints=endpoints,
+            forbidden_account_ids=forbidden_account_ids,
+            http_proxy=http_proxy,
+            https_proxy=https_proxy,
+            insecure=insecure,
+            max_retries=max_retries,
+            no_proxy=no_proxy,
+            profile=profile,
+            region=region,
+            retry_mode=retry_mode,
+            secret_key=secret_key,
+            shared_config_files=shared_config_files,
+            shared_credentials_files=shared_credentials_files,
+            skip_credentials_validation=skip_credentials_validation,
+            skip_metadata_api_check=skip_metadata_api_check,
+            skip_requesting_account_id=skip_requesting_account_id,
+            sts_region=sts_region,
+            token=token,
+            use_dualstack_endpoint=use_dualstack_endpoint,
+            use_fips_endpoint=use_fips_endpoint,
+            encrypted_metadata_alias=encrypted_metadata_alias,
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAwsKmsKeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "key_spec": "keySpec",
+        "kms_key_id": "kmsKeyId",
+        "access_key": "accessKey",
+        "allowed_account_ids": "allowedAccountIds",
+        "assume_role": "assumeRole",
+        "assume_role_with_web_identity": "assumeRoleWithWebIdentity",
+        "custom_ca_bundle": "customCaBundle",
+        "ec2_metadata_service_endpoint": "ec2MetadataServiceEndpoint",
+        "ec2_metadata_service_endpoint_mode": "ec2MetadataServiceEndpointMode",
+        "encryption_context": "encryptionContext",
+        "endpoints": "endpoints",
+        "forbidden_account_ids": "forbiddenAccountIds",
+        "http_proxy": "httpProxy",
+        "https_proxy": "httpsProxy",
+        "insecure": "insecure",
+        "max_retries": "maxRetries",
+        "no_proxy": "noProxy",
+        "profile": "profile",
+        "region": "region",
+        "retry_mode": "retryMode",
+        "secret_key": "secretKey",
+        "shared_config_files": "sharedConfigFiles",
+        "shared_credentials_files": "sharedCredentialsFiles",
+        "skip_credentials_validation": "skipCredentialsValidation",
+        "skip_metadata_api_check": "skipMetadataApiCheck",
+        "skip_requesting_account_id": "skipRequestingAccountId",
+        "sts_region": "stsRegion",
+        "token": "token",
+        "use_dualstack_endpoint": "useDualstackEndpoint",
+        "use_fips_endpoint": "useFipsEndpoint",
+    },
+)
+class OpenTofuAwsKmsKeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        key_spec: builtins.str,
+        kms_key_id: builtins.str,
+        access_key: typing.Optional[builtins.str] = None,
+        allowed_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        assume_role: typing.Optional[typing.Union["OpenTofuAwsKmsAssumeRoleConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        assume_role_with_web_identity: typing.Optional[typing.Union["OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        custom_ca_bundle: typing.Optional[builtins.str] = None,
+        ec2_metadata_service_endpoint: typing.Optional[builtins.str] = None,
+        ec2_metadata_service_endpoint_mode: typing.Optional[builtins.str] = None,
+        encryption_context: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+        endpoints: typing.Optional[typing.Union["OpenTofuAwsKmsEndpointsConfig", typing.Dict[builtins.str, typing.Any]]] = None,
+        forbidden_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+        http_proxy: typing.Optional[builtins.str] = None,
+        https_proxy: typing.Optional[builtins.str] = None,
+        insecure: typing.Optional[builtins.bool] = None,
+        max_retries: typing.Optional[jsii.Number] = None,
+        no_proxy: typing.Optional[builtins.str] = None,
+        profile: typing.Optional[builtins.str] = None,
+        region: typing.Optional[builtins.str] = None,
+        retry_mode: typing.Optional[builtins.str] = None,
+        secret_key: typing.Optional[builtins.str] = None,
+        shared_config_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+        shared_credentials_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+        skip_credentials_validation: typing.Optional[builtins.bool] = None,
+        skip_metadata_api_check: typing.Optional[builtins.bool] = None,
+        skip_requesting_account_id: typing.Optional[builtins.bool] = None,
+        sts_region: typing.Optional[builtins.str] = None,
+        token: typing.Optional[builtins.str] = None,
+        use_dualstack_endpoint: typing.Optional[builtins.bool] = None,
+        use_fips_endpoint: typing.Optional[builtins.bool] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuAwsKmsKeyProvider}.
+
+        Credentials come from the usual AWS environment variables
+        and files unless they are set here; read secrets from a sensitive ``TerraformVariable``.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param key_spec: (experimental) The data key spec, ``AES_256`` or ``AES_128``.
+        :param kms_key_id: (experimental) The ID, ARN or alias of the KMS key.
+        :param access_key: (experimental) The AWS access key. Default: - from the environment
+        :param allowed_account_ids: (experimental) The account IDs that are allowed, to guard against the wrong credentials. Default: - any account
+        :param assume_role: (experimental) The role to assume. Default: - no role
+        :param assume_role_with_web_identity: (experimental) The role to assume with a web identity token. Default: - no role
+        :param custom_ca_bundle: (experimental) A file of CA certificates to trust. Default: - the system's
+        :param ec2_metadata_service_endpoint: (experimental) The EC2 metadata service endpoint. Default: - the default endpoint
+        :param ec2_metadata_service_endpoint_mode: (experimental) The EC2 metadata service endpoint mode, ``IPv4`` or ``IPv6``. Default: - the AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE environment variable
+        :param encryption_context: (experimental) Key-value pairs that KMS binds to the data key; decrypting needs the same pairs. Needs OpenTofu 1.13 or later. Default: - none
+        :param endpoints: (experimental) Custom endpoints for IAM and STS. Default: - the default endpoints
+        :param forbidden_account_ids: (experimental) The account IDs that are refused. Default: - none
+        :param http_proxy: (experimental) The HTTP proxy. Default: - the HTTP_PROXY environment variable
+        :param https_proxy: (experimental) The HTTPS proxy. Default: - the HTTPS_PROXY environment variable
+        :param insecure: (experimental) Whether to skip verifying TLS certificates. Default: false
+        :param max_retries: (experimental) The maximum number of retries for an AWS API call. Default: 5
+        :param no_proxy: (experimental) Hosts that bypass the proxy. Default: - the NO_PROXY environment variable
+        :param profile: (experimental) The profile in the shared configuration and credentials files. Default: - from the environment
+        :param region: (experimental) The AWS region. Default: - from the environment
+        :param retry_mode: (experimental) How retries are made, ``standard`` or ``adaptive``. Default: - set by the AWS SDK
+        :param secret_key: (experimental) The AWS secret key. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param shared_config_files: (experimental) Paths to shared configuration files. Default: - ~/.aws/config
+        :param shared_credentials_files: (experimental) Paths to shared credentials files. Default: - ~/.aws/credentials
+        :param skip_credentials_validation: (experimental) Whether to skip validating the credentials through STS. Default: false
+        :param skip_metadata_api_check: (experimental) Whether to skip the EC2 metadata API check. Default: - the AWS_EC2_METADATA_DISABLED environment variable
+        :param skip_requesting_account_id: (experimental) Whether to skip looking up the account ID. Default: false
+        :param sts_region: (experimental) The region for STS calls. Default: - ``region``
+        :param token: (experimental) The AWS session token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param use_dualstack_endpoint: (experimental) Whether to use dual-stack endpoints. Default: false
+        :param use_fips_endpoint: (experimental) Whether to use FIPS endpoints. Default: false
+
+        :stability: experimental
+        '''
+        if isinstance(assume_role, dict):
+            assume_role = OpenTofuAwsKmsAssumeRoleConfig(**assume_role)
+        if isinstance(assume_role_with_web_identity, dict):
+            assume_role_with_web_identity = OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig(**assume_role_with_web_identity)
+        if isinstance(endpoints, dict):
+            endpoints = OpenTofuAwsKmsEndpointsConfig(**endpoints)
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__c047a896c6380619c4e4ed310ecdf3d182abb5e8c8ef49470101be0fe53b445b)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument key_spec", value=key_spec, expected_type=type_hints["key_spec"])
+            check_type(argname="argument kms_key_id", value=kms_key_id, expected_type=type_hints["kms_key_id"])
+            check_type(argname="argument access_key", value=access_key, expected_type=type_hints["access_key"])
+            check_type(argname="argument allowed_account_ids", value=allowed_account_ids, expected_type=type_hints["allowed_account_ids"])
+            check_type(argname="argument assume_role", value=assume_role, expected_type=type_hints["assume_role"])
+            check_type(argname="argument assume_role_with_web_identity", value=assume_role_with_web_identity, expected_type=type_hints["assume_role_with_web_identity"])
+            check_type(argname="argument custom_ca_bundle", value=custom_ca_bundle, expected_type=type_hints["custom_ca_bundle"])
+            check_type(argname="argument ec2_metadata_service_endpoint", value=ec2_metadata_service_endpoint, expected_type=type_hints["ec2_metadata_service_endpoint"])
+            check_type(argname="argument ec2_metadata_service_endpoint_mode", value=ec2_metadata_service_endpoint_mode, expected_type=type_hints["ec2_metadata_service_endpoint_mode"])
+            check_type(argname="argument encryption_context", value=encryption_context, expected_type=type_hints["encryption_context"])
+            check_type(argname="argument endpoints", value=endpoints, expected_type=type_hints["endpoints"])
+            check_type(argname="argument forbidden_account_ids", value=forbidden_account_ids, expected_type=type_hints["forbidden_account_ids"])
+            check_type(argname="argument http_proxy", value=http_proxy, expected_type=type_hints["http_proxy"])
+            check_type(argname="argument https_proxy", value=https_proxy, expected_type=type_hints["https_proxy"])
+            check_type(argname="argument insecure", value=insecure, expected_type=type_hints["insecure"])
+            check_type(argname="argument max_retries", value=max_retries, expected_type=type_hints["max_retries"])
+            check_type(argname="argument no_proxy", value=no_proxy, expected_type=type_hints["no_proxy"])
+            check_type(argname="argument profile", value=profile, expected_type=type_hints["profile"])
+            check_type(argname="argument region", value=region, expected_type=type_hints["region"])
+            check_type(argname="argument retry_mode", value=retry_mode, expected_type=type_hints["retry_mode"])
+            check_type(argname="argument secret_key", value=secret_key, expected_type=type_hints["secret_key"])
+            check_type(argname="argument shared_config_files", value=shared_config_files, expected_type=type_hints["shared_config_files"])
+            check_type(argname="argument shared_credentials_files", value=shared_credentials_files, expected_type=type_hints["shared_credentials_files"])
+            check_type(argname="argument skip_credentials_validation", value=skip_credentials_validation, expected_type=type_hints["skip_credentials_validation"])
+            check_type(argname="argument skip_metadata_api_check", value=skip_metadata_api_check, expected_type=type_hints["skip_metadata_api_check"])
+            check_type(argname="argument skip_requesting_account_id", value=skip_requesting_account_id, expected_type=type_hints["skip_requesting_account_id"])
+            check_type(argname="argument sts_region", value=sts_region, expected_type=type_hints["sts_region"])
+            check_type(argname="argument token", value=token, expected_type=type_hints["token"])
+            check_type(argname="argument use_dualstack_endpoint", value=use_dualstack_endpoint, expected_type=type_hints["use_dualstack_endpoint"])
+            check_type(argname="argument use_fips_endpoint", value=use_fips_endpoint, expected_type=type_hints["use_fips_endpoint"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "key_spec": key_spec,
+            "kms_key_id": kms_key_id,
+        }
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+        if access_key is not None:
+            self._values["access_key"] = access_key
+        if allowed_account_ids is not None:
+            self._values["allowed_account_ids"] = allowed_account_ids
+        if assume_role is not None:
+            self._values["assume_role"] = assume_role
+        if assume_role_with_web_identity is not None:
+            self._values["assume_role_with_web_identity"] = assume_role_with_web_identity
+        if custom_ca_bundle is not None:
+            self._values["custom_ca_bundle"] = custom_ca_bundle
+        if ec2_metadata_service_endpoint is not None:
+            self._values["ec2_metadata_service_endpoint"] = ec2_metadata_service_endpoint
+        if ec2_metadata_service_endpoint_mode is not None:
+            self._values["ec2_metadata_service_endpoint_mode"] = ec2_metadata_service_endpoint_mode
+        if encryption_context is not None:
+            self._values["encryption_context"] = encryption_context
+        if endpoints is not None:
+            self._values["endpoints"] = endpoints
+        if forbidden_account_ids is not None:
+            self._values["forbidden_account_ids"] = forbidden_account_ids
+        if http_proxy is not None:
+            self._values["http_proxy"] = http_proxy
+        if https_proxy is not None:
+            self._values["https_proxy"] = https_proxy
+        if insecure is not None:
+            self._values["insecure"] = insecure
+        if max_retries is not None:
+            self._values["max_retries"] = max_retries
+        if no_proxy is not None:
+            self._values["no_proxy"] = no_proxy
+        if profile is not None:
+            self._values["profile"] = profile
+        if region is not None:
+            self._values["region"] = region
+        if retry_mode is not None:
+            self._values["retry_mode"] = retry_mode
+        if secret_key is not None:
+            self._values["secret_key"] = secret_key
+        if shared_config_files is not None:
+            self._values["shared_config_files"] = shared_config_files
+        if shared_credentials_files is not None:
+            self._values["shared_credentials_files"] = shared_credentials_files
+        if skip_credentials_validation is not None:
+            self._values["skip_credentials_validation"] = skip_credentials_validation
+        if skip_metadata_api_check is not None:
+            self._values["skip_metadata_api_check"] = skip_metadata_api_check
+        if skip_requesting_account_id is not None:
+            self._values["skip_requesting_account_id"] = skip_requesting_account_id
+        if sts_region is not None:
+            self._values["sts_region"] = sts_region
+        if token is not None:
+            self._values["token"] = token
+        if use_dualstack_endpoint is not None:
+            self._values["use_dualstack_endpoint"] = use_dualstack_endpoint
+        if use_fips_endpoint is not None:
+            self._values["use_fips_endpoint"] = use_fips_endpoint
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def key_spec(self) -> builtins.str:
+        '''(experimental) The data key spec, ``AES_256`` or ``AES_128``.
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_spec")
+        assert result is not None, "Required property 'key_spec' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def kms_key_id(self) -> builtins.str:
+        '''(experimental) The ID, ARN or alias of the KMS key.
+
+        :stability: experimental
+        '''
+        result = self._values.get("kms_key_id")
+        assert result is not None, "Required property 'kms_key_id' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def access_key(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The AWS access key.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("access_key")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def allowed_account_ids(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) The account IDs that are allowed, to guard against the wrong credentials.
+
+        :default: - any account
+
+        :stability: experimental
+        '''
+        result = self._values.get("allowed_account_ids")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def assume_role(self) -> typing.Optional["OpenTofuAwsKmsAssumeRoleConfig"]:
+        '''(experimental) The role to assume.
+
+        :default: - no role
+
+        :stability: experimental
+        '''
+        result = self._values.get("assume_role")
+        return typing.cast(typing.Optional["OpenTofuAwsKmsAssumeRoleConfig"], result)
+
+    @builtins.property
+    def assume_role_with_web_identity(
+        self,
+    ) -> typing.Optional["OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig"]:
+        '''(experimental) The role to assume with a web identity token.
+
+        :default: - no role
+
+        :stability: experimental
+        '''
+        result = self._values.get("assume_role_with_web_identity")
+        return typing.cast(typing.Optional["OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig"], result)
+
+    @builtins.property
+    def custom_ca_bundle(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file of CA certificates to trust.
+
+        :default: - the system's
+
+        :stability: experimental
+        '''
+        result = self._values.get("custom_ca_bundle")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def ec2_metadata_service_endpoint(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The EC2 metadata service endpoint.
+
+        :default: - the default endpoint
+
+        :stability: experimental
+        '''
+        result = self._values.get("ec2_metadata_service_endpoint")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def ec2_metadata_service_endpoint_mode(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The EC2 metadata service endpoint mode, ``IPv4`` or ``IPv6``.
+
+        :default: - the AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("ec2_metadata_service_endpoint_mode")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def encryption_context(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, builtins.str]]:
+        '''(experimental) Key-value pairs that KMS binds to the data key;
+
+        decrypting needs the same pairs. Needs OpenTofu 1.13 or later.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("encryption_context")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, builtins.str]], result)
+
+    @builtins.property
+    def endpoints(self) -> typing.Optional["OpenTofuAwsKmsEndpointsConfig"]:
+        '''(experimental) Custom endpoints for IAM and STS.
+
+        :default: - the default endpoints
+
+        :stability: experimental
+        '''
+        result = self._values.get("endpoints")
+        return typing.cast(typing.Optional["OpenTofuAwsKmsEndpointsConfig"], result)
+
+    @builtins.property
+    def forbidden_account_ids(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) The account IDs that are refused.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("forbidden_account_ids")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def http_proxy(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The HTTP proxy.
+
+        :default: - the HTTP_PROXY environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("http_proxy")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def https_proxy(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The HTTPS proxy.
+
+        :default: - the HTTPS_PROXY environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("https_proxy")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def insecure(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to skip verifying TLS certificates.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("insecure")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def max_retries(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The maximum number of retries for an AWS API call.
+
+        :default: 5
+
+        :stability: experimental
+        '''
+        result = self._values.get("max_retries")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def no_proxy(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Hosts that bypass the proxy.
+
+        :default: - the NO_PROXY environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("no_proxy")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def profile(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The profile in the shared configuration and credentials files.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("profile")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def region(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The AWS region.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("region")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def retry_mode(self) -> typing.Optional[builtins.str]:
+        '''(experimental) How retries are made, ``standard`` or ``adaptive``.
+
+        :default: - set by the AWS SDK
+
+        :stability: experimental
+        '''
+        result = self._values.get("retry_mode")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def secret_key(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The AWS secret key.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("secret_key")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def shared_config_files(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Paths to shared configuration files.
+
+        :default: - ~/.aws/config
+
+        :stability: experimental
+        '''
+        result = self._values.get("shared_config_files")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def shared_credentials_files(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Paths to shared credentials files.
+
+        :default: - ~/.aws/credentials
+
+        :stability: experimental
+        '''
+        result = self._values.get("shared_credentials_files")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def skip_credentials_validation(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to skip validating the credentials through STS.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("skip_credentials_validation")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def skip_metadata_api_check(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to skip the EC2 metadata API check.
+
+        :default: - the AWS_EC2_METADATA_DISABLED environment variable
+
+        :stability: experimental
+        '''
+        result = self._values.get("skip_metadata_api_check")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def skip_requesting_account_id(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to skip looking up the account ID.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("skip_requesting_account_id")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def sts_region(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The region for STS calls.
+
+        :default: - ``region``
+
+        :stability: experimental
+        '''
+        result = self._values.get("sts_region")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The AWS session token.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def use_dualstack_endpoint(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to use dual-stack endpoints.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_dualstack_endpoint")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def use_fips_endpoint(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to use FIPS endpoints.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_fips_endpoint")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAwsKmsKeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuAzureVaultKeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuAzureVaultKeyProvider",
+):
+    '''(experimental) Generates keys with Azure Key Vault.
+
+    Needs OpenTofu 1.11 or later.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        key_length: jsii.Number,
+        vault_key_name: builtins.str,
+        vault_uri: builtins.str,
+        client_certificate: typing.Optional[builtins.str] = None,
+        client_certificate_password: typing.Optional[builtins.str] = None,
+        client_certificate_path: typing.Optional[builtins.str] = None,
+        client_id: typing.Optional[builtins.str] = None,
+        client_id_file_path: typing.Optional[builtins.str] = None,
+        client_secret: typing.Optional[builtins.str] = None,
+        client_secret_file_path: typing.Optional[builtins.str] = None,
+        environment: typing.Optional[builtins.str] = None,
+        metadata_host: typing.Optional[builtins.str] = None,
+        msi_endpoint: typing.Optional[builtins.str] = None,
+        oidc_request_token: typing.Optional[builtins.str] = None,
+        oidc_request_url: typing.Optional[builtins.str] = None,
+        oidc_token: typing.Optional[builtins.str] = None,
+        oidc_token_file_path: typing.Optional[builtins.str] = None,
+        subscription_id: typing.Optional[builtins.str] = None,
+        symmetric: typing.Optional[builtins.bool] = None,
+        symmetric_key_size: typing.Optional[jsii.Number] = None,
+        tenant_id: typing.Optional[builtins.str] = None,
+        use_aks_workload_identity: typing.Optional[builtins.bool] = None,
+        use_cli: typing.Optional[builtins.bool] = None,
+        use_msi: typing.Optional[builtins.bool] = None,
+        use_oidc: typing.Optional[builtins.bool] = None,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``azure_vault`` key providers.
+        :param key_length: (experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+        :param vault_key_name: (experimental) The name of the key in the vault.
+        :param vault_uri: (experimental) The Key Vault's URI, e.g. ``https://<vault>.vault.azure.net``.
+        :param client_certificate: (experimental) A client certificate, base64-encoded. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - none
+        :param client_certificate_password: (experimental) The password of the client certificate. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - none
+        :param client_certificate_path: (experimental) A file containing the client certificate. Default: - none
+        :param client_id: (experimental) The client ID of a service principal. Default: - from the environment
+        :param client_id_file_path: (experimental) A file containing the client ID. Default: - none
+        :param client_secret: (experimental) The client secret of a service principal. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param client_secret_file_path: (experimental) A file containing the client secret. Default: - none
+        :param environment: (experimental) The cloud environment, e.g. ``public`` or ``usgovernment``. Default: "public"
+        :param metadata_host: (experimental) The host to read the cloud environment's metadata from. Default: - none
+        :param msi_endpoint: (experimental) The managed identity endpoint. Default: - the default endpoint
+        :param oidc_request_token: (experimental) The bearer token for ``oidcRequestUrl``. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param oidc_request_url: (experimental) The URL to request an OpenID Connect token from. Default: - from the environment
+        :param oidc_token: (experimental) The OpenID Connect token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param oidc_token_file_path: (experimental) A file containing the OpenID Connect token. Default: - none
+        :param subscription_id: (experimental) The subscription ID. Default: - from the environment
+        :param symmetric: (experimental) Whether the vault key is a symmetric key, which needs a Managed HSM. Default: false
+        :param symmetric_key_size: (experimental) The size of a symmetric vault key in bits: 128, 192 or 256. Required when ``symmetric`` is true, and ignored otherwise. Default: - none
+        :param tenant_id: (experimental) The tenant ID. Default: - from the environment
+        :param use_aks_workload_identity: (experimental) Whether to authenticate with AKS workload identity. Default: false
+        :param use_cli: (experimental) Whether to authenticate with the Azure CLI. Default: true
+        :param use_msi: (experimental) Whether to authenticate with a managed identity. Default: false
+        :param use_oidc: (experimental) Whether to authenticate with OpenID Connect. Default: false
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__fce4b52b22077068a70433e2c9cf6ab4c9c669cbf763a136bc76a4d4f15d24e6)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuAzureVaultKeyProviderConfig(
+            key_length=key_length,
+            vault_key_name=vault_key_name,
+            vault_uri=vault_uri,
+            client_certificate=client_certificate,
+            client_certificate_password=client_certificate_password,
+            client_certificate_path=client_certificate_path,
+            client_id=client_id,
+            client_id_file_path=client_id_file_path,
+            client_secret=client_secret,
+            client_secret_file_path=client_secret_file_path,
+            environment=environment,
+            metadata_host=metadata_host,
+            msi_endpoint=msi_endpoint,
+            oidc_request_token=oidc_request_token,
+            oidc_request_url=oidc_request_url,
+            oidc_token=oidc_token,
+            oidc_token_file_path=oidc_token_file_path,
+            subscription_id=subscription_id,
+            symmetric=symmetric,
+            symmetric_key_size=symmetric_key_size,
+            tenant_id=tenant_id,
+            use_aks_workload_identity=use_aks_workload_identity,
+            use_cli=use_cli,
+            use_msi=use_msi,
+            use_oidc=use_oidc,
+            encrypted_metadata_alias=encrypted_metadata_alias,
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuAzureVaultKeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "key_length": "keyLength",
+        "vault_key_name": "vaultKeyName",
+        "vault_uri": "vaultUri",
+        "client_certificate": "clientCertificate",
+        "client_certificate_password": "clientCertificatePassword",
+        "client_certificate_path": "clientCertificatePath",
+        "client_id": "clientId",
+        "client_id_file_path": "clientIdFilePath",
+        "client_secret": "clientSecret",
+        "client_secret_file_path": "clientSecretFilePath",
+        "environment": "environment",
+        "metadata_host": "metadataHost",
+        "msi_endpoint": "msiEndpoint",
+        "oidc_request_token": "oidcRequestToken",
+        "oidc_request_url": "oidcRequestUrl",
+        "oidc_token": "oidcToken",
+        "oidc_token_file_path": "oidcTokenFilePath",
+        "subscription_id": "subscriptionId",
+        "symmetric": "symmetric",
+        "symmetric_key_size": "symmetricKeySize",
+        "tenant_id": "tenantId",
+        "use_aks_workload_identity": "useAksWorkloadIdentity",
+        "use_cli": "useCli",
+        "use_msi": "useMsi",
+        "use_oidc": "useOidc",
+    },
+)
+class OpenTofuAzureVaultKeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        key_length: jsii.Number,
+        vault_key_name: builtins.str,
+        vault_uri: builtins.str,
+        client_certificate: typing.Optional[builtins.str] = None,
+        client_certificate_password: typing.Optional[builtins.str] = None,
+        client_certificate_path: typing.Optional[builtins.str] = None,
+        client_id: typing.Optional[builtins.str] = None,
+        client_id_file_path: typing.Optional[builtins.str] = None,
+        client_secret: typing.Optional[builtins.str] = None,
+        client_secret_file_path: typing.Optional[builtins.str] = None,
+        environment: typing.Optional[builtins.str] = None,
+        metadata_host: typing.Optional[builtins.str] = None,
+        msi_endpoint: typing.Optional[builtins.str] = None,
+        oidc_request_token: typing.Optional[builtins.str] = None,
+        oidc_request_url: typing.Optional[builtins.str] = None,
+        oidc_token: typing.Optional[builtins.str] = None,
+        oidc_token_file_path: typing.Optional[builtins.str] = None,
+        subscription_id: typing.Optional[builtins.str] = None,
+        symmetric: typing.Optional[builtins.bool] = None,
+        symmetric_key_size: typing.Optional[jsii.Number] = None,
+        tenant_id: typing.Optional[builtins.str] = None,
+        use_aks_workload_identity: typing.Optional[builtins.bool] = None,
+        use_cli: typing.Optional[builtins.bool] = None,
+        use_msi: typing.Optional[builtins.bool] = None,
+        use_oidc: typing.Optional[builtins.bool] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuAzureVaultKeyProvider}.
+
+        Credentials come from the usual Azure environment
+        variables unless they are set here; read secrets from a sensitive ``TerraformVariable``.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param key_length: (experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+        :param vault_key_name: (experimental) The name of the key in the vault.
+        :param vault_uri: (experimental) The Key Vault's URI, e.g. ``https://<vault>.vault.azure.net``.
+        :param client_certificate: (experimental) A client certificate, base64-encoded. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - none
+        :param client_certificate_password: (experimental) The password of the client certificate. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - none
+        :param client_certificate_path: (experimental) A file containing the client certificate. Default: - none
+        :param client_id: (experimental) The client ID of a service principal. Default: - from the environment
+        :param client_id_file_path: (experimental) A file containing the client ID. Default: - none
+        :param client_secret: (experimental) The client secret of a service principal. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param client_secret_file_path: (experimental) A file containing the client secret. Default: - none
+        :param environment: (experimental) The cloud environment, e.g. ``public`` or ``usgovernment``. Default: "public"
+        :param metadata_host: (experimental) The host to read the cloud environment's metadata from. Default: - none
+        :param msi_endpoint: (experimental) The managed identity endpoint. Default: - the default endpoint
+        :param oidc_request_token: (experimental) The bearer token for ``oidcRequestUrl``. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param oidc_request_url: (experimental) The URL to request an OpenID Connect token from. Default: - from the environment
+        :param oidc_token: (experimental) The OpenID Connect token. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param oidc_token_file_path: (experimental) A file containing the OpenID Connect token. Default: - none
+        :param subscription_id: (experimental) The subscription ID. Default: - from the environment
+        :param symmetric: (experimental) Whether the vault key is a symmetric key, which needs a Managed HSM. Default: false
+        :param symmetric_key_size: (experimental) The size of a symmetric vault key in bits: 128, 192 or 256. Required when ``symmetric`` is true, and ignored otherwise. Default: - none
+        :param tenant_id: (experimental) The tenant ID. Default: - from the environment
+        :param use_aks_workload_identity: (experimental) Whether to authenticate with AKS workload identity. Default: false
+        :param use_cli: (experimental) Whether to authenticate with the Azure CLI. Default: true
+        :param use_msi: (experimental) Whether to authenticate with a managed identity. Default: false
+        :param use_oidc: (experimental) Whether to authenticate with OpenID Connect. Default: false
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__df9d64c0f7c3f12394caf0d78e3a35bb51b924a5e64813e14614a9352f0e9816)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument key_length", value=key_length, expected_type=type_hints["key_length"])
+            check_type(argname="argument vault_key_name", value=vault_key_name, expected_type=type_hints["vault_key_name"])
+            check_type(argname="argument vault_uri", value=vault_uri, expected_type=type_hints["vault_uri"])
+            check_type(argname="argument client_certificate", value=client_certificate, expected_type=type_hints["client_certificate"])
+            check_type(argname="argument client_certificate_password", value=client_certificate_password, expected_type=type_hints["client_certificate_password"])
+            check_type(argname="argument client_certificate_path", value=client_certificate_path, expected_type=type_hints["client_certificate_path"])
+            check_type(argname="argument client_id", value=client_id, expected_type=type_hints["client_id"])
+            check_type(argname="argument client_id_file_path", value=client_id_file_path, expected_type=type_hints["client_id_file_path"])
+            check_type(argname="argument client_secret", value=client_secret, expected_type=type_hints["client_secret"])
+            check_type(argname="argument client_secret_file_path", value=client_secret_file_path, expected_type=type_hints["client_secret_file_path"])
+            check_type(argname="argument environment", value=environment, expected_type=type_hints["environment"])
+            check_type(argname="argument metadata_host", value=metadata_host, expected_type=type_hints["metadata_host"])
+            check_type(argname="argument msi_endpoint", value=msi_endpoint, expected_type=type_hints["msi_endpoint"])
+            check_type(argname="argument oidc_request_token", value=oidc_request_token, expected_type=type_hints["oidc_request_token"])
+            check_type(argname="argument oidc_request_url", value=oidc_request_url, expected_type=type_hints["oidc_request_url"])
+            check_type(argname="argument oidc_token", value=oidc_token, expected_type=type_hints["oidc_token"])
+            check_type(argname="argument oidc_token_file_path", value=oidc_token_file_path, expected_type=type_hints["oidc_token_file_path"])
+            check_type(argname="argument subscription_id", value=subscription_id, expected_type=type_hints["subscription_id"])
+            check_type(argname="argument symmetric", value=symmetric, expected_type=type_hints["symmetric"])
+            check_type(argname="argument symmetric_key_size", value=symmetric_key_size, expected_type=type_hints["symmetric_key_size"])
+            check_type(argname="argument tenant_id", value=tenant_id, expected_type=type_hints["tenant_id"])
+            check_type(argname="argument use_aks_workload_identity", value=use_aks_workload_identity, expected_type=type_hints["use_aks_workload_identity"])
+            check_type(argname="argument use_cli", value=use_cli, expected_type=type_hints["use_cli"])
+            check_type(argname="argument use_msi", value=use_msi, expected_type=type_hints["use_msi"])
+            check_type(argname="argument use_oidc", value=use_oidc, expected_type=type_hints["use_oidc"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "key_length": key_length,
+            "vault_key_name": vault_key_name,
+            "vault_uri": vault_uri,
+        }
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+        if client_certificate is not None:
+            self._values["client_certificate"] = client_certificate
+        if client_certificate_password is not None:
+            self._values["client_certificate_password"] = client_certificate_password
+        if client_certificate_path is not None:
+            self._values["client_certificate_path"] = client_certificate_path
+        if client_id is not None:
+            self._values["client_id"] = client_id
+        if client_id_file_path is not None:
+            self._values["client_id_file_path"] = client_id_file_path
+        if client_secret is not None:
+            self._values["client_secret"] = client_secret
+        if client_secret_file_path is not None:
+            self._values["client_secret_file_path"] = client_secret_file_path
+        if environment is not None:
+            self._values["environment"] = environment
+        if metadata_host is not None:
+            self._values["metadata_host"] = metadata_host
+        if msi_endpoint is not None:
+            self._values["msi_endpoint"] = msi_endpoint
+        if oidc_request_token is not None:
+            self._values["oidc_request_token"] = oidc_request_token
+        if oidc_request_url is not None:
+            self._values["oidc_request_url"] = oidc_request_url
+        if oidc_token is not None:
+            self._values["oidc_token"] = oidc_token
+        if oidc_token_file_path is not None:
+            self._values["oidc_token_file_path"] = oidc_token_file_path
+        if subscription_id is not None:
+            self._values["subscription_id"] = subscription_id
+        if symmetric is not None:
+            self._values["symmetric"] = symmetric
+        if symmetric_key_size is not None:
+            self._values["symmetric_key_size"] = symmetric_key_size
+        if tenant_id is not None:
+            self._values["tenant_id"] = tenant_id
+        if use_aks_workload_identity is not None:
+            self._values["use_aks_workload_identity"] = use_aks_workload_identity
+        if use_cli is not None:
+            self._values["use_cli"] = use_cli
+        if use_msi is not None:
+            self._values["use_msi"] = use_msi
+        if use_oidc is not None:
+            self._values["use_oidc"] = use_oidc
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def key_length(self) -> jsii.Number:
+        '''(experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_length")
+        assert result is not None, "Required property 'key_length' is missing"
+        return typing.cast(jsii.Number, result)
+
+    @builtins.property
+    def vault_key_name(self) -> builtins.str:
+        '''(experimental) The name of the key in the vault.
+
+        :stability: experimental
+        '''
+        result = self._values.get("vault_key_name")
+        assert result is not None, "Required property 'vault_key_name' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def vault_uri(self) -> builtins.str:
+        '''(experimental) The Key Vault's URI, e.g. ``https://<vault>.vault.azure.net``.
+
+        :stability: experimental
+        '''
+        result = self._values.get("vault_uri")
+        assert result is not None, "Required property 'vault_uri' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def client_certificate(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A client certificate, base64-encoded.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_certificate")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_certificate_password(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The password of the client certificate.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_certificate_password")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_certificate_path(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file containing the client certificate.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_certificate_path")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_id(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The client ID of a service principal.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_id")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_id_file_path(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file containing the client ID.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_id_file_path")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_secret(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The client secret of a service principal.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_secret")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_secret_file_path(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file containing the client secret.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("client_secret_file_path")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def environment(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The cloud environment, e.g. ``public`` or ``usgovernment``.
+
+        :default: "public"
+
+        :stability: experimental
+        '''
+        result = self._values.get("environment")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def metadata_host(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The host to read the cloud environment's metadata from.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("metadata_host")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def msi_endpoint(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The managed identity endpoint.
+
+        :default: - the default endpoint
+
+        :stability: experimental
+        '''
+        result = self._values.get("msi_endpoint")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def oidc_request_token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The bearer token for ``oidcRequestUrl``.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("oidc_request_token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def oidc_request_url(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The URL to request an OpenID Connect token from.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("oidc_request_url")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def oidc_token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The OpenID Connect token.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("oidc_token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def oidc_token_file_path(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A file containing the OpenID Connect token.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("oidc_token_file_path")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def subscription_id(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The subscription ID.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("subscription_id")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def symmetric(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether the vault key is a symmetric key, which needs a Managed HSM.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("symmetric")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def symmetric_key_size(self) -> typing.Optional[jsii.Number]:
+        '''(experimental) The size of a symmetric vault key in bits: 128, 192 or 256.
+
+        Required when ``symmetric`` is true, and ignored
+        otherwise.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("symmetric_key_size")
+        return typing.cast(typing.Optional[jsii.Number], result)
+
+    @builtins.property
+    def tenant_id(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The tenant ID.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("tenant_id")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def use_aks_workload_identity(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to authenticate with AKS workload identity.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_aks_workload_identity")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def use_cli(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to authenticate with the Azure CLI.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_cli")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def use_msi(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to authenticate with a managed identity.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_msi")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def use_oidc(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Whether to authenticate with OpenID Connect.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("use_oidc")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuAzureVaultKeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuEncryptionRemoteStateSource",
+    jsii_struct_bases=[OpenTofuEncryptionRemoteStateTarget],
+    name_mapping={
+        "method": "method",
+        "fallback": "fallback",
+        "data_source": "dataSource",
+        "from_stack": "fromStack",
+    },
+)
+class OpenTofuEncryptionRemoteStateSource(OpenTofuEncryptionRemoteStateTarget):
+    def __init__(
+        self,
+        *,
+        method: "OpenTofuEncryptionMethod",
+        fallback: typing.Optional["OpenTofuEncryptionMethod"] = None,
+        data_source: typing.Optional["TerraformRemoteState"] = None,
+        from_stack: typing.Optional["TerraformStack"] = None,
+    ) -> None:
+        '''(experimental) How OpenTofu decrypts the state of one remote state data source.
+
+        Set exactly one of ``fromStack`` and ``dataSource``.
+
+        :param method: (experimental) The method to decrypt with.
+        :param fallback: (experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state. Default: - no fallback
+        :param data_source: (experimental) A remote state data source in this stack. Default: - the source is ``fromStack``
+        :param from_stack: (experimental) The stack whose outputs this stack references, for the data source cdktn adds for those references. Nothing is written if the stack doesn't reference it. Default: - the source is ``dataSource``
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__50f58560ae36cc6a40d67160a6d913f8b80583d280750bd4b6dc8f7bc8643e73)
+            check_type(argname="argument method", value=method, expected_type=type_hints["method"])
+            check_type(argname="argument fallback", value=fallback, expected_type=type_hints["fallback"])
+            check_type(argname="argument data_source", value=data_source, expected_type=type_hints["data_source"])
+            check_type(argname="argument from_stack", value=from_stack, expected_type=type_hints["from_stack"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "method": method,
+        }
+        if fallback is not None:
+            self._values["fallback"] = fallback
+        if data_source is not None:
+            self._values["data_source"] = data_source
+        if from_stack is not None:
+            self._values["from_stack"] = from_stack
+
+    @builtins.property
+    def method(self) -> "OpenTofuEncryptionMethod":
+        '''(experimental) The method to decrypt with.
+
+        :stability: experimental
+        '''
+        result = self._values.get("method")
+        assert result is not None, "Required property 'method' is missing"
+        return typing.cast("OpenTofuEncryptionMethod", result)
+
+    @builtins.property
+    def fallback(self) -> typing.Optional["OpenTofuEncryptionMethod"]:
+        '''(experimental) A method to try when ``method`` can't decrypt the data, e.g. an ``unencrypted`` method while migrating existing state.
+
+        :default: - no fallback
+
+        :stability: experimental
+        '''
+        result = self._values.get("fallback")
+        return typing.cast(typing.Optional["OpenTofuEncryptionMethod"], result)
+
+    @builtins.property
+    def data_source(self) -> typing.Optional["TerraformRemoteState"]:
+        '''(experimental) A remote state data source in this stack.
+
+        :default: - the source is ``fromStack``
+
+        :stability: experimental
+        '''
+        result = self._values.get("data_source")
+        return typing.cast(typing.Optional["TerraformRemoteState"], result)
+
+    @builtins.property
+    def from_stack(self) -> typing.Optional["TerraformStack"]:
+        '''(experimental) The stack whose outputs this stack references, for the data source cdktn adds for those references.
+
+        Nothing is
+        written if the stack doesn't reference it.
+
+        :default: - the source is ``dataSource``
+
+        :stability: experimental
+        '''
+        result = self._values.get("from_stack")
+        return typing.cast(typing.Optional["TerraformStack"], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuEncryptionRemoteStateSource(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuExternalKeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuExternalKeyProvider",
+):
+    '''(experimental) Gets keys from a program you provide.
+
+    Needs OpenTofu 1.10 or later.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        command: typing.Sequence[builtins.str],
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``external`` key providers.
+        :param command: (experimental) The program to run and its arguments. It follows OpenTofu's external key provider protocol.
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__65762da13ccbde453307979fc16a23546eceaf5ad50df69b89d5ac595fcb10ad)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuExternalKeyProviderConfig(
+            command=command, encrypted_metadata_alias=encrypted_metadata_alias
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuExternalKeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "command": "command",
+    },
+)
+class OpenTofuExternalKeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        command: typing.Sequence[builtins.str],
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuExternalKeyProvider}.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param command: (experimental) The program to run and its arguments. It follows OpenTofu's external key provider protocol.
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__086e957d7597ca8ef80878143f25d808c94c71a7c423d266837f79435aaf7491)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument command", value=command, expected_type=type_hints["command"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "command": command,
+        }
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def command(self) -> typing.List[builtins.str]:
+        '''(experimental) The program to run and its arguments.
+
+        It follows OpenTofu's external key provider protocol.
+
+        :stability: experimental
+        '''
+        result = self._values.get("command")
+        assert result is not None, "Required property 'command' is missing"
+        return typing.cast(typing.List[builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuExternalKeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+class OpenTofuGcpKmsKeyProvider(
+    OpenTofuKeyProvider,
+    metaclass=jsii.JSIIMeta,
+    jsii_type="cdktn.OpenTofuGcpKmsKeyProvider",
+):
+    '''(experimental) Generates keys with Google Cloud KMS.
+
+    :stability: experimental
+    '''
+
+    def __init__(
+        self,
+        name: builtins.str,
+        *,
+        key_length: jsii.Number,
+        kms_encryption_key: builtins.str,
+        access_token: typing.Optional[builtins.str] = None,
+        additional_authenticated_data: typing.Optional[builtins.str] = None,
+        credentials: typing.Optional[builtins.str] = None,
+        impersonate_service_account: typing.Optional[builtins.str] = None,
+        impersonate_service_account_delegates: typing.Optional[typing.Sequence[builtins.str]] = None,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    ) -> None:
+        '''
+        :param name: - a name for the key provider, unique among ``gcp_kms`` key providers.
+        :param key_length: (experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+        :param kms_encryption_key: (experimental) The key's resource name, e.g. ``projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>``.
+        :param access_token: (experimental) An OAuth access token, in place of ``credentials``. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param additional_authenticated_data: (experimental) Additional authenticated data, in standard base64 and under 64 KiB, which decrypting needs too. Needs OpenTofu 1.13 or later. Default: - none
+        :param credentials: (experimental) A service account key file's path or contents. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param impersonate_service_account: (experimental) A service account to impersonate. Default: - none
+        :param impersonate_service_account_delegates: (experimental) The delegation chain for ``impersonateServiceAccount``. Default: - none
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__75f72e10ebc4d1531067bf59f660501dbe2234153a4db2c3f081fcbdb31a4ea3)
+            check_type(argname="argument name", value=name, expected_type=type_hints["name"])
+        config = OpenTofuGcpKmsKeyProviderConfig(
+            key_length=key_length,
+            kms_encryption_key=kms_encryption_key,
+            access_token=access_token,
+            additional_authenticated_data=additional_authenticated_data,
+            credentials=credentials,
+            impersonate_service_account=impersonate_service_account,
+            impersonate_service_account_delegates=impersonate_service_account_delegates,
+            encrypted_metadata_alias=encrypted_metadata_alias,
+        )
+
+        jsii.create(self.__class__, self, [name, config])
+
+
+@jsii.data_type(
+    jsii_type="cdktn.OpenTofuGcpKmsKeyProviderConfig",
+    jsii_struct_bases=[OpenTofuKeyProviderBaseConfig],
+    name_mapping={
+        "encrypted_metadata_alias": "encryptedMetadataAlias",
+        "key_length": "keyLength",
+        "kms_encryption_key": "kmsEncryptionKey",
+        "access_token": "accessToken",
+        "additional_authenticated_data": "additionalAuthenticatedData",
+        "credentials": "credentials",
+        "impersonate_service_account": "impersonateServiceAccount",
+        "impersonate_service_account_delegates": "impersonateServiceAccountDelegates",
+    },
+)
+class OpenTofuGcpKmsKeyProviderConfig(OpenTofuKeyProviderBaseConfig):
+    def __init__(
+        self,
+        *,
+        encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+        key_length: jsii.Number,
+        kms_encryption_key: builtins.str,
+        access_token: typing.Optional[builtins.str] = None,
+        additional_authenticated_data: typing.Optional[builtins.str] = None,
+        credentials: typing.Optional[builtins.str] = None,
+        impersonate_service_account: typing.Optional[builtins.str] = None,
+        impersonate_service_account_delegates: typing.Optional[typing.Sequence[builtins.str]] = None,
+    ) -> None:
+        '''(experimental) Configuration for {@link OpenTofuGcpKmsKeyProvider}.
+
+        Credentials come from the usual Google Cloud environment
+        variables and files unless they are set here; read secrets from a sensitive ``TerraformVariable``.
+
+        :param encrypted_metadata_alias: (experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider. Needs OpenTofu 1.9 or later. Default: - the key provider's type and name
+        :param key_length: (experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+        :param kms_encryption_key: (experimental) The key's resource name, e.g. ``projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>``.
+        :param access_token: (experimental) An OAuth access token, in place of ``credentials``. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param additional_authenticated_data: (experimental) Additional authenticated data, in standard base64 and under 64 KiB, which decrypting needs too. Needs OpenTofu 1.13 or later. Default: - none
+        :param credentials: (experimental) A service account key file's path or contents. Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file. Default: - from the environment
+        :param impersonate_service_account: (experimental) A service account to impersonate. Default: - none
+        :param impersonate_service_account_delegates: (experimental) The delegation chain for ``impersonateServiceAccount``. Default: - none
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__fd8ac9a7bb42c1d1de72a489a1bcb2d4850b413eb80b060fd20ab56563d81802)
+            check_type(argname="argument encrypted_metadata_alias", value=encrypted_metadata_alias, expected_type=type_hints["encrypted_metadata_alias"])
+            check_type(argname="argument key_length", value=key_length, expected_type=type_hints["key_length"])
+            check_type(argname="argument kms_encryption_key", value=kms_encryption_key, expected_type=type_hints["kms_encryption_key"])
+            check_type(argname="argument access_token", value=access_token, expected_type=type_hints["access_token"])
+            check_type(argname="argument additional_authenticated_data", value=additional_authenticated_data, expected_type=type_hints["additional_authenticated_data"])
+            check_type(argname="argument credentials", value=credentials, expected_type=type_hints["credentials"])
+            check_type(argname="argument impersonate_service_account", value=impersonate_service_account, expected_type=type_hints["impersonate_service_account"])
+            check_type(argname="argument impersonate_service_account_delegates", value=impersonate_service_account_delegates, expected_type=type_hints["impersonate_service_account_delegates"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "key_length": key_length,
+            "kms_encryption_key": kms_encryption_key,
+        }
+        if encrypted_metadata_alias is not None:
+            self._values["encrypted_metadata_alias"] = encrypted_metadata_alias
+        if access_token is not None:
+            self._values["access_token"] = access_token
+        if additional_authenticated_data is not None:
+            self._values["additional_authenticated_data"] = additional_authenticated_data
+        if credentials is not None:
+            self._values["credentials"] = credentials
+        if impersonate_service_account is not None:
+            self._values["impersonate_service_account"] = impersonate_service_account
+        if impersonate_service_account_delegates is not None:
+            self._values["impersonate_service_account_delegates"] = impersonate_service_account_delegates
+
+    @builtins.property
+    def encrypted_metadata_alias(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The key under which the key provider's metadata is stored, so that it survives renaming the key provider.
+
+        Needs
+        OpenTofu 1.9 or later.
+
+        :default: - the key provider's type and name
+
+        :stability: experimental
+        '''
+        result = self._values.get("encrypted_metadata_alias")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def key_length(self) -> jsii.Number:
+        '''(experimental) The length of the generated key in bytes, e.g. 32 for ``aes_gcm``.
+
+        :stability: experimental
+        '''
+        result = self._values.get("key_length")
+        assert result is not None, "Required property 'key_length' is missing"
+        return typing.cast(jsii.Number, result)
+
+    @builtins.property
+    def kms_encryption_key(self) -> builtins.str:
+        '''(experimental) The key's resource name, e.g. ``projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>``.
+
+        :stability: experimental
+        '''
+        result = self._values.get("kms_encryption_key")
+        assert result is not None, "Required property 'kms_encryption_key' is missing"
+        return typing.cast(builtins.str, result)
+
+    @builtins.property
+    def access_token(self) -> typing.Optional[builtins.str]:
+        '''(experimental) An OAuth access token, in place of ``credentials``.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("access_token")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def additional_authenticated_data(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Additional authenticated data, in standard base64 and under 64 KiB, which decrypting needs too.
+
+        Needs OpenTofu
+        1.13 or later.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("additional_authenticated_data")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def credentials(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A service account key file's path or contents.
+
+        Read it from a sensitive ``TerraformVariable``: a literal is written in plain text to the settings file.
+
+        :default: - from the environment
+
+        :stability: experimental
+        '''
+        result = self._values.get("credentials")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def impersonate_service_account(self) -> typing.Optional[builtins.str]:
+        '''(experimental) A service account to impersonate.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("impersonate_service_account")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def impersonate_service_account_delegates(
+        self,
+    ) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) The delegation chain for ``impersonateServiceAccount``.
+
+        :default: - none
+
+        :stability: experimental
+        '''
+        result = self._values.get("impersonate_service_account_delegates")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "OpenTofuGcpKmsKeyProviderConfig(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
 
 
 @jsii.data_type(
@@ -27627,6 +31476,19 @@ class TerraformDataSource(
             check_type(argname="argument x", value=x, expected_type=type_hints["x"])
         return typing.cast(builtins.bool, jsii.sinvoke(cls, "isTerraformDataSource", [x]))
 
+    @jsii.member(jsii_name="addDependsOn")
+    def add_depends_on(self, dependency: "ITerraformDependable") -> None:
+        '''(experimental) Adds a dependency on another element, rendered in ``depends_on`` after the existing entries of ``dependsOn``.
+
+        :param dependency: -
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__b798bfef2d7b00641486a3a5ccd2a06d360256e7939bc61955e625704ca40e07)
+            check_type(argname="argument dependency", value=dependency, expected_type=type_hints["dependency"])
+        return typing.cast(None, jsii.invoke(self, "addDependsOn", [dependency]))
+
     @jsii.member(jsii_name="getAnyMapAttribute")
     def get_any_map_attribute(
         self,
@@ -27752,6 +31614,22 @@ class TerraformDataSource(
             type_hints = cached_type_hints(_typecheckingstub__0b0436b711dcd2720449fcbe0743723e5b49162694730be5db99186922b5230c)
             check_type(argname="argument terraform_attribute", value=terraform_attribute, expected_type=type_hints["terraform_attribute"])
         return typing.cast(typing.Mapping[builtins.str, builtins.str], jsii.invoke(self, "getStringMapAttribute", [terraform_attribute]))
+
+    @jsii.member(jsii_name="instanceFqn")
+    def instance_fqn(
+        self,
+        key: typing.Union[builtins.str, jsii.Number],
+    ) -> builtins.str:
+        '''(experimental) Address of one instance of this data source when it was created with ``forEach`` or ``count``, usable wherever an ``fqn`` is, e.g. to reach an attribute of that instance with ``Fn.lookupNested(res.instanceFqn("key"), ["attr"])``, which renders ``data.type.id["key"].attr``. ``Fn.lookupNested(res.fqn, ["key", "attr"])`` would render ``data.type.id.key.attr``, which Terraform rejects for ``for_each``.
+
+        :param key: the ``for_each`` key (string) or ``count`` index (number); may be a token, in which case it renders as ``data.type.id[<expression>]``
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__2ccaa5978d4bd72941fdb11b40c2f1ce3852f459d232d5c53f90962872042016)
+            check_type(argname="argument key", value=key, expected_type=type_hints["key"])
+        return typing.cast(builtins.str, jsii.invoke(self, "instanceFqn", [key]))
 
     @jsii.member(jsii_name="interpolationForAttribute")
     def interpolation_for_attribute(
@@ -30165,6 +34043,7 @@ __all__ = [
     "IAsset",
     "IAssetBundler",
     "IAssetPackaging",
+    "IForeignTokenResolver",
     "IFragmentConcatenator",
     "IIgnoreStrategy",
     "IImportableConfig",
@@ -30212,6 +34091,35 @@ __all__ = [
     "NumberMapList",
     "NumberMapMap",
     "Op",
+    "OpenTofuAesGcmMethod",
+    "OpenTofuAesGcmMethodConfig",
+    "OpenTofuAwsKmsAssumeRoleConfig",
+    "OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig",
+    "OpenTofuAwsKmsEndpointsConfig",
+    "OpenTofuAwsKmsKeyProvider",
+    "OpenTofuAwsKmsKeyProviderConfig",
+    "OpenTofuAzureVaultKeyProvider",
+    "OpenTofuAzureVaultKeyProviderConfig",
+    "OpenTofuEncryption",
+    "OpenTofuEncryptionConfig",
+    "OpenTofuEncryptionMethod",
+    "OpenTofuEncryptionRemoteStateSource",
+    "OpenTofuEncryptionRemoteStateTarget",
+    "OpenTofuEncryptionTarget",
+    "OpenTofuEncryptionWithKeysOptions",
+    "OpenTofuExternalKeyProvider",
+    "OpenTofuExternalKeyProviderConfig",
+    "OpenTofuExternalMethod",
+    "OpenTofuExternalMethodConfig",
+    "OpenTofuGcpKmsKeyProvider",
+    "OpenTofuGcpKmsKeyProviderConfig",
+    "OpenTofuKeyProvider",
+    "OpenTofuKeyProviderBaseConfig",
+    "OpenTofuOpenBaoKeyProvider",
+    "OpenTofuOpenBaoKeyProviderConfig",
+    "OpenTofuPbkdf2KeyProvider",
+    "OpenTofuPbkdf2KeyProviderConfig",
+    "OpenTofuUnencryptedMethod",
     "OssAssumeRole",
     "OssBackend",
     "OssBackendConfig",
@@ -31410,6 +35318,31 @@ def _typecheckingstub__48fc437143c216b0e0b12970decc48ef59cf9c66c38c3b9962300ce64
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__a738cce86c9ab59b555beec3feb749dfabc1c12d44c23dad76138d2664fe5017(
+    value: typing.Sequence[typing.Any],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__0ea271712f991ca131a6399a26d3cf6e69b22674409b0394d779dc21af3f6875(
+    value: jsii.Number,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__5846f97946bc7a48ddd6358604d5adb0503158c34ffcd71785a1eeeb52b06e30(
+    value: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c20640aa162b9e2a9b0a8135c773899de6b9dfcc584ae8e1f3b40349ef83ba37(
+    value: typing.Any,
+    context: IResolveContext,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__0524e3980277b204376778b01f8296df52f017fa2aa7cac9d5ee6ccc7e021fd1(
     left: typing.Any,
     right: typing.Any,
@@ -31479,6 +35412,12 @@ def _typecheckingstub__224ad1fad2cc9448fafe9c54ba4fcf2d0d30df4dbc92af846f48f04aa
     pass
 
 def _typecheckingstub__57649b2d58965efe4844ab6a3583cfe01431a6274584587137289ce9bb1fff6e(
+    value: typing.Optional[builtins.bool],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__f2702869602192c0b2ead7707115e532555851aa3b566e209ab5c5e2ba53fbb2(
     value: typing.Optional[builtins.bool],
 ) -> None:
     """Type checking stubs"""
@@ -32011,6 +35950,262 @@ def _typecheckingstub__367888dc27094c2253e94bbe0bd3a4b42c9fe599ddd447acfa75591e8
 def _typecheckingstub__932d8b82493b130202229f6b4ac14fe2afa8cf77bf5420a78b2ead74aac8e5c1(
     left: typing.Any,
     right: typing.Any,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__af7f1cf33d712bfb0e80667a31cdcc31880ae9b03d6d866d566b843f03bd71e2(
+    *,
+    keys: OpenTofuKeyProvider,
+    aad: typing.Optional[typing.Sequence[jsii.Number]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__4f92b7924723e9a496dfc84004aad51c0d6c2a6013d178db7acf4986eb503105(
+    *,
+    role_arn: builtins.str,
+    duration: typing.Optional[builtins.str] = None,
+    external_id: typing.Optional[builtins.str] = None,
+    policy: typing.Optional[builtins.str] = None,
+    policy_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
+    session_name: typing.Optional[builtins.str] = None,
+    tags: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    transitive_tag_keys: typing.Optional[typing.Sequence[builtins.str]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9a41f7c9c62a97d0d79966f1b50c87c6c718b2d0509e3651f5abd9b42765d1ab(
+    *,
+    duration: typing.Optional[builtins.str] = None,
+    policy: typing.Optional[builtins.str] = None,
+    policy_arns: typing.Optional[typing.Sequence[builtins.str]] = None,
+    role_arn: typing.Optional[builtins.str] = None,
+    session_name: typing.Optional[builtins.str] = None,
+    web_identity_token: typing.Optional[builtins.str] = None,
+    web_identity_token_file: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__d6f44b3f01060e6951c25b6c26527012625b17d63ed5556619b4f403a1c248e7(
+    *,
+    iam: typing.Optional[builtins.str] = None,
+    sts: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__9c18ba82566bb999efbe04eab9664a842028c29cf6bf21382a53a4ca2e9fdb61(
+    scope: _constructs_77d1e7e8.Construct,
+    id: builtins.str,
+    *,
+    plan: typing.Optional[typing.Union[OpenTofuEncryptionTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+    remote_state: typing.Optional[typing.Union[OpenTofuEncryptionRemoteStateTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+    remote_state_sources: typing.Optional[typing.Sequence[typing.Union[OpenTofuEncryptionRemoteStateSource, typing.Dict[builtins.str, typing.Any]]]] = None,
+    state: typing.Optional[typing.Union[OpenTofuEncryptionTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__0fcfc102a782c93fcdfce2aa9de6a08c203ad28eb22ebe8c95c2512efb085ced(
+    x: typing.Any,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__b636ca376bf4db58bbd7988332fcee4177fe12f2f6f7ed5937b618194ffb9eb4(
+    scope: _constructs_77d1e7e8.Construct,
+    id: builtins.str,
+    *,
+    keys: OpenTofuKeyProvider,
+    migrate_from_unencrypted: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__7597f0e573a80c10e26a799838298244d4e76d1bb370882bd3bd3ce9a598ab56(
+    value: typing.Optional[OpenTofuEncryptionTarget],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__68e5f84d2129c650c6397ec6f84bbe34f91584ff21b49a6bc3a3be3e5f0e7bb1(
+    value: typing.Optional[OpenTofuEncryptionRemoteStateTarget],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__2bea9b26a5d056595e76e6ba8463bb4545f4e585b2eafe60df3b33d2190c64cd(
+    value: typing.Optional[OpenTofuEncryptionTarget],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__8edfad08816cec361df423e2ac61e3eca53a244d5ebc7caa3ec5c4733899c375(
+    *,
+    plan: typing.Optional[typing.Union[OpenTofuEncryptionTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+    remote_state: typing.Optional[typing.Union[OpenTofuEncryptionRemoteStateTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+    remote_state_sources: typing.Optional[typing.Sequence[typing.Union[OpenTofuEncryptionRemoteStateSource, typing.Dict[builtins.str, typing.Any]]]] = None,
+    state: typing.Optional[typing.Union[OpenTofuEncryptionTarget, typing.Dict[builtins.str, typing.Any]]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__ba65be6add70591ffa97f58c1eb8bd92d440cb4e9de7dd4670b33942e7c300b5(
+    type: builtins.str,
+    name: builtins.str,
+    config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__2260936ce35f1d97876aea39849e69e2c90ae3bc63e14310c90022b557ea1228(
+    type: builtins.str,
+    name: builtins.str,
+    config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__1e7b5dddb712b07eab05b0dc708faee34e12d42d37c8d12d8850dd53920d737e(
+    type: builtins.str,
+    name: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__1fb0c1e65a0f342424cd8a969158893f63b50b510295a7e7b7b2fc020968feb2(
+    *,
+    method: OpenTofuEncryptionMethod,
+    fallback: typing.Optional[OpenTofuEncryptionMethod] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__dee5d522c3f773db45eea23548e94cc19f712c80fb74a40ddf17437069c4d26d(
+    *,
+    method: OpenTofuEncryptionMethod,
+    fallback: typing.Optional[OpenTofuEncryptionMethod] = None,
+    enforced: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__f6225ae9526d9e609ba2d6f6db1f68cc339468f0813c8537f8ba6b66eb2986bf(
+    *,
+    keys: OpenTofuKeyProvider,
+    migrate_from_unencrypted: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__fbd5ee74ca89d481efea1e4f610c8e33f5ea8c35219464d1b4a9f42159a49b96(
+    name: builtins.str,
+    *,
+    decrypt_command: typing.Sequence[builtins.str],
+    encrypt_command: typing.Sequence[builtins.str],
+    keys: typing.Optional[OpenTofuKeyProvider] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__6583cccd77fa8dd21cc30ead9c950d5e005630f6c5c1e281477d776eed3826c1(
+    *,
+    decrypt_command: typing.Sequence[builtins.str],
+    encrypt_command: typing.Sequence[builtins.str],
+    keys: typing.Optional[OpenTofuKeyProvider] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__d66afc884e26d57755e6f0af7964e9582352155598dfb7c7ebaf7fbc9859aa7f(
+    type: builtins.str,
+    name: builtins.str,
+    config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__77d27a3dc2ad468cab7b2d6304e388b9e13c5358cd77113353796b474b8f35ac(
+    type: builtins.str,
+    name: builtins.str,
+    config: typing.Optional[typing.Mapping[builtins.str, typing.Any]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__4dabeae2d99abf0d6bebd77bdff18343a80b4be34d16f3929b21b91e55916a6e(
+    type: builtins.str,
+    name: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__3fe421eabb2a180b8aea95599e9ebb41249be4d42a314e2cd7aa5a3622529082(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__ae7adaeda201b329af57380108d48702c9f0f051152a1c68e87afbe2d817863a(
+    name: builtins.str,
+    *,
+    key_name: builtins.str,
+    address: typing.Optional[builtins.str] = None,
+    associated_data: typing.Optional[builtins.str] = None,
+    key_length: typing.Optional[jsii.Number] = None,
+    token: typing.Optional[builtins.str] = None,
+    transit_engine_path: typing.Optional[builtins.str] = None,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c3e858bd1446da2bb2682d6762aea758a2e2902f34a93db174a78254e2b345f9(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    key_name: builtins.str,
+    address: typing.Optional[builtins.str] = None,
+    associated_data: typing.Optional[builtins.str] = None,
+    key_length: typing.Optional[jsii.Number] = None,
+    token: typing.Optional[builtins.str] = None,
+    transit_engine_path: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__7b8b63338a4f710f34482be09d3b4d83fdccb2dc3aa839d5e3217585d60a6ace(
+    name: builtins.str,
+    *,
+    chain: typing.Optional[OpenTofuKeyProvider] = None,
+    hash_function: typing.Optional[builtins.str] = None,
+    iterations: typing.Optional[jsii.Number] = None,
+    key_length: typing.Optional[jsii.Number] = None,
+    passphrase: typing.Optional[builtins.str] = None,
+    salt_length: typing.Optional[jsii.Number] = None,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__bc2b192c8a7f003a336a016553f861e4664b38c6e8e57fc717839d2e907906c3(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    chain: typing.Optional[OpenTofuKeyProvider] = None,
+    hash_function: typing.Optional[builtins.str] = None,
+    iterations: typing.Optional[jsii.Number] = None,
+    key_length: typing.Optional[jsii.Number] = None,
+    passphrase: typing.Optional[builtins.str] = None,
+    salt_length: typing.Optional[jsii.Number] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__ddaeb5510d6f69fc7f959a00a6c9ab1aa0ac6d4cf157812e8e1b619cab1654db(
+    name: builtins.str,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -32564,6 +36759,12 @@ def _typecheckingstub__89af5011aeb0d525c27f9891748518954fdb1b684d2d81a421e2dd0bc
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__769367aaa667adb970d853781f352b58e5955d4422a733631021982c70fc1951(
+    dependency: ITerraformDependable,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__7c543fdeec13e04706634a6e1e0e2f4f90e0f94fddb831e1e6987aef6ecc4d46(
     terraform_attribute: builtins.str,
 ) -> None:
@@ -32838,6 +37039,12 @@ def _typecheckingstub__453f55919a014c6d4e1928655313b12ae89cf53fcb1f7c930e6a341ba
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__258156061651f5396153e80f105f785f79c22969fde57ac59795da6284efb37a(
+    dependency: ITerraformDependable,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__12185f792feee97ba778dd08b9bd26dcddf88d78ec3e491fe6c18558242c041b(
     provider: typing.Union[TerraformProvider, typing.Union[TerraformModuleProvider, typing.Dict[builtins.str, typing.Any]]],
 ) -> None:
@@ -33067,6 +37274,12 @@ def _typecheckingstub__215ab21290894e9bba753ea4baa29eb2592399af5b9bcb2d853052a95
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__c9748ace200392248fd05a29b795f8c00ac44273435ddcfeb231ebb2d2efd784(
+    dependency: ITerraformDependable,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__6f7d58e634b75d866454f3d7cfe9a1b337e6431d6dd93859da0c137db16de724(
     move_target: builtins.str,
 ) -> None:
@@ -33130,6 +37343,12 @@ def _typecheckingstub__23e4db389600107ebb9296c22bc0007605bf434b0ea027e55d90b14a4
 def _typecheckingstub__d2f3e263f8c68f23cc9c5efc4581cf7cf544ba047f89df517b1543688e7b9ea3(
     id: builtins.str,
     provider: typing.Optional[TerraformProvider] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__3edbde4c4196f9502c115bb4d91b11904a573364bdc2e6a2c4885ad65923fbda(
+    key: typing.Union[builtins.str, jsii.Number],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -33233,6 +37452,7 @@ def _typecheckingstub__85e7052f901655028aa9095e8bd03e504ea17544341294c06021c0167
 def _typecheckingstub__407af3a931e3f84f33b666437dafcdf0ddc238de72b1b2b2a672009ed577428e(
     *,
     create_before_destroy: typing.Optional[builtins.bool] = None,
+    destroy: typing.Optional[builtins.bool] = None,
     ignore_changes: typing.Optional[typing.Union[typing.Sequence[builtins.str], builtins.str]] = None,
     postcondition: typing.Optional[typing.Sequence[typing.Union[Postcondition, typing.Dict[builtins.str, typing.Any]]]] = None,
     precondition: typing.Optional[typing.Sequence[typing.Union[Precondition, typing.Dict[builtins.str, typing.Any]]]] = None,
@@ -33616,6 +37836,12 @@ def _typecheckingstub__2b1e3dd401bbec2c668fc76635fe5144d07edfe88c6f582e4003cf3c2
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__e1b5d6aad5dc615a12bac25ac20195653758a5506a02da58595d9e4155483487(
+    resolver: IForeignTokenResolver,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__b2e20c09b2c2c3be7b7941486816bd2168fe3cc67c66761ee9e115c8ba72b837(
     obj: typing.Any,
     *,
@@ -33664,6 +37890,12 @@ def _typecheckingstub__50ad8a3aed96e8c9e263262e3602136d6207fe84c51dd837dde4b5853
 
 def _typecheckingstub__302830f1188af486903646901f86420db21828660a2fb8cc252422c599146208(
     x: jsii.Number,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__16ddb75f03babc449da938862aab8a9b24d2d4afdaf7e12bf8c0c3fb211420db(
+    resolver: IForeignTokenResolver,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -34994,6 +39226,211 @@ def _typecheckingstub__2226bdf009964e1e76d0abd38167c0b3b45fc6d84c6cf0000b799d467
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__739fba080c8264189f4c0c6deb060817f330590a2efafcfb4fd011bc012616cc(
+    name: builtins.str,
+    *,
+    keys: OpenTofuKeyProvider,
+    aad: typing.Optional[typing.Sequence[jsii.Number]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__4b94b391cc464870ed8fe068e6e400118566cdd52d0d7a9d930fb9f8abe2b264(
+    name: builtins.str,
+    *,
+    key_spec: builtins.str,
+    kms_key_id: builtins.str,
+    access_key: typing.Optional[builtins.str] = None,
+    allowed_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    assume_role: typing.Optional[typing.Union[OpenTofuAwsKmsAssumeRoleConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    assume_role_with_web_identity: typing.Optional[typing.Union[OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    custom_ca_bundle: typing.Optional[builtins.str] = None,
+    ec2_metadata_service_endpoint: typing.Optional[builtins.str] = None,
+    ec2_metadata_service_endpoint_mode: typing.Optional[builtins.str] = None,
+    encryption_context: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    endpoints: typing.Optional[typing.Union[OpenTofuAwsKmsEndpointsConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    forbidden_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    http_proxy: typing.Optional[builtins.str] = None,
+    https_proxy: typing.Optional[builtins.str] = None,
+    insecure: typing.Optional[builtins.bool] = None,
+    max_retries: typing.Optional[jsii.Number] = None,
+    no_proxy: typing.Optional[builtins.str] = None,
+    profile: typing.Optional[builtins.str] = None,
+    region: typing.Optional[builtins.str] = None,
+    retry_mode: typing.Optional[builtins.str] = None,
+    secret_key: typing.Optional[builtins.str] = None,
+    shared_config_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+    shared_credentials_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+    skip_credentials_validation: typing.Optional[builtins.bool] = None,
+    skip_metadata_api_check: typing.Optional[builtins.bool] = None,
+    skip_requesting_account_id: typing.Optional[builtins.bool] = None,
+    sts_region: typing.Optional[builtins.str] = None,
+    token: typing.Optional[builtins.str] = None,
+    use_dualstack_endpoint: typing.Optional[builtins.bool] = None,
+    use_fips_endpoint: typing.Optional[builtins.bool] = None,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__c047a896c6380619c4e4ed310ecdf3d182abb5e8c8ef49470101be0fe53b445b(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    key_spec: builtins.str,
+    kms_key_id: builtins.str,
+    access_key: typing.Optional[builtins.str] = None,
+    allowed_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    assume_role: typing.Optional[typing.Union[OpenTofuAwsKmsAssumeRoleConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    assume_role_with_web_identity: typing.Optional[typing.Union[OpenTofuAwsKmsAssumeRoleWithWebIdentityConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    custom_ca_bundle: typing.Optional[builtins.str] = None,
+    ec2_metadata_service_endpoint: typing.Optional[builtins.str] = None,
+    ec2_metadata_service_endpoint_mode: typing.Optional[builtins.str] = None,
+    encryption_context: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None,
+    endpoints: typing.Optional[typing.Union[OpenTofuAwsKmsEndpointsConfig, typing.Dict[builtins.str, typing.Any]]] = None,
+    forbidden_account_ids: typing.Optional[typing.Sequence[builtins.str]] = None,
+    http_proxy: typing.Optional[builtins.str] = None,
+    https_proxy: typing.Optional[builtins.str] = None,
+    insecure: typing.Optional[builtins.bool] = None,
+    max_retries: typing.Optional[jsii.Number] = None,
+    no_proxy: typing.Optional[builtins.str] = None,
+    profile: typing.Optional[builtins.str] = None,
+    region: typing.Optional[builtins.str] = None,
+    retry_mode: typing.Optional[builtins.str] = None,
+    secret_key: typing.Optional[builtins.str] = None,
+    shared_config_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+    shared_credentials_files: typing.Optional[typing.Sequence[builtins.str]] = None,
+    skip_credentials_validation: typing.Optional[builtins.bool] = None,
+    skip_metadata_api_check: typing.Optional[builtins.bool] = None,
+    skip_requesting_account_id: typing.Optional[builtins.bool] = None,
+    sts_region: typing.Optional[builtins.str] = None,
+    token: typing.Optional[builtins.str] = None,
+    use_dualstack_endpoint: typing.Optional[builtins.bool] = None,
+    use_fips_endpoint: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__fce4b52b22077068a70433e2c9cf6ab4c9c669cbf763a136bc76a4d4f15d24e6(
+    name: builtins.str,
+    *,
+    key_length: jsii.Number,
+    vault_key_name: builtins.str,
+    vault_uri: builtins.str,
+    client_certificate: typing.Optional[builtins.str] = None,
+    client_certificate_password: typing.Optional[builtins.str] = None,
+    client_certificate_path: typing.Optional[builtins.str] = None,
+    client_id: typing.Optional[builtins.str] = None,
+    client_id_file_path: typing.Optional[builtins.str] = None,
+    client_secret: typing.Optional[builtins.str] = None,
+    client_secret_file_path: typing.Optional[builtins.str] = None,
+    environment: typing.Optional[builtins.str] = None,
+    metadata_host: typing.Optional[builtins.str] = None,
+    msi_endpoint: typing.Optional[builtins.str] = None,
+    oidc_request_token: typing.Optional[builtins.str] = None,
+    oidc_request_url: typing.Optional[builtins.str] = None,
+    oidc_token: typing.Optional[builtins.str] = None,
+    oidc_token_file_path: typing.Optional[builtins.str] = None,
+    subscription_id: typing.Optional[builtins.str] = None,
+    symmetric: typing.Optional[builtins.bool] = None,
+    symmetric_key_size: typing.Optional[jsii.Number] = None,
+    tenant_id: typing.Optional[builtins.str] = None,
+    use_aks_workload_identity: typing.Optional[builtins.bool] = None,
+    use_cli: typing.Optional[builtins.bool] = None,
+    use_msi: typing.Optional[builtins.bool] = None,
+    use_oidc: typing.Optional[builtins.bool] = None,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__df9d64c0f7c3f12394caf0d78e3a35bb51b924a5e64813e14614a9352f0e9816(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    key_length: jsii.Number,
+    vault_key_name: builtins.str,
+    vault_uri: builtins.str,
+    client_certificate: typing.Optional[builtins.str] = None,
+    client_certificate_password: typing.Optional[builtins.str] = None,
+    client_certificate_path: typing.Optional[builtins.str] = None,
+    client_id: typing.Optional[builtins.str] = None,
+    client_id_file_path: typing.Optional[builtins.str] = None,
+    client_secret: typing.Optional[builtins.str] = None,
+    client_secret_file_path: typing.Optional[builtins.str] = None,
+    environment: typing.Optional[builtins.str] = None,
+    metadata_host: typing.Optional[builtins.str] = None,
+    msi_endpoint: typing.Optional[builtins.str] = None,
+    oidc_request_token: typing.Optional[builtins.str] = None,
+    oidc_request_url: typing.Optional[builtins.str] = None,
+    oidc_token: typing.Optional[builtins.str] = None,
+    oidc_token_file_path: typing.Optional[builtins.str] = None,
+    subscription_id: typing.Optional[builtins.str] = None,
+    symmetric: typing.Optional[builtins.bool] = None,
+    symmetric_key_size: typing.Optional[jsii.Number] = None,
+    tenant_id: typing.Optional[builtins.str] = None,
+    use_aks_workload_identity: typing.Optional[builtins.bool] = None,
+    use_cli: typing.Optional[builtins.bool] = None,
+    use_msi: typing.Optional[builtins.bool] = None,
+    use_oidc: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__50f58560ae36cc6a40d67160a6d913f8b80583d280750bd4b6dc8f7bc8643e73(
+    *,
+    method: OpenTofuEncryptionMethod,
+    fallback: typing.Optional[OpenTofuEncryptionMethod] = None,
+    data_source: typing.Optional[TerraformRemoteState] = None,
+    from_stack: typing.Optional[TerraformStack] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__65762da13ccbde453307979fc16a23546eceaf5ad50df69b89d5ac595fcb10ad(
+    name: builtins.str,
+    *,
+    command: typing.Sequence[builtins.str],
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__086e957d7597ca8ef80878143f25d808c94c71a7c423d266837f79435aaf7491(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    command: typing.Sequence[builtins.str],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__75f72e10ebc4d1531067bf59f660501dbe2234153a4db2c3f081fcbdb31a4ea3(
+    name: builtins.str,
+    *,
+    key_length: jsii.Number,
+    kms_encryption_key: builtins.str,
+    access_token: typing.Optional[builtins.str] = None,
+    additional_authenticated_data: typing.Optional[builtins.str] = None,
+    credentials: typing.Optional[builtins.str] = None,
+    impersonate_service_account: typing.Optional[builtins.str] = None,
+    impersonate_service_account_delegates: typing.Optional[typing.Sequence[builtins.str]] = None,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__fd8ac9a7bb42c1d1de72a489a1bcb2d4850b413eb80b060fd20ab56563d81802(
+    *,
+    encrypted_metadata_alias: typing.Optional[builtins.str] = None,
+    key_length: jsii.Number,
+    kms_encryption_key: builtins.str,
+    access_token: typing.Optional[builtins.str] = None,
+    additional_authenticated_data: typing.Optional[builtins.str] = None,
+    credentials: typing.Optional[builtins.str] = None,
+    impersonate_service_account: typing.Optional[builtins.str] = None,
+    impersonate_service_account_delegates: typing.Optional[typing.Sequence[builtins.str]] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__e711777cba24fbe9d48a70e7c4344d7b32b0f81a58f544e556de4a4ebee968be(
     *,
     condition: typing.Any,
@@ -35118,6 +39555,12 @@ def _typecheckingstub__a1b28d14493d7002b4cbf3fb3200b1225371de6afb8c6c0d521d64d6c
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__b798bfef2d7b00641486a3a5ccd2a06d360256e7939bc61955e625704ca40e07(
+    dependency: ITerraformDependable,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__e3aadb8603d69b1252968369f03f73ae0ae285de3341bacf20b420f020b74ae0(
     terraform_attribute: builtins.str,
 ) -> None:
@@ -35168,6 +39611,12 @@ def _typecheckingstub__41eb4eb085b596cf5ccb672a093ae636054480e7da7ee0cbf39869fee
 
 def _typecheckingstub__0b0436b711dcd2720449fcbe0743723e5b49162694730be5db99186922b5230c(
     terraform_attribute: builtins.str,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__2ccaa5978d4bd72941fdb11b40c2f1ce3852f459d232d5c53f90962872042016(
+    key: typing.Union[builtins.str, jsii.Number],
 ) -> None:
     """Type checking stubs"""
     pass
@@ -35799,5 +40248,5 @@ def _typecheckingstub__0930e68f78776f6767a34b896806a2c7f0841f069ff5f5b3f5b121add
     """Type checking stubs"""
     pass
 
-for cls in [IAnyProducer, IAspect, IAsset, IAssetBundler, IAssetPackaging, IFragmentConcatenator, IIgnoreStrategy, IImportableConfig, IInterpolatingParent, IListProducer, IManifest, INumberProducer, IPostProcessor, IRemoteWorkspace, IResolvable, IResolveContext, IResource, IResourceConstructor, IScopeCallback, IStackSynthesizer, IStringProducer, ISynthesisSession, ITerraformAddressable, ITerraformDependable, ITerraformEphemeralResource, ITerraformIterator, ITerraformResource, ITokenMapper, ITokenResolver]:
+for cls in [IAnyProducer, IAspect, IAsset, IAssetBundler, IAssetPackaging, IForeignTokenResolver, IFragmentConcatenator, IIgnoreStrategy, IImportableConfig, IInterpolatingParent, IListProducer, IManifest, INumberProducer, IPostProcessor, IRemoteWorkspace, IResolvable, IResolveContext, IResource, IResourceConstructor, IScopeCallback, IStackSynthesizer, IStringProducer, ISynthesisSession, ITerraformAddressable, ITerraformDependable, ITerraformEphemeralResource, ITerraformIterator, ITerraformResource, ITokenMapper, ITokenResolver]:
     typing.cast(typing.Any, cls).__protocol_attrs__ = typing.cast(typing.Any, cls).__protocol_attrs__ - set(['__jsii_proxy_class__', '__jsii_type__'])

@@ -69,6 +69,21 @@ CS_MIRROR(TkvRcArgs, CsHostRcArgs, page_size);
 CS_MIRROR(TkvRcArgs, CsHostRcArgs, page_stride);
 CS_MIRROR(TkvRcArgs, CsHostRcArgs, n_rows);
 CS_MIRROR(TkvRcArgs, CsHostRcArgs, counters);
+CS_MIRROR(TkvRcArgs, CsHostRcArgs, pre);
+static_assert(sizeof(TkvPrcArgs) == sizeof(CsHostPrcArgs)
+                  && alignof(TkvPrcArgs) == alignof(CsHostPrcArgs),
+              "CsHostPrcArgs does not mirror TkvPrcArgs");
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, rc);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, mats_k);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, mats_v);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, key);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, value);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, key_tok_stride);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, value_tok_stride);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, k_rot_out);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, v_rot_out);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, rows);
+CS_MIRROR(TkvPrcArgs, CsHostPrcArgs, kv_ctas);
 static_assert(sizeof(TqOscarRowAddr) == sizeof(CsHostOscarRowAddr),
               "CsHostOscarRowAddr does not mirror TqOscarRowAddr");
 CS_MIRROR(TqOscarRowAddr, CsHostOscarRowAddr, inner);
@@ -87,6 +102,7 @@ CS_MIRROR(TqOscarProblem, CsHostOscarProblem, num_heads);
 CS_MIRROR(TqOscarProblem, CsHostOscarProblem, x_logical);
 CS_MIRROR(TqOscarProblem, CsHostOscarProblem, y_logical);
 CS_MIRROR(TqOscarProblem, CsHostOscarProblem, mat_group);
+CS_MIRROR(TqOscarProblem, CsHostOscarProblem, row_mult);
 static_assert(sizeof(TqOscarProblems) == sizeof(CsHostOscarProblems)
                   && alignof(TqOscarProblems) == alignof(CsHostOscarProblems),
               "CsHostOscarProblems does not mirror TqOscarProblems");
@@ -140,6 +156,9 @@ inline CsKernels cs_kernel_table()
     t.k[kCsOscarWide] = (const void*)tq_oscar_rotate_rows_wide_kernel<HEAD_DIM>;
     t.k[kCsRcRows] = (const void*)tkv_rotate_compress_kernel<HEAD_DIM, false>;
     t.k[kCsRcWide] = (const void*)tkv_rotate_compress_kernel<HEAD_DIM, true>;
+#if HEAD_DIM >= 64
+    t.k[kCsPrc] = (const void*)tkv_prefill_rotate_compress_kernel<HEAD_DIM>;
+#endif
 #endif
 #endif
     return t;

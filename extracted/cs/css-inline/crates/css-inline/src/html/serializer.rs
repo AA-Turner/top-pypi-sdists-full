@@ -2,17 +2,34 @@ use super::{
     attributes::Attributes,
     document::Document,
     node::{ElementData, NodeData, NodeId},
+    templates::{HiddenAttributes, Templates},
     variables::{
         contains_var, skip_comment, CssVariables, CustomProperties, DropDefinitions, NoVariables,
         VariableScope,
     },
     DocumentStyleMap, InliningMode,
 };
-use crate::{html::ElementStyleMap, parser, InlineError, Url};
+use crate::{html::ElementStyles, parser, InlineError, Url};
 use html5ever::{local_name, ns, tendril::StrTendril, LocalName, QualName};
-use memchr::{memchr, memchr3_iter, memmem};
+use memchr::{memchr, memchr2, memchr3, memchr3_iter, memmem};
 use smallvec::{smallvec, SmallVec};
-use std::io::Write;
+use std::{cell::Cell, io::Write};
+
+/// Which HTML attributes are added to repeat CSS for email clients that ignore it.
+#[derive(Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct AttributeConversions {
+    pub(crate) width: bool,
+    pub(crate) height: bool,
+    /// `bgcolor`, `align`, `valign`, `cellspacing` and `border`.
+    pub(crate) other: bool,
+}
+
+impl AttributeConversions {
+    fn any(self) -> bool {
+        self.width || self.height || self.other
+    }
+}
 
 /// Check if an element supports width/height HTML attributes.
 #[inline]
@@ -63,6 +80,7 @@ impl DimensionValue<'_> {
 #[allow(clippy::arithmetic_side_effects)]
 fn extract_dimension_value(value: &str, allow_percent: bool) -> Option<DimensionValue<'_>> {
     let value = value.trim();
+    let value = parser::strip_important(value).unwrap_or(value);
 
     if value.eq_ignore_ascii_case("auto") {
         return Some(DimensionValue::Auto);
@@ -98,27 +116,25 @@ fn extract_dimension_value(value: &str, allow_percent: bool) -> Option<Dimension
     let numeric_part = &value[..end];
     // Trim whitespace between number and unit (e.g., "100 px") for lenient parsing
     let unit_part = value[end..].trim();
-    // Strip `!important` suffix if present
-    let unit_part = parser::strip_important(unit_part).unwrap_or(unit_part);
 
-    match unit_part {
-        // Pixel values - strip the 'px' suffix
-        "" | "px" => Some(DimensionValue::Numeric(numeric_part)),
+    if unit_part.is_empty() || unit_part.eq_ignore_ascii_case("px") {
+        Some(DimensionValue::Numeric(numeric_part))
+    } else if unit_part == "%" && allow_percent {
         // Percentage - only allowed for table elements
-        "%" if allow_percent => Some(DimensionValue::Percent(numeric_part)),
-        // All other units are not supported
-        _ => None,
+        Some(DimensionValue::Percent(numeric_part))
+    } else {
+        None
     }
 }
 
 /// Find a style property value from stylesheet rules (not pre-existing inline styles).
 #[inline]
-fn find_style_value<'a>(styles: &'a ElementStyleMap<'_>, property: &str) -> Option<&'a str> {
+fn find_style_value<'a>(styles: ElementStyles<'a>, property: &str) -> Option<&'a str> {
     styles
         .iter()
         .rev()
-        .find(|(name, _, _)| *name == property)
-        .map(|(_, _, value)| *value)
+        .find(|(name, _)| name.eq_ignore_ascii_case(property))
+        .map(|(_, value)| value)
 }
 
 /// Find a property value in an element's inline `style` attribute (last declaration wins).
@@ -137,10 +153,7 @@ fn find_inline_style_value<'a>(style: &'a str, property: &str) -> Option<&'a str
 
 /// Pick the cascade-effective value between an inline `style` declaration and a stylesheet rule.
 /// Precedence (high to low): inline `!important`, stylesheet `!important`, inline, stylesheet.
-fn effective_dimension<'a>(
-    inline: Option<&'a str>,
-    stylesheet: Option<&'a str>,
-) -> Option<&'a str> {
+fn effective_value<'a>(inline: Option<&'a str>, stylesheet: Option<&'a str>) -> Option<&'a str> {
     let important = |v: &str| parser::strip_important(v).is_some();
     if inline.is_some_and(important) {
         inline
@@ -151,86 +164,175 @@ fn effective_dimension<'a>(
     }
 }
 
+/// A CSS value without `!important` and surrounding whitespace.
+fn plain_value(value: &str) -> &str {
+    let value = value.trim();
+    parser::strip_important(value).unwrap_or(value).trim()
+}
+
+/// The `bgcolor` for a `background-color`: a hex color, with `#abc` written as `#aabbcc` as some
+/// clients misread the short form, or a color name.
+fn color_attribute(value: &str) -> Option<String> {
+    let value = plain_value(value);
+    if let Some(hex) = value.strip_prefix('#') {
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        return match hex.len() {
+            3 => {
+                let mut color = String::with_capacity(7);
+                color.push('#');
+                for digit in hex.chars() {
+                    color.push(digit);
+                    color.push(digit);
+                }
+                Some(color)
+            }
+            6 => Some(value.to_string()),
+            _ => None,
+        };
+    }
+    let is_keyword = [
+        "transparent",
+        "currentcolor",
+        "inherit",
+        "initial",
+        "unset",
+        "revert",
+    ]
+    .iter()
+    .any(|keyword| value.eq_ignore_ascii_case(keyword));
+    (!value.is_empty() && !is_keyword && value.bytes().all(|byte| byte.is_ascii_alphabetic()))
+        .then(|| value.to_ascii_lowercase())
+}
+
+/// The keyword from `allowed` that `value` is.
+fn keyword<'k>(value: &str, allowed: &[&'k str]) -> Option<&'k str> {
+    let value = plain_value(value);
+    allowed
+        .iter()
+        .copied()
+        .find(|keyword| value.eq_ignore_ascii_case(keyword))
+}
+
+/// Whether a `margin` shorthand sets both horizontal margins to `auto`.
+fn centers_horizontally(margin: &str) -> bool {
+    let values: SmallVec<[&str; 4]> = plain_value(margin).split_ascii_whitespace().collect();
+    let (right, left) = match values.as_slice() {
+        [all] => (*all, *all),
+        [_, horizontal] | [_, horizontal, _] => (*horizontal, *horizontal),
+        [_, right, _, left] => (*right, *left),
+        _ => return false,
+    };
+    right.eq_ignore_ascii_case("auto") && left.eq_ignore_ascii_case("auto")
+}
+
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn serialize_to<'a, W: Write>(
-    document: &Document,
+    document: &Document<'_>,
     writer: &mut W,
     styles: DocumentStyleMap<'a>,
     keep_style_tags: bool,
     keep_link_tags: bool,
     minify_css: bool,
-    at_rules: Option<&String>,
+    head_style: Option<&HeadStyle>,
     mode: InliningMode,
-    apply_width_attributes: bool,
-    apply_height_attributes: bool,
+    attributes: AttributeConversions,
     keep_classes: bool,
     keep_ids: bool,
+    keep_important: bool,
     rewrite_urls_against: Option<&'a Url>,
     variables: CssVariables,
-) -> Result<(), InlineError> {
+) -> Result<bool, InlineError> {
     let sink = Sink::new(
         document,
         NodeId::document_id(),
         keep_style_tags,
         keep_link_tags,
         minify_css,
-        at_rules,
+        head_style,
         mode,
-        apply_width_attributes,
-        apply_height_attributes,
+        attributes,
         keep_classes,
         keep_ids,
     );
     match variables {
         CssVariables::Keep => {
-            let mut ser = HtmlSerializer::new(writer, styles, NoVariables, rewrite_urls_against);
-            sink.serialize(&mut ser)
-        }
-        CssVariables::Drop => {
-            let mut ser =
-                HtmlSerializer::new(writer, styles, DropDefinitions, rewrite_urls_against);
-            sink.serialize(&mut ser)
-        }
-        CssVariables::Resolve => {
             let mut ser = HtmlSerializer::new(
                 writer,
                 styles,
-                CustomProperties::default(),
+                NoVariables,
                 rewrite_urls_against,
+                keep_important,
+                document.escape_markup,
             );
-            sink.serialize(&mut ser)
+            sink.serialize(&mut ser)?;
+        }
+        CssVariables::Drop => {
+            let mut ser = HtmlSerializer::new(
+                writer,
+                styles,
+                DropDefinitions,
+                rewrite_urls_against,
+                keep_important,
+                document.escape_markup,
+            );
+            sink.serialize(&mut ser)?;
+        }
+        CssVariables::Resolve(registered) => {
+            let mut variables = CustomProperties::default();
+            variables.register(&registered);
+            let mut ser = HtmlSerializer::new(
+                writer,
+                styles,
+                variables,
+                rewrite_urls_against,
+                keep_important,
+                document.escape_markup,
+            );
+            sink.serialize(&mut ser)?;
         }
     }
+    Ok(sink.removed_link.get())
+}
+
+/// A new `<style>` tag in `<head>`.
+#[derive(Debug)]
+pub(crate) enum HeadStyle {
+    /// Written as the first child of `<head>`.
+    First(String),
+    /// Written as the last child of `<head>`.
+    Last(String),
 }
 
 /// Intermediary structure for serializing an HTML document.
 #[allow(clippy::struct_excessive_bools)]
 struct Sink<'a> {
-    document: &'a Document,
+    document: &'a Document<'a>,
     node: NodeId,
     keep_style_tags: bool,
     keep_link_tags: bool,
     minify_css: bool,
-    at_rules: Option<&'a String>,
+    head_style: Option<&'a HeadStyle>,
     inlining_mode: InliningMode,
-    apply_width_attributes: bool,
-    apply_height_attributes: bool,
+    attributes: AttributeConversions,
     keep_classes: bool,
     keep_ids: bool,
+    /// Whether a `<link rel="stylesheet">` tag was left out.
+    removed_link: Cell<bool>,
 }
 
 impl<'a> Sink<'a> {
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     fn new(
-        document: &'a Document,
+        document: &'a Document<'a>,
         node: NodeId,
         keep_style_tags: bool,
         keep_link_tags: bool,
         minify_css: bool,
-        at_rules: Option<&'a String>,
+        head_style: Option<&'a HeadStyle>,
         inlining_mode: InliningMode,
-        apply_width_attributes: bool,
-        apply_height_attributes: bool,
+        attributes: AttributeConversions,
         keep_classes: bool,
         keep_ids: bool,
     ) -> Sink<'a> {
@@ -240,44 +342,26 @@ impl<'a> Sink<'a> {
             keep_style_tags,
             keep_link_tags,
             minify_css,
-            at_rules,
+            head_style,
             inlining_mode,
-            apply_width_attributes,
-            apply_height_attributes,
+            attributes,
             keep_classes,
             keep_ids,
+            removed_link: Cell::new(false),
         }
     }
     #[inline]
-    fn for_node(&self, node: NodeId) -> Sink<'a> {
-        Sink::new(
-            self.document,
-            node,
-            self.keep_style_tags,
-            self.keep_link_tags,
-            self.minify_css,
-            self.at_rules,
-            self.inlining_mode,
-            self.apply_width_attributes,
-            self.apply_height_attributes,
-            self.keep_classes,
-            self.keep_ids,
-        )
-    }
-    #[inline]
-    fn data(&self) -> &NodeData {
-        &self.document[self.node].data
-    }
-    #[inline]
-    fn should_skip_element(&self, element: &ElementData) -> bool {
+    fn should_skip_element(&self, node: NodeId, element: &ElementData) -> bool {
         if element.name.local == local_name!("style") {
             !self.keep_style_tags
                 && element.attributes.get_css_inline() != Some("keep")
-                && !self.document.is_kept_stylesheet(self.node)
+                && !self.document.is_kept_stylesheet(node)
         } else if element.name.local == local_name!("link")
             && element.attributes.get(local_name!("rel")) == Some("stylesheet")
         {
-            !self.keep_link_tags && !self.document.is_kept_stylesheet(self.node)
+            let removed = !self.keep_link_tags && !self.document.is_kept_stylesheet(node);
+            self.removed_link.set(self.removed_link.get() || removed);
+            removed
         } else if element.name.local == local_name!("html") {
             matches!(self.inlining_mode, InliningMode::Fragment)
         } else {
@@ -285,66 +369,111 @@ impl<'a> Sink<'a> {
         }
     }
 
-    fn serialize_children<W: Write, V: VariableScope>(
-        &self,
-        serializer: &mut HtmlSerializer<'_, W, V>,
-    ) -> Result<(), InlineError> {
-        for child in self.document.children(self.node) {
-            self.for_node(child).serialize(serializer)?;
-        }
-        Ok(())
-    }
-
+    /// Walk the tree with an explicit stack: deeply nested HTML would overflow the call stack.
     fn serialize<W: Write, V: VariableScope>(
         &self,
         serializer: &mut HtmlSerializer<'_, W, V>,
     ) -> Result<(), InlineError> {
-        match self.data() {
+        let mut open = Vec::new();
+        let mut next = Some(self.node);
+        loop {
+            let node = if let Some(node) = next {
+                if self.open(node, serializer)? {
+                    open.push(node);
+                    next = self.document[node].first_child;
+                    continue;
+                }
+                node
+            } else {
+                let Some(node) = open.pop() else {
+                    return Ok(());
+                };
+                if let NodeData::Element { element, .. } = &self.document[node].data {
+                    if element.name.local == local_name!("head") {
+                        if let Some(HeadStyle::Last(css)) = self.head_style {
+                            serializer.write_at_rules_style(css)?;
+                        }
+                    }
+                    serializer.end_elem(&element.name)?;
+                }
+                node
+            };
+            next = if open.is_empty() {
+                None
+            } else {
+                self.document[node].next_sibling
+            };
+        }
+    }
+
+    /// Write the start of `node`, or all of it if it has no children to write.
+    /// Returns whether its children and end tag come next.
+    fn open<W: Write, V: VariableScope>(
+        &self,
+        node: NodeId,
+        serializer: &mut HtmlSerializer<'_, W, V>,
+    ) -> Result<bool, InlineError> {
+        match &self.document[node].data {
             NodeData::Element {
                 element,
                 inlining_ignored,
             } => {
-                if self.should_skip_element(element) {
-                    return Ok(());
+                if self.should_skip_element(node, element) {
+                    return Ok(false);
                 }
 
-                let style_node_id = if *inlining_ignored {
-                    None
-                } else {
-                    Some(self.node)
-                };
+                let style_node_id = if *inlining_ignored { None } else { Some(node) };
 
                 serializer.start_elem(
                     &element.name,
                     &element.attributes,
                     style_node_id,
                     self.minify_css,
-                    self.apply_width_attributes,
-                    self.apply_height_attributes,
+                    self.attributes,
                     self.keep_classes,
                     self.keep_ids,
+                    self.document.templates.as_ref(),
                 )?;
 
                 if element.name.local == local_name!("head") {
-                    if let Some(at_rules) = &self.at_rules {
-                        if !at_rules.is_empty() {
-                            serializer.write_at_rules_style(at_rules)?;
+                    if let Some(HeadStyle::First(css)) = self.head_style {
+                        if !css.is_empty() {
+                            serializer.write_at_rules_style(css)?;
                         }
                     }
                 }
 
-                self.serialize_children(serializer)?;
-
-                serializer.end_elem(&element.name)?;
-                Ok(())
+                // The parser drops one newline right after these start tags, so a leading newline
+                // in the content needs another one in front to survive a re-parse.
+                if element.name.ns == ns!(html)
+                    && matches!(
+                        element.name.local,
+                        local_name!("pre") | local_name!("textarea") | local_name!("listing")
+                    )
+                {
+                    if let Some(NodeData::Text { text }) = self.document[node]
+                        .first_child
+                        .map(|child| &self.document[child].data)
+                    {
+                        if text.as_str(self.document.text_input()).starts_with('\n') {
+                            serializer.write_newline()?;
+                        }
+                    }
+                }
+                Ok(true)
             }
-            NodeData::Document => self.serialize_children(serializer),
-            NodeData::Doctype { name } => serializer.write_doctype(name),
-            NodeData::Text { text } => serializer.write_text(text),
-            NodeData::Comment { text } => serializer.write_comment(text),
-            NodeData::ProcessingInstruction { target, data } => {
-                serializer.write_processing_instruction(target, data)
-            }
+            NodeData::Document => Ok(true),
+            NodeData::Doctype { name } => serializer.write_doctype(name).map(|()| false),
+            NodeData::Text { text } => serializer
+                .write_text(
+                    text.as_str(self.document.text_input()),
+                    self.document.templates.as_ref(),
+                )
+                .map(|()| false),
+            NodeData::Comment { text } => serializer
+                .write_comment(text, self.document.templates.as_ref())
+                .map(|()| false),
+            NodeData::Template { text } => serializer.write_raw(text).map(|()| false),
         }
     }
 }
@@ -366,6 +495,9 @@ struct HtmlSerializer<'a, Wr: Write, V: VariableScope> {
     variables: V,
     rewrite_urls_against: Option<&'a Url>,
     css_buffer: Vec<u8>,
+    keep_important: bool,
+    /// Escape `<` and `>` in attribute values, and `&` too in `style` values.
+    escape_markup: bool,
 }
 
 impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
@@ -374,6 +506,8 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         styles: DocumentStyleMap<'a>,
         variables: V,
         rewrite_urls_against: Option<&'a Url>,
+        keep_important: bool,
+        escape_markup: bool,
     ) -> Self {
         let mut stack = Vec::with_capacity(8);
         stack.push(ElemInfo {
@@ -389,6 +523,8 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
             variables,
             rewrite_urls_against,
             css_buffer: Vec::new(),
+            keep_important,
+            escape_markup,
         }
     }
 
@@ -436,8 +572,183 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         Ok(())
     }
 
+    /// Write a space and the attribute name with its namespace prefix.
+    fn write_attribute_name(
+        &mut self,
+        name: &QualName,
+        templates: Option<&Templates>,
+    ) -> Result<(), InlineError> {
+        self.writer.write_all(b" ")?;
+        match name.ns {
+            ns!() => (),
+            ns!(xml) => self.writer.write_all(b"xml:")?,
+            ns!(xmlns) => {
+                if name.local != local_name!("xmlns") {
+                    self.writer.write_all(b"xmlns:")?;
+                }
+            }
+            ns!(xlink) => self.writer.write_all(b"xlink:")?,
+            _ => {
+                self.writer.write_all(b"unknown_namespace:")?;
+            }
+        }
+        let mut rest = &*name.local;
+        if let Some(templates) = templates {
+            while let Some((before, block, after)) = templates.split_text(rest) {
+                self.writer.write_all(before.as_bytes())?;
+                self.writer.write_all(block.as_bytes())?;
+                rest = after;
+            }
+        }
+        self.writer.write_all(rest.as_bytes())?;
+        Ok(())
+    }
+
+    /// Write a `style` attribute with the inlined declarations, followed by template code from the
+    /// original value, so the declarations it renders win.
+    fn write_merged_style(
+        &mut self,
+        inlined: &[u8],
+        template_style: Option<&str>,
+        rewrite_urls_against: Option<&Url>,
+        minify_css: bool,
+    ) -> Result<(), InlineError> {
+        // A quoted value keeps its quotes, as the template code inside may hold the other kind
+        let (quote, code) = match template_style {
+            Some(code) => {
+                let (quote, code) = unquote(code);
+                (quote, Some(code))
+            }
+            None => (b'"', None),
+        };
+        self.writer.write_all(b" style=")?;
+        self.writer.write_all(&[quote])?;
+        if quote == b'\'' {
+            let mut css = Vec::with_capacity(inlined.len());
+            match rewrite_urls_against {
+                Some(base) => write_css_with_absolute_urls(&mut css, inlined, base, true)?,
+                None => css.extend_from_slice(inlined),
+            }
+            for (index, part) in css.split(|byte| *byte == b'\'').enumerate() {
+                if index > 0 {
+                    self.writer.write_all(b"&#39;")?;
+                }
+                self.writer.write_all(part)?;
+            }
+        } else if let Some(base) = rewrite_urls_against {
+            write_css_with_absolute_urls(&mut self.writer, inlined, base, true)?;
+        } else {
+            self.writer.write_all(inlined)?;
+        }
+        if let Some(code) = code {
+            if minify_css {
+                self.writer.write_all(b";")?;
+            }
+            self.writer.write_all(code.as_bytes())?;
+        }
+        self.writer.write_all(&[quote])?;
+        Ok(())
+    }
+
+    /// Write an attribute value, with template code from placeholders the parser put there.
+    fn write_attribute_value_with_templates(
+        &mut self,
+        value: &str,
+        templates: Option<&Templates>,
+    ) -> Result<(), InlineError> {
+        let mut rest = value;
+        if let Some(templates) = templates {
+            while let Some((before, block, after)) = templates.split_text(rest) {
+                self.write_attributes(before)?;
+                self.writer.write_all(block.as_bytes())?;
+                rest = after;
+            }
+        }
+        self.write_attributes(rest)
+    }
+
+    /// Write the HTML attributes other than `width` and `height` that repeat the CSS of an
+    /// element, unless the element already has them.
+    fn write_converted_attributes(
+        &mut self,
+        name: &LocalName,
+        attrs: &Attributes,
+        hidden: HiddenAttributes,
+        style_attr: Option<&str>,
+        styles: Option<ElementStyles<'_>>,
+    ) -> Result<(), InlineError> {
+        let value = |property: &str| {
+            effective_value(
+                style_attr.and_then(|style| find_inline_style_value(style, property)),
+                styles.and_then(|styles| find_style_value(styles, property)),
+            )
+        };
+        let is_cell = matches!(
+            *name,
+            local_name!("tr") | local_name!("td") | local_name!("th")
+        );
+        let is_table = *name == local_name!("table");
+        let is_image = *name == local_name!("img");
+        if (is_table || is_cell) && !hidden.bgcolor && !attrs.contains(local_name!("bgcolor")) {
+            if let Some(color) = value("background-color").and_then(color_attribute) {
+                self.write_attribute(b"bgcolor", color.as_bytes())?;
+            }
+        }
+        if !hidden.align && !attrs.contains(local_name!("align")) {
+            let align = if is_table || is_image {
+                value("float")
+                    .and_then(|float| keyword(float, &["left", "right"]))
+                    .or_else(|| {
+                        value("margin")
+                            .is_some_and(centers_horizontally)
+                            .then_some("center")
+                    })
+            } else if is_cell || matches!(*name, local_name!("p") | local_name!("div")) {
+                value("text-align")
+                    .and_then(|align| keyword(align, &["left", "right", "center", "justify"]))
+            } else {
+                None
+            };
+            if let Some(align) = align {
+                self.write_attribute(b"align", align.as_bytes())?;
+            }
+        }
+        if is_cell && !hidden.valign && !attrs.contains(local_name!("valign")) {
+            if let Some(valign) = value("vertical-align")
+                .and_then(|align| keyword(align, &["top", "middle", "bottom", "baseline"]))
+            {
+                self.write_attribute(b"valign", valign.as_bytes())?;
+            }
+        }
+        if is_table && !hidden.cellspacing && !attrs.contains(local_name!("cellspacing")) {
+            if let Some(DimensionValue::Numeric(spacing)) =
+                value("border-spacing").and_then(|spacing| extract_dimension_value(spacing, false))
+            {
+                self.write_attribute(b"cellspacing", spacing.as_bytes())?;
+            }
+        }
+        if (is_table || is_image)
+            && !hidden.border
+            && !attrs.contains(local_name!("border"))
+            && value("border").is_some_and(|border| keyword(border, &["none", "0"]).is_some())
+        {
+            self.write_attribute(b"border", b"0")?;
+        }
+        Ok(())
+    }
+
+    /// Write ` name="value"` for a value that needs no escaping.
+    fn write_attribute(&mut self, name: &[u8], value: &[u8]) -> Result<(), InlineError> {
+        self.writer.write_all(b" ")?;
+        self.writer.write_all(name)?;
+        self.writer.write_all(b"=\"")?;
+        self.writer.write_all(value)?;
+        self.writer.write_all(b"\"")?;
+        Ok(())
+    }
+
     fn write_attributes(&mut self, text: &str) -> Result<(), InlineError> {
-        write_attribute_value(&mut self.writer, text)
+        write_attribute_value(&mut self.writer, text, self.escape_markup)
     }
 
     #[allow(
@@ -451,16 +762,21 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         attrs: &Attributes,
         style_node_id: Option<NodeId>,
         minify_css: bool,
-        apply_width_attributes: bool,
-        apply_height_attributes: bool,
+        attributes: AttributeConversions,
         keep_classes: bool,
         keep_ids: bool,
+        templates: Option<&Templates>,
     ) -> Result<(), InlineError> {
         let html_name = match name.ns {
             ns!(html) => Some(name.local.clone()),
             _ => None,
         };
         self.variables.enter();
+        let format = StyleFormat {
+            minify: minify_css,
+            escape_markup: self.escape_markup,
+            keep_important: self.keep_important,
+        };
 
         if self.parent().ignore_children {
             self.stack.push(ElemInfo {
@@ -471,18 +787,23 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
             return Ok(());
         }
 
-        // Borrow the element's styles in place: moving the inline `SmallVec` out copies it.
         // The map is detached from `self` while borrowed. An error aborts serialization, so only
         // the success path puts it back.
         let mut all_styles = std::mem::take(&mut self.styles);
-        let mut styles = style_node_id
-            .and_then(|node_id| all_styles.get_mut(node_id.get()))
-            .and_then(Option::as_mut)
-            .map(|styles| {
-                // Sort by specificity for consistent output order
-                styles.sort_unstable_by_key(|a| a.1);
-                &*styles
-            });
+        let mut styles = style_node_id.and_then(|node_id| all_styles.sorted(node_id));
+
+        // Attributes in kept template code take precedence over generated ones
+        let mut hidden = HiddenAttributes::default();
+        if let Some(templates) = templates.filter(|templates| templates.in_tags()) {
+            for attr in &attrs.attributes {
+                if let Some(found) = templates.hidden(&attr.name.local) {
+                    hidden.merge(found);
+                }
+            }
+            if hidden.style {
+                styles = None;
+            }
+        }
 
         // Elements with `data-css-inline="ignore"` keep their URLs as written.
         let rewrite_urls_against = self
@@ -491,21 +812,31 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         self.writer.write_all(b"<")?;
         self.writer.write_all(name.local.as_bytes())?;
         if let Some(class) = attrs.class.as_ref().filter(|_| keep_classes) {
-            self.writer.write_all(b" class=\"")?;
-            self.write_attributes(&class.value)?;
-            self.writer.write_all(b"\"")?;
+            if let Some(block) = templates.and_then(|templates| templates.block(&class.value)) {
+                self.writer.write_all(b" class=")?;
+                self.writer.write_all(block.as_bytes())?;
+            } else {
+                self.writer.write_all(b" class=\"")?;
+                self.write_attribute_value_with_templates(&class.value, templates)?;
+                self.writer.write_all(b"\"")?;
+            }
         }
 
-        // Extract and write width/height HTML attributes before styles is consumed
-        if let Some(ref html_name) = html_name {
+        // Extract and write the HTML attributes that repeat CSS before styles is consumed.
+        // Values are cascade-effective across the inline `style` and stylesheet; template code as
+        // the `style` value holds its declarations.
+        if let Some(html_name) = html_name.as_ref().filter(|_| attributes.any()) {
+            let style_attr = attrs.get(local_name!("style")).map(|value| {
+                templates
+                    .and_then(|templates| templates.block(value))
+                    .map_or(value, |code| unquote(code).1)
+            });
             if supports_dimension_attrs(html_name) {
                 let allow_percent = is_table_element(html_name);
-                // Resolve the cascade-effective value across the inline `style` and stylesheet.
-                let style_attr = attrs.get(local_name!("style"));
-                if apply_width_attributes && !attrs.contains(local_name!("width")) {
-                    if let Some(dim) = effective_dimension(
+                if attributes.width && !hidden.width && !attrs.contains(local_name!("width")) {
+                    if let Some(dim) = effective_value(
                         style_attr.and_then(|s| find_inline_style_value(s, "width")),
-                        styles.as_ref().and_then(|s| find_style_value(s, "width")),
+                        styles.and_then(|s| find_style_value(s, "width")),
                     )
                     .and_then(|v| extract_dimension_value(v, allow_percent))
                     {
@@ -514,10 +845,10 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
                         self.writer.write_all(b"\"")?;
                     }
                 }
-                if apply_height_attributes && !attrs.contains(local_name!("height")) {
-                    if let Some(dim) = effective_dimension(
+                if attributes.height && !hidden.height && !attrs.contains(local_name!("height")) {
+                    if let Some(dim) = effective_value(
                         style_attr.and_then(|s| find_inline_style_value(s, "height")),
-                        styles.as_ref().and_then(|s| find_style_value(s, "height")),
+                        styles.and_then(|s| find_style_value(s, "height")),
                     )
                     .and_then(|v| extract_dimension_value(v, allow_percent))
                     {
@@ -527,29 +858,36 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
                     }
                 }
             }
+            if attributes.other {
+                self.write_converted_attributes(html_name, attrs, hidden, style_attr, styles)?;
+            }
         }
 
+        // Template code as the `style` value, written after the inlined declarations
+        let mut template_style = None;
         for attr in &attrs.attributes {
             if !keep_ids && attr.name.local == local_name!("id") {
                 continue;
             }
-            self.writer.write_all(b" ")?;
-
-            match attr.name.ns {
-                ns!() => (),
-                ns!(xml) => self.writer.write_all(b"xml:")?,
-                ns!(xmlns) => {
-                    if attr.name.local != local_name!("xmlns") {
-                        self.writer.write_all(b"xmlns:")?;
-                    }
+            if let Some(templates) = templates {
+                // Template code between attributes, or as an unquoted value, is written as is
+                if let Some(block) = templates.block(&attr.name.local) {
+                    self.writer.write_all(b" ")?;
+                    self.writer.write_all(block.as_bytes())?;
+                    continue;
                 }
-                ns!(xlink) => self.writer.write_all(b"xlink:")?,
-                _ => {
-                    self.writer.write_all(b"unknown_namespace:")?;
+                if let Some(block) = templates.block(&attr.value) {
+                    if attr.name.local == local_name!("style") && styles.is_some() {
+                        template_style = Some(block);
+                        continue;
+                    }
+                    self.write_attribute_name(&attr.name, Some(templates))?;
+                    self.writer.write_all(b"=")?;
+                    self.writer.write_all(block.as_bytes())?;
+                    continue;
                 }
             }
-
-            self.writer.write_all(attr.name.local.as_bytes())?;
+            self.write_attribute_name(&attr.name, templates)?;
             self.writer.write_all(b"=\"")?;
             if attr.name.local == local_name!("style") {
                 if let Some(base) = rewrite_urls_against {
@@ -561,7 +899,7 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
                         styles,
                         style_node_id.is_none(),
                         &mut self.style_buffer,
-                        minify_css,
+                        format,
                         &mut self.variables,
                     )?;
                     write_css_with_absolute_urls(&mut self.writer, &css, base, true)?;
@@ -573,7 +911,7 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
                         styles,
                         style_node_id.is_none(),
                         &mut self.style_buffer,
-                        minify_css,
+                        format,
                         &mut self.variables,
                     )?;
                 }
@@ -590,27 +928,33 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
             {
                 self.write_attributes(&resolved)?;
             } else {
-                self.write_attributes(&attr.value)?;
+                self.write_attribute_value_with_templates(&attr.value, templates)?;
             }
             self.writer.write_all(b"\"")?;
         }
         if let Some(styles) = styles {
-            if let Some(base) = rewrite_urls_against {
+            if rewrite_urls_against.is_none() && template_style.is_none() {
+                write_style_attribute(&mut self.writer, styles, format, &mut self.variables)?;
+            } else {
                 let mut css = std::mem::take(&mut self.css_buffer);
                 css.clear();
-                write_style_attribute(&mut css, styles, minify_css, &mut self.variables)?;
+                write_style_attribute(&mut css, styles, format, &mut self.variables)?;
                 // The buffer holds the whole ` style="..."` attribute, or nothing.
-                if let Some(value) = css
+                if let Some(inlined) = css
                     .strip_prefix(b" style=\"")
                     .and_then(|value| value.strip_suffix(b"\""))
                 {
-                    self.writer.write_all(b" style=\"")?;
-                    write_css_with_absolute_urls(&mut self.writer, value, base, true)?;
-                    self.writer.write_all(b"\"")?;
+                    self.write_merged_style(
+                        inlined,
+                        template_style,
+                        rewrite_urls_against,
+                        minify_css,
+                    )?;
+                } else if let Some(template_style) = template_style {
+                    self.writer.write_all(b" style=")?;
+                    self.writer.write_all(template_style.as_bytes())?;
                 }
                 self.css_buffer = css;
-            } else {
-                write_style_attribute(&mut self.writer, styles, minify_css, &mut self.variables)?;
             }
         }
         self.styles = all_styles;
@@ -663,7 +1007,7 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         Ok(())
     }
 
-    fn write_text(&mut self, text: &str) -> Result<(), InlineError> {
+    fn write_text(&mut self, text: &str, templates: Option<&Templates>) -> Result<(), InlineError> {
         let parent = self.parent();
         let is_style = parent.html_name == Some(local_name!("style")) && !parent.inlining_ignored;
         let parent = &parent.html_name;
@@ -681,6 +1025,23 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
             ),
         );
 
+        let mut rest = text;
+        if let Some(templates) = templates {
+            while let Some((before, block, after)) = templates.split_text(rest) {
+                self.write_text_part(before, escape, is_style)?;
+                self.writer.write_all(block.as_bytes())?;
+                rest = after;
+            }
+        }
+        self.write_text_part(rest, escape, is_style)
+    }
+
+    fn write_text_part(
+        &mut self,
+        text: &str,
+        escape: bool,
+        is_style: bool,
+    ) -> Result<(), InlineError> {
         if escape {
             self.write_escaped(text)?;
         } else if let Some(base) = self.rewrite_urls_against.filter(|_| is_style) {
@@ -688,6 +1049,11 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         } else {
             self.writer.write_all(text.as_bytes())?;
         }
+        Ok(())
+    }
+
+    fn write_newline(&mut self) -> Result<(), InlineError> {
+        self.writer.write_all(b"\n")?;
         Ok(())
     }
 
@@ -702,10 +1068,27 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         Ok(())
     }
 
-    fn write_comment(&mut self, text: &str) -> Result<(), InlineError> {
+    fn write_comment(
+        &mut self,
+        text: &str,
+        templates: Option<&Templates>,
+    ) -> Result<(), InlineError> {
         self.writer.write_all(b"<!--")?;
-        self.writer.write_all(text.as_bytes())?;
+        let mut rest = text;
+        if let Some(templates) = templates {
+            while let Some((before, block, after)) = templates.split_text(rest) {
+                self.writer.write_all(before.as_bytes())?;
+                self.writer.write_all(block.as_bytes())?;
+                rest = after;
+            }
+        }
+        self.writer.write_all(rest.as_bytes())?;
         self.writer.write_all(b"-->")?;
+        Ok(())
+    }
+
+    fn write_raw(&mut self, text: &str) -> Result<(), InlineError> {
+        self.writer.write_all(text.as_bytes())?;
         Ok(())
     }
 
@@ -715,43 +1098,52 @@ impl<'a, W: Write, V: VariableScope> HtmlSerializer<'a, W, V> {
         self.writer.write_all(b">")?;
         Ok(())
     }
-
-    fn write_processing_instruction(
-        &mut self,
-        target: &str,
-        data: &str,
-    ) -> Result<(), InlineError> {
-        self.writer.write_all(b"<?")?;
-        self.writer.write_all(target.as_bytes())?;
-        self.writer.write_all(b" ")?;
-        self.writer.write_all(data.as_bytes())?;
-        self.writer.write_all(b">")?;
-        Ok(())
-    }
 }
 
 const STYLE_SEPARATOR: &[u8] = b": ";
 const STYLE_SEPARATOR_MIN: &[u8] = b":";
+
+/// How declarations are written into a `style` attribute.
+#[derive(Clone, Copy)]
+pub(crate) struct StyleFormat {
+    pub(crate) minify: bool,
+    /// Escape `&`, `<` and `>`. Off without template syntax: template code in attribute values
+    /// stays as written only because these are not escaped.
+    pub(crate) escape_markup: bool,
+    /// Keep `!important` in declarations inlined from stylesheets.
+    pub(crate) keep_important: bool,
+}
 
 #[inline]
 pub(super) fn write_declaration<Wr: Write>(
     writer: &mut Wr,
     name: &str,
     value: &str,
-    minify_css: bool,
+    format: StyleFormat,
 ) -> Result<(), InlineError> {
     writer.write_all(name.as_bytes())?;
-    if minify_css {
+    if format.minify {
         writer.write_all(STYLE_SEPARATOR_MIN)?;
     } else {
         writer.write_all(STYLE_SEPARATOR)?;
     }
-    write_declaration_value(writer, value)
+    write_declaration_value(writer, value, format.escape_markup)
 }
 
+/// Write a declaration value with its `!important` flag as ` !important`: some email clients drop
+/// a declaration without the space, and a `style` attribute with an uppercase flag.
 #[inline]
-fn write_declaration_value<Wr: Write>(writer: &mut Wr, value: &str) -> Result<(), InlineError> {
-    write_value_bytes(writer, value.trim().as_bytes())
+fn write_declaration_value<Wr: Write>(
+    writer: &mut Wr,
+    value: &str,
+    escape_markup: bool,
+) -> Result<(), InlineError> {
+    let Some(value) = parser::strip_important(value) else {
+        return write_value_bytes(writer, value.trim().as_bytes(), escape_markup);
+    };
+    write_value_bytes(writer, value.trim().as_bytes(), escape_markup)?;
+    writer.write_all(b" !important")?;
+    Ok(())
 }
 
 /// Write a declaration value for a double-quoted `style` attribute.
@@ -759,12 +1151,28 @@ fn write_declaration_value<Wr: Write>(writer: &mut Wr, value: &str) -> Result<()
 /// Strings are written single-quoted: a `'` inside a double-quoted string is escaped as `\'`,
 /// and a literal `"` becomes `&quot;`, so neither ends the string nor the attribute.
 #[inline]
-#[allow(clippy::arithmetic_side_effects)]
 pub(super) fn write_value_bytes<Wr: Write>(
     writer: &mut Wr,
     bytes: &[u8],
+    escape_markup: bool,
 ) -> Result<(), InlineError> {
-    if memchr(b'"', bytes).is_none() {
+    // One copy per mode, so the loop without template syntax has no markup checks
+    if escape_markup {
+        write_value_bytes_impl::<Wr, true>(writer, bytes)
+    } else {
+        write_value_bytes_impl::<Wr, false>(writer, bytes)
+    }
+}
+
+#[inline]
+#[allow(clippy::arithmetic_side_effects)]
+fn write_value_bytes_impl<Wr: Write, const ESCAPE_MARKUP: bool>(
+    writer: &mut Wr,
+    bytes: &[u8],
+) -> Result<(), InlineError> {
+    if memchr(b'"', bytes).is_none()
+        && (!ESCAPE_MARKUP || memchr3(b'&', b'<', b'>', bytes).is_none())
+    {
         return writer.write_all(bytes).map_err(Into::into);
     }
     let mut quote = None;
@@ -779,6 +1187,9 @@ pub(super) fn write_value_bytes<Wr: Write>(
                     writer.write_all(b"&quot;")?;
                 } else if escaped == b'\'' && quote == Some(b'"') {
                     writer.write_all(b"\\'")?;
+                } else if let Some(entity) = markup_entity(escaped).filter(|_| ESCAPE_MARKUP) {
+                    writer.write_all(b"\\")?;
+                    writer.write_all(entity)?;
                 } else {
                     writer.write_all(&bytes[idx..idx + 2])?;
                 }
@@ -796,6 +1207,7 @@ pub(super) fn write_value_bytes<Wr: Write>(
             }
             (b'\'', Some(_)) => Some(b"\\'"),
             (b'"', _) => Some(b"&quot;"),
+            (byte, _) if ESCAPE_MARKUP => markup_entity(byte),
             _ => None,
         };
         if let Some(replacement) = replacement {
@@ -810,10 +1222,10 @@ pub(super) fn write_value_bytes<Wr: Write>(
 }
 
 macro_rules! push_or_update {
-    ($style_buffer:expr, $length:expr, $name: expr, $value:expr, $minify_css:expr) => {{
+    ($style_buffer:expr, $length:expr, $name: expr, $value:expr, $format:expr) => {{
         if let Some(style) = $style_buffer.get_mut($length) {
             style.clear();
-            write_declaration(style, &$name, $value, $minify_css)?;
+            write_declaration(style, &$name, $value, $format)?;
         } else {
             let value = $value.trim();
             let mut style = Vec::with_capacity(
@@ -822,69 +1234,108 @@ macro_rules! push_or_update {
                     .saturating_add(STYLE_SEPARATOR.len())
                     .saturating_add(value.len()),
             );
-            write_declaration(&mut style, &$name, $value, $minify_css)?;
+            write_declaration(&mut style, &$name, $value, $format)?;
             $style_buffer.push(style);
         };
         $length = $length.saturating_add(1);
     }};
 }
 
+/// The character reference for a byte that HTML serialization escapes in attribute values.
+#[inline]
+fn markup_entity(byte: u8) -> Option<&'static [u8]> {
+    match byte {
+        b'&' => Some(b"&amp;"),
+        b'<' => Some(b"&lt;"),
+        b'>' => Some(b"&gt;"),
+        _ => None,
+    }
+}
+
 #[allow(clippy::arithmetic_side_effects)]
-fn write_attribute_value<Wr: Write>(writer: &mut Wr, text: &str) -> Result<(), InlineError> {
+fn write_attribute_value<Wr: Write>(
+    writer: &mut Wr,
+    text: &str,
+    escape_markup: bool,
+) -> Result<(), InlineError> {
+    if escape_markup {
+        return write_attribute_value_escaping_markup(writer, text);
+    }
     let bytes = text.as_bytes();
     let mut last_end = 0;
 
     // Scan for '&' (0x26), '"' (0x22), and 0xC2 (first byte of \u{00A0})
     for idx in memchr3_iter(b'&', b'"', 0xC2, bytes) {
-        match bytes[idx] {
-            b'&' => {
-                writer.write_all(&bytes[last_end..idx])?;
-                writer.write_all(b"&amp;")?;
-                last_end = idx + 1;
+        let (escaped, width): (&[u8], usize) = match bytes[idx] {
+            b'&' => (b"&amp;", 1),
+            b'"' => (b"&quot;", 1),
+            // U+00A0 in UTF-8
+            0xC2 if bytes.get(idx + 1) == Some(&0xA0) => (b"&nbsp;", 2),
+            // False positive for 0xC2 not followed by 0xA0
+            _ => continue,
+        };
+        writer.write_all(&bytes[last_end..idx])?;
+        writer.write_all(escaped)?;
+        last_end = idx + width;
+    }
+    writer.write_all(&bytes[last_end..])?;
+    Ok(())
+}
+
+/// [`write_attribute_value`] that also escapes `<` and `>`.
+#[allow(clippy::arithmetic_side_effects)]
+fn write_attribute_value_escaping_markup<Wr: Write>(
+    writer: &mut Wr,
+    text: &str,
+) -> Result<(), InlineError> {
+    let bytes = text.as_bytes();
+    if memchr3(b'&', b'"', 0xC2, bytes).is_none() && memchr2(b'<', b'>', bytes).is_none() {
+        return writer.write_all(bytes).map_err(Into::into);
+    }
+    let mut last_end = 0;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        let (escaped, width): (&[u8], usize) = match bytes[idx] {
+            b'"' => (b"&quot;", 1),
+            // U+00A0 in UTF-8
+            0xC2 if bytes.get(idx + 1) == Some(&0xA0) => (b"&nbsp;", 2),
+            byte => {
+                let Some(entity) = markup_entity(byte) else {
+                    idx += 1;
+                    continue;
+                };
+                (entity, 1)
             }
-            b'"' => {
-                writer.write_all(&bytes[last_end..idx])?;
-                writer.write_all(b"&quot;")?;
-                last_end = idx + 1;
-            }
-            0xC2 if bytes.get(idx + 1) == Some(&0xA0) => {
-                writer.write_all(&bytes[last_end..idx])?;
-                writer.write_all(b"&nbsp;")?;
-                last_end = idx + 2; // Skip both bytes of \u{00A0}
-            }
-            _ => {} // False positive for 0xC2 not followed by 0xA0
-        }
+        };
+        writer.write_all(&bytes[last_end..idx])?;
+        writer.write_all(escaped)?;
+        idx += width;
+        last_end = idx;
     }
     writer.write_all(&bytes[last_end..])?;
     Ok(())
 }
 
 /// Write the value of an existing `style` attribute, merged with the element's inlined styles.
+#[allow(clippy::too_many_arguments)]
 fn write_style_attribute_value<Wr: Write, V: VariableScope>(
     writer: &mut Wr,
     value: &StrTendril,
-    styles: Option<&ElementStyleMap<'_>>,
+    styles: Option<ElementStyles<'_>>,
     inlining_ignored: bool,
     style_buffer: &mut SmallVec<[Vec<u8>; 8]>,
-    minify_css: bool,
+    format: StyleFormat,
     variables: &mut V,
 ) -> Result<(), InlineError> {
     if let Some(new_styles) = styles {
-        merge_styles(
-            writer,
-            value,
-            new_styles,
-            style_buffer,
-            minify_css,
-            variables,
-        )
+        merge_styles(writer, value, new_styles, style_buffer, format, variables)
     } else if V::ENABLED
         && (contains_var(value.as_bytes()) || memmem::find(value.as_bytes(), b"--").is_some())
     {
         if inlining_ignored {
             // Inlining is ignored: the attribute stays as it is, but its
             // definitions apply to the descendants.
-            write_attribute_value(writer, value)?;
+            write_attribute_value(writer, value, format.escape_markup)?;
             let mut css_parser = cssparser::Parser::new(value);
             let mut declaration_parser = parser::CSSDeclarationListParser;
             let declarations =
@@ -899,41 +1350,57 @@ fn write_style_attribute_value<Wr: Write, V: VariableScope>(
             merge_styles(
                 writer,
                 value,
-                &ElementStyleMap::new(),
+                ElementStyles::default(),
                 style_buffer,
-                minify_css,
+                format,
                 variables,
             )
         }
     } else {
-        write_attribute_value(writer, value)
+        write_attribute_value(writer, value, format.escape_markup)
     }
+}
+
+/// The quote around a quoted attribute value, or `"` for an unquoted one, and the value inside.
+fn unquote(value: &str) -> (u8, &str) {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| {
+            let inner = value.strip_prefix(quote)?.strip_suffix(quote)?;
+            Some((quote as u8, inner))
+        })
+        .unwrap_or((b'"', value))
 }
 
 /// Write a `style` attribute for an element that has inlined styles but no `style` attribute.
 fn write_style_attribute<Wr: Write, V: VariableScope>(
     writer: &mut Wr,
-    styles: &ElementStyleMap<'_>,
-    minify_css: bool,
+    styles: ElementStyles<'_>,
+    format: StyleFormat,
     variables: &mut V,
 ) -> Result<(), InlineError> {
-    for (property, _, value) in styles {
+    for (property, value) in styles.iter() {
         variables.define(property.as_bytes(), value.as_bytes());
     }
     variables.finish_definitions();
     // The attribute opens with the first declaration that is written.
     let mut opened = false;
-    for (property, _, value) in styles {
+    for (property, value) in styles.iter() {
         let prefix: &[u8] = if !opened {
             b" style=\""
-        } else if minify_css {
+        } else if format.minify {
             b";"
         } else {
             b""
         };
-        if variables.write_declaration(writer, prefix, property, value, minify_css)? {
+        let value = if format.keep_important {
+            value
+        } else {
+            parser::strip_important(value).unwrap_or(value)
+        };
+        if variables.write_declaration(writer, prefix, property, value, format)? {
             opened = true;
-            if !minify_css {
+            if !format.minify {
                 writer.write_all(b";")?;
             }
         }
@@ -1211,7 +1678,7 @@ fn write_css_url<Wr: Write>(
         url
     };
     if html_escaped {
-        write_attribute_value(writer, url)
+        write_attribute_value(writer, url, false)
     } else {
         writer.write_all(url.as_bytes())?;
         Ok(())
@@ -1226,12 +1693,13 @@ fn is_css_name_byte(byte: u8) -> bool {
 /// Merge a new set of styles into an current one, considering the rules of CSS precedence.
 ///
 /// The merge process maintains the order of specificity and respects the `!important` rule in CSS.
+#[allow(clippy::too_many_lines)]
 fn merge_styles<Wr: Write, V: VariableScope>(
     writer: &mut Wr,
     current_style: &StrTendril,
-    new_styles: &ElementStyleMap<'_>,
+    new_styles: ElementStyles<'_>,
     declarations_buffer: &mut SmallVec<[Vec<u8>; 8]>,
-    minify_css: bool,
+    format: StyleFormat,
     variables: &mut V,
 ) -> Result<(), InlineError> {
     // This function is designed with a focus on reusing existing allocations where possible
@@ -1258,10 +1726,10 @@ fn merge_styles<Wr: Write, V: VariableScope>(
         if let Some(buffer) = declarations_buffer.get_mut(idx) {
             buffer.clear();
             buffer.reserve(estimated_declaration_size);
-            write_declaration(buffer, &property, value, minify_css)?;
+            write_declaration(buffer, &property, value, format)?;
         } else {
             let mut buffer = Vec::with_capacity(estimated_declaration_size);
-            write_declaration(&mut buffer, &property, value, minify_css)?;
+            write_declaration(&mut buffer, &property, value, format)?;
             declarations_buffer.push(buffer);
         }
     }
@@ -1269,19 +1737,21 @@ fn merge_styles<Wr: Write, V: VariableScope>(
     let current_declarations_count = parsed_declarations_count;
     // Next, we iterate over the new styles and merge them into our existing set
     // New rules will not override old ones unless they are marked as `!important`
-    let sep = if minify_css {
+    let sep = if format.minify {
         STYLE_SEPARATOR_MIN
     } else {
         STYLE_SEPARATOR
     };
-    for (property, _, value) in new_styles {
+    for (property, value) in new_styles.iter() {
         match (
             parser::strip_important(value),
             declarations_buffer
                 .iter_mut()
                 .take(parsed_declarations_count)
                 .find(|style| {
-                    style.starts_with(property.as_bytes())
+                    style
+                        .get(..property.len())
+                        .is_some_and(|name| parser::is_same_property(name, property.as_bytes()))
                         && style.get(property.len()..property.len().saturating_add(sep.len()))
                             == Some(sep)
                 }),
@@ -1297,8 +1767,11 @@ fn merge_styles<Wr: Write, V: VariableScope>(
                     .is_some();
                 if !inline_important {
                     buffer.truncate(property.len().saturating_add(sep.len()));
-                    write_declaration_value(buffer, value)?;
-                    buffer.extend_from_slice(b" !important");
+                    buffer[..property.len()].copy_from_slice(property.as_bytes());
+                    write_declaration_value(buffer, value, format.escape_markup)?;
+                    if format.keep_important {
+                        buffer.extend_from_slice(b" !important");
+                    }
                 }
             }
             // There's no existing rule with the same name, but the new rule is `!important`
@@ -1308,14 +1781,16 @@ fn merge_styles<Wr: Write, V: VariableScope>(
                     parsed_declarations_count,
                     property,
                     value,
-                    minify_css
+                    format
                 );
                 // `push_or_update!` increments `parsed_declarations_count`, so subtract 1
                 // to get the slot that was just written and append the `!important` suffix.
-                if let Some(buf) =
-                    declarations_buffer.get_mut(parsed_declarations_count.saturating_sub(1))
-                {
-                    buf.extend_from_slice(b" !important");
+                if format.keep_important {
+                    if let Some(buf) =
+                        declarations_buffer.get_mut(parsed_declarations_count.saturating_sub(1))
+                    {
+                        buf.extend_from_slice(b" !important");
+                    }
                 }
             }
             // There's no existing rule with the same name, and the new rule is not `!important`
@@ -1325,7 +1800,7 @@ fn merge_styles<Wr: Write, V: VariableScope>(
                 parsed_declarations_count,
                 property,
                 value,
-                minify_css
+                format
             ),
             // Rule exists and the new one is not `!important` - leave the existing rule as-is and
             // ignore the new one.
@@ -1356,10 +1831,10 @@ fn merge_styles<Wr: Write, V: VariableScope>(
 
 #[cfg(test)]
 mod tests {
-    use crate::html::{CssVariables, InliningMode};
+    use crate::html::{CssVariables, DocumentStyleMap, InliningMode};
     use test_case::test_case;
 
-    use super::Document;
+    use super::{AttributeConversions, Document, HeadStyle};
 
     fn serialize_body(body: &str) -> String {
         let html = format!("<html><head></head><body>{body}</body></html>");
@@ -1367,14 +1842,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             true,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1452,14 +1927,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             true,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1479,14 +1954,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1506,14 +1981,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1533,14 +2008,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1563,14 +2038,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1590,14 +2065,14 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -1617,16 +2092,16 @@ mod tests {
         let mut buffer = Vec::new();
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
-            Some(&String::from(
+            Some(&HeadStyle::First(String::from(
                 "@media (max-width: 600px) { h1 { font-size: 18px; } }",
-            )),
+            ))),
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,

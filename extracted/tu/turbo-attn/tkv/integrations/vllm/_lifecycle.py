@@ -147,16 +147,17 @@ def validate_mla_kv_dtype(model, vllm_config) -> None:
     if not _model_has_mla_layer(model):
         return
 
-    from tkv.integrations.vllm.mla_impl import BYPASS_CACHE_DTYPE, tkv_mla_enabled
+    from tkv.integrations.vllm.constants import is_bypass_cache_dtype
+    from tkv.integrations.vllm.mla_impl import tkv_mla_enabled
 
     cc = vllm_config.cache_config
     kv_cache_dtype = getattr(cc, "cache_dtype", None)
 
-    if kv_cache_dtype == BYPASS_CACHE_DTYPE:
+    if is_bypass_cache_dtype(kv_cache_dtype):
         logger.info(
             "TKV: MLA layers serve %s — the model's own uncompressed latent "
             "through vLLM's MLA backend. No codec, no calibration.",
-            BYPASS_CACHE_DTYPE,
+            kv_cache_dtype,
         )
         return
 

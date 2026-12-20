@@ -3,12 +3,11 @@ This module contains the implementation of `can.Listener` and some readers.
 """
 
 import asyncio
-import sys
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from queue import Empty, SimpleQueue
-from typing import Any, Optional
+from typing import Any, Self
 
 from can.bus import BusABC
 from can.message import Message
@@ -41,9 +40,15 @@ class Listener(ABC):
         self.on_message_received(msg)
 
     def on_error(self, exc: Exception) -> None:
-        """This method is called to handle any exception in the receive thread.
+        """Handle an exception related to this listener.
 
-        :param exc: The exception causing the thread to stop
+        This method is called when receiving messages for this listener fails or
+        when this listener fails to process a message. Return normally if the
+        exception is handled. The default implementation raises
+        :class:`NotImplementedError` to signal that this listener does not handle
+        exceptions. See :class:`~can.Notifier` for how it calls this method.
+
+        :param exc: The exception to handle
         """
         raise NotImplementedError()
 
@@ -91,7 +96,7 @@ class BufferedReader(Listener):  # pylint: disable=abstract-method
     def on_message_received(self, msg: Message) -> None:
         """Append a message to the buffer.
 
-        :raises: BufferError
+        :raises: RuntimeError
             if the reader has already been stopped
         """
         if self.is_stopped:
@@ -99,14 +104,17 @@ class BufferedReader(Listener):  # pylint: disable=abstract-method
         else:
             self.buffer.put(msg)
 
-    def get_message(self, timeout: float = 0.5) -> Optional[Message]:
+    def get_message(self, timeout: float = 0.5) -> Message | None:
         """
         Attempts to retrieve the message that has been in the queue for the longest amount
         of time (FIFO). If no message is available, it blocks for given timeout or until a
         message is received (whichever is shorter), or else returns None. This method does
-        not block after :meth:`can.BufferedReader.stop` has been called.
+        not block after :meth:`can.BufferedReader.stop` has been called; queued
+        messages can still be retrieved until the queue is empty.
 
         :param timeout: The number of seconds to wait for a new message.
+            Use ``0`` to return immediately with the oldest queued message,
+            or ``None`` if no message is available.
         :return: the received :class:`can.Message` or `None`, if the queue is empty.
         """
         try:
@@ -137,7 +145,7 @@ class AsyncBufferedReader(
 
     def __init__(self, **kwargs: Any) -> None:
         self._is_stopped: bool = False
-        self.buffer: asyncio.Queue[Message]
+        self.buffer: asyncio.Queue[Message | Exception]
 
         if "loop" in kwargs:
             warnings.warn(
@@ -146,12 +154,6 @@ class AsyncBufferedReader(
                 DeprecationWarning,
                 stacklevel=2,
             )
-            if sys.version_info < (3, 10):
-                self.buffer = asyncio.Queue(  # pylint: disable=unexpected-keyword-arg
-                    loop=kwargs["loop"]
-                )
-                return
-
         self.buffer = asyncio.Queue()
 
     def on_message_received(self, msg: Message) -> None:
@@ -162,21 +164,33 @@ class AsyncBufferedReader(
         if not self._is_stopped:
             self.buffer.put_nowait(msg)
 
+    def on_error(self, exc: Exception) -> None:
+        """Queue a receive error to be raised after earlier buffered messages.
+
+        Must only be called inside an event loop!
+        """
+        if not self._is_stopped:
+            self.buffer.put_nowait(exc)
+
     async def get_message(self) -> Message:
         """
-        Retrieve the latest message when awaited for::
+        Retrieve the oldest queued message (FIFO) when awaited for::
 
             msg = await reader.get_message()
 
         :return: The CAN message.
+        :raises Exception: An error reported by the notifier, in receive order.
         """
-        return await self.buffer.get()
+        result = await self.buffer.get()
+        if isinstance(result, Exception):
+            raise result
+        return result
 
-    def __aiter__(self) -> AsyncIterator[Message]:
+    def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self) -> Message:
-        return await self.buffer.get()
+        return await self.get_message()
 
     def stop(self) -> None:
         self._is_stopped = True

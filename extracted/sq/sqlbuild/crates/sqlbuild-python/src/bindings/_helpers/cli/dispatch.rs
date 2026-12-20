@@ -27,6 +27,7 @@ use crate::bindings::_helpers::location_command::command::run_location;
 use crate::bindings::_helpers::plan_command::plan::run_plan_command;
 use crate::bindings::_helpers::plan_command::rules::run_rules_command;
 use crate::bindings::_helpers::query_command::dag::run_dag_command;
+use crate::bindings::_helpers::query_command::preview::run_preview_command;
 use crate::bindings::_helpers::query_command::query::run_query_command;
 use crate::bindings::_helpers::recall::command::run_recall_command;
 use crate::bindings::_helpers::refactor::refactor_command::run_refactor_command;
@@ -37,6 +38,11 @@ use crate::bindings::_helpers::seed_command::command::run_seed_command;
 use crate::bindings::_helpers::sql_test_command::test_command::run_test_command;
 use crate::bindings::_helpers::workspace_commands::commands::run_playground_command;
 use crate::bindings::_helpers::workspace_commands::commands::run_skills_command;
+use dagnet_cli::dispatch::main::selector_file_selectors::selector_file_selectors;
+use dagnet_cli::dispatch::main::unavailable_handler::unavailable_handler;
+use dagnet_cli::dispatch::models::{
+    ClassRef, DiffSide, Dispatch, DispatchFailure, Field, Route, Source,
+};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyOSError, PyTypeError, PyUnicodeError};
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyErr, PyResult, Python};
@@ -44,12 +50,7 @@ use pyo3::types::{PyDict, PyDictMethods, PyString, PyTuple};
 use sqlbuild_cli::argv::main::command_takes_option::command_takes_option;
 use sqlbuild_cli::diff_report::errors::DiffUserError;
 use sqlbuild_cli::diff_report::main::parse_diff_name_range::parse_diff_name_range;
-use sqlbuild_cli::dispatch::main::command_dispatch::command_dispatch;
-use sqlbuild_cli::dispatch::main::selector_file_selectors::selector_file_selectors;
-use sqlbuild_cli::dispatch::main::unavailable_handler::unavailable_handler;
-use sqlbuild_cli::dispatch::models::{
-    ClassRef, CommandFacts, DiffSide, Dispatch, DispatchFailure, Field, Route, Source,
-};
+use sqlbuild_cli::dispatch::{main::command_dispatch::command_dispatch, models::CommandFacts};
 use sqlbuild_core::format_command::main::format_path_selectors::format_path_selectors;
 use sqlbuild_python_base::cli::main::withhold_launch_record::withhold_launch_record;
 use sqlbuild_python_base::records::main::construct::new_record_with::new_record_with;
@@ -435,6 +436,7 @@ fn run_implementation<'py>(
         "run_plan_command" => run_plan_command(&request()?)?,
         "run_playground_command" => run_playground_command(py, &request()?)?,
         "run_query_command" => run_query_command(py, options())?,
+        "run_preview_command" => run_preview_command(py, options())?,
         "run_recall_command" => run_recall_command(py, options())?,
         "run_refactor_command" => run_refactor_command(py, &request()?)?,
         "run_review_command" => run_review_command(py, &request()?)?,

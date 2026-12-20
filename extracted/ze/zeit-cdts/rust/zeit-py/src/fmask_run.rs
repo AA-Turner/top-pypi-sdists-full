@@ -1,12 +1,12 @@
 //! zeit._core.fmask_run: a minimal binding of the end-to-end Fmask 4.7 step (`zeit_core::fmask::run`: the DN to TOA
-//! math, the chain of `autoFmask.m` for Sentinel-2, the QAI flags), for the comparison with GNU Octave
+//! math, the chain of `autoFmask.m` for Sentinel-2 and Landsat 4-9, the QAI flags), for the comparison with GNU Octave
 //! (`benchmarks/vs_originals/fmask4_run.py`). No public API. Images are 1-D arrays of `rows * cols` in row-major order.
 
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
-use zeit_core::fmask::detect::{FmaskParameters, Toa20};
+use zeit_core::fmask::detect::{FmaskParameters, Sensor, Toa20};
 use zeit_core::fmask::run::{self, DnBands, Radiometry, RunConfig, RunInput};
 
 fn sl<'a, T: numpy::Element>(a: &'a PyReadonlyArray1<'_, T>) -> PyResult<&'a [T]> {
@@ -99,7 +99,7 @@ fn slope_aspect_deg<'py>(py: Python<'py>, dem: PyReadonlyArray1<'py, f32>, rows:
 /// `FmaskParameters.m`); returns a dict with `cs_final`, `pcloud`, `pshadow`, `psnow`, `water`, `mask`, the counts and, with
 /// `keep_steps`, the arrays of the steps.
 #[pyfunction]
-#[pyo3(signature = (rows, cols, blue, green, red, nir, swir1, swir2, cirrus, satu_blue, satu_green, satu_red, vza, vaa, zen, azi, compat, keep_steps, b7 = None, b8 = None, dem = None, slope = None, aspect = None, gswo = None, params = None))]
+#[pyo3(signature = (rows, cols, blue, green, red, nir, swir1, swir2, cirrus, satu_blue, satu_green, satu_red, vza, vaa, zen, azi, compat, keep_steps, b7 = None, b8 = None, dem = None, slope = None, aspect = None, gswo = None, params = None, sensor = None, bt = None))]
 #[allow(clippy::too_many_arguments)]
 fn run_fmask<'py>(
     py: Python<'py>,
@@ -128,20 +128,40 @@ fn run_fmask<'py>(
     aspect: Option<PyReadonlyArray1<'py, f32>>,
     gswo: Option<PyReadonlyArray1<'py, u8>>,
     params: Option<PyReadonlyArray1<'py, f64>>,
+    sensor: Option<&str>,
+    bt: Option<PyReadonlyArray1<'py, f32>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let n = rows * cols;
+    let sensor = match sensor {
+        None => Sensor::SMsi,
+        Some(s) => Sensor::from_name(s).ok_or_else(|| PyValueError::new_err("sensor must be 'S_MSI', 'L_TM', 'L_ETM_PLUS' or 'L_OLI_TIRS'"))?,
+    };
+    let landsat = sensor.is_landsat();
+    if landsat != bt.is_some() {
+        return Err(PyValueError::new_err("bt (the brightness temperature) goes with a Landsat sensor, and only with it"));
+    }
     let toa = Toa20 { blue: sl(&blue)?, green: sl(&green)?, red: sl(&red)?, nir: sl(&nir)?, swir1: sl(&swir1)?, swir2: sl(&swir2)?, cirrus: sl(&cirrus)? };
-    for l in [toa.blue.len(), toa.green.len(), toa.red.len(), toa.nir.len(), toa.swir1.len(), toa.swir2.len(), toa.cirrus.len(), sl(&satu_blue)?.len(), sl(&satu_green)?.len(), sl(&satu_red)?.len(), sl(&vza)?.len(), sl(&vaa)?.len()] {
+    for l in [toa.blue.len(), toa.green.len(), toa.red.len(), toa.nir.len(), toa.swir1.len(), toa.swir2.len(), sl(&satu_blue)?.len(), sl(&satu_green)?.len(), sl(&satu_red)?.len()] {
         if l != n {
             return Err(PyValueError::new_err("an array does not have rows * cols values"));
         }
     }
-    for l in [opt(&dem)?.map(|a| a.len()), opt(&slope)?.map(|a| a.len()), opt(&aspect)?.map(|a| a.len()), opt(&gswo)?.map(|a| a.len())].into_iter().flatten() {
+    // Landsat 4-7 have no cirrus band (an empty array), and no sensor of Landsat reads the view angles (empty arrays)
+    let (vz, va) = (sl(&vza)?, sl(&vaa)?);
+    let cirrus_ok = toa.cirrus.len() == n || (landsat && !sensor.has_cirrus() && toa.cirrus.is_empty());
+    let angles_ok = landsat || (vz.len() == n && va.len() == n);
+    if !cirrus_ok || !angles_ok {
+        return Err(PyValueError::new_err("cirrus, vza and vaa must have rows * cols values (cirrus empty for Landsat 4-7, vza and vaa empty for Landsat)"));
+    }
+    if landsat && sensor.has_cirrus() && toa.cirrus.len() != n {
+        return Err(PyValueError::new_err("Landsat 8 and 9 need the cirrus band (band 9)"));
+    }
+    for l in [opt(&dem)?.map(|a| a.len()), opt(&slope)?.map(|a| a.len()), opt(&aspect)?.map(|a| a.len()), opt(&gswo)?.map(|a| a.len()), opt(&bt)?.map(|a| a.len())].into_iter().flatten() {
         if l != n {
             return Err(PyValueError::new_err("an array does not have rows * cols values"));
         }
     }
-    let mut prm = FmaskParameters::default();
+    let mut prm = FmaskParameters::for_sensor(sensor);
     if let Some(p) = &params {
         let p = sl(p)?;
         if p.len() != 9 {
@@ -174,9 +194,11 @@ fn run_fmask<'py>(
         gswo: opt(&gswo)?,
         sun_zenith: zen,
         sun_azimuth: azi,
-        vza: sl(&vza)?,
-        vaa: sl(&vaa)?,
-        resolution: 20.0,
+        vza: vz,
+        vaa: va,
+        resolution: if landsat { 30.0 } else { 20.0 }, // data_meta.Resolution(1): the pixel of the bands
+        sensor,
+        bt: opt(&bt)?,
     };
     let cfg = RunConfig { params: prm, compat, keep_steps };
     let r = py.detach(|| run::run(&inp, &cfg));
@@ -218,9 +240,9 @@ fn run_fmask<'py>(
     Ok(out)
 }
 
-/// `to_qai` of the pieces of a result; returns the `i16` flags of the `(rows * factor) x (cols * factor)` grid.
+/// `to_qai` (with the shadow and snow buffers, 0 = off) of the pieces of a result; returns the `i16` flags of the `(rows * factor) x (cols * factor)` grid.
 #[pyfunction]
-#[pyo3(signature = (rows, cols, factor, resolution, mask, pcloud, water, psnow, pshadow, cloud_buffer_m = 300.0, n_jobs = 8))]
+#[pyo3(signature = (rows, cols, factor, resolution, mask, pcloud, water, psnow, pshadow, cloud_buffer_m = 300.0, n_jobs = 8, shadow_buffer_m = 0.0, snow_buffer_m = 0.0))]
 #[allow(clippy::too_many_arguments)]
 fn to_qai<'py>(
     py: Python<'py>,
@@ -235,13 +257,15 @@ fn to_qai<'py>(
     pshadow: PyReadonlyArray1<'py, u8>,
     cloud_buffer_m: f64,
     n_jobs: i32,
+    shadow_buffer_m: f64,
+    snow_buffer_m: f64,
 ) -> PyResult<Bound<'py, PyArray1<i16>>> {
     let n = rows * cols;
     let (m, c, w, s, h) = (sl(&mask)?, sl(&pcloud)?, sl(&water)?, sl(&psnow)?, sl(&pshadow)?);
     if factor < 1 || [m.len(), c.len(), w.len(), s.len(), h.len()].iter().any(|&l| l != n) {
         return Err(PyValueError::new_err("factor must be at least 1 and the arrays must have rows * cols values"));
     }
-    Ok(PyArray1::from_vec(py, py.detach(|| run::to_qai(rows, cols, factor, resolution, m, c, w, s, h, cloud_buffer_m, n_jobs))))
+    Ok(PyArray1::from_vec(py, py.detach(|| run::to_qai_buffers(rows, cols, factor, resolution, m, c, w, s, h, cloud_buffer_m, shadow_buffer_m, snow_buffer_m, n_jobs))))
 }
 
 pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {

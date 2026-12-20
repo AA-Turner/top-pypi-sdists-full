@@ -5,28 +5,11 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::snapshots::models::{PreparedNode, PreparedSnapshot, SnapshotRecord};
-use crate::store::errors::ControlError;
-use crate::store::main::query::query;
-use crate::store::models::{ControlTransaction, Parameter};
-
-/// The compressed bodies `nodes` and `documents` reference, by hash, for each of `BODY_TABLES`: node definitions, source texts and documents.
-pub(crate) fn snapshot_bodies<'a>(
-    nodes: &'a BTreeMap<String, PreparedNode>,
-    documents: &'a BTreeMap<String, (String, Vec<u8>)>,
-) -> [BTreeMap<&'a str, &'a [u8]>; 3] {
-    let mut bodies: [BTreeMap<&str, &[u8]>; 3] = Default::default();
-    for node in nodes.values() {
-        bodies[0].insert(&node.hash, &node.definition);
-        for (hash, body) in node.sources.values() {
-            bodies[1].insert(hash, body);
-        }
-    }
-    for (hash, body) in documents.values() {
-        bodies[2].insert(hash, body);
-    }
-    bodies
-}
+use crate::snapshots::models::SnapshotRecord;
+use dagnet_core::snapshot::models::{PreparedNode, PreparedSnapshot};
+use dagnet_store::store::errors::ControlError;
+use dagnet_store::store::main::query::query;
+use dagnet_store::store::models::{ControlTransaction, Parameter};
 
 /// Node and source membership depends only on the input, so encode it before taking the writer.
 pub(crate) struct Membership {
@@ -37,11 +20,23 @@ pub(crate) struct Membership {
 pub(crate) fn membership(nodes: &BTreeMap<String, PreparedNode>) -> Membership {
     let mut node_rows: Vec<Value> = Vec::with_capacity(nodes.len());
     let mut source_rows: Vec<Value> = Vec::new();
+    let mut owners: BTreeMap<Vec<(&str, &str)>, &str> = BTreeMap::new();
     for (key, node) in nodes {
-        for (kind, (hash, _)) in &node.sources {
-            source_rows.push(json!({"node_key": key, "kind": kind, "text_hash": hash}));
+        let sources: Vec<_> = node
+            .sources
+            .iter()
+            .map(|(kind, (hash, _))| (*kind, hash.as_str()))
+            .collect();
+        let owner = owners.entry(sources).or_insert(key);
+        if *owner == key {
+            for (kind, (hash, _)) in &node.sources {
+                source_rows.push(json!({"node_key": key, "kind": kind, "text_hash": hash}));
+            }
         }
-        node_rows.push(json!({"node_key": key, "node_kind": node.kind, "node_hash": node.hash}));
+        node_rows.push(
+            json!({"node_key": key, "node_kind": node.kind, "node_hash": node.hash,
+            "source_owner": (*owner != key && !node.sources.is_empty()).then_some(*owner)}),
+        );
     }
     Membership {
         nodes: encode_rows(node_rows),
@@ -73,6 +68,7 @@ pub(crate) async fn store_contents(
                 ("node_key", "TEXT"),
                 ("node_kind", "TEXT"),
                 ("node_hash", "TEXT"),
+                ("source_owner", "TEXT"),
             ],
         ),
         membership.nodes,
@@ -82,7 +78,7 @@ pub(crate) async fn store_contents(
         transaction,
         snapshot_id,
         (
-            "sqb_snapshot_sources",
+            "sqb_source_links",
             &[
                 ("node_key", "TEXT"),
                 ("kind", "TEXT"),

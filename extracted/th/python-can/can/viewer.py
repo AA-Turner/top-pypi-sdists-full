@@ -51,10 +51,11 @@ except ImportError:
 
 
 class CanViewer:  # pylint: disable=too-many-instance-attributes
-    def __init__(self, stdscr, bus, data_structs, testing=False):
+    def __init__(self, stdscr, bus, data_structs, testing=False, separate_dlc=False):
         self.stdscr = stdscr
         self.bus = bus
         self.data_structs = data_structs
+        self.separate_dlc = separate_dlc
 
         # Initialise the ID dictionary, Previous values dict, start timestamp,
         # scroll and variables for pausing the viewer and enabling byte highlighting
@@ -140,11 +141,10 @@ class CanViewer:  # pylint: disable=too-many-instance-attributes
                 if self.scroll > 0:
                     self.scroll -= 1
                     self.redraw_screen()
-            elif key == curses.KEY_DOWN:
+            elif key == curses.KEY_DOWN and self.scroll <= len(self.ids) - self.y + 1:
                 # Limit scrolling, so the maximum scrolling position is one below the last line
-                if self.scroll <= len(self.ids) - self.y + 1:
-                    self.scroll += 1
-                    self.redraw_screen()
+                self.scroll += 1
+                self.redraw_screen()
 
             # Check if screen was resized
             resized = curses.is_term_resized(self.y, self.x)
@@ -173,7 +173,9 @@ class CanViewer:  # pylint: disable=too-many-instance-attributes
                     # The conversion from raw values to SI-units are given in the rest of the tuple
                     values = [
                         d // val if isinstance(val, int) else float(d) / val
-                        for d, val in zip(struct_t.unpack(data), value[1:])
+                        for d, val in zip(
+                            struct_t.unpack(data), value[1:], strict=False
+                        )
                     ]
                 else:
                     # No conversion from SI-units is needed
@@ -191,6 +193,9 @@ class CanViewer:  # pylint: disable=too-many-instance-attributes
         # Sort the extended IDs at the bottom by setting the 32-bit high
         if msg.is_extended_id:
             key |= 1 << 32
+
+        if self.separate_dlc:
+            key = (key, msg.dlc)
 
         new_id_added, length_changed = False, False
         if not sorting:
@@ -339,7 +344,7 @@ class CanViewer:  # pylint: disable=too-many-instance-attributes
         # Trigger a complete redraw
         self.draw_header()
         for ids in self.ids.values():
-            self.draw_can_bus_message(ids["msg"])
+            self.draw_can_bus_message(ids["msg"], sorting=True)
 
 
 class SmartFormatter(argparse.HelpFormatter):
@@ -411,7 +416,9 @@ def _parse_viewer_args(
     )
 
     # add bus options group
-    add_bus_arguments(parser, filter_arg=True, group_title="Bus arguments")
+    add_bus_arguments(
+        parser, filter_arg=True, listen_only_arg=True, group_title="Bus arguments"
+    )
 
     optional = parser.add_argument_group("Optional arguments")
 
@@ -424,6 +431,12 @@ def _parse_viewer_args(
         action="version",
         help="Show program's version number and exit",
         version=f"%(prog)s (version {__version__})",
+    )
+
+    optional.add_argument(
+        "--separate-dlc",
+        action="store_true",
+        help="Display different data lengths for the same CAN ID on separate rows",
     )
 
     optional.add_argument(
@@ -541,7 +554,9 @@ def main() -> None:
     parsed_args, data_structs = _parse_viewer_args(sys.argv[1:])
     bus = create_bus_from_namespace(parsed_args)
     _set_logging_level_from_namespace(parsed_args)
-    curses.wrapper(CanViewer, bus, data_structs)  # type: ignore[attr-defined,unused-ignore]
+    curses.wrapper(  # type: ignore[attr-defined,unused-ignore]
+        CanViewer, bus, data_structs, separate_dlc=parsed_args.separate_dlc
+    )
 
 
 if __name__ == "__main__":

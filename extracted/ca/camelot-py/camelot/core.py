@@ -522,7 +522,14 @@ class Table:
 
     Attributes
     ----------
+    cells : list
+        List of lists of :class:`camelot.core.Cell` objects, one list per
+        row from top to bottom, each with the cells of that row from left
+        to right (``cells[row][column]``).
     df : :class:`pandas.DataFrame`
+    background_colors : :class:`pandas.DataFrame` or None
+        Estimated cell backgrounds as RGB hex strings, aligned with ``df``.
+        Only populated when ``extract_background_colors=True``.
     shape : tuple
         Shape of the table.
     accuracy : float
@@ -543,6 +550,7 @@ class Table:
         self.rows = rows
         self.cells = [[Cell(c[0], r[1], c[1], r[0]) for c in cols] for r in rows]
         self.df = pd.DataFrame()
+        self.background_colors: pd.DataFrame | None = None
         self.shape = (0, 0)
         self.accuracy = 0
         self.whitespace = 0
@@ -721,6 +729,44 @@ class Table:
             "page": self.page,
             "confidence": round(self.confidence, 4),
         }
+
+    def _set_background_colors(self, image, bounds):
+        """Sample the rendered page inside each cell retained in the text frame."""
+        left, bottom, right, top = bounds
+        h, w = image.shape[:2]
+        sx = w / (right - left)
+        sy = h / (top - bottom)
+
+        def sample(cell):
+            # PDF coordinates start at the bottom left. Clip both axes before
+            # slicing so a negative index never wraps to the opposite edge.
+            x0 = max(0, round((cell.x1 - left) * sx))
+            x1 = min(w, round((cell.x2 - left) * sx))
+            y0 = max(0, round((top - cell.y2) * sy))
+            y1 = min(h, round((top - cell.y1) * sy))
+            if x1 <= x0 or y1 <= y0:
+                return None
+            # Inset to skip borders. The most frequent pixel usually belongs
+            # to the background even when a glyph covers the cell centre.
+            dx, dy = (x1 - x0) // 12, (y1 - y0) // 12
+            area = image[y0 + dy : y1 - dy, x0 + dx : x1 - dx]
+            # Nearest-neighbour sampling bounds the work for large cells
+            # without blending foreground and background colours.
+            pixels = cv2.resize(area, (32, 32), interpolation=cv2.INTER_NEAREST_EXACT)
+            b, g, r = pixels.reshape(-1, 3).astype(np.uint32).T
+            colors, counts = np.unique((r << 16) | (g << 8) | b, return_counts=True)
+            return f"#{colors[counts.argmax()]:06x}"
+
+        # Hybrid filters empty rows and columns but keeps their original labels.
+        self.background_colors = pd.DataFrame(
+            [
+                [sample(self.cells[i][j]) for j in self.df.columns]
+                for i in self.df.index
+            ],
+            index=self.df.index,
+            columns=self.df.columns,
+            dtype=object,
+        )
 
     def get_pdf_image(self):
         """Compute pdf image and cache it."""
@@ -903,7 +949,9 @@ class Table:
         """
         changed = False
         for i in range(len(self.cells)):
-            for j in range(len(self.cells[i])):
+            # Column 0 has nothing to its left; ``cells[i][-1]`` would read
+            # the row's last cell instead.
+            for j in range(1, len(self.cells[i])):
                 cell = self.cells[i][j]
                 if cell.text.strip() == "" and cell.hspan and not cell.left:
                     source = self.cells[i][j - 1].text
@@ -921,7 +969,9 @@ class Table:
         whether another pass is needed.
         """
         changed = False
-        for i in range(len(self.cells)):
+        # Row 0 has nothing above it; ``cells[-1][j]`` would read the
+        # table's bottom row instead.
+        for i in range(1, len(self.cells)):
             for j in range(len(self.cells[i])):
                 cell = self.cells[i][j]
                 if cell.text.strip() == "" and cell.vspan and not cell.top:
@@ -967,7 +1017,7 @@ class Table:
         kw = {"orient": "records"}
         kw.update(kwargs)
         json_string = self.df.to_json(**kw)
-        with open(path, mode) as f:
+        with open(path, mode, encoding="utf-8") as f:
             f.write(json_string)
 
     def to_excel(self, path, **kwargs):
@@ -996,11 +1046,13 @@ class Table:
         # NB: no "encoding" key — pandas >= 2 removed it from to_excel and
         # passing it raises TypeError.
         kw = {"index": False, "header": False}
-        sheet_name = f"page-{self.page}-table-{self.order}"
+        sheet_name = kwargs.pop("sheet_name", f"page-{self.page}-table-{self.order}")
         kw.update(kwargs)
         # Context-manage the writer: a bare ExcelWriter that is never closed
         # leaves the workbook unflushed (empty file) on pandas >= 2.
-        with pd.ExcelWriter(path, mode=mode) as writer:
+        # Pandas prefers XlsxWriter when installed, but it cannot append sheets.
+        engine = "openpyxl" if mode == "a" else None
+        with pd.ExcelWriter(path, mode=mode, engine=engine) as writer:
             self.df.to_excel(writer, sheet_name=sheet_name, **kw)
 
     def to_html(self, path, **kwargs):
@@ -1066,6 +1118,27 @@ class Table:
         conn.close()
 
 
+def _stack_background_colors(
+    run: list[Table], out_dfs: list[pd.DataFrame]
+) -> pd.DataFrame | None:
+    """Stack the background colors of a run like its text frames.
+
+    Apply the same repeated-header decision to colors as to the text: each
+    table keeps as many trailing color rows as its frame kept text rows.
+    """
+    if all(t.background_colors is None for t in run):
+        return None
+    return pd.concat(
+        [
+            t.background_colors.tail(len(df))
+            if t.background_colors is not None
+            else pd.DataFrame(index=df.index, columns=df.columns, dtype=object)
+            for t, df in zip(run, out_dfs, strict=True)
+        ],
+        ignore_index=True,
+    )
+
+
 def _vstack_run(run: list[Table], drop_repeated_header: bool = False) -> Table:
     """Vertically concatenate a run of contiguous Tables (#628 POC).
 
@@ -1092,7 +1165,12 @@ def _vstack_run(run: list[Table], drop_repeated_header: bool = False) -> Table:
     out_dfs = [out.df]
 
     for nxt in run[1:]:
-        nxt_copy = copy.deepcopy(nxt)
+        # Only the first table contributes page metadata. Don't duplicate a
+        # continuation's cached page image or parse details just to discard them.
+        nxt_copy = copy.copy(nxt)
+        drop_header = drop_repeated_header and not nxt_copy.df.empty
+        out_dfs.append(nxt_copy.df.iloc[1:] if drop_header else nxt_copy.df)
+
         # Shift the upcoming table's geometry so its top sits at the
         # current bottom of `out`. PDF coords: y0 = bottom, y1 = top
         # within each table (rows are stored as (top_y, bottom_y) tuples
@@ -1106,9 +1184,19 @@ def _vstack_run(run: list[Table], drop_repeated_header: bool = False) -> Table:
         # bbox means there's no meaningful page geometry to stitch.
         if out._bbox is not None and nxt_copy._bbox is not None:
             out_bottom = out._bbox[1]
-            nxt_top = nxt_copy._bbox[3]
+            if drop_header:
+                nxt_copy.rows = nxt_copy.rows[1:]
+                nxt_copy.cells = nxt_copy.cells[1:]
+                if not nxt_copy.rows:
+                    continue
+                # Join at the first retained row, leaving no header-sized gap.
+                nxt_top = nxt_copy.rows[0][0]
+            else:
+                nxt_top = nxt_copy._bbox[3]
             dy = out_bottom - nxt_top
             nxt_copy.rows = [(r0 + dy, r1 + dy) for (r0, r1) in nxt_copy.rows]
+            # Rows and bbox are replaced, but the retained cells shift in place.
+            nxt_copy.cells = copy.deepcopy(nxt_copy.cells)
             for row in nxt_copy.cells:
                 for cell in row:
                     cell.y1 += dy
@@ -1135,12 +1223,17 @@ def _vstack_run(run: list[Table], drop_repeated_header: bool = False) -> Table:
                 out._bbox[3],  # original top
             )
 
-        nxt_df = nxt_copy.df
-        if drop_repeated_header and not nxt_df.empty:
-            nxt_df = nxt_df.iloc[1:].reset_index(drop=True)
-        out_dfs.append(nxt_df)
-
+    # The first table may already have built its row lookup during parsing.
+    # Rebuild lazily against the stitched rows on the next lookup.
+    out._rows_np_cache = None
+    out._neg_y_tops_list = None
+    out._rows_disjoint = False
     out.df = pd.concat(out_dfs, ignore_index=True)
+    # `shape` is a plain attribute the parsers set from df; keep it in step
+    # so repr() and TableList.filter(min_rows=...) see the stacked size.
+    out.shape = out.df.shape
+
+    out.background_colors = _stack_background_colors(run, out_dfs)
 
     # Average per-table quality metrics across the run. `confidence` is a
     # read-only @property derived from accuracy + whitespace (#659/#739),
@@ -1205,9 +1298,6 @@ class TableList:
 
     def __iter__(self) -> Iterator[Table]:  # noqa D105
         return iter(self._tables)
-
-    def __next__(self) -> Table:  # noqa D105
-        return next(self)
 
     @staticmethod
     def _format_func(table, f):
@@ -1372,27 +1462,27 @@ class TableList:
 
         return TableList(stitched)
 
-    def _write_file(self, f=None, **kwargs: Unpack[_Kw]) -> None:
+    def _write_file(self, f=None, **kwargs: Unpack[_Kw]) -> list[str]:
         dirname = kwargs["dirname"]
         root = kwargs["root"]
         ext = kwargs["ext"]
+        filenames = []
         for table in self._tables:
             filename = f"{root}-page-{table.page}-table-{table.order}{ext}"
             filepath = os.path.join(dirname, filename)
             to_format = self._format_func(table, f)
             to_format(filepath)
+            filenames.append(filename)
+        return filenames
 
-    def _compress_dir(self, **kwargs: Unpack[_Kw]) -> None:
-        path = kwargs["path"]
+    def _compress_dir(self, filenames: list[str], **kwargs: Unpack[_Kw]) -> None:
         dirname = kwargs["dirname"]
-        root = kwargs["root"]
-        ext = kwargs["ext"]
-        zipname = os.path.join(os.path.dirname(path), root) + ".zip"
-        with zipfile.ZipFile(zipname, "w", allowZip64=True) as z:
-            for table in self._tables:
-                filename = f"{root}-page-{table.page}-table-{table.order}{ext}"
-                filepath = os.path.join(dirname, filename)
-                z.write(filepath, os.path.basename(filepath))
+        zipname = os.path.join(os.path.dirname(kwargs["path"]), kwargs["root"]) + ".zip"
+        with zipfile.ZipFile(
+            zipname, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=9
+        ) as z:
+            for filename in filenames:
+                z.write(os.path.join(dirname, filename), filename)
 
     def export(self, path: str, f="csv", compress=False):
         """Export the list of tables to specified file format.
@@ -1406,35 +1496,56 @@ class TableList:
         compress : bool
             Whether or not to add files to a ZIP archive.
 
+        The directory of ``path`` is created if it does not exist.
+
         """
-        dirname = os.path.dirname(path)
+        outdir = os.path.dirname(path)
+        if outdir:
+            os.makedirs(outdir, exist_ok=True)
+        if compress:
+            with tempfile.TemporaryDirectory() as dirname:
+                self._export_to_dir(path, f, dirname, compress=True)
+        else:
+            self._export_to_dir(path, f, outdir, compress=False)
+
+    def _export_to_dir(
+        self, path: str, f: object, dirname: str, *, compress: bool
+    ) -> None:
+        """Write tables into the output directory or a ZIP staging directory."""
         basename = os.path.basename(path)
         root, ext = os.path.splitext(basename)
-        if compress:
-            dirname = tempfile.mkdtemp()
 
         kwargs: _Kw = {"path": path, "dirname": dirname, "root": root, "ext": ext}
 
         if f in ["csv", "html", "json", "markdown"]:
-            self._write_file(f=f, **kwargs)
+            filenames = self._write_file(f=f, **kwargs)
             if compress:
-                self._compress_dir(**kwargs)
+                self._compress_dir(filenames, **kwargs)
         elif f == "excel":
-            filepath = os.path.join(dirname, basename)
-            writer = pd.ExcelWriter(filepath)
-            for table in self._tables:
-                sheet_name = f"page-{table.page}-table-{table.order}"
-                table.df.to_excel(writer, sheet_name=sheet_name)
-            writer.close()
+            # A workbook needs a sheet, so with no tables there is no file,
+            # as with the other formats.
+            filenames = [basename] if self._tables else []
+            if self._tables:
+                filepath = os.path.join(dirname, basename)
+                writer = pd.ExcelWriter(filepath)
+                for table in self._tables:
+                    sheet_name = f"page-{table.page}-table-{table.order}"
+                    # Same defaults as Table.to_excel (#634): don't write
+                    # pandas' positional row index and column header.
+                    table.df.to_excel(
+                        writer, sheet_name=sheet_name, index=False, header=False
+                    )
+                writer.close()
             if compress:
-                zipname = os.path.join(os.path.dirname(path), root) + ".zip"
-                with zipfile.ZipFile(zipname, "w", allowZip64=True) as z:
-                    z.write(filepath, os.path.basename(filepath))
+                self._compress_dir(filenames, **kwargs)
         elif f == "sqlite":
             filepath = os.path.join(dirname, basename)
             for table in self._tables:
                 table.to_sqlite(filepath)
             if compress:
-                zipname = os.path.join(os.path.dirname(path), root) + ".zip"
-                with zipfile.ZipFile(zipname, "w", allowZip64=True) as z:
-                    z.write(filepath, os.path.basename(filepath))
+                self._compress_dir([basename] if self._tables else [], **kwargs)
+        else:
+            raise ValueError(
+                f"Unknown export format {f!r}: use csv, excel, html, json, "
+                "markdown or sqlite"
+            )

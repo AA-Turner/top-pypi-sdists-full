@@ -21,6 +21,40 @@ const {
 } = require("../chrome/chrome_utils.js");
 const { saveDownloads } = require("../base/downloads.js");
 
+// draw.io can fall back to the classic editor during startup. Its
+// restart notice blocks opening the shared XML. Acknowledge only that
+// notice, never access prompts or dialogs belonging to the document.
+async function waitForDiagram(page, remaining) {
+  // The editor can replace its startup notice with the loaded diagram
+  // while Puppeteer scrolls the button into view. Only a detached notice
+  // may disappear here. In either case require the actual diagram below.
+  const ready = await page.waitForFunction(() => {
+    const dialog = document.querySelector(".geDialog");
+    if (dialog?.innerText.trim() === "Changes will take effect after a restart of the application.\nOK") {
+      return [...dialog.querySelectorAll("button")].find(button => button.innerText.trim() === "OK");
+    }
+    const diagram = document.querySelector(".geDiagramContainer");
+    return !!diagram?.checkVisibility({ checkVisibilityCSS: true });
+  }, { timeout: remaining(), polling: 100 });
+  try {
+    const button = ready.asElement();
+    if (button) {
+      try {
+        await button.click();
+      } catch (error) {
+        if (!error.message.includes("Node is detached") || await button.evaluate(el => el.isConnected)) throw error;
+      }
+    }
+  } finally {
+    await ready.dispose();
+  }
+  // Background tabs throttle the animation frames used by waitForSelector.
+  await page.waitForFunction(() => {
+    const diagram = document.querySelector(".geDiagramContainer");
+    return diagram?.checkVisibility({ checkVisibilityCSS: true }) && diagram.getBoundingClientRect().width > 0;
+  }, { timeout: remaining(), polling: 100 });
+}
+
 async function main() {
   const config = loadConfig();
   const { url } = parseArgs();
@@ -129,10 +163,7 @@ async function main() {
         // The filename header is optional across editor layouts.
         phase = "Waiting for loaded diagram";
         console.error(`draw.io export: ${phase}`);
-        await page.waitForSelector(".geDiagramContainer", {
-          visible: true,
-          timeout: remaining(),
-        });
+        await waitForDiagram(page, remaining);
         const fileButton = '::-p-aria([name="File"][role="button"])';
         await click((await page.$(fileButton)) ? fileButton : ".geMenubar ::-p-text(File)");
         // Current editors choose the format inside Export. Classic editors
@@ -209,8 +240,11 @@ async function main() {
           await click(downloadChoice);
           await click('::-p-aria([name="Download"][role="button"])');
         } else {
-          await page.select('.geDialog select:has(option[value="download"])', "download");
-          await click(".geDialog ::-p-text(OK)");
+          const selected = await page.select('.geDialog select:has(option[value="download"])', "download");
+          if (!selected.includes("download")) throw new Error("Download destination unavailable");
+          // Classic SaveDialog can supply its own action label instead of OK.
+          // Only confirm the dialog whose destination we just selected.
+          await click('.geDialog:has(select option[value="download"]:checked) button.gePrimaryBtn');
         }
       },
     });
@@ -246,7 +280,8 @@ async function main() {
     await browser.disconnect();
   }
 }
-main().catch((error) => {
+module.exports = { waitForDiagram };
+if (require.main === module) main().catch((error) => {
   console.error(error.stack || error.message);
   emitArchiveResultRecord("failed", error.message);
   process.exitCode = 1;

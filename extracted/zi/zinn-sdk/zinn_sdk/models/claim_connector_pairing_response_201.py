@@ -20,6 +20,9 @@ class ClaimConnectorPairingResponse201:
     Attributes:
         site_id (UUID):
         primary_domain (str):
+        connector_token (str): The site's own bearer token for `/v1/connector/malware/claim` and
+            `/v1/connector/malware/report`. The plugin keeps it, so a paid malware-scan add-on works without plugin backups.
+            Dead once the site is removed.
         detail (str): The sentence the plugin shows. Voiced in the reseller's name when `brand.white_label` is true,
             never ours.
         brand (ConnectorBrand): Which face the Zinn® Connector plugin wears on a paired site. `white_label` is true only
@@ -30,6 +33,7 @@ class ClaimConnectorPairingResponse201:
 
     site_id: UUID
     primary_domain: str
+    connector_token: str
     detail: str
     brand: ConnectorBrand
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -38,6 +42,8 @@ class ClaimConnectorPairingResponse201:
         site_id = str(self.site_id)
 
         primary_domain = self.primary_domain
+
+        connector_token = self.connector_token
 
         detail = self.detail
 
@@ -49,6 +55,7 @@ class ClaimConnectorPairingResponse201:
             {
                 "site_id": site_id,
                 "primary_domain": primary_domain,
+                "connector_token": connector_token,
                 "detail": detail,
                 "brand": brand,
             }
@@ -65,6 +72,8 @@ class ClaimConnectorPairingResponse201:
 
         primary_domain = d.pop("primary_domain")
 
+        connector_token = d.pop("connector_token")
+
         detail = d.pop("detail")
 
         brand = ConnectorBrand.from_dict(d.pop("brand"))
@@ -72,6 +81,7 @@ class ClaimConnectorPairingResponse201:
         claim_connector_pairing_response_201 = cls(
             site_id=site_id,
             primary_domain=primary_domain,
+            connector_token=connector_token,
             detail=detail,
             brand=brand,
         )

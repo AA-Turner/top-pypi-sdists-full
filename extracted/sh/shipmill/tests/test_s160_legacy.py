@@ -11,13 +11,13 @@ from typing import Any, cast
 
 import pytest
 
-from shipmill import marker_text, model, readings, verdicts, veto, walk
+from shipmill import item_rules, marker_text, model, readings, verdicts, veto, walk
 from shipmill.errors import ReleaseError
 from shipmill.github import GitHub, IssueComment, parse_shipped_pulls
 from shipmill.item_marks import HOME
 from shipmill.state import triage
 
-from . import reviews, threads
+from . import reviews, source_tree, threads
 from . import test_pr_gate as gate
 from . import verdicts as verdict_texts
 from .test_s158_triage_facts import BOT, REPO, author, issue
@@ -35,8 +35,8 @@ CUT = dt.datetime(2026, 12, 17, 15, 18, 24, tzinfo=dt.UTC)
 
 
 def files() -> Iterator[tuple[str, ast.Module]]:
-    for path in sorted(SRC.rglob("*.py")):
-        yield path.relative_to(SRC).as_posix(), ast.parse(path.read_text(encoding="utf-8"))
+    for path in source_tree.files():
+        yield path.relative_to(source_tree.SRC).as_posix(), source_tree.tree(path)
 
 
 def docstrings(tree: ast.Module) -> set[int]:
@@ -171,7 +171,7 @@ def test_s160_29_the_walk_hands_legacy_to_triage_after_unread() -> None:
     kinds = walk.tiers_from(triage.STATES)[6]
     assert kinds[:3] == ("ISSUES MARKER_MALFORMED", "ISSUES UNREAD", "ISSUES LEGACY")
     row = triage.STATE_ROWS[model.LEGACY]
-    assert (row.holder, row.step, row.row) == ("agent", "triage", triage.ISSUES_ROW)
+    assert (row.holder, row.step, row.row) == ("agent", "triage", item_rules.ISSUES_ROW)
     assert model.LEGACY in triage.ACTION and model.LEGACY not in triage.CANDIDATES
 
 

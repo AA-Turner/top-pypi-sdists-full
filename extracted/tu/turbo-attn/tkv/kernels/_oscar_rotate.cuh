@@ -76,6 +76,10 @@ struct TqOscarProblem {
     // query-side matrix is one per KV head, and an expanded copy would make
     // every reader pull mat_group identical matrices through L2.
     int mat_group = 1;
+    // Rows per launch row: this problem rotates n_outer * row_mult rows. A
+    // KV head's `mat_group` query heads taken as the rows of one matrix ride
+    // a launch beside K/V problems of n_outer rows this way.
+    int row_mult = 1;
     // Matrix index of head h, without an integer divide for the usual
     // power-of-two group.
     __device__ __forceinline__ int mat_of(int h) const {
@@ -90,9 +94,18 @@ struct TqOscarProblems {
     int count;
 };
 
-// No extra staging: the rotation launches' own hook.
+// No extra staging: the rotation launches' own hook. ``row`` is a caller's
+// own source for row ``o`` of head ``h`` of problem ``pi``, run by the whole
+// warp that stages the row: false reads it from ``pr.x``; true has put(r, v)
+// every dim r < D of it, each value a bf16 one.
 struct TqOscarNoStage {
     __device__ __forceinline__ void operator()(int /*pi*/, int /*tid*/) const {}
+    template <class Put>
+    __device__ __forceinline__ bool row(const TqOscarProblem&, int, int, int, int,
+                                        const Put&) const
+    {
+        return false;
+    }
 };
 
 // The rotation of one CTA of tq_oscar_rotate_rows_kernel, as a function a
@@ -125,6 +138,10 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_body(
         }
     }
     const TqOscarProblem& pr = pi == 0 ? ps.p[0] : (pi == 1 ? ps.p[1] : ps.p[2]);
+    const int n_rows = n_outer * pr.row_mult;
+    // A row tile past this problem's rows (the launch's tiles cover its
+    // largest problem): nothing to stage, every thread leaves together.
+    if ((int)blockIdx.z * TQ_OSCAR_ROWS >= n_rows) return;
 
     const int c0 = blockIdx.x * TQ_OSCAR_TILE_C;
     const int lane = threadIdx.x;
@@ -140,7 +157,7 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_body(
     }
 
     const int o = blockIdx.z * TQ_OSCAR_ROWS + w;
-    if (o < n_outer) {
+    if (o < n_rows && !stage.row(pr, pi, o, h, lane, [&](int r, float v) { x_rows[w][r] = v; })) {
         const __nv_bfloat16* x_row = pr.x + pr.x_addr.at(o, h);
         for (int r = lane; r < D; r += TQ_OSCAR_TILE_C) {
             x_rows[w][r] = (r < pr.x_logical) ? __bfloat162float(x_row[r]) : 0.0f;
@@ -148,7 +165,7 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_body(
     }
     stage(pi, tid);
     __syncthreads();
-    if (o >= n_outer) return;
+    if (o >= n_rows) return;
 
     float acc = 0.0f;
     #pragma unroll 16
@@ -215,6 +232,8 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_wide_body(
         }
     }
     const TqOscarProblem& pr = pi == 0 ? ps.p[0] : (pi == 1 ? ps.p[1] : ps.p[2]);
+    const int n_rows = n_outer * pr.row_mult;
+    if ((int)blockIdx.z * T::TILE_R >= n_rows) return;
 
     const int c0 = blockIdx.x * T::TILE_C;
     const int lane = threadIdx.x;
@@ -230,22 +249,24 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_wide_body(
             *reinterpret_cast<const uint4*>(m_head + (long long)r * D + part * 8);
     }
     // Inputs transposed to x_t[r][row], a warp per row; dims past x_logical
-    // and rows past n_outer stage as zero. Only the row groups some warp
+    // and rows past n_rows stage as zero. Only the row groups some warp
     // computes are staged.
-    const int rows_live = min(T::TILE_R, (n_outer - o0 + RPW - 1) / RPW * RPW);
+    const int rows_live = min(T::TILE_R, (n_rows - o0 + RPW - 1) / RPW * RPW);
     for (int row = w; row < rows_live; row += T::THREADS / 32) {
         const int o = o0 + row;
-        const __nv_bfloat16* x_row = (o < n_outer) ? pr.x + pr.x_addr.at(o, h) : nullptr;
-        for (int r = lane; r < D; r += 32) {
-            const float v = (x_row != nullptr && r < pr.x_logical)
-                ? __bfloat162float(x_row[r]) : 0.0f;
+        const auto put = [&](int r, float v) {
             if constexpr (T::X_F32) x_t[r * T::X_STRIDE + row] = v;
             else x_t[r * T::X_STRIDE + row] = __float2bfloat16(v);
+        };
+        if (o < n_rows && stage.row(pr, pi, o, h, lane, put)) continue;
+        const __nv_bfloat16* x_row = (o < n_rows) ? pr.x + pr.x_addr.at(o, h) : nullptr;
+        for (int r = lane; r < D; r += 32) {
+            put(r, (x_row != nullptr && r < pr.x_logical) ? __bfloat162float(x_row[r]) : 0.0f);
         }
     }
     stage(pi, tid);
     __syncthreads();
-    if (o0 + w * RPW >= n_outer) return;
+    if (o0 + w * RPW >= n_rows) return;
 
     float acc[RPW][CPL];
     #pragma unroll
@@ -295,7 +316,7 @@ __device__ __forceinline__ void tq_oscar_rotate_rows_wide_body(
     #pragma unroll
     for (int j = 0; j < RPW; ++j) {
         const int o = o0 + w * RPW + j;
-        if (o >= n_outer) break;
+        if (o >= n_rows) break;
         __nv_bfloat16* y_row = pr.y + pr.y_addr.at(o, h);
         #pragma unroll
         for (int k = 0; k < CPL; ++k) {
@@ -337,16 +358,18 @@ template <int D>
 static bool tq_launch_oscar_rotate(const TqOscarProblems& ps, int n_outer,
                                    cudaStream_t stream)
 {
-    int heads = 0;
+    int heads = 0, rows = 0;
     for (int i = 0; i < ps.count; ++i) {
         if ((reinterpret_cast<uintptr_t>(ps.p[i].mats) % 16) != 0) return false;
         heads += ps.p[i].num_heads;
+        const int r = n_outer * ps.p[i].row_mult;
+        rows = r > rows ? r : rows;
     }
-    if (n_outer <= 0 || heads == 0) return true;
+    if (rows <= 0 || heads == 0) return true;
     if constexpr (D <= 256) {
         using W = TqOscarWideTile<D>;
-        const int row_tiles = (n_outer + W::TILE_R - 1) / W::TILE_R;
-        if (tq_oscar_use_wide<D>(heads, n_outer)) {
+        const int row_tiles = (rows + W::TILE_R - 1) / W::TILE_R;
+        if (tq_oscar_use_wide<D>(heads, rows)) {
             dim3 grid(D / W::TILE_C, heads, row_tiles);
             tq_oscar_rotate_rows_wide_kernel<D>
                 <<<grid, dim3(32, W::THREADS / 32), 0, stream>>>(ps, n_outer);
@@ -354,7 +377,7 @@ static bool tq_launch_oscar_rotate(const TqOscarProblems& ps, int n_outer,
         }
     }
     dim3 grid(D / TQ_OSCAR_TILE_C, heads,
-              (n_outer + TQ_OSCAR_ROWS - 1) / TQ_OSCAR_ROWS);
+              (rows + TQ_OSCAR_ROWS - 1) / TQ_OSCAR_ROWS);
     dim3 block(TQ_OSCAR_TILE_C, TQ_OSCAR_ROWS);
     tq_oscar_rotate_rows_kernel<D><<<grid, block, 0, stream>>>(ps, n_outer);
     return true;

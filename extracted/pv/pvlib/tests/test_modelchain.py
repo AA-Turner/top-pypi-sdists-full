@@ -602,7 +602,7 @@ def test_prepare_inputs_missing_irrad_component(
         sapm_dc_snl_ac_system, location, missing):
     mc = ModelChain(sapm_dc_snl_ac_system, location)
     weather = pd.DataFrame({'dhi': [1, 2], 'dni': [1, 2], 'ghi': [1, 2]})
-    weather.drop(columns=missing, inplace=True)
+    weather = weather.drop(columns=missing)
     with pytest.raises(ValueError):
         mc.prepare_inputs(weather)
 
@@ -1431,6 +1431,30 @@ def test_ac_model_not_a_model(pvwatts_dc_pvwatts_ac_system, location, weather):
                    spectral_model='no_loss')
 
 
+@pytest.mark.parametrize('ac_model,num_arrays', [
+    ('sandia', 1), ('sandia', 2), ('adr', 1)])
+def test_ac_model_requires_dc_voltage(sapm_temperature_cs5p_220m,
+                                      cec_inverter_parameters,
+                                      adr_inverter_parameters,
+                                      location, weather, ac_model,
+                                      num_arrays):
+    # GH 1761: pvwatts DC results have no v_mp, so the sandia and adr
+    # inverter models should raise a clear error instead of KeyError
+    inverter = {'sandia': cec_inverter_parameters,
+                'adr': adr_inverter_parameters}[ac_model]
+    arrays = [pvsystem.Array(
+        pvsystem.FixedMount(32.2, 180),
+        module_parameters={'pdc0': 220, 'gamma_pdc': -0.003},
+        temperature_model_parameters=sapm_temperature_cs5p_220m)
+        for _ in range(num_arrays)]
+    system = pvsystem.PVSystem(arrays=arrays, inverter_parameters=inverter)
+    mc = ModelChain(system, location, ac_model=ac_model,
+                    aoi_model='no_loss', spectral_model='no_loss')
+    assert mc.dc_model == mc.pvwatts_dc
+    with pytest.raises(ValueError, match='requires DC voltage'):
+        mc.run_model(weather)
+
+
 def test_infer_ac_model_invalid_params(location):
     # only the keys are relevant here, using arbitrary values
     module_parameters = {'pdc0': 1, 'gamma_pdc': 1}
@@ -1623,6 +1647,7 @@ def test_dc_ohmic_model_ohms_from_percent(cec_dc_snl_ac_system,
     assert m.call_count == 1
 
     assert isinstance(mc.results.dc_ohmic_losses, pd.Series)
+    assert mc.results.dc_ohmic_losses.name == 'p_dc_ohmic_loss'
 
     system = cec_dc_snl_ac_arrays
 
@@ -1639,6 +1664,8 @@ def test_dc_ohmic_model_ohms_from_percent(cec_dc_snl_ac_system,
     assert len(mc.results.dc_ohmic_losses) == len(mc.system.arrays)
 
     assert isinstance(mc.results.dc_ohmic_losses, tuple)
+    for loss in mc.results.dc_ohmic_losses:
+        assert loss.name == 'p_dc_ohmic_loss'
 
 
 @pytest.mark.parametrize("input_type", [tuple, list])
@@ -1660,6 +1687,8 @@ def test_dc_ohmic_model_ohms_from_percent_single_array_list_input(
     mc.run_model_from_effective_irradiance(input_type((data,)))
 
     assert isinstance(mc.results.dc_ohmic_losses, tuple)
+    for loss in mc.results.dc_ohmic_losses:
+        assert loss.name == 'p_dc_ohmic_loss'
     assert len(mc.results.dc_ohmic_losses) == 1
 
 

@@ -1,5 +1,5 @@
 """
-Per-tenant housekeeping run by the platform service that owns it (docs/plans/active/agent-tiers-and-sentinels.md, step 2).
+Per-tenant housekeeping run by the platform service that owns it (docs/plans/completed/agent-tiers-and-sentinels.md, step 2).
 
 Akshi used to schedule these as sentinels for each tenant it served: the mission autopilot (Sutram), the mission reaper
 (tool registry) and graph housekeeping (graph service). Housekeeping must not depend on an agent being subscribed, so

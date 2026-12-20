@@ -151,6 +151,7 @@ TQ_MIRROR(TqOscarProblem, TqHostOscarProblem, num_heads);
 TQ_MIRROR(TqOscarProblem, TqHostOscarProblem, x_logical);
 TQ_MIRROR(TqOscarProblem, TqHostOscarProblem, y_logical);
 TQ_MIRROR(TqOscarProblem, TqHostOscarProblem, mat_group);
+TQ_MIRROR(TqOscarProblem, TqHostOscarProblem, row_mult);
 static_assert(sizeof(TqOscarProblems) == sizeof(TqHostOscarProblems), "TqHostOscarProblems");
 TQ_MIRROR(TqOscarProblems, TqHostOscarProblems, p);
 TQ_MIRROR(TqOscarProblems, TqHostOscarProblems, count);

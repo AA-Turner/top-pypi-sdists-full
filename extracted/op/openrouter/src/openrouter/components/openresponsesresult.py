@@ -11,6 +11,10 @@ from .applypatchservertool import ApplyPatchServerTool, ApplyPatchServerToolType
 from .armorsafeguardresult import ArmorSafeguardResult, ArmorSafeguardResultTypedDict
 from .baseinputs_union import BaseInputsUnion, BaseInputsUnionTypedDict
 from .basereasoningconfig import BaseReasoningConfig, BaseReasoningConfigTypedDict
+from .cachewritetokensdetails import (
+    CacheWriteTokensDetails,
+    CacheWriteTokensDetailsTypedDict,
+)
 from .clocktool import ClockTool, ClockToolTypedDict
 from .codeinterpreterservertool import (
     CodeInterpreterServerTool,
@@ -51,7 +55,10 @@ from .preview_websearchservertool import (
     PreviewWebSearchServerTool,
     PreviewWebSearchServerToolTypedDict,
 )
-from .promptcacheoptions import PromptCacheOptions, PromptCacheOptionsTypedDict
+from .promptcacheoptionsecho import (
+    PromptCacheOptionsEcho,
+    PromptCacheOptionsEchoTypedDict,
+)
 from .responsesinputtransformation import (
     ResponsesInputTransformation,
     ResponsesInputTransformationTypedDict,
@@ -262,6 +269,8 @@ OpenResponsesResultToolUnion = Annotated[
 class InputTokensDetailsTypedDict(TypedDict):
     cached_tokens: int
     cache_write_tokens: NotRequired[Nullable[int]]
+    cache_write_tokens_details: NotRequired[Nullable[CacheWriteTokensDetailsTypedDict]]
+    r"""Breakdown of `cache_write_tokens` by cache TTL. Only returned when the provider bills cache writes by TTL."""
 
 
 class InputTokensDetails(BaseModel):
@@ -269,10 +278,13 @@ class InputTokensDetails(BaseModel):
 
     cache_write_tokens: OptionalNullable[int] = UNSET
 
+    cache_write_tokens_details: OptionalNullable[CacheWriteTokensDetails] = UNSET
+    r"""Breakdown of `cache_write_tokens` by cache TTL. Only returned when the provider bills cache writes by TTL."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["cache_write_tokens"])
-        nullable_fields = set(["cache_write_tokens"])
+        optional_fields = set(["cache_write_tokens", "cache_write_tokens_details"])
+        nullable_fields = set(["cache_write_tokens", "cache_write_tokens_details"])
         serialized = handler(self)
         m = {}
 
@@ -498,8 +510,8 @@ class OpenResponsesResultTypedDict(TypedDict):
     previous_response_id: NotRequired[Nullable[str]]
     prompt: NotRequired[Nullable[StoredPromptTemplateTypedDict]]
     prompt_cache_key: NotRequired[Nullable[str]]
-    prompt_cache_options: NotRequired[Nullable[PromptCacheOptionsTypedDict]]
-    r"""Request-level prompt-cache controls. `mode: \"explicit\"` disables OpenAI-managed breakpoints so only blocks marked with `prompt_cache_breakpoint` are cached. `ttl` sets the minimum cache lifetime for every breakpoint the request writes: \"30m\" (default) or \"12h\" (billed at the higher 12h cache-write rate). Only supported by OpenAI GPT-5.6 and newer."""
+    prompt_cache_options: NotRequired[Nullable[PromptCacheOptionsEchoTypedDict]]
+    r"""The request's `prompt_cache_options` when it set `mode: \"explicit\"`. Null when the request omitted `prompt_cache_options` or used implicit mode."""
     reasoning: NotRequired[Nullable[BaseReasoningConfigTypedDict]]
     safety_identifier: NotRequired[Nullable[str]]
     service_tier: NotRequired[Nullable[str]]
@@ -522,6 +534,8 @@ class OpenResponsesResultTypedDict(TypedDict):
     openrouter_metadata: NotRequired[OpenRouterMetadataTypedDict]
     safeguard_results: NotRequired[List[OpenResponsesResultSafeguardResultTypedDict]]
     r"""The safeguard verdict for each client tool call of this response: OpenRouter Armor's, or the provider's own server-side safeguard results when it evaluated them. Present whenever a safeguard evaluated the response (even when nothing was flagged). Independent of the `openrouter_metadata` opt-in."""
+    warnings: NotRequired[List[str]]
+    r"""Notices about how OpenRouter served the request, e.g. a 12h prompt cache setting that was not applied because the provider does not support 12h. Absent when there are none."""
 
 
 class OpenResponsesResult(BaseModel):
@@ -579,8 +593,8 @@ class OpenResponsesResult(BaseModel):
 
     prompt_cache_key: OptionalNullable[str] = UNSET
 
-    prompt_cache_options: OptionalNullable[PromptCacheOptions] = UNSET
-    r"""Request-level prompt-cache controls. `mode: \"explicit\"` disables OpenAI-managed breakpoints so only blocks marked with `prompt_cache_breakpoint` are cached. `ttl` sets the minimum cache lifetime for every breakpoint the request writes: \"30m\" (default) or \"12h\" (billed at the higher 12h cache-write rate). Only supported by OpenAI GPT-5.6 and newer."""
+    prompt_cache_options: OptionalNullable[PromptCacheOptionsEcho] = UNSET
+    r"""The request's `prompt_cache_options` when it set `mode: \"explicit\"`. Null when the request omitted `prompt_cache_options` or used implicit mode."""
 
     reasoning: OptionalNullable[BaseReasoningConfig] = UNSET
 
@@ -619,6 +633,9 @@ class OpenResponsesResult(BaseModel):
     safeguard_results: Optional[List[OpenResponsesResultSafeguardResult]] = None
     r"""The safeguard verdict for each client tool call of this response: OpenRouter Armor's, or the provider's own server-side safeguard results when it evaluated them. Present whenever a safeguard evaluated the response (even when nothing was flagged). Independent of the `openrouter_metadata` opt-in."""
 
+    warnings: Optional[List[str]] = None
+    r"""Notices about how OpenRouter served the request, e.g. a 12h prompt cache setting that was not applied because the provider does not support 12h. Absent when there are none."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
@@ -646,6 +663,7 @@ class OpenResponsesResult(BaseModel):
                 "input_transformations",
                 "openrouter_metadata",
                 "safeguard_results",
+                "warnings",
             ]
         )
         nullable_fields = set(

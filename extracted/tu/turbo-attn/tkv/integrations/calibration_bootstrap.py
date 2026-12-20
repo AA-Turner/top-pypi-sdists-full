@@ -38,7 +38,7 @@ def serves_tkv_from_argv(argv: list[str]) -> bool:
     "Return whether launch arguments select TKV serving."
     dtype = _flag_value(argv, "--kv-cache-dtype") or ""
     backend = (_flag_value(argv, "--attention-backend") or "").lower().replace("_", "-")
-    return dtype == "tkv" or (backend == "turbo-attn" and dtype != "tkv-bypass")
+    return dtype == "tkv" or (backend == "turbo-attn" and dtype not in ("tkv-bypass", "tkv-bf16"))
 
 
 def maybe_bootstrap_calibration() -> None:

@@ -1,36 +1,26 @@
 Metadata-Version: 2.4
 Name: s3path
-Version: 0.6.5
-Home-page: https://github.com/liormizr/s3path
-Author: Lior Mizrahi
-Author-email: li.mizr@gmail.com
-License: Apache 2.0
+Version: 0.6.6
+Summary: A Python pathlib-like interface for the AWS S3 service, built on boto3
+Author-email: Lior Mizrahi <li.mizr@gmail.com>
+License-Expression: Apache-2.0
+Project-URL: Homepage, https://github.com/liormizr/s3path
+Project-URL: Issues, https://github.com/liormizr/s3path/issues
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Natural Language :: English
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
-Requires-Python: >=3.9
+Classifier: Programming Language :: Python :: 3.14
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: boto3>=1.16.35
 Requires-Dist: smart-open>=5.1.0
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: description-content-type
-Dynamic: home-page
-Dynamic: license
 Dynamic: license-file
-Dynamic: requires-dist
-Dynamic: requires-python
 
 S3Path
 ======

@@ -5,6 +5,8 @@
 namespace lbug {
 namespace binder {
 
+class RelExpression;
+
 // Collect all property expressions for a given statement.
 class LBUG_API PropertyCollector final : public BoundStatementVisitor {
 public:
@@ -14,6 +16,7 @@ public:
     // See with_clause_projection_rewriter for more details.
     void visitQueryPartSkipNodeRel(const NormalizedQueryPart& queryPart);
     using BoundStatementVisitor::visitQueryPart;
+    using BoundStatementVisitor::visitReadingClause;
 
 private:
     void visitMatch(const BoundReadingClause& readingClause) override;
@@ -35,6 +38,8 @@ private:
 
 private:
     expression_set properties;
+    std::vector<std::shared_ptr<RelExpression>> matchedRels;
+    bool hasRelSet = false;
 };
 
 } // namespace binder

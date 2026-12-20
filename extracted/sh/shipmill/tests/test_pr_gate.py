@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
@@ -452,11 +453,19 @@ def run_gate(
     if process:
         cmd = [sys.executable, str(SCRIPT), *argv]
         return subprocess.run(cmd, capture_output=True, text=True, check=False, env=env, cwd=cwd)
+    return gate_in_process(argv, in_process(json.loads(text), tmp_path / "gh-calls", env, cwd), env, cwd)
+
+
+def gate_in_process(
+    argv: list[str], execute: Execute, env: dict[str, str], cwd: Path, pause: Callable[[float], None] = time.sleep
+) -> subprocess.CompletedProcess[str]:
+    """pr_gate.main on argv with execute as its gh, in cwd and with env as os.environ, read as the
+    process's exit code, stdout and stderr; pause, its wait before a transient read's rerun
+    (default: the real sleep, #3141)"""
     out, err = io.StringIO(), io.StringIO()
-    execute = in_process(json.loads(text), tmp_path / "gh-calls", env, cwd)
     try:
         with environ(env):  # the gate's own subprocesses (git) get env, as the process does
-            code = gate.main(argv, execute=execute, cwd=str(cwd), out=out, err=err)
+            code = gate.main(argv, execute=execute, cwd=str(cwd), out=out, err=err, pause=pause)
     except SystemExit as exited:  # a failed gh read exits 1 with its message, argparse 2 (#2513)
         code = exited.code if isinstance(exited.code, int) else 1 if exited.code is not None else 0
         if isinstance(exited.code, str):
@@ -493,10 +502,16 @@ class GhSys:
 Execute = Callable[[list[str], dict[str, str] | None], subprocess.CompletedProcess[str]]
 
 
-def in_process(fake: dict[str, Any], calls: Path, env: dict[str, str], cwd: Path) -> Execute:
-    """pr_gate.main's execute: gh answered by answer_gh over fake, each call recorded in calls as
-    FAKE_GH records it; any other command (a stand-in uvx under fakes) run as a process found on
-    env's PATH, with env and in cwd, as the gate run as a process runs it"""
+def in_process(
+    fake: dict[str, Any],
+    calls: Path,
+    env: dict[str, str],
+    cwd: Path,
+    answer: Callable[[dict[str, Any], list[str], Any, Any], None] = answer_gh,
+) -> Execute:
+    """pr_gate.main's execute: gh answered by answer (default answer_gh) over fake, each call
+    recorded in calls as FAKE_GH records it; any other command (a stand-in uvx under fakes) run as a
+    process found on env's PATH, with env and in cwd, as the gate run as a process runs it"""
 
     def execute(cmd: list[str], given: dict[str, str] | None) -> subprocess.CompletedProcess[str]:
         if os.path.basename(cmd[0]) == "gh":
@@ -505,7 +520,7 @@ def in_process(fake: dict[str, Any], calls: Path, env: dict[str, str], cwd: Path
                 recorded.write(json.dumps({"args": args, "GH_REPO": (given or env).get("GH_REPO")}) + "\n")
             printed: list[str] = []
             try:
-                answer_gh(fake, args, GhSys, lambda line: printed.append(f"{line}\n"))
+                answer(fake, args, GhSys, lambda line: printed.append(f"{line}\n"))
             except GhExit as failed:
                 return subprocess.CompletedProcess(cmd, 1, "".join(printed), f"{failed}\n")
             return subprocess.CompletedProcess(cmd, 0, "".join(printed), "")
@@ -1165,6 +1180,16 @@ def test_1485_the_lanes_release_workflows_are_read_from_every_lane() -> None:
         gate.release_workflows('[lanes.stable]\ndispatch = "publish.yml"\n', "cfg")
 
 
+def workflows_310(text: str) -> list[str] | str:
+    """The release and deploy workflows the 3.10 readers find in text, sorted, or "refused", called
+    on the script loaded by its path (gate) in this process, as the loaded script's caller did (#3141)"""
+    try:
+        ws = gate.watch_state()
+        return sorted(gate.release_workflows_310(text, "cfg", ws) | gate.deploy_workflows_310(text, "cfg", ws))
+    except gate.GateError:
+        return "refused"
+
+
 def test_1485_python_310_reads_the_lanes_release_workflows_as_tomllib_does() -> None:
     """Without tomllib, plain [lanes.<name>] tables are read, and a form it can't read stops the gate"""
     # S-148-2: a script runs on 3.14 with the package, so the 3.10 readers are called by name
@@ -1178,22 +1203,7 @@ def test_1485_python_310_reads_the_lanes_release_workflows_as_tomllib_does() -> 
         '[lanes.stable]\ndispatch = [  # see [docs]\n  "publish.yml",\n]\n',
         '[lanes.stable]\ndispatch = ["publish.yml"\n',
     ]
-    code = (
-        "import importlib.util, json, sys\n"
-        "spec = importlib.util.spec_from_file_location('pr_gate', sys.argv[1])\n"
-        "pg = importlib.util.module_from_spec(spec); sys.modules['pr_gate'] = pg; spec.loader.exec_module(pg)\n"
-        "def read(text):\n"
-        "    try:\n"
-        "        ws = pg.watch_state()\n"
-        "        return sorted(pg.release_workflows_310(text, 'cfg', ws) | pg.deploy_workflows_310(text, 'cfg', ws))\n"
-        "    except pg.GateError:\n"
-        "        return 'refused'\n"
-        "print(json.dumps([read(t) for t in json.loads(sys.argv[2])]))\n"
-    )
-    command = [sys.executable, "-c", code, str(SCRIPT), json.dumps(configs)]
-    done = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == [
+    assert [workflows_310(text) for text in configs] == [
         ["move-major-tag.yml", "publish.yml"],
         ["pages.yml", "publish.yml"],
         [],
@@ -1266,22 +1276,7 @@ def test_2198_python_310_reads_the_environments_deploy_workflows_as_tomllib_does
         '[environments.docs]\nworkflow = """deploy.yml"""\n',
         '[environments.docs]\nworkflow = "dep\\u006coy.yml"\n',
     ]
-    code = (
-        "import importlib.util, json, sys\n"
-        "spec = importlib.util.spec_from_file_location('pr_gate', sys.argv[1])\n"
-        "pg = importlib.util.module_from_spec(spec); sys.modules['pr_gate'] = pg; spec.loader.exec_module(pg)\n"
-        "def read(text):\n"
-        "    try:\n"
-        "        ws = pg.watch_state()\n"
-        "        return sorted(pg.release_workflows_310(text, 'cfg', ws) | pg.deploy_workflows_310(text, 'cfg', ws))\n"
-        "    except pg.GateError:\n"
-        "        return 'refused'\n"
-        "print(json.dumps([read(t) for t in json.loads(sys.argv[2])]))\n"
-    )
-    command = [sys.executable, "-c", code, str(SCRIPT), json.dumps(configs)]
-    done = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == [
+    assert [workflows_310(text) for text in configs] == [
         ["deploy.yml", "publish.yml"],
         ["deploy.yml"],
         "refused",
@@ -1915,25 +1910,30 @@ def test_s053_10_a_pr_adding_no_spec_path_reads_nothing_more(tmp_path: Path, dir
 
 
 def test_s053_9_a_failing_issue_read_exits_1(tmp_path: Path, directed: Path) -> None:
-    """gh's failure is never read as a missing issue: only a NOT_FOUND for a number the gate asked"""
+    """gh's failure is never read as a missing issue: only a NOT_FOUND for a number the gate asked.
+    In process, its rerun's pause a no-op that counts it (#3141)"""
+
+    def answer(fake: dict[str, Any], args: list[str], sys: Any, print: Any) -> None:
+        if args[:2] == ["pr", "view"]:
+            print(json.dumps(spec_pr()))
+        elif "graphql" in args:
+            sys.exit("gh: HTTP 502")
+        else:
+            print(json.dumps({"filename": SPEC, "status": "added"}))
+
     fakes = tmp_path / "fakes"
     fakes.mkdir()
-    (fakes / "gh").write_text(
-        f"#!{sys.executable}\nimport json, sys\nargs = sys.argv[1:]\n"
-        f"if args[:2] == ['pr', 'view']:\n    print({json.dumps(json.dumps(spec_pr()))})\n"
-        "elif 'graphql' in args:\n    sys.exit('gh: HTTP 502')\n"
-        "else:\n    print(json.dumps({'filename': " + repr(SPEC) + ", 'status': 'added'}))\n"
-    )
-    (fakes / "gh").chmod(0o700)
     env = {**os.environ, "PATH": os.pathsep.join([str(fakes), "/usr/bin", "/bin"])}
-    cmd = [sys.executable, str(SCRIPT), "7", "--checkout", str(directed)]
-    failed = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    paused: list[float] = []
+    execute = in_process({}, tmp_path / "gh-calls", env, directed, answer)
+    failed = gate_in_process(["7", "--checkout", str(directed)], execute, env, directed, paused.append)
     rerun = "; transient GitHub API error: rerun"  # the 502 read was run once more (#2117)
     assert (failed.returncode, failed.stdout, failed.stderr) == (
         1,
         "",
         f"pr_gate: gh failed for #7: gh: HTTP 502{rerun}\n",
     )
+    assert len(paused) == 1
 
 
 # D-76 (#965): a merge never closes an issue its PR is only part of, or one whose check has not run
@@ -2436,14 +2436,16 @@ def test_s053_9_the_eval_cases_record_a_spec_prs_reads() -> None:
 
 
 def test_a_gh_failure_exits_1_as_before(tmp_path: Path, directed: Path) -> None:
+    """In process, every gh read failing as a gh that exits 1 (#3141)"""
+
+    def answer(fake: dict[str, Any], args: list[str], sys: Any, print: Any) -> None:
+        sys.exit("no such PR")
+
     fakes = tmp_path / "fakes"
     fakes.mkdir()
-    (fakes / "gh").write_text("#!/bin/sh\necho 'no such PR' >&2\nexit 1\n")
-    (fakes / "gh").chmod(0o700)
     env = {**os.environ, "PATH": os.pathsep.join([str(fakes), "/usr/bin", "/bin"])}
-    failed = subprocess.run(
-        [sys.executable, str(SCRIPT), "9", "--checkout", str(directed)], capture_output=True, text=True, env=env
-    )
+    execute = in_process({}, tmp_path / "gh-calls", env, directed, answer)
+    failed = gate_in_process(["9", "--checkout", str(directed)], execute, env, directed)
     assert failed.returncode == 1
     assert failed.stderr == "pr_gate: gh failed for #9: no such PR\n"
 
@@ -4787,16 +4789,8 @@ def test_s056_4_a_loaded_script_finds_every_form_of_land_window() -> None:
         'land = { window = { timezone = "UTC" } }\n',
         '[lanes.stable]\nwindow = "x"\n',
     ]
-    code = (
-        "import importlib.util, json, sys\n"
-        "spec = importlib.util.spec_from_file_location('pr_gate', sys.argv[1])\n"
-        "pg = importlib.util.module_from_spec(spec); sys.modules['pr_gate'] = pg; spec.loader.exec_module(pg)\n"
-        "print([pg.has_land_window(t, 'cfg') for t in json.loads(sys.argv[2])])\n"
-    )
-    command = [sys.executable, "-c", code, str(SCRIPT), json.dumps(configs)]
-    done = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "[True, True, True, True, False]"
+    # the script loaded by its path, as gate is, and called in this process (#3141)
+    assert str([gate.has_land_window(text, "cfg") for text in configs]) == "[True, True, True, True, False]"
 
 
 def test_s056_6_a_pr_into_another_branch_is_not_held(tmp_path: Path, windowed: Path) -> None:

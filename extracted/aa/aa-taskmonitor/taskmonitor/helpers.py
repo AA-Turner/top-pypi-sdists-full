@@ -1,7 +1,5 @@
 """Helpers for Task Monitor."""
 
-# pylint: disable = protected-access
-
 import datetime as dt
 import functools
 
@@ -43,7 +41,7 @@ def truncate_dict(dct: dict) -> dict:
 def _replace_nested_element(value):
     if isinstance(value, dict):
         return {}
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, (list, tuple, set, frozenset)):
         return []
     return value
 
@@ -52,7 +50,7 @@ def truncate_result(value):
     """Truncate nested items in results and return as new value."""
     if isinstance(value, dict):
         return truncate_dict(value)
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, (list, tuple, set, frozenset)):
         return compress_list(truncate_list(value))
     return value
 
@@ -84,11 +82,13 @@ def memcached(timeout: int = 30):
                 my_cache = None
             if (
                 not my_cache
-                or (dt.datetime.utcnow() - my_cache["timestamp"]).total_seconds()
+                or (
+                    dt.datetime.now(dt.timezone.utc) - my_cache["timestamp"]
+                ).total_seconds()
                 > timeout
             ):
                 wrapper._cache = my_cache = {
-                    "timestamp": dt.datetime.utcnow(),
+                    "timestamp": dt.datetime.now(dt.timezone.utc),
                     "result": func(*args, **kwargs),
                 }
             return my_cache["result"]

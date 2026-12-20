@@ -31,6 +31,33 @@ from flyteplugins.union.internal.identity.enums_pb2 import (
 from flyteplugins.union.utils.auth import AppClientCredentials, encode_app_client_credentials, is_serverless_endpoint
 
 
+def _bare_endpoint(endpoint: str | None) -> str:
+    """Strip the scheme from the configured endpoint; API keys encode the bare hostname."""
+    if not endpoint:
+        raise ValueError("No endpoint configured")
+    for scheme in ("https://", "http://", "dns:///"):
+        if endpoint.startswith(scheme):
+            return endpoint[len(scheme) :]
+    return endpoint
+
+
+# Zitadel issues numeric client IDs (the identity service's looksLikeZitadelUserID);
+# Okta (0oa..., or the key's name) and Entra ID (GUIDs) don't.
+_ZITADEL_CLIENT_ID = re.compile(r"^\d+$")
+
+
+def _is_zitadel_client_id(client_id: str) -> bool:
+    return bool(_ZITADEL_CLIENT_ID.match(client_id.strip()))
+
+
+async def _serverless_org(client, endpoint: str) -> str | None:
+    """On serverless, API keys belong to the user's own org (their user handle). None elsewhere."""
+    if not is_serverless_endpoint(endpoint):
+        return None
+    user_info = await client.identity_service.user_info(UserInfoRequest())
+    return user_info.additional_claims.fields["userhandle"].string_value
+
+
 @dataclass
 class ApiKey(ToJSONMixin):
     """Represents a Union API Key (OAuth Application).
@@ -56,6 +83,9 @@ class ApiKey(ToJSONMixin):
         # Get a specific API key
         key = ApiKey.get(client_id="my-client-id")
 
+        # Issue a new secret for an existing API key
+        key = ApiKey.rotate(client_id="ci-pipeline")
+
         # Delete an API key
         ApiKey.delete(client_id="my-client-id")
     """
@@ -76,7 +106,7 @@ class ApiKey(ToJSONMixin):
 
     @property
     def client_secret(self) -> str:
-        """The OAuth client secret (only available on creation)."""
+        """The OAuth client secret (only available on creation or rotation)."""
         return self.pb2.client_secret
 
     @property
@@ -127,18 +157,7 @@ class ApiKey(ToJSONMixin):
         """
         ensure_client()
         client = get_client()
-        endpoint = client.endpoint
-
-        if not endpoint:
-            raise ValueError("No endpoint configured")
-
-        # Strip scheme to get bare hostname for client_id construction
-        if endpoint.startswith("https://"):
-            endpoint = endpoint[len("https://") :]
-        elif endpoint.startswith("http://"):
-            endpoint = endpoint[len("http://") :]
-        elif endpoint.startswith("dns:///"):
-            endpoint = endpoint[len("dns:///") :]
+        endpoint = _bare_endpoint(client.endpoint)
 
         svc = AppsServiceClient(**client.session_config.connect_kwargs())
 
@@ -146,14 +165,11 @@ class ApiKey(ToJSONMixin):
         normalized_client_name = re.sub("[^0-9a-zA-Z]+", "-", name.lower())
 
         # Determine client_id and organization based on endpoint type
-        if is_serverless_endpoint(endpoint):
-            user_info = await client.identity_service.user_info(UserInfoRequest())
-            user_handle = user_info.additional_claims.fields["userhandle"].string_value
-            org = user_handle
+        org = await _serverless_org(client, endpoint)
+        if org:
             tenant = endpoint.split(".")[0]
-            client_id = f"{tenant}-{user_handle}-{normalized_client_name}"
+            client_id = f"{tenant}-{org}-{normalized_client_name}"
         else:
-            org = None
             client_id = normalized_client_name
 
         # Create the request
@@ -325,3 +341,70 @@ class ApiKey(ToJSONMixin):
         response = await svc.update(request)
 
         return cls(pb2=response.app)
+
+    @syncify
+    @classmethod
+    async def rotate(cls, client_id: str) -> ApiKey:
+        """Issue a new secret for an existing API key. Only keys on Zitadel can be rotated.
+
+        Anything that uses the old secret (CI secrets, ``FLYTE_API_KEY`` in a
+        deployment) has to be updated with the new one. An old secret used in
+        the last 10 minutes can keep working for up to 10 minutes after
+        rotation, so rotation is not an instant revocation. The client ID, name
+        and policy assignments stay the same.
+
+        Args:
+            client_id: The key's client ID or its name
+
+        Returns:
+            ApiKey instance with client_secret and encoded_credentials populated
+
+        Raises:
+            RuntimeError: If the key isn't on Zitadel (checked before anything is
+                changed), or if Update returns no secret. In that case the outcome
+                is unknown: the old secret may already have been replaced.
+
+        Example:
+            key = ApiKey.rotate(client_id="ci-pipeline")
+            print(f"export FLYTE_API_KEY=\"{key.encoded_credentials}\"")
+        """
+        ensure_client()
+        client = get_client()
+        endpoint = _bare_endpoint(client.endpoint)
+        org = await _serverless_org(client, endpoint)
+        svc = AppsServiceClient(**client.session_config.connect_kwargs())
+
+        # The identity service rotates the secret on Update. Send the key's current
+        # configuration back unchanged so only the secret changes.
+        current = (await svc.get(GetAppRequest(organization=org or "", client_id=client_id))).app
+        if not _is_zitadel_client_id(current.client_id or client_id):
+            raise RuntimeError(
+                f"API key {current.client_id or client_id} isn't on Zitadel, and only Zitadel keys can be rotated. "
+                "Create a new API key and delete the old one instead."
+            )
+        request = UpdateAppRequest(
+            organization=org or "",
+            client_id=current.client_id or client_id,
+            client_name=current.client_name,
+            redirect_uris=list(current.redirect_uris),
+            grant_types=list(current.grant_types),
+            response_types=list(current.response_types),
+            application_type=current.application_type,
+            token_endpoint_auth_method=current.token_endpoint_auth_method,
+        )
+        response = await svc.update(request)
+        if not response.app.client_secret:
+            raise RuntimeError(
+                "The rotation request returned no secret, so the outcome is unknown: the old secret "
+                "may already have been replaced. Rotate again to get a new secret, or create a new API key."
+            )
+
+        encoded = encode_app_client_credentials(
+            AppClientCredentials(
+                endpoint=endpoint,
+                client_id=response.app.client_id,
+                client_secret=response.app.client_secret,
+                org=org or "None",
+            )
+        )
+        return cls(pb2=response.app, organization=org, encoded_credentials=encoded)

@@ -22,6 +22,18 @@ class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
     @abstractmethod
     def run(self, args: JobArguments, payload: PT) -> job_definition_t.JobResult: ...
 
+    def immediate_response(
+        self,
+        *,
+        request: GenericHttpRequest,
+        job_definition: job_definition_t.HttpJobDefinitionBase,
+        profile_meta: job_definition_t.ProfileMetadata,
+    ) -> GenericHttpResponse | None:
+        _ = request
+        _ = job_definition
+        _ = profile_meta
+        return None
+
     def payloads_to_enqueue(self, *, request: GenericHttpRequest) -> tuple[PT, ...]:
         return (self.parse_request(request=request),)
 
@@ -35,6 +47,14 @@ class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
         profile_meta: job_definition_t.ProfileMetadata,
         job_queue: JobQueue,
     ) -> GenericHttpResponse:
+        immediate_response = self.immediate_response(
+            request=request,
+            job_definition=job_definition,
+            profile_meta=profile_meta,
+        )
+        if immediate_response is not None:
+            return immediate_response
+
         _ = profile_meta
         request_context = extract_request_context(headers=request.headers)
         job_queue.enqueue_many(

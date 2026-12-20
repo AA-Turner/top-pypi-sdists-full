@@ -1,5 +1,6 @@
 #include "processor/operator/scan/primary_key_scan_node_table.h"
 
+#include <algorithm>
 #include <limits>
 
 #include "binder/expression/expression_util.h"
@@ -50,15 +51,24 @@ void PrimaryKeyScanNodeTable::initLocalStateInternal(ResultSet* resultSet,
     }
 }
 
-void PrimaryKeyScanNodeTable::initGlobalStateInternal(ExecutionContext* /*context*/) {
+void PrimaryKeyScanNodeTable::initGlobalStateInternal(ExecutionContext* context) {
     // Repeated executions of a cached physical plan clone the operator tree but share this
     // shared state, so the table cursor must be re-armed for every execution (mirrors
     // ScanNodeTable::initGlobalStateInternal).
     sharedState->resetForReuse();
+    if (!isRange || isKeyList) {
+        auto* transaction = transaction::Transaction::Get(*context->clientContext);
+        for (auto& tableInfo : tableInfos) {
+            auto& table = tableInfo.table->cast<NodeTable>();
+            if (table.tryGetPrimaryKeyIndex(transaction) == nullptr && table.canUseInMemPKIndex()) {
+                table.getOrBuildInMemPKIndex(transaction, context->clientContext);
+            }
+        }
+    }
 }
 
 bool PrimaryKeyScanNodeTable::getNextTuplesInternal(ExecutionContext* context) {
-    if (isRange) {
+    if (isRange || isKeyList) {
         return lookupRange(context);
     }
     auto transaction = transaction::Transaction::Get(*context->clientContext);
@@ -98,7 +108,13 @@ bool PrimaryKeyScanNodeTable::lookupRange(ExecutionContext* context) {
     while (currentRangeTableIdx < tableInfos.size()) {
         auto& tableInfo = tableInfos[currentRangeTableIdx];
         auto& table = tableInfo.table->cast<NodeTable>();
-        if (rangeOffsets.empty()) {
+        if (rangeOffsets.empty() && isKeyList) {
+            lookupKeyList(transaction, table);
+            if (rangeOffsets.empty()) {
+                currentRangeTableIdx++;
+                continue;
+            }
+        } else if (rangeOffsets.empty()) {
             ValueVector* lowerBoundVector = nullptr;
             uint64_t lowerPos = 0;
             if (indexEvaluator != nullptr) {
@@ -165,6 +181,31 @@ bool PrimaryKeyScanNodeTable::lookupRange(ExecutionContext* context) {
         return true;
     }
     return false;
+}
+
+void PrimaryKeyScanNodeTable::lookupKeyList(const transaction::Transaction* transaction,
+    const NodeTable& table) {
+    indexEvaluator->evaluate();
+    auto listVector = indexEvaluator->resultVector.get();
+    auto& selVector = listVector->state->getSelVector();
+    DASSERT(selVector.getSelSize() == 1);
+    auto pos = selVector.getSelectedPositions()[0];
+    if (listVector->isNull(pos)) {
+        return;
+    }
+    auto& list = listVector->getValue<list_entry_t>(pos);
+    auto keyVector = ListVector::getDataVector(listVector);
+    const auto target = table.getPKLookupTarget(transaction);
+    for (auto i = list.offset; i < list.offset + list.size; ++i) {
+        offset_t offset = 0;
+        if (!keyVector->isNull(i) &&
+            table.lookupPKWithTarget(transaction, target, keyVector, i, offset)) {
+            rangeOffsets.push_back(offset);
+        }
+    }
+    // Repeated keys must not repeat rows; sorted offsets also read the table in storage order.
+    std::sort(rangeOffsets.begin(), rangeOffsets.end());
+    rangeOffsets.erase(std::unique(rangeOffsets.begin(), rangeOffsets.end()), rangeOffsets.end());
 }
 
 } // namespace processor

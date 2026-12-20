@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.compute_server_capacity import ComputeServerCapacity
     from ..models.compute_server_site import ComputeServerSite
@@ -28,13 +30,13 @@ class ComputeServerSites:
             dialog lists, grouped like the create-site picker (`website` for wordpress/php/static/node/python, else the
             application's category,: `node` is the customer's own Node.js app, named `Node.js`, `python` their own WSGI app,
             named `Python`). An entry the server's standard stack cannot run carries `available: false` and its `refusal`
-            code (`app_needs_runtime` for packaged Node.js applications other than Strapi and Payload,
-            `app_needs_more_memory` when Magento is asked for on a server with under 8 GB of memory (on 8 GB+ the first
-            store lays down its OpenSearch and Valkey stack on the box), `app_needs_4gb_memory` when Payload is asked for on
-            a server with under 4 GB, or whose size was not read, `strapi_needs_4gb_memory` the same for Strapi,
-            `n8n_needs_4gb_memory` for n8n). An entry with `needs_licence_key` (WHMCS) takes a licence: from our WHMCS
-            reseller pool by default (`application_licence_source: zinn`), or the customer's own key (`own` plus
-            `application_licence_key`).
+            code (`app_needs_runtime` for packaged Node.js applications other than Strapi, Payload, n8n and Ghost (CP-G3:
+            Ghost on the server's MariaDB, no memory bar), `app_needs_more_memory` when Magento is asked for on a server
+            with under 8 GB of memory (on 8 GB+ the first store lays down its OpenSearch and Valkey stack on the box),
+            `app_needs_4gb_memory` when Payload is asked for on a server with under 4 GB, or whose size was not read,
+            `strapi_needs_4gb_memory` the same for Strapi, `n8n_needs_4gb_memory` for n8n). An entry with
+            `needs_licence_key` (WHMCS) takes a licence: from our WHMCS reseller pool by default
+            (`application_licence_source: zinn`), or the customer's own key (`own` plus `application_licence_key`).
         licence_offer (ComputeServerSitesLicenceOfferType0 | None): CP-APPS r3. The WHMCS licence we sell with a deploy
             (the default `application_licence_source: zinn`): its tier and monthly price, billed from the first successful
             install. `null` while none is on sale to this organisation; the dialog then offers the customer's own key only.
@@ -51,6 +53,9 @@ class ComputeServerSites:
             `product_lines`, newest first, narrowed to the builds this server has; a deploy naming another version is
             refused (`bad_php_version`).
         data (list[ComputeServerSite]):
+        php_default (str | Unset): CP-G6. The server's own PHP default for a new site (`putComputeServerPhp`); a deploy
+            naming no version starts on it while the server and the line still offer it. Empty means the product line's
+            default.
     """
 
     server_id: UUID
@@ -65,6 +70,7 @@ class ComputeServerSites:
     product_lines: list[str]
     php_versions_by_line: ComputeServerSitesPhpVersionsByLine
     data: list[ComputeServerSite]
+    php_default: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -110,6 +116,8 @@ class ComputeServerSites:
             data_item = data_item_data.to_dict()
             data.append(data_item)
 
+        php_default = self.php_default
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -128,6 +136,8 @@ class ComputeServerSites:
                 "data": data,
             }
         )
+        if php_default is not UNSET:
+            field_dict["php_default"] = php_default
 
         return field_dict
 
@@ -205,6 +215,8 @@ class ComputeServerSites:
 
             data.append(data_item)
 
+        php_default = d.pop("php_default", UNSET)
+
         compute_server_sites = cls(
             server_id=server_id,
             application_choices=application_choices,
@@ -218,6 +230,7 @@ class ComputeServerSites:
             product_lines=product_lines,
             php_versions_by_line=php_versions_by_line,
             data=data,
+            php_default=php_default,
         )
 
         compute_server_sites.additional_properties = d

@@ -15,8 +15,7 @@ import logging
 import sys
 import time
 import warnings
-from collections.abc import Sequence
-from typing import Callable, Optional, Union
+from collections.abc import Callable, Sequence
 
 from can import (
     BusABC,
@@ -57,7 +56,7 @@ _canlib = None
 if sys.platform == "win32" or sys.platform == "cygwin":
     try:
         _canlib = CLibrary("vcinpl.dll")
-    except Exception as e:
+    except OSError as e:
         log.warning("Cannot load IXXAT vcinpl library: %s", e)
 else:
     # Will not work on other systems, but have it importable anyway for
@@ -350,7 +349,7 @@ try:
 except AttributeError:
     # In case _canlib == None meaning we're not on win32/no lib found
     pass
-except Exception as e:
+except Exception as e:  # noqa: BLE001
     log.warning("Could not initialize IXXAT VCI library: %s", e)
 # ---------------------------------------------------------------------------
 
@@ -436,7 +435,7 @@ class IXXATBus(BusABC):
         channel: int,
         can_filters=None,
         receive_own_messages: bool = False,
-        unique_hardware_id: Optional[int] = None,
+        unique_hardware_id: int | None = None,
         extended: bool = True,
         rx_fifo_size: int = 16,
         tx_fifo_size: int = 16,
@@ -627,7 +626,7 @@ class IXXATBus(BusABC):
 
         # Calculate an offset to make them relative to epoch
         # Assume that the time offset is in the middle of the start command
-        self._timeoffset = start_begin + (start_end - start_begin / 2)
+        self._timeoffset = start_begin + (start_end - start_begin) / 2
         self._overrunticks = 0
         self._starttickoffset = 0
 
@@ -643,10 +642,20 @@ class IXXATBus(BusABC):
                 _canlib.canChannelReadMessage(
                     self._channel_handle, 0, ctypes.byref(self._message)
                 )
+                self._update_timestamp()
             except (VCITimeout, VCIRxQueueEmptyError):
                 break
 
         super().__init__(channel=channel, can_filters=None, **kwargs)
+
+    def _update_timestamp(self):
+        """Retain clock metadata even when startup messages are discarded."""
+        message_type = self._message.uMsgInfo.Bits.type
+        if message_type == constants.CAN_MSGTYPE_INFO:
+            if self._message.abData[0] == constants.CAN_INFO_START:
+                self._starttickoffset = self._message.dwTime
+        elif message_type == constants.CAN_MSGTYPE_TIMEOVR:
+            self._overrunticks += self._message.dwMsgId << 32
 
     def _inWaiting(self):
         try:
@@ -702,12 +711,10 @@ class IXXATBus(BusABC):
                         f"Unknown CAN info message code {self._message.abData[0]}",
                     )
                 )
-                # Handle CAN start info message
-                if self._message.abData[0] == constants.CAN_INFO_START:
-                    self._starttickoffset = self._message.dwTime
+                self._update_timestamp()
             elif self._message.uMsgInfo.Bits.type == constants.CAN_MSGTYPE_ERROR:
                 if self._message.uMsgInfo.Bytes.bFlags & constants.CAN_MSGFLAGS_OVR:
-                    log.warning("CAN error: data overrun")
+                    raise VCIDataOverrunError("Data overrun occurred")
                 else:
                     log.warning(
                         CAN_ERROR_MESSAGES.get(
@@ -722,7 +729,7 @@ class IXXATBus(BusABC):
                     )
             elif self._message.uMsgInfo.Bits.type == constants.CAN_MSGTYPE_TIMEOVR:
                 # Add the number of timestamp overruns to the high word
-                self._overrunticks += self._message.dwMsgId << 32
+                self._update_timestamp()
             else:
                 log.warning(
                     "Unexpected message info type 0x%X",
@@ -736,19 +743,19 @@ class IXXATBus(BusABC):
                 error_byte_1 = status.dwStatus & 0x0F
                 error_byte_2 = status.dwStatus & 0xF0
                 if error_byte_1 > constants.CAN_STATUS_TXPEND:
-                    # CAN_STATUS_OVRRUN   = 0x02  # data overrun occurred
-                    # CAN_STATUS_ERRLIM   = 0x04  # error warning limit exceeded
-                    # CAN_STATUS_BUSOFF = 0x08  # bus off status
-                    if error_byte_1 & constants.CAN_STATUS_OVRRUN:
-                        raise VCIError("Data overrun occurred")
+                    # check CAN_STATUS_BUSOFF first because it is more severe than the other ones
+                    if error_byte_1 & constants.CAN_STATUS_BUSOFF:
+                        raise VCIBusOffError("Bus off status")
                     elif error_byte_1 & constants.CAN_STATUS_ERRLIM:
-                        raise VCIError("Error warning limit exceeded")
-                    elif error_byte_1 & constants.CAN_STATUS_BUSOFF:
-                        raise VCIError("Bus off status")
-                elif error_byte_2 > constants.CAN_STATUS_ININIT:
+                        raise VCIErrorLimitExceededError("Error warning limit exceeded")
+                    # Not checking CAN_STATUS_OVRRUN here because it is handled above and would be
+                    # raised every time as the flag is never cleared until a reset.
+                elif (
+                    error_byte_2 > constants.CAN_STATUS_ININIT
+                    and error_byte_2 & constants.CAN_STATUS_BUSCERR
+                ):
                     # CAN_STATUS_BUSCERR  = 0x20  # bus coupling error
-                    if error_byte_2 & constants.CAN_STATUS_BUSCERR:
-                        raise VCIError("Bus coupling error")
+                    raise VCIBusCouplingError("Bus coupling error")
 
         if not data_received:
             # Timed out / can message type is not DATA
@@ -770,7 +777,7 @@ class IXXATBus(BusABC):
 
         return rx_msg, True
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         """
         Sends a message on the bus. The interface may buffer the message.
 
@@ -805,11 +812,11 @@ class IXXATBus(BusABC):
 
     def _send_periodic_internal(
         self,
-        msgs: Union[Sequence[Message], Message],
+        msgs: Sequence[Message] | Message,
         period: float,
-        duration: Optional[float] = None,
+        duration: float | None = None,
         autostart: bool = True,
-        modifier_callback: Optional[Callable[[Message], None]] = None,
+        modifier_callback: Callable[[Message], None] | None = None,
     ) -> CyclicSendTaskABC:
         """Send a message using built-in cyclic transmit list functionality."""
         if modifier_callback is None:
@@ -1008,7 +1015,7 @@ def _detect_available_configs() -> Sequence["AutoDetectedIxxatConfig"]:
                             constants.FALSE,
                             ctypes.byref(channel_handle),
                         )
-                    except Exception:
+                    except VCIError:
                         # Array outside of bounds error == accessing a channel not in the hardware
                         break
                     else:

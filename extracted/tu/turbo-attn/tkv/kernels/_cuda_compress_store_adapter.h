@@ -38,6 +38,7 @@ std::string kernel_prefix(int role, int head_dim)
         return "_Z" + tkv_devmod::ident("tq_oscar_rotate_rows_wide_kernel") + "I" + d + "E";
     case kCsRcRows: return "_Z" + tkv_devmod::ident("tkv_rotate_compress_kernel") + "I" + d + "Lb0EE";
     case kCsRcWide: return "_Z" + tkv_devmod::ident("tkv_rotate_compress_kernel") + "I" + d + "Lb1EE";
+    case kCsPrc: return "_Z" + tkv_devmod::ident("tkv_prefill_rotate_compress_kernel") + "I" + d + "E";
     }
     return "";
 }
@@ -50,6 +51,7 @@ bool role_built(const CsMeta& m, int role)
     case kCsStore16:
     case kCsStore256: return m.page_tail != 0;
     case kCsOscarRows: return oscar;
+    case kCsPrc: return oscar && m.head_dim >= 64 && m.head_dim <= 256;
     default: return oscar && m.head_dim <= 256;
     }
 }
@@ -122,12 +124,31 @@ py::object bind(const std::string& path)
               torch::Tensor v_boundaries, torch::Tensor k_centroids, torch::Tensor v_centroids,
               torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
               OptT vq_k_centroids, OptT vq_v_centroids, OptT ring_q, OptT ring_s, OptT ring_dst,
-              torch::Tensor counters) {
+              torch::Tensor counters, OptT pre_k_raw, OptT pre_v_raw, OptT pre_q_raw,
+              OptT pre_q_out, OptT pre_q_norm_w, OptT pre_k_norm_w, int64_t pre_norm_mode,
+              double pre_eps, OptT pre_positions, OptT pre_cos, OptT pre_sin, int64_t pre_rot_dim,
+              OptT pre_q_rot_scale) {
             cs_host::oscar_rotate_compress(
                 mod->ready(), key, value, k_out, v_out, k_mats, v_mats, q, q_mats, q_out, kv_cache,
                 slot_mapping, k_boundaries, v_boundaries, k_centroids, v_centroids, k_scale_inv,
                 v_scale_inv, slot_stride, vq_k_centroids, vq_v_centroids, ring_q, ring_s, ring_dst,
-                counters);
+                counters, CS_PRE_ARGS);
+        }));
+    attrs["oscar_prefill_compress"] = py::cpp_function(torch::wrap_pybind_function(
+        [mod](torch::Tensor key, torch::Tensor value, OptT k_mats, OptT v_mats,
+              torch::Tensor kv_cache, torch::Tensor slot_mapping, torch::Tensor k_boundaries,
+              torch::Tensor v_boundaries, torch::Tensor k_centroids, torch::Tensor v_centroids,
+              torch::Tensor k_scale_inv, torch::Tensor v_scale_inv, int64_t slot_stride,
+              OptT k_rot_out, OptT v_rot_out, OptT vq_k_centroids, OptT vq_v_centroids,
+              OptT ring_q, OptT ring_s, OptT ring_dst, OptT pre_k_raw, OptT pre_v_raw,
+              OptT pre_q_raw, OptT pre_q_out, OptT pre_q_norm_w, OptT pre_k_norm_w,
+              int64_t pre_norm_mode, double pre_eps, OptT pre_positions, OptT pre_cos,
+              OptT pre_sin, int64_t pre_rot_dim, OptT pre_q_rot_scale) {
+            cs_host::oscar_prefill_compress(
+                mod->ready(), key, value, k_mats, v_mats, kv_cache, slot_mapping, k_boundaries,
+                v_boundaries, k_centroids, v_centroids, k_scale_inv, v_scale_inv, slot_stride,
+                k_rot_out, v_rot_out, vq_k_centroids, vq_v_centroids, ring_q, ring_s, ring_dst,
+                CS_PRE_ARGS);
         }));
     // The variant's constants, for tests and diagnostics (loads the module).
     attrs["preload"] = tkv_devmod::preload_entry(mod);

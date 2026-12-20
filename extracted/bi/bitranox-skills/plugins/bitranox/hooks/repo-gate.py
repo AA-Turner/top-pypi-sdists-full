@@ -911,15 +911,142 @@ def _read_capped(path: StrPath, cap: int) -> bytes | None:
     return None if len(raw) > cap else raw
 
 
-def check_secrets(root: Path) -> list[str]:
+_HUNK_START_RX = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+@dataclass(frozen=True)
+class _DiffSection:
+    """One file's part of a `git diff -U0`: its added lines, and whether git printed it as
+    binary (no hunks, a `Binary files ... differ` line)."""
+
+    added: tuple[tuple[int, str], ...]
+    binary: bool
+
+
+def _parse_sections(diff: str) -> list[_DiffSection]:
+    """Split a `git diff -U0` into its file sections, in order. PURE.
+
+    The path is NOT read from the `+++` header: an added line that itself begins `++ ` shows as
+    `+++ ...`, and git quotes a path holding a quote or a control character, so a header-keyed
+    parser moves lines to another file or drops them. A header line counts only between a `diff `
+    line and the first `@@` of its section; inside a hunk a line starting `diff ` or `@@` cannot
+    be content (content starts with `+`, `-`, a space or a backslash), so those two are the only
+    way out of one. The caller pairs sections with paths from `--name-only -z`, which lists them
+    in the same order."""
+    sections: list[_DiffSection] = []
+    added: list[tuple[int, str]] = []
+    binary, in_header, lineno, started = False, True, 0, False
+    for line in diff.split("\n"):
+        if line.startswith("diff "):
+            if started:
+                sections.append(_DiffSection(tuple(added), binary))
+            added, binary, in_header, lineno, started = [], False, True, 0, True
+            continue
+        hunk = _HUNK_START_RX.match(line)
+        if hunk:
+            in_header, lineno = False, int(hunk.group(1))
+        elif in_header:
+            binary = binary or line.startswith("Binary files ")
+        elif line.startswith("+"):
+            added.append((lineno, line[1:]))
+            lineno += 1
+    if started:
+        sections.append(_DiffSection(tuple(added), binary))
+    return sections
+
+
+def _text_blob_lines(root: Path, spec: str, env: Env) -> list[tuple[int, str]]:
+    """Every line of the blob ``spec`` (`:path` or `HEAD:path`), or [] when it is missing, binary
+    (a NUL in its first 4096 bytes, as the whole-tree scan judges) or over the scan cap."""
+    try:
+        out = subprocess.run(["git", "cat-file", "blob", spec], cwd=str(root), capture_output=True,
+                             env=env, check=False)
+    except OSError:
+        return []
+    raw = out.stdout
+    if out.returncode or len(raw) > _SECRET_SCAN_CAP or b"\x00" in raw[:4096]:
+        return []
+    return list(enumerate(raw.decode("utf-8", "replace").split("\n"), start=1))
+
+
+def _added_since(root: Path, stage: Stage, base: str) -> list[tuple[str, int, str]] | None:
+    """The lines ``stage`` adds since ``base`` (the index on a commit, HEAD on a push), or None
+    when git cannot say. An unstaged edit is no part of a commit, so it is not read.
+
+    `--no-textconv` and `--no-ext-diff` keep a repo's diff drivers from rewriting what is shown.
+    A file a `binary` or `-diff` attribute prints as binary is read whole from the stage when its
+    content is text, so an attribute cannot hide a line. None (which makes the caller scan the
+    whole tree) when the sections and the path list disagree."""
+    opts = ("--no-color", "--no-renames", "--no-ext-diff", "--no-textconv")
+    which = ("--cached", base) if _is_commit(stage) else (base, "HEAD")
+    # `:0:` names stage 0 explicitly: a bare `:` before a path like `1:x` reads it as stage 1.
+    prefix = ":0:" if _is_commit(stage) else "HEAD:"
+
+    def run(env: Env = None) -> list[tuple[str, int, str]] | None:
+        rc, out, _ = _git(root, "diff", *opts, "-U0", *which, env=env)
+        rc_n, paths = _git_paths(root, "diff", *opts, "--name-only", *which, env=env)
+        if rc or rc_n:
+            return None
+        sections = _parse_sections(out)
+        if len(sections) != len(paths):
+            return None
+        added: list[tuple[str, int, str]] = []
+        for rel, section in zip(paths, sections, strict=True):
+            lines = section.added
+            if section.binary and not lines:
+                lines = tuple(_text_blob_lines(root, prefix + rel, env))
+            added += [(rel, n, text) for n, text in lines]
+        return added
+
+    if isinstance(stage, CommitSelection):
+        with _selection_index(root, stage) as env:
+            if env is not None:
+                return run(env)
+        stage = STAGE_INDEX
+    return run()
+
+
+def _denylist_findings(root: Path, deny: list[tuple[str, str]], stage: Stage) -> list[str] | None:
+    """Denylisted terms in what this change ADDS, or None when there is no origin to diff from.
+
+    Only added lines and, on a push, the messages of the pushed commits: a name already on origin
+    is published for good, and judging the whole tree would block every commit over a line no
+    change can take back (append-only skill ledgers hold some). A line that is rewritten still
+    counts, so a published name goes when its line is next touched."""
+    base = _merge_base(root)
+    if base is None:
+        return None
+    added = _added_since(root, stage, base)
+    if added is None:
+        return None
+    findings = [f"  {rel}:{n}: denylisted infra term '{orig}'"
+                for rel, n, text in added for orig, term in deny if term in text.lower()]
+    if not _is_commit(stage):
+        rc, out, _ = _git(root, "log", "--format=%h%x00%B%x01", f"{base}..HEAD")
+        for record in out.split("\x01") if rc == 0 else []:
+            sha, _, message = record.strip("\n").partition("\x00")
+            findings += [f"  commit message {sha}: denylisted infra term '{orig}'"
+                         for orig, term in deny if term in message.lower()]
+    return findings
+
+
+def check_secrets(root: Path, stage: Stage | None = None) -> list[str]:
     """Block credentials, private keys, sensitive files, and (locally) denylisted infra terms.
     Runs on every commit and PR, so the credential class of leak can never land. The judgment
-    class (generic vs real IPs/domains) is left to the documented human/agent security review."""
+    class (generic vs real IPs/domains) is left to the documented human/agent security review.
+
+    Credentials are looked for in the whole tracked tree; denylisted terms only in what ``stage``
+    adds since the fork point with origin/master (the whole tree when there is no origin)."""
     rc, paths = _git_paths(root, "ls-files")
     if rc != 0:
         return []
     deny = [(t, t.lower()) for t in _denylist_terms(root)]
-    findings: list[str] = []
+    added_findings = _denylist_findings(root, deny, STAGE_INDEX if stage is None else stage) if deny else []
+    if added_findings is not None:
+        whole_tree_deny: list[tuple[str, str]] = []
+    else:
+        whole_tree_deny, added_findings = deny, []
+    findings: list[str] = list(added_findings)
     for rel in paths:
         if _SENSITIVE_NAME_RX.search(rel):
             findings.append(f"  {rel}: sensitive filename")
@@ -934,7 +1061,7 @@ def check_secrets(root: Path) -> list[str]:
         if next(secret_patterns.real_private_key_blocks(text), None):
             findings.append(f"  {rel}: embedded private key")
         low = text.lower()
-        for orig, term in deny:
+        for orig, term in whole_tree_deny:
             if term in low:
                 findings.append(f"  {rel}: denylisted infra term '{orig}'")
     if findings:
@@ -4288,7 +4415,7 @@ def run_checks(root: Path, ci: bool, full_pytest: bool | None = None, run_pytest
     failures += check_cso(root, stage=mirror_at)
     failures += check_frontmatter(root, stage=mirror_at)
     failures += check_toolbox_rule_coverage(root)
-    failures += check_secrets(root)
+    failures += check_secrets(root, stage=mirror_at)
     # Runs in BOTH modes, unlike version-bump below. It compares nothing across refs, so CI can
     # answer it on a push - which is the case the maintainer-only placement cannot cover, and the
     # one that lets a version ship undocumented from a clone with no hooks enabled.

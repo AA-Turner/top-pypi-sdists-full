@@ -14,7 +14,9 @@ from tkv.engine import refuse_layer
 from tkv.integrations.vllm._adapter import boot_plan, mla_init_facts
 from tkv.integrations.vllm.constants import (
     BYPASS_CACHE_DTYPE,
+    BYPASS_CACHE_DTYPES,
     UNQUANTIZED_MLA_CACHE_DTYPE,
+    is_bypass_cache_dtype,
 )
 from tkv.runtime.mla import (
     compress_into_slot,
@@ -78,13 +80,24 @@ def refuse_unadopted_bypass_container() -> None:
 
     from tkv.runtime.bypass_slot import bypass_latent_slot
 
+    active_dtype = BYPASS_CACHE_DTYPE
+    try:
+        from vllm.config import get_current_vllm_config
+
+        cc = getattr(get_current_vllm_config(), "cache_config", None)
+        configured = getattr(cc, "cache_dtype", None)
+        if is_bypass_cache_dtype(configured):
+            active_dtype = configured
+    except Exception:
+        pass
+
     slot = bypass_latent_slot()
-    bound = STR_DTYPE_TO_TORCH_DTYPE.get(BYPASS_CACHE_DTYPE)
+    bound = STR_DTYPE_TO_TORCH_DTYPE.get(active_dtype)
     if bound is slot.cache_dtype:
         return
     raise RuntimeError(
         "\n\nTURBO ATTENTION PRE-FLIGHT FAIL: --kv-cache-dtype "
-        f"{BYPASS_CACHE_DTYPE} resolves to {bound}, but the declared "
+        f"{active_dtype} resolves to {bound}, but the declared "
         f"{slot.element_format!r} latent slot is stored as {slot.cache_dtype}.\n"
         "\n"
         "The engine binds that flag to one torch dtype and views the whole KV\n"
@@ -147,7 +160,7 @@ def _build_tq_mla_impl(base_cls: type) -> type:
         is_turboquant_mla: bool = True
 
         def __init__(self, *args, **kwargs) -> None:
-            self._tq_bypass = kwargs.get("kv_cache_dtype") == BYPASS_CACHE_DTYPE
+            self._tq_bypass = is_bypass_cache_dtype(kwargs.get("kv_cache_dtype"))
             # The codec's fused decode and the latent-MQA kernel apply neither a
             # soft-cap nor ALiBi, and replace the parent's attention that would.
             # Only the inert bypass over the model's own bf16 latent leaves the
@@ -212,6 +225,8 @@ def _build_tq_mla_impl(base_cls: type) -> type:
             slot_mapping: torch.Tensor,
             kv_cache_dtype: str,
             k_scale: torch.Tensor,
+            *extra_args,
+            **extra_kwargs,
         ) -> None:
             "Write the compressed or bypass latent to the KV cache slot."
             if kv_cache.numel() == 0:
@@ -232,6 +247,8 @@ def _build_tq_mla_impl(base_cls: type) -> type:
                     slot_mapping,
                     self.kv_cache_dtype,
                     k_scale,
+                    *extra_args,
+                    **extra_kwargs,
                 )
             codec = self._tq_get_codec(kv_cache)
             compress_into_slot(
@@ -543,9 +560,9 @@ def _build_tq_mla_impl(base_cls: type) -> type:
 
 
 def _with_tkv_dtypes(base_backend_cls: type) -> list[str]:
-    """The base backend's KV-cache dtypes plus the two TKV ones."""
+    """The base backend's KV-cache dtypes plus the TKV ones."""
     base = list(getattr(base_backend_cls, "supported_kv_cache_dtypes", None) or [])
-    return base + [d for d in ("tkv", BYPASS_CACHE_DTYPE) if d not in base]
+    return base + [d for d in ("tkv", *BYPASS_CACHE_DTYPES) if d not in base]
 
 
 def make_turboquant_mla_backend_class(base_backend_cls: type) -> type:
@@ -625,7 +642,7 @@ def make_turboquant_mla_backend_class(base_backend_cls: type) -> type:
         def get_supported_kv_cache_dtypes(cls) -> list[str]:
             "Return supported KV-cache dtypes, including TKV options."
             base_supported = list(base_backend_cls.supported_kv_cache_dtypes)
-            for dtype in ("tkv", BYPASS_CACHE_DTYPE):
+            for dtype in ("tkv", *BYPASS_CACHE_DTYPES):
                 if dtype not in base_supported:
                     base_supported.append(dtype)
             return base_supported
@@ -655,7 +672,7 @@ def make_turboquant_mla_backend_class(base_backend_cls: type) -> type:
                     num_kv_heads,
                     head_size,
                     UNQUANTIZED_MLA_CACHE_DTYPE
-                    if cache_dtype_str == BYPASS_CACHE_DTYPE
+                    if is_bypass_cache_dtype(cache_dtype_str)
                     else cache_dtype_str,
                 )
             from tkv.runtime.calibration import resolve_declared_tkv_bits

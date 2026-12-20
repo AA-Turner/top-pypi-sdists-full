@@ -147,6 +147,21 @@ pub struct Cli {
     #[arg(long, conflicts_with = "use_pandoc")]
     pub native: bool,
 
+    /// Do not print render-check warnings on stderr.
+    /// Without this flag, a failed render check warns in one line and
+    /// names the lines it left unchanged.
+    /// Stdout, the files written, and the exit code stay the same.
+    #[arg(short, long)]
+    pub quiet: bool,
+
+    /// Check every region against the whole file when the render check
+    /// fails.
+    /// By default an isolated paragraph outside a block is checked on a
+    /// window around it, which is faster on large files.
+    /// The output is meant to be the same either way.
+    #[arg(long)]
+    pub no_salvage_window: bool,
+
     /// Pandoc AST source when the pandoc path is used:
     /// `auto` (prefer in-process FFI, else CLI), `ffi` (`libsnapper_pandoc`),
     /// or `cli` (`pandoc` subprocess). Default: `auto`.

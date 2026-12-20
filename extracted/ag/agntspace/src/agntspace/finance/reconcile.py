@@ -45,10 +45,19 @@ Architectural notes:
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from bisect import bisect_right
 from typing import Any
 
-from agntspace.finance.storage import list_drafts, read_draft
+from agntspace.finance.storage import (
+    archive_rejected_draft,
+    draft_path,
+    list_drafts,
+    read_draft,
+    rejected_draft_path,
+    remove_pending_draft,
+)
 from agntspace.finance.types import Transaction, TransactionStatus
 
 log = logging.getLogger(__name__)
@@ -70,6 +79,49 @@ _SETTLED_STATUSES = frozenset(
 )
 
 
+def _draft_revision(reader: Any, draft_id: str, duplicate_of: str) -> str:
+    """Bind the reviewed duplicate to the pending document and the retained row."""
+    doc = reader.read(draft_path(draft_id))
+    if not doc.metadata or "_frontmatter_error" in doc.metadata:
+        return ""
+    return hashlib.sha256(f"{draft_id}\0{duplicate_of}\0{doc.raw}".encode()).hexdigest()
+
+
+async def archive_reconciled_duplicate(
+    *, reader: Any, ledger: Any, writer: Any, paths: Any,
+    draft_id: str, duplicate_of: str, revision: str,
+) -> bool:
+    """Apply one owner-approved selection. Never called by the recovery sweep.
+
+    Verify the pair again without committing a transaction. A changed candidate,
+    an existing audit copy or a missing original must leave the pending file alone.
+    """
+    if not revision or not duplicate_of or draft_id not in list_drafts(reader):
+        return False
+    if await ledger.get_transaction(draft_id) is not None:
+        return False
+    retained = await ledger.get_transaction(duplicate_of)
+    if retained is None or retained.status == TransactionStatus.ARCHIVED or not retained.content_hash:
+        return False
+    if paths.resolve(rejected_draft_path(draft_id)).exists():
+        return False
+    draft = read_draft(reader, draft_id)
+    if (
+        draft is None or draft.draft_id != draft_id
+        or draft.content_hash != retained.content_hash
+        or _draft_revision(reader, draft_id, duplicate_of) != revision
+    ):
+        return False
+    archive_rejected_draft(
+        writer, draft, reason=f"duplicate of {duplicate_of} (content_hash match), owner approved",
+    )
+    # A concurrent edit during the audit write must survive.
+    return (
+        _draft_revision(reader, draft_id, duplicate_of) == revision
+        and remove_pending_draft(paths, draft_id)
+    )
+
+
 async def reconcile_pending_drafts(
     *,
     reader: Any,
@@ -77,6 +129,7 @@ async def reconcile_pending_drafts(
     merchants: Any | None = None,
     activity_logger: Any | None = None,
     max_drafts: int = _MAX_DRAFTS_DEFAULT,
+    after_draft_id: str = "",
     writer: Any | None = None,
     paths: Any | None = None,
     cleanup: bool = True,
@@ -95,9 +148,9 @@ async def reconcile_pending_drafts(
        ``cleanup`` on (and ``writer`` + ``paths`` wired):
        - a file whose row is settled (verified/rejected/superseded/archived)
          is removed — counted in ``cleaned_settled``;
-       - a no-row file whose commit deduped onto an EXISTING txn gets a
-         ``rejected/`` audit copy (reason names the duplicate target) and
-         is then removed — counted in ``archived_duplicates``.
+       - a duplicate without its own ledger row stays in pending/ for
+         individual review, even when cleanup is enabled. Only an explicit
+         owner request can move it to rejected/.
        True drafts and unreadable files are NEVER touched: a draft's file
        belongs there, and removing a file we could not read (or copy)
        would destroy the only version of it.
@@ -117,7 +170,7 @@ async def reconcile_pending_drafts(
     failed = 0
     unreadable = 0
     cleaned_settled = 0
-    archived_duplicates = 0
+    duplicate_candidates: list[dict[str, str]] = []
     ids_recovered: list[str] = []
     ids_deduped: list[str] = []
     ids_cleaned: list[str] = []
@@ -145,7 +198,11 @@ async def reconcile_pending_drafts(
             "error": "list_drafts_failed",
         }
 
-    for draft_id in draft_ids[:max_drafts]:
+    # Retained duplicates can fill a whole page. A manual pass can continue
+    # beyond that page without requiring approval or removing any duplicates.
+    start = bisect_right(draft_ids, after_draft_id)
+    page = draft_ids[start:start + max_drafts]
+    for draft_id in page:
         scanned += 1
         # Cheap pre-check — skip drafts already in the ledger so a healthy
         # vault is a no-op.
@@ -165,8 +222,6 @@ async def reconcile_pending_drafts(
                 # Settled row, leftover working copy — the canonical record
                 # lives elsewhere (row + transactions/ mirror or rejected/
                 # audit copy). Remove the stray so pending/ means pending.
-                from agntspace.finance.storage import remove_pending_draft
-
                 if remove_pending_draft(paths, draft_id):
                     cleaned_settled += 1
                     ids_cleaned.append(draft_id)
@@ -179,11 +234,11 @@ async def reconcile_pending_drafts(
             log.exception("Finance reconcile: read_draft crashed for %s", draft_id)
             unreadable += 1
             continue
-        if draft is None:
+        if draft is None or draft.draft_id != draft_id:
             unreadable += 1
             log.warning(
                 "Finance reconcile: draft %s present in list_drafts but read_draft "
-                "returned None (corrupt frontmatter or missing file)",
+                "returned no matching draft (check the file and frontmatter)",
                 draft_id,
             )
             continue
@@ -252,36 +307,16 @@ async def reconcile_pending_drafts(
                     draft.draft_id,
                     committed_id,
                 )
-                if do_cleanup:
-                    # Archive-then-remove: the rejected/ copy (with the
-                    # duplicate target named in the reason) preserves the
-                    # audit trail; only after that write succeeds does the
-                    # pending file go. Archive failure = file stays, and
-                    # the pass stays honest about it (still just deduped).
-                    from agntspace.finance.storage import (
-                        archive_rejected_draft,
-                        remove_pending_draft,
-                    )
-
-                    try:
-                        archive_rejected_draft(
-                            writer,
-                            draft,
-                            reason=(
-                                f"duplicate of {committed_id} "
-                                "(content_hash match) — auto-archived by reconcile"
-                            ),
-                        )
-                    except Exception:  # noqa: BLE001 — keep the file, stay a plain dedup
-                        log.warning(
-                            "Finance reconcile: rejected/ archive failed for "
-                            "duplicate %s (file kept)",
-                            draft.draft_id,
-                            exc_info=True,
-                        )
-                    else:
-                        if remove_pending_draft(paths, draft.draft_id):
-                            archived_duplicates += 1
+                try:
+                    revision = _draft_revision(reader, draft_id, committed_id)
+                except (OSError, ValueError):
+                    unreadable += 1
+                    log.warning("Could not read the duplicate revision for %s", draft_id, exc_info=True)
+                    continue
+                if revision:
+                    duplicate_candidates.append({
+                        "draft_id": draft_id, "duplicate_of": committed_id, "revision": revision,
+                    })
                 continue
             recovered += 1
             ids_recovered.append(draft.draft_id)
@@ -332,17 +367,20 @@ async def reconcile_pending_drafts(
         "failed": failed,
         "unreadable": unreadable,
         "cleaned_settled": cleaned_settled,
-        "archived_duplicates": archived_duplicates,
+        "archived_duplicates": 0,  # Retained for clients of the original summary.
+        "duplicate_candidates": duplicate_candidates,
         "ids_recovered": ids_recovered,
         "ids_deduped": ids_deduped,
         "ids_cleaned": ids_cleaned,
     }
+    if page and start + len(page) < len(draft_ids):
+        summary["next_after_draft_id"] = page[-1]
 
     # Aggregate event so the user sees the catch-up pass without scrolling
     # through per-draft events.
     if activity_logger is not None and (
         recovered or failed or unreadable or deduped
-        or cleaned_settled or archived_duplicates
+        or cleaned_settled
     ):
         # High ONLY when a row was genuinely inserted (real silent-failure
         # recovery). Medium when something needs attention (failed/corrupt).
@@ -365,7 +403,7 @@ async def reconcile_pending_drafts(
                     f"recovered={recovered} deduped={deduped} "
                     f"skipped={already_in_ledger} "
                     f"failed={failed} unreadable={unreadable} "
-                    f"cleaned={cleaned_settled} archived_dupes={archived_duplicates}"
+                    f"cleaned={cleaned_settled} archived_dupes=0"
                 ),
                 details=summary,
                 importance=importance,
@@ -445,4 +483,4 @@ async def reconcile_archived_mirrors(
     return report
 
 
-__all__ = ["reconcile_archived_mirrors", "reconcile_pending_drafts"]
+__all__ = ["archive_reconciled_duplicate", "reconcile_archived_mirrors", "reconcile_pending_drafts"]

@@ -454,7 +454,9 @@ class BindingRef(_Node):
 class SValue(_Node):
     """Longitudinal spawn offset, either given outright or derived from the map.
 
-    ``mode="fixed"`` uses :attr:`value` verbatim.  ``mode="derived"`` hands the
+    ``mode="fixed"`` uses :attr:`value` verbatim -- a number, or an expression
+    over the document's parameters, so a sweep can move a spawn along its
+    lanelet.  ``mode="derived"`` hands the
     value to a :class:`BindingRef` (``sweep.bindings``), which resolves it
     per matched lanelet -- "15 m before the stop line" rather than "s = 12.5".
     :attr:`value` is still carried in derived mode: it is the concrete number
@@ -462,7 +464,9 @@ class SValue(_Node):
     """
 
     mode: Literal["fixed", "derived"] = "fixed"
-    value: float = 0.0
+    #: May be an expression over the document's parameters (``${spawn_s}``),
+    #: replaced by its number per case as the initial speed's is.
+    value: NumberOrExpression = 0.0
     binding: Optional[BindingRef] = None
 
     _not_a_bool = field_validator("value", mode="before")(_refuse_bool)
@@ -1493,6 +1497,11 @@ class LengthRange(_Node):
 
     _not_a_bool = field_validator("min", "max", mode="before")(_refuse_bool)
 
+    @property
+    def is_set(self) -> bool:
+        """Whether either bound is set: the range selects anything."""
+        return self.min is not None or self.max is not None
+
 
 class CountRange(_Node):
     """An inclusive range of lane counts; an unset bound is open."""
@@ -1514,6 +1523,9 @@ class LaneSegment(_Node):
     length: LengthRange = Field(default_factory=LengthRange)
     lanes_left: CountRange = Field(default_factory=CountRange)
     lanes_right: CountRange = Field(default_factory=CountRange)
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    lanes_kerb: CountRange = Field(default_factory=CountRange)
+    lanes_offside: CountRange = Field(default_factory=CountRange)
     opposite_lane: Tristate = "any"
     shape: Literal["any", "straight", "curved_left", "curved_right"] = "any"
     stop_line: Tristate = "any"
@@ -1534,6 +1546,8 @@ class LaneSegment(_Node):
         for name, label in (
             ("lanes_left", "lanes left"),
             ("lanes_right", "lanes right"),
+            ("lanes_kerb", "lanes kerb side"),
+            ("lanes_offside", "lanes offside"),
         ):
             text = _range_text(getattr(self, name), "")
             if text != "any":
@@ -1558,8 +1572,8 @@ class JunctionPath(_Node):
     See :class:`autoware_carla_scenario.route.model.JunctionPathSpec`.
     """
 
-    approach: Literal["same", "left", "right", "opposite"]
-    turn: Literal["left", "right", "straight"]
+    approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
+    turn: Literal["left", "right", "straight", "kerb", "offside"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
@@ -1579,7 +1593,7 @@ class JunctionSegment(_Node):
     """
 
     kind: Literal["junction"] = "junction"
-    turn: Literal["any", "left", "right", "straight"] = "any"
+    turn: Literal["any", "left", "right", "straight", "kerb", "offside"] = "any"
     traffic_light: Tristate = "any"
     traffic_light_arrow: Tristate = "any"
     crossing_from_left: Tristate = "any"
@@ -1588,12 +1602,23 @@ class JunctionSegment(_Node):
     approach_from_left: Tristate = "any"
     approach_from_right: Tristate = "any"
     approach_from_opposite: Tristate = "any"
+    # The same sides named by the traffic (route.model.TRAFFIC_NAMES).
+    crossing_from_kerb: Tristate = "any"
+    crossing_from_offside: Tristate = "any"
+    approach_from_kerb: Tristate = "any"
+    approach_from_offside: Tristate = "any"
     form: Literal["any", "crossroad", "t_junction", "y_junction"] = "any"
     crosswalk_entry: Tristate = "any"
     crosswalk_exit: Tristate = "any"
     paths: list[JunctionPath] = Field(default_factory=list)
     length: LengthRange = Field(default_factory=LengthRange)
     private: Tristate = "any"
+    # One per route.model.SIGHT_KEYS (test_route_sight checks they agree).
+    sight_left: LengthRange = Field(default_factory=LengthRange)
+    sight_right: LengthRange = Field(default_factory=LengthRange)
+    sight_opposite: LengthRange = Field(default_factory=LengthRange)
+    sight_kerb: LengthRange = Field(default_factory=LengthRange)
+    sight_offside: LengthRange = Field(default_factory=LengthRange)
 
     _yes_no = field_validator(
         "traffic_light",
@@ -1604,6 +1629,10 @@ class JunctionSegment(_Node):
         "approach_from_left",
         "approach_from_right",
         "approach_from_opposite",
+        "crossing_from_kerb",
+        "crossing_from_offside",
+        "approach_from_kerb",
+        "approach_from_offside",
         "crosswalk_entry",
         "crosswalk_exit",
         "private",
@@ -1615,8 +1644,18 @@ class JunctionSegment(_Node):
         parts = [f"junction, turn {self.turn}"]
         if self.form != "any":
             parts.append(f"form {self.form}")
-        if self.length.min is not None or self.length.max is not None:
+        from ..route.model import SIGHT_KEYS, sight_bounds  # noqa: PLC0415
+
+        if self.length.is_set:
             parts.append(f"length {_range_text(self.length, 'm')}")
+        for key in SIGHT_KEYS:
+            # As the search reads it: a range holding every sight distance
+            # asks for nothing.
+            wanted: LengthRange = getattr(self, key)
+            low, high = sight_bounds(wanted.min, wanted.max)
+            if low is not None or high is not None:
+                shown = _range_text(LengthRange(min=low, max=high), "m")
+                parts.append(f"sight {key.removeprefix('sight_')} {shown}")
         for name, label in (
             ("traffic_light", "traffic light"),
             ("traffic_light_arrow", "arrow for the turn"),
@@ -1626,6 +1665,10 @@ class JunctionSegment(_Node):
             ("approach_from_left", "way in from left"),
             ("approach_from_right", "way in from right"),
             ("approach_from_opposite", "way in from opposite"),
+            ("crossing_from_kerb", "crossing from kerb side"),
+            ("crossing_from_offside", "crossing from offside"),
+            ("approach_from_kerb", "way in from kerb side"),
+            ("approach_from_offside", "way in from offside"),
             ("crosswalk_entry", "crosswalk on entry"),
             ("crosswalk_exit", "crosswalk on exit"),
             ("private", "private area"),
@@ -1677,6 +1720,20 @@ RouteSegment = Annotated[
 ]
 
 
+#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
+#: ``Literal`` is read by the static check (test_route_traffic_names holds
+#: the two together).
+PlacementSide = Literal["left", "right", "kerb", "opposite"]
+
+
+def _validate_placement_side(value: Any) -> str:
+    """A placement's side as the route search reads it
+    (``route.model.parse_placement_side``: ``offside`` is ``opposite``)."""
+    from ..route.model import parse_placement_side  # noqa: PLC0415
+
+    return parse_placement_side("side", value)
+
+
 class EgoStop(_Node):
     """A place along the route where the ego stops on its way, and for how
     long: a route bus at a bus stop (``route.model.EgoStopSpec``).
@@ -1684,18 +1741,23 @@ class EgoStop(_Node):
     Attributes:
         anchor: The named point ``ds`` counts from; ``None`` the route's start.
         ds: Metres along the route from the anchor.
-        offset: Metres off the lane's centreline, positive to the left.
+        offset: Metres off the lane's centreline, positive towards *side*.
+        side: The side a positive offset is towards: ``left``, ``right``,
+            ``kerb`` or ``opposite`` (``route.model.PLACEMENT_SIDES``;
+            ``offside`` is read as ``opposite``).
         dwell_s: Seconds the ego stands there before it drives on.
     """
 
     anchor: Optional[str] = None
     ds: float = Field(default=0.0, allow_inf_nan=False)
     offset: float = Field(default=0.0, allow_inf_nan=False)
+    side: PlacementSide = "left"
     dwell_s: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
 
     _numbers_not_bools = field_validator("ds", "offset", "dwell_s", mode="before")(
         _refuse_bool
     )
+    _read_side = field_validator("side", mode="before")(_validate_placement_side)
 
     @field_validator("anchor")
     @classmethod
@@ -1725,8 +1787,10 @@ class RouteSearch(_Node):
         ego_spawn_s: Where the ego spawns, metres along the route from its
             start.
         ego_spawn_d_lane: How many same-direction lanes across from the route
-            the ego spawns (``+1`` left, ``-1`` right): an ego that must
-            change lanes to follow the route.
+            the ego spawns (``+1`` one towards *ego_spawn_side*, ``-1`` one
+            away): an ego that must change lanes to follow the route.
+        ego_spawn_side: The side a positive *ego_spawn_d_lane* is towards,
+            as an ego stop's ``side``.
         ego_goal: Whether the ego's goal is the route's end.
         ego_goal_margin: How far before the route's end the goal is (m).
         match_index: Which match a run that was not expanded takes.
@@ -1741,6 +1805,7 @@ class RouteSearch(_Node):
     #: May be an expression over the document's parameters, as a length is.
     ego_spawn_s: NonNegativeNumberOrExpression = 0.0
     ego_spawn_d_lane: int = 0
+    ego_spawn_side: PlacementSide = "left"
     ego_goal: bool = True
     ego_goal_margin: NonNegativeNumberOrExpression = 0.0
     match_index: int = Field(default=0, ge=0)
@@ -1764,6 +1829,9 @@ class RouteSearch(_Node):
     _distance_not_a_bool = field_validator(
         "ego_spawn_s", "ego_goal_margin", mode="before"
     )(_refuse_bool)
+    _read_side = field_validator("ego_spawn_side", mode="before")(
+        _validate_placement_side
+    )
 
     @property
     def junction_count(self) -> int:
@@ -1776,24 +1844,59 @@ class RouteSearch(_Node):
         A junction segment that asks for no other path says nothing about
         ``paths``, as it did before they existed.
         """
-        out = cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True))
-        if not out.get("ego_spawn_d_lane"):
-            out.pop("ego_spawn_d_lane", None)
-        if not out.get("ego_stops"):
-            out.pop("ego_stops", None)
-        for segment in out.get("segments", []):
+        out = _without_defaults(
+            self,
+            cast(dict[str, Any], self.model_dump(mode="json", exclude_none=True)),
+        )
+        if "ego_stops" in out:
+            out["ego_stops"] = [
+                _without_defaults(stop, dumped)
+                for stop, dumped in zip(self.ego_stops, out["ego_stops"])
+            ]
+        for model, segment in zip(self.segments, out.get("segments", [])):
             if segment.get("paths") == []:
                 del segment["paths"]
             if segment.get("kind") == "junction" and segment.get("length") == {}:
                 del segment["length"]
-            for path in segment.get("paths", []):
-                for name in ("before", "after"):
-                    if path.get(name) == {}:
-                        del path[name]
-                for name in ("crosses", "private"):
-                    if path.get(name) == "any":
-                        del path[name]
+            if isinstance(model, JunctionSegment) and "paths" in segment:
+                segment["paths"] = [
+                    _without_defaults(path, dumped)
+                    for path, dumped in zip(model.paths, segment["paths"])
+                ]
         return out
+
+
+#: What :meth:`RouteSearch.to_sweep_dict` writes of a route search, an ego
+#: stop and a junction path even when it holds its default: the keys it
+#: always wrote, which a Hydra override (``sweep.route.max_matches=...``)
+#: may set without a ``+``.  Any other key is left out at its default.
+_SWEEP_ALWAYS_WRITTEN: dict[type[_Node], frozenset[str]] = {
+    RouteSearch: frozenset(
+        {
+            "segments",
+            "ego_spawn_s",
+            "ego_goal",
+            "ego_goal_margin",
+            "match_index",
+            "max_matches",
+        }
+    ),
+    EgoStop: frozenset({"ds", "offset", "dwell_s"}),
+    JunctionPath: frozenset({"approach", "turn", "path"}),
+}
+
+
+def _without_defaults(model: _Node, dumped: dict[str, Any]) -> dict[str, Any]:
+    """*dumped* (*model* as JSON) without the keys that hold their default,
+    but those :data:`_SWEEP_ALWAYS_WRITTEN` keeps."""
+    keep = _SWEEP_ALWAYS_WRITTEN[type(model)]
+    fields = type(model).model_fields
+    return {
+        key: value
+        for key, value in dumped.items()
+        if key in keep
+        or getattr(model, key) != fields[key].get_default(call_default_factory=True)
+    }
 
 
 # ---------------------------------------------------------------------------

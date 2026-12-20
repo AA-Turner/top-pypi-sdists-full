@@ -46,6 +46,29 @@ def _falls_back(e: BaseException) -> bool:
     return isinstance(e, httpx.HTTPStatusError) and (e.response.status_code >= 500 or e.response.status_code == 429)
 
 
+def _without_null_defaults(model: Any, data: Any) -> Any:
+    """The answer without the nulls the model wrote for fields that have a default (models write null for an
+    empty list; 19 Dec, research-service: 'gaps Input should be a valid list, input None' failed every attempt).
+    Nested models are cleaned the same way; anything else is returned as it is."""
+    fields = getattr(model, "model_fields", None)
+    if not isinstance(data, dict) or not fields:
+        return data
+    out = {}
+    for key, value in data.items():
+        field = fields.get(key)
+        if value is None and field is not None and not field.is_required():
+            continue
+        nested = getattr(field, "annotation", None) if field is not None else None
+        if isinstance(value, dict) and isinstance(nested, type) and hasattr(nested, "model_fields"):
+            value = _without_null_defaults(nested, value)
+        elif isinstance(value, list) and field is not None:
+            item = next(iter(getattr(nested, "__args__", ()) or ()), None)
+            if isinstance(item, type) and hasattr(item, "model_fields"):
+                value = [_without_null_defaults(item, v) for v in value]
+        out[key] = value
+    return out
+
+
 class NoAnswer(RuntimeError):
     """The model gave no answer the caller's response model can hold; the message says why."""
 
@@ -376,6 +399,14 @@ class LLMWorker(SovereignBaseClient):
                     try:
                         return resolved_model.model_validate(content)
                     except ValidationError as e:
+                        cleaned = _without_null_defaults(resolved_model, content)
+                        if cleaned != content:
+                            try:
+                                answer = resolved_model.model_validate(cleaned)
+                                logger.info(f"{resolved_model.__name__}: nulls for fields with defaults dropped")
+                                return answer
+                            except ValidationError:
+                                pass
                         logger.error(f"Response validation failed: {e}")
                         return _default_answer(resolved_model, f"the answer did not fit it ({e})")
 

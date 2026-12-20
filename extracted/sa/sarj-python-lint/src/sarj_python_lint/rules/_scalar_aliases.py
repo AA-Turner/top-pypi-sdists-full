@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 
 _SCALARS = frozenset({"int", "float", "str"})
+_BUILTINS_SOURCES = frozenset({"builtins"})
 _MAX_DEPTH = 16
 _UNION_WRAPPERS = frozenset({"Optional", "Union"})
 _TRANSPARENT_WRAPPERS = frozenset({"ClassVar", "Final", "NotRequired", "ReadOnly", "Required"})
@@ -35,7 +36,7 @@ class MetadataItem:
 @dataclass(frozen=True, slots=True)
 class ScalarMember:
     primitive: str
-    node: ast.Name
+    node: ast.Name | ast.Attribute
     local: bool
     alias: str | None
     metadata: tuple[MetadataItem, ...]
@@ -52,6 +53,7 @@ class _AliasTarget:
     owner: SourceUnit
     name: str
     value: ast.expr
+    new_type: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +63,7 @@ class _Path:
     seen: frozenset[_AliasRef]
     depth: int
     local: bool
+    new_types: bool = False
 
 
 def scalar_members(
@@ -69,6 +72,13 @@ def scalar_members(
     if unit is None or unit.tree is None:
         return ()
     return tuple(_members(annotation, unit, project, _Path(None, (), frozenset(), 0, local=True)))
+
+
+def new_type_scalar_members(
+    annotation: ast.expr, unit: SourceUnit, project: ProjectIndexSet
+) -> tuple[ScalarMember | None, ...]:
+    path = _Path(None, (), frozenset(), 0, local=True, new_types=True)
+    return tuple(_members(annotation, unit, project, path)) if unit.tree is not None else ()
 
 
 def _members(
@@ -89,6 +99,10 @@ def _members(
             yield from _subscript_members(node, unit, project, path, imports)
         case ast.Name(id=name) if name in _SCALARS and imports.builtin_is_unshadowed(name):
             yield ScalarMember(name, node, path.local, path.alias, path.metadata)
+        case ast.Attribute(attr=name) if name in _SCALARS and imports.resolves(
+            node, sources=_BUILTINS_SOURCES, symbol=name
+        ):
+            yield ScalarMember(name, node, path.local, path.alias, path.metadata)
         case _:
             yield from _alias_members(node, unit, project, path)
 
@@ -103,7 +117,7 @@ def _subscript_members(
             yield from _members(member, unit, project, path)
     elif wrapper == "Annotated" and items:
         metadata = (*path.metadata, *(MetadataItem(item, imports) for item in items[1:]))
-        nested = _Path(path.alias, metadata, path.seen, path.depth + 1, local=path.local)
+        nested = _Path(path.alias, metadata, path.seen, path.depth + 1, local=path.local, new_types=path.new_types)
         yield from _members(items[0], unit, project, nested)
     else:
         yield None
@@ -112,31 +126,58 @@ def _subscript_members(
 def _alias_members(
     node: ast.expr, unit: SourceUnit, project: ProjectIndexSet, path: _Path
 ) -> Iterator[ScalarMember | None]:
-    target = _alias_target(node, unit, project)
+    target = _alias_target(node, unit, project, new_types=path.new_types)
     reference = _AliasRef(target.owner.module, target.name) if target is not None else None
     if target is None or reference is None or reference in path.seen:
         yield None
         return
     nested = _Path(
-        path.alias or target.name,
+        path.alias if target.new_type else path.alias or target.name,
         path.metadata,
         path.seen | {reference},
         path.depth + 1,
         local=path.local and target.owner is unit,
+        new_types=path.new_types,
     )
     yield from _members(target.value, target.owner, project, nested)
 
 
-def _alias_target(node: ast.expr, unit: SourceUnit, project: ProjectIndexSet) -> _AliasTarget | None:
-    if isinstance(node, ast.Name) and unit.tree is not None and (value := module_alias(unit.tree, node.id)) is not None:
-        return _AliasTarget(unit, node.id, value)
+def _alias_target(
+    node: ast.expr, unit: SourceUnit, project: ProjectIndexSet, *, new_types: bool
+) -> _AliasTarget | None:
+    if isinstance(node, ast.Name) and (target := _declared_alias(unit, node.id, new_types=new_types)) is not None:
+        return target
     symbol = project.resolve(unit, node)
     if symbol is None or symbol.module == unit.module:
         return None
     owner = project.source_unit(symbol.module)
-    if owner is None or owner.tree is None or (value := module_alias(owner.tree, symbol.name)) is None:
+    return _declared_alias(owner, symbol.name, new_types=new_types) if owner is not None else None
+
+
+def _declared_alias(owner: SourceUnit, name: str, *, new_types: bool) -> _AliasTarget | None:
+    if owner.tree is None:
         return None
-    return _AliasTarget(owner, symbol.name, value)
+    if (value := module_alias(owner.tree, name)) is not None:
+        return _AliasTarget(owner, name, value)
+    if new_types and (supertype := _new_type_supertype(owner.tree, name)) is not None:
+        return _AliasTarget(owner, name, supertype, new_type=True)
+    return None
+
+
+def _new_type_supertype(tree: ast.Module, name: str) -> ast.expr | None:
+    if name in module_rebindings(tree):
+        return None
+    imports = ImportIndex.from_tree(tree, module_scope_only=True)
+    for statement in tree.body:
+        match statement:
+            case ast.Assign(
+                targets=[ast.Name(id=alias)],
+                value=ast.Call(func=function, args=[ast.Constant(value=declared), supertype], keywords=[]),
+            ) if alias == name == declared and imports.resolves(function, sources=TYPING_SOURCES, symbol="NewType"):
+                return supertype
+            case _:
+                pass
+    return None
 
 
 def module_alias(tree: ast.Module, name: str) -> ast.expr | None:
@@ -186,7 +227,9 @@ def plain_str(
         and member.primitive == "str"
         and member.alias is None
         and (allow_metadata or not member.metadata)
-        and facts.builtin(member.node, "str", annotation)
+        and (
+            facts.builtin(member.node, "str", annotation) or facts.qualified(member.node, annotation) == "builtins.str"
+        )
     )
 
 

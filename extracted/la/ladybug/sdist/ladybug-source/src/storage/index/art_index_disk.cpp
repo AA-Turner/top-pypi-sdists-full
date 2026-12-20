@@ -35,7 +35,7 @@ uint64_t ArtPrimaryKeyIndex::calculateSerializedTreeSize(const Node& node) const
     case Node::Kind::NODE4:
     case Node::Kind::NODE16:
         for (auto i = 0u; i < node.count; ++i) {
-            addChild(*node.small.children[i]);
+            addChild(*node.smallChildren.children[i]);
         }
         break;
     case Node::Kind::NODE48:
@@ -88,7 +88,7 @@ void ArtPrimaryKeyIndex::serializeTree(const Node& node, Serializer& serializer)
     case Node::Kind::NODE4:
     case Node::Kind::NODE16:
         for (auto i = 0u; i < node.count; ++i) {
-            writeChild(node.small.keys[i], *node.small.children[i]);
+            writeChild(node.smallChildren.keys[i], *node.smallChildren.children[i]);
         }
         break;
     case Node::Kind::NODE48:
@@ -148,6 +148,7 @@ void ArtPrimaryKeyIndex::checkpoint(main::ClientContext*, PageAllocator& pageAll
     auto& artStorageInfo = storageInfo->cast<ArtPrimaryKeyIndexStorageInfo>();
     checkpointRollbackTreePageRange = artStorageInfo.treePageRange;
     checkpointRollbackTreeSize = artStorageInfo.treeSize;
+    checkpointRollbackDirty = dirty;
     hasCheckpointRollbackState = true;
 
     const auto treeSize = calculateSerializedTreeSize(root);
@@ -167,6 +168,7 @@ void ArtPrimaryKeyIndex::checkpoint(main::ClientContext*, PageAllocator& pageAll
     diskTreePageRange = pageRange;
     diskTreeSize = treeSize;
     diskFileHandle = pageAllocator.getDataFH();
+    dirty = false;
 }
 
 void ArtPrimaryKeyIndex::rollbackCheckpoint() {
@@ -179,7 +181,18 @@ void ArtPrimaryKeyIndex::rollbackCheckpoint() {
     artStorageInfo.treeSize = checkpointRollbackTreeSize;
     diskTreePageRange = checkpointRollbackTreePageRange;
     diskTreeSize = checkpointRollbackTreeSize;
+    dirty = checkpointRollbackDirty;
     hasCheckpointRollbackState = false;
+}
+
+void ArtPrimaryKeyIndex::finalizeCheckpoint() {
+    std::lock_guard lck{mutex};
+    hasCheckpointRollbackState = false;
+}
+
+PageRange ArtPrimaryKeyIndex::getTreePageRange() const {
+    std::lock_guard lck{mutex};
+    return storageInfo->constCast<ArtPrimaryKeyIndexStorageInfo>().treePageRange;
 }
 
 void ArtPrimaryKeyIndex::serialize(Serializer& serializer) const {

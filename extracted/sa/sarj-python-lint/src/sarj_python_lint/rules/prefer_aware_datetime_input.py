@@ -13,10 +13,13 @@ from sarj_python_lint.rule_base import (
 )
 from sarj_python_lint.rules._ast_names import terminal_name
 from sarj_python_lint.rules._declared_contracts import MODEL_BASES, DeclaredClass, DeclaredContracts
+from sarj_python_lint.rules._model_scope import parse_annotation, union_members
 from sarj_python_lint.rules._paths import is_test_path
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rules._imports import ImportIndex
     from sarj_python_lint.rules._project_index import SourceUnit
@@ -68,11 +71,15 @@ async def list_jobs(
 ) -> None: ...
 """
 _ROUTE_METHODS: Final = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "api_route"})
+_FASTAPI_SOURCES: Final = frozenset({"fastapi", "fastapi.params"})
 _INJECTORS: Final = frozenset({"Depends", "Security"})
 _DATETIME: Final = frozenset({"datetime"})
 _PYDANTIC: Final = frozenset({"pydantic", "pydantic.functional_validators"})
 _RAW_INPUT_MODES: Final = frozenset({"before", "wrap", "plain"})
+_RAW_INPUT_VALIDATORS: Final = frozenset({"BeforeValidator", "WrapValidator", "PlainValidator"})
 _MAX_ALIAS_DEPTH: Final = 4
+_MAX_NESTING: Final = 3
+_COLLECTIONS: Final = frozenset({"list", "List", "Sequence", "tuple", "Tuple", "set", "Set", "frozenset", "FrozenSet"})
 _REASON = (
     "accepts a timestamp without an offset; declare it `AwareDatetime` so a naive value is rejected with 422 "
     "instead of being compared or stored as an unknown local time."
@@ -104,13 +111,15 @@ class PreferAwareDatetimeInput(ProjectRule):
                 "Checks functions decorated with `<router>.get/post/put/patch/delete/head/options/api_route` "
                 "called with a path. Reports a parameter whose annotation (through Optional, unions, `Annotated` "
                 "and type aliases) includes `datetime.datetime`, and the fields of a Pydantic model the route "
-                "takes as a body or query model. Fields of a model declared in another module are reported at the "
-                "route parameter."
+                "takes as a body or query model, recursing up to three levels into fields typed as a first-party "
+                "model or a list, tuple, set or Sequence of one. A field is reported at its deepest declaration "
+                "in the route module, or at the route parameter, with its path in the message."
             ),
-            "Parameters injected with `Depends` or `Security`, nested models, tests and generated files are skipped.",
+            "Parameters injected with `Depends` or `Security`, tests and generated files are skipped.",
             (
                 "A model field named by a Pydantic `field_validator` in `before`, `wrap` or `plain` mode on the same "
-                "class is skipped, since that validator may attach a time zone before parsing."
+                "class, or annotated with `BeforeValidator`, `WrapValidator` or `PlainValidator`, is skipped, since "
+                "that validator may attach or require a time zone before parsing."
             ),
         ),
         examples={
@@ -151,7 +160,7 @@ class PreferAwareDatetimeInput(ProjectRule):
             return []
         findings: dict[ast.arg | ast.AnnAssign, str] = {}
         for function in routes:
-            for parameter in _client_parameters(function.args):
+            for parameter in _client_parameters(function.args, context.imports):
                 findings.update(_parameter_findings(contracts, unit, context.tree, parameter))
         ordered = sorted(findings, key=lambda node: (node.lineno, node.col_offset))
         return [
@@ -171,7 +180,7 @@ def _route_decorator(decorator: ast.expr) -> bool:
             return False
 
 
-def _client_parameters(arguments: ast.arguments) -> list[ast.arg]:
+def _client_parameters(arguments: ast.arguments, imports: ImportIndex | None = None) -> list[ast.arg]:
     positional = [*arguments.posonlyargs, *arguments.args]
     first_default = len(positional) - len(arguments.defaults)
     defaults = {
@@ -189,15 +198,39 @@ def _client_parameters(arguments: ast.arguments) -> list[ast.arg]:
     return [
         parameter
         for parameter in (*positional, *arguments.kwonlyargs)
-        if parameter.annotation is not None and not _injected(parameter.annotation, defaults.get(parameter.arg))
+        if parameter.annotation is not None
+        and not _injected(parameter.annotation, defaults.get(parameter.arg), imports)
     ]
 
 
-def _injected(annotation: ast.expr, default: ast.expr | None) -> bool:
-    candidates = [default] if default is not None else []
-    if isinstance(annotation, ast.Subscript) and isinstance(annotation.slice, ast.Tuple):
-        candidates.extend(annotation.slice.elts[1:])
-    return any(isinstance(node, ast.Call) and terminal_name(node.func) in _INJECTORS for node in candidates)
+def _injected(annotation: ast.expr, default: ast.expr | None, imports: ImportIndex | None = None) -> bool:
+    if default is not None and _is_injector_call(default, imports):
+        return True
+    pending: list[ast.expr] = [annotation]
+    while pending:
+        current = parse_annotation(pending.pop())
+        match current:
+            case ast.BinOp(op=ast.BitOr()):
+                pending.extend(union_members(current))
+            case ast.Subscript(value=wrapper, slice=inner):
+                name = terminal_name(wrapper)
+                if name in {"Optional", "Union"}:
+                    pending.extend(union_members(current))
+                elif name == "Annotated" and isinstance(inner, ast.Tuple) and inner.elts:
+                    if any(_is_injector_call(item, imports) for item in inner.elts[1:]):
+                        return True
+                    pending.append(inner.elts[0])
+            case _:
+                continue
+    return False
+
+
+def _is_injector_call(node: ast.expr, imports: ImportIndex | None) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    if terminal_name(node.func) in _INJECTORS:
+        return True
+    return imports is not None and imports.resolved_symbol(node.func, sources=_FASTAPI_SOURCES) in _INJECTORS
 
 
 def _parameter_findings(
@@ -211,19 +244,54 @@ def _parameter_findings(
     model = contracts.annotation(annotation)
     if model is None or not contracts.inherits(model, MODEL_BASES):
         return {}
-    owner = model.declaration.name
-    rewritten = _raw_input_validated_fields(contracts, model)
-    naive = {
-        name: field
-        for name, field in contracts.model_fields(model, inherited=True).items()
-        if name not in rewritten and _naive(contracts, field.annotation, model.unit, 0)
+    paths: dict[ast.arg | ast.AnnAssign, list[str]] = {}
+    for path, anchor in _naive_fields(
+        contracts, model, tree, path=model.declaration.name, anchor=None, seen=frozenset({model.declaration})
+    ):
+        paths.setdefault(anchor or parameter, []).append(path)
+    return {
+        node: f"Request field {', '.join(f'`{path}`' for path in names)} {_REASON}" for node, names in paths.items()
     }
-    if model.unit.tree is tree:
-        return {field: f"Request field `{owner}.{name}` {_REASON}" for name, field in naive.items()}
-    if not naive:
-        return {}
-    names = ", ".join(f"`{owner}.{name}`" for name in naive)
-    return {parameter: f"Request field {names} {_REASON}"}
+
+
+def _naive_fields(
+    contracts: DeclaredContracts,
+    model: DeclaredClass,
+    tree: ast.Module,
+    *,
+    path: str,
+    anchor: ast.AnnAssign | None,
+    seen: frozenset[ast.ClassDef],
+) -> Iterator[tuple[str, ast.AnnAssign | None]]:
+    rewritten = _raw_input_validated_fields(contracts, model)
+    if "*" in rewritten:
+        return
+    for name, field in contracts.model_fields(model, inherited=True).items():
+        if name in rewritten:
+            continue
+        here = field if model.unit.tree is tree else anchor
+        if _naive(contracts, field.annotation, model.unit, 0):
+            yield f"{path}.{name}", here
+        elif len(seen) <= _MAX_NESTING:
+            for nested in _nested_models(contracts, field.annotation, model.unit):
+                if nested.declaration not in seen:
+                    yield from _naive_fields(
+                        contracts, nested, tree, path=f"{path}.{name}", anchor=here, seen=seen | {nested.declaration}
+                    )
+
+
+def _nested_models(contracts: DeclaredContracts, annotation: ast.expr, unit: SourceUnit) -> list[DeclaredClass]:
+    semantics = contracts.semantics_for(unit)
+    pending = list(semantics.transparent_members(annotation))
+    models: list[DeclaredClass] = []
+    while pending:
+        member = pending.pop()
+        if isinstance(member, ast.Subscript) and terminal_name(member.value) in _COLLECTIONS:
+            items = member.slice.elts if isinstance(member.slice, ast.Tuple) else [member.slice]
+            pending.extend(nested for item in items for nested in semantics.transparent_members(item))
+        elif (nested := contracts.class_type(member, unit)) is not None and contracts.inherits(nested, MODEL_BASES):
+            models.append(nested)
+    return models
 
 
 def _raw_input_validated_fields(contracts: DeclaredContracts, model: DeclaredClass) -> frozenset[str]:
@@ -259,7 +327,15 @@ def _naive(contracts: DeclaredContracts, annotation: ast.expr, unit: SourceUnit,
     if depth > _MAX_ALIAS_DEPTH:
         return False
     semantics = contracts.semantics_for(unit)
-    for member in semantics.transparent_members(annotation):
+    metadata: list[ast.expr] = []
+    members = semantics.transparent_members(annotation, annotated_metadata=metadata)
+    if any(
+        isinstance(item, ast.Call)
+        and semantics.imports.resolved_symbol(item.func, sources=_PYDANTIC) in _RAW_INPUT_VALIDATORS
+        for item in metadata
+    ):
+        return False
+    for member in members:
         if semantics.imports.resolves(member, sources=_DATETIME, symbol="datetime"):
             return True
         if not isinstance(member, ast.Name | ast.Attribute):

@@ -9,15 +9,21 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.uptime_monitor_down_reason import UptimeMonitorDownReason
+from ..models.uptime_monitor_http_method import UptimeMonitorHttpMethod
+from ..models.uptime_monitor_kind import UptimeMonitorKind
 from ..models.uptime_monitor_state import UptimeMonitorState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.uptime_alert_routing import UptimeAlertRouting
     from ..models.uptime_escalation import UptimeEscalation
+    from ..models.uptime_heartbeat import UptimeHeartbeat
     from ..models.uptime_history_point import UptimeHistoryPoint
     from ..models.uptime_incident import UptimeIncident
     from ..models.uptime_migration_offer import UptimeMigrationOffer
+    from ..models.uptime_monitor_domain_expiry_type_0 import UptimeMonitorDomainExpiryType0
+    from ..models.uptime_monitor_request_headers_item import UptimeMonitorRequestHeadersItem
+    from ..models.uptime_monitor_target_type_0 import UptimeMonitorTargetType0
     from ..models.uptime_summary import UptimeSummary
     from ..models.uptime_vitals_point import UptimeVitalsPoint
 
@@ -37,6 +43,18 @@ class UptimeMonitorDetail:
         created_at (datetime.datetime):
         name (str | Unset):
         expect_text (str | Unset):
+        expect_status (int | None | Unset): Advanced: the HTTP status the check must get back to pass. Null = any
+            200-399. An expected 3xx is matched on the redirect itself (it is not followed).
+        timeout_seconds (int | None | Unset): Advanced: seconds before the check counts as failed. Null = 10.
+        failures_before_down (int | None | Unset): retries (every check kind): failed checks in a row before the monitor
+            is down and alerts go out. Null = 2. Each failed check is already confirmed from a second location before it
+            counts.
+        http_method (UptimeMonitorHttpMethod | Unset): Advanced: the request method. HEAD reads no body, so it cannot be
+            combined with `expect_text` (422). POST, PUT and PATCH (A2) may send `request_body` and never follow a redirect:
+            the redirect itself is the answer.
+        request_headers (list[UptimeMonitorRequestHeadersItem] | Unset): A2: the custom request headers by name. A value
+            is sealed at rest and never returned; `has_value` says one is stored.
+        request_body (str | Unset): A2: the request body sent with POST, PUT or PATCH; empty = none.
         check_from (None | str | Unset): Upper-case ISO alpha-2 country the second-opinion check runs from; null = any
             of our locations.
         fast_checks (bool | Unset): The 30-second switch (A227). A preference: it applies only while the organisation
@@ -57,10 +75,24 @@ class UptimeMonitorDetail:
         cert_expires_at (datetime.datetime | None | Unset): When the HTTPS certificate expires, read once a day; null
             until read.
         down_reason (UptimeMonitorDownReason | Unset): The open incident's enumerated cause; null when the monitor has
-            no open incident. A code, never a sentence: the screen renders it. `tls` or `connection` on an https:// address
-            is how an http-only site typed without a scheme fails, and the dashboard offers to watch the http:// address
-            instead.
+            no open incident. `heartbeat` = a heartbeat monitor's job did not ping within its period + grace. `record` (B) =
+            a DNS monitor's record did not hold the expected value. A code, never a sentence: the screen renders it. `tls`
+            or `connection` on an https:// address is how an http-only site typed without a scheme fails, and the dashboard
+            offers to watch the http:// address instead.
         summary (UptimeSummary | Unset):
+        kind (UptimeMonitorKind | Unset): `Http` = we fetch the address; `heartbeat` = the customer's scheduled job
+            pings us and silence past period + grace is DOWN. A heartbeat's `url` is a synthetic
+            `https://heartbeat.invalid/<id>` that is never probed. B: `port` = a TCP connection must open (`url` is
+            `tcp://host:port`; this is also the "ping" check, as ICMP cannot be sent from our probers); `dns` = the name
+            must have a record of the type, holding `expect_text` when set (`url` is `dns://name/TYPE`). Both are confirmed
+            from a second provider before a monitor goes DOWN.
+        target (None | Unset | UptimeMonitorTargetType0): B, what a `port` or `dns` monitor checks; null for `http` and
+            `heartbeat`.
+        heartbeat (None | Unset | UptimeHeartbeat): timing and ping URL; null for an HTTP monitor.
+        domain_expiry (None | Unset | UptimeMonitorDomainExpiryType0): The monitored address's registrable domain and
+            whether this organisation watches it on the domain watchlist (`/v1/domain-watches`), which reads the expiry date
+            and sends the expiry reminders. Null for a heartbeat or a bare IP address. To start watching, `POST /v1/domain-
+            watches` with `fqdn` = `name`.
         history (list[UptimeHistoryPoint] | Unset):
         incidents (list[UptimeIncident] | Unset):
         vitals (list[UptimeVitalsPoint] | Unset):
@@ -74,6 +106,12 @@ class UptimeMonitorDetail:
     created_at: datetime.datetime
     name: str | Unset = UNSET
     expect_text: str | Unset = UNSET
+    expect_status: int | None | Unset = UNSET
+    timeout_seconds: int | None | Unset = UNSET
+    failures_before_down: int | None | Unset = UNSET
+    http_method: UptimeMonitorHttpMethod | Unset = UNSET
+    request_headers: list[UptimeMonitorRequestHeadersItem] | Unset = UNSET
+    request_body: str | Unset = UNSET
     check_from: None | str | Unset = UNSET
     fast_checks: bool | Unset = UNSET
     escalation: None | Unset | UptimeEscalation = UNSET
@@ -85,6 +123,10 @@ class UptimeMonitorDetail:
     cert_expires_at: datetime.datetime | None | Unset = UNSET
     down_reason: UptimeMonitorDownReason | Unset = UNSET
     summary: UptimeSummary | Unset = UNSET
+    kind: UptimeMonitorKind | Unset = UNSET
+    target: None | Unset | UptimeMonitorTargetType0 = UNSET
+    heartbeat: None | Unset | UptimeHeartbeat = UNSET
+    domain_expiry: None | Unset | UptimeMonitorDomainExpiryType0 = UNSET
     history: list[UptimeHistoryPoint] | Unset = UNSET
     incidents: list[UptimeIncident] | Unset = UNSET
     vitals: list[UptimeVitalsPoint] | Unset = UNSET
@@ -93,7 +135,10 @@ class UptimeMonitorDetail:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
+        from ..models.uptime_heartbeat import UptimeHeartbeat  # noqa: PLC0415
         from ..models.uptime_migration_offer import UptimeMigrationOffer  # noqa: PLC0415
+        from ..models.uptime_monitor_domain_expiry_type_0 import UptimeMonitorDomainExpiryType0  # noqa: PLC0415
+        from ..models.uptime_monitor_target_type_0 import UptimeMonitorTargetType0  # noqa: PLC0415
 
         id = str(self.id)
 
@@ -108,6 +153,37 @@ class UptimeMonitorDetail:
         name = self.name
 
         expect_text = self.expect_text
+
+        expect_status: int | None | Unset
+        if isinstance(self.expect_status, Unset):
+            expect_status = UNSET
+        else:
+            expect_status = self.expect_status
+
+        timeout_seconds: int | None | Unset
+        if isinstance(self.timeout_seconds, Unset):
+            timeout_seconds = UNSET
+        else:
+            timeout_seconds = self.timeout_seconds
+
+        failures_before_down: int | None | Unset
+        if isinstance(self.failures_before_down, Unset):
+            failures_before_down = UNSET
+        else:
+            failures_before_down = self.failures_before_down
+
+        http_method: str | Unset = UNSET
+        if not isinstance(self.http_method, Unset):
+            http_method = self.http_method.value
+
+        request_headers: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.request_headers, Unset):
+            request_headers = []
+            for request_headers_item_data in self.request_headers:
+                request_headers_item = request_headers_item_data.to_dict()
+                request_headers.append(request_headers_item)
+
+        request_body = self.request_body
 
         check_from: None | str | Unset
         if isinstance(self.check_from, Unset):
@@ -177,6 +253,34 @@ class UptimeMonitorDetail:
         if not isinstance(self.summary, Unset):
             summary = self.summary.to_dict()
 
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind.value
+
+        target: dict[str, Any] | None | Unset
+        if isinstance(self.target, Unset):
+            target = UNSET
+        elif isinstance(self.target, UptimeMonitorTargetType0):
+            target = self.target.to_dict()
+        else:
+            target = self.target
+
+        heartbeat: dict[str, Any] | None | Unset
+        if isinstance(self.heartbeat, Unset):
+            heartbeat = UNSET
+        elif isinstance(self.heartbeat, UptimeHeartbeat):
+            heartbeat = self.heartbeat.to_dict()
+        else:
+            heartbeat = self.heartbeat
+
+        domain_expiry: dict[str, Any] | None | Unset
+        if isinstance(self.domain_expiry, Unset):
+            domain_expiry = UNSET
+        elif isinstance(self.domain_expiry, UptimeMonitorDomainExpiryType0):
+            domain_expiry = self.domain_expiry.to_dict()
+        else:
+            domain_expiry = self.domain_expiry
+
         history: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.history, Unset):
             history = []
@@ -221,6 +325,18 @@ class UptimeMonitorDetail:
             field_dict["name"] = name
         if expect_text is not UNSET:
             field_dict["expect_text"] = expect_text
+        if expect_status is not UNSET:
+            field_dict["expect_status"] = expect_status
+        if timeout_seconds is not UNSET:
+            field_dict["timeout_seconds"] = timeout_seconds
+        if failures_before_down is not UNSET:
+            field_dict["failures_before_down"] = failures_before_down
+        if http_method is not UNSET:
+            field_dict["http_method"] = http_method
+        if request_headers is not UNSET:
+            field_dict["request_headers"] = request_headers
+        if request_body is not UNSET:
+            field_dict["request_body"] = request_body
         if check_from is not UNSET:
             field_dict["check_from"] = check_from
         if fast_checks is not UNSET:
@@ -243,6 +359,14 @@ class UptimeMonitorDetail:
             field_dict["down_reason"] = down_reason
         if summary is not UNSET:
             field_dict["summary"] = summary
+        if kind is not UNSET:
+            field_dict["kind"] = kind
+        if target is not UNSET:
+            field_dict["target"] = target
+        if heartbeat is not UNSET:
+            field_dict["heartbeat"] = heartbeat
+        if domain_expiry is not UNSET:
+            field_dict["domain_expiry"] = domain_expiry
         if history is not UNSET:
             field_dict["history"] = history
         if incidents is not UNSET:
@@ -258,9 +382,13 @@ class UptimeMonitorDetail:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.uptime_alert_routing import UptimeAlertRouting  # noqa: PLC0415
         from ..models.uptime_escalation import UptimeEscalation  # noqa: PLC0415
+        from ..models.uptime_heartbeat import UptimeHeartbeat  # noqa: PLC0415
         from ..models.uptime_history_point import UptimeHistoryPoint  # noqa: PLC0415
         from ..models.uptime_incident import UptimeIncident  # noqa: PLC0415
         from ..models.uptime_migration_offer import UptimeMigrationOffer  # noqa: PLC0415
+        from ..models.uptime_monitor_domain_expiry_type_0 import UptimeMonitorDomainExpiryType0  # noqa: PLC0415
+        from ..models.uptime_monitor_request_headers_item import UptimeMonitorRequestHeadersItem  # noqa: PLC0415
+        from ..models.uptime_monitor_target_type_0 import UptimeMonitorTargetType0  # noqa: PLC0415
         from ..models.uptime_summary import UptimeSummary  # noqa: PLC0415
         from ..models.uptime_vitals_point import UptimeVitalsPoint  # noqa: PLC0415
 
@@ -278,6 +406,51 @@ class UptimeMonitorDetail:
         name = d.pop("name", UNSET)
 
         expect_text = d.pop("expect_text", UNSET)
+
+        def _parse_expect_status(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        expect_status = _parse_expect_status(d.pop("expect_status", UNSET))
+
+        def _parse_timeout_seconds(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        timeout_seconds = _parse_timeout_seconds(d.pop("timeout_seconds", UNSET))
+
+        def _parse_failures_before_down(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        failures_before_down = _parse_failures_before_down(d.pop("failures_before_down", UNSET))
+
+        _http_method = d.pop("http_method", UNSET)
+        http_method: UptimeMonitorHttpMethod | Unset
+        if isinstance(_http_method, Unset):
+            http_method = UNSET
+        else:
+            http_method = UptimeMonitorHttpMethod(_http_method)
+
+        _request_headers = d.pop("request_headers", UNSET)
+        request_headers: list[UptimeMonitorRequestHeadersItem] | Unset = UNSET
+        if _request_headers is not UNSET:
+            request_headers = []
+            for request_headers_item_data in _request_headers:
+                request_headers_item = UptimeMonitorRequestHeadersItem.from_dict(request_headers_item_data)
+
+                request_headers.append(request_headers_item)
+
+        request_body = d.pop("request_body", UNSET)
 
         def _parse_check_from(data: object) -> None | str | Unset:
             if data is None:
@@ -413,6 +586,64 @@ class UptimeMonitorDetail:
         else:
             summary = UptimeSummary.from_dict(_summary)
 
+        _kind = d.pop("kind", UNSET)
+        kind: UptimeMonitorKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = UptimeMonitorKind(_kind)
+
+        def _parse_target(data: object) -> None | Unset | UptimeMonitorTargetType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                target_type_0 = UptimeMonitorTargetType0.from_dict(data)
+
+                return target_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UptimeMonitorTargetType0, data)
+
+        target = _parse_target(d.pop("target", UNSET))
+
+        def _parse_heartbeat(data: object) -> None | Unset | UptimeHeartbeat:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                heartbeat_type_1 = UptimeHeartbeat.from_dict(data)
+
+                return heartbeat_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UptimeHeartbeat, data)
+
+        heartbeat = _parse_heartbeat(d.pop("heartbeat", UNSET))
+
+        def _parse_domain_expiry(data: object) -> None | Unset | UptimeMonitorDomainExpiryType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                domain_expiry_type_0 = UptimeMonitorDomainExpiryType0.from_dict(data)
+
+                return domain_expiry_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UptimeMonitorDomainExpiryType0, data)
+
+        domain_expiry = _parse_domain_expiry(d.pop("domain_expiry", UNSET))
+
         _history = d.pop("history", UNSET)
         history: list[UptimeHistoryPoint] | Unset = UNSET
         if _history is not UNSET:
@@ -465,6 +696,12 @@ class UptimeMonitorDetail:
             created_at=created_at,
             name=name,
             expect_text=expect_text,
+            expect_status=expect_status,
+            timeout_seconds=timeout_seconds,
+            failures_before_down=failures_before_down,
+            http_method=http_method,
+            request_headers=request_headers,
+            request_body=request_body,
             check_from=check_from,
             fast_checks=fast_checks,
             escalation=escalation,
@@ -476,6 +713,10 @@ class UptimeMonitorDetail:
             cert_expires_at=cert_expires_at,
             down_reason=down_reason,
             summary=summary,
+            kind=kind,
+            target=target,
+            heartbeat=heartbeat,
+            domain_expiry=domain_expiry,
             history=history,
             incidents=incidents,
             vitals=vitals,

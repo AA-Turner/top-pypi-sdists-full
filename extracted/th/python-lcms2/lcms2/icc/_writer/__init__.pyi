@@ -23,7 +23,7 @@ from .._io.profile import ICCProfile as ICCProfile
 from .._pcs import encode_lab_pcs as encode_lab_pcs, encode_xyz_pcs as encode_xyz_pcs
 from .clut import write_clut as write_clut
 from .context import Context as Context
-from .lut import write_exact_lut as write_exact_lut
+from .lut import pcs_overflow as pcs_overflow, write_exact_lut as write_exact_lut
 from .result import ICCWriteResult as ICCWriteResult
 from .trc import write_gray_trc as write_gray_trc, write_matrix_trc as write_matrix_trc
 from .v5 import write_calc as write_calc, write_mpet as write_mpet

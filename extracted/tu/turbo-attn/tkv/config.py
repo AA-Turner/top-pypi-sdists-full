@@ -163,10 +163,12 @@ _REGISTRY: dict[str, FlagSpec] = {
         "",
         "str",
         "Force the attention engine. '' (auto) / 'native_tq' / "
-        "'cuda_standalone' all select the split-K CUDA decode + Turbo "
-        "split-D prefill path — there is no other engine.",
+        "'cuda_standalone' select the split-K CUDA decode + Turbo "
+        "split-D prefill path on NVIDIA GPUs; 'triton' forces the "
+        "portable pure-Triton rotation + compressed attention tier "
+        "(auto-selected on non-CUDA accelerators such as ROCm/XPU).",
         _parse_str,
-        choices=("", "native_tq", "cuda_standalone"),
+        choices=("", "native_tq", "cuda_standalone", "triton"),
     ),
     "first_chunk_raw": _spec(
         "TKV_FIRST_CHUNK_RAW",
@@ -899,6 +901,7 @@ from tkv._config_resolvers import (  # noqa: E402
     refuse_unknown_tkv_envs,
     resolve_engine,
     resolve_mla_prefill_impl,
+    should_use_triton_engine,
     suggest_tkv_envs,
     unknown_tkv_envs,
 )
@@ -910,6 +913,7 @@ __all__ = [
     "override",
     "resolve_engine",
     "resolve_mla_prefill_impl",
+    "should_use_triton_engine",
     "TKV_FLAGS",
     "FlagSpec",
     "render_doc",

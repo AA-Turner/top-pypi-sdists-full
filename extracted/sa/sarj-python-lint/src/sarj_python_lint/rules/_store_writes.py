@@ -5,10 +5,6 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
-import sqlglot
-from sqlglot import exp
-from sqlglot.errors import SqlglotError
-
 from sarj_python_lint.rules._annotation_semantics import AnnotationSemantics, bit_or_members, scope_bound_names
 from sarj_python_lint.rules._ast_index import walk
 from sarj_python_lint.rules._ast_position import ast_position
@@ -18,6 +14,8 @@ from sarj_python_lint.rules._project_index import ProjectIndexSet
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+
+    from sqlglot import exp
 
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rules._ast_position import AstPosition
@@ -795,6 +793,9 @@ def sql_query(node: ast.expr, imports: ImportIndex) -> exp.Expr | None:
         node = node.args[0]
     if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
         return None
+    import sqlglot  # ruff: ignore[import-outside-top-level] -- defer sqlglot import until SQL is parsed.
+    from sqlglot.errors import SqlglotError  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
+
     try:
         statements = sqlglot.parse(node.value, read="postgres")
     except SqlglotError:
@@ -829,6 +830,8 @@ def sql_args(node: exp.Expr, key: str) -> tuple[exp.Expr, ...]:
 
 
 def sql_identifier(node: exp.Expr | None) -> str | None:
+    from sqlglot import exp  # ruff: ignore[import-outside-top-level] -- defer sqlglot import until SQL is parsed.
+
     if isinstance(node, exp.Column):
         node = sql_arg(node, "this")
     if not isinstance(node, exp.Identifier):
@@ -837,9 +840,30 @@ def sql_identifier(node: exp.Expr | None) -> str | None:
 
 
 def sql_table(node: exp.Expr | None) -> tuple[str | None, ...] | None:
+    from sqlglot import exp  # ruff: ignore[import-outside-top-level] -- defer sqlglot import until SQL is parsed.
+
     if not isinstance(node, exp.Table) or sql_arg(node, "alias") is not None:
         return None
     return tuple(
         sql_identifier(value) if (value := sql_arg(node, key)) is not None else None
         for key in ("catalog", "db", "this")
     )
+
+
+def is_task_group_binding(name: str, origin: ast.AST, owners: StoreOwners) -> bool:
+    if name in owners.provenance.mutated:
+        return False
+    current = owners.context.parents.get(origin)
+    while current is not None and not isinstance(
+        current, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
+    ):
+        if isinstance(current, ast.AsyncWith) and any(
+            isinstance(item.optional_vars, ast.Name)
+            and item.optional_vars.id == name
+            and isinstance(item.context_expr, ast.Call)
+            and owners.provenance.runtime_import_name(item.context_expr.func) == "asyncio.TaskGroup"
+            for item in current.items
+        ):
+            return True
+        current = owners.context.parents.get(current)
+    return False

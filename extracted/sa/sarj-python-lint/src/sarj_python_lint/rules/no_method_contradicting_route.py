@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from typing import TYPE_CHECKING, Final, final, override
 
 from sarj_python_lint.rule_base import (
@@ -16,13 +17,13 @@ from sarj_python_lint.rules._api_contract import route_functions
 
 
 if TYPE_CHECKING:
-    import ast
-
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rules._fastapi import Route
 
 
 _DELETE_CONTRADICTIONS: Final = frozenset({"create", "add", "update", "edit", "modify", "replace", "upload", "patch"})
 _PATCH_CONTRADICTIONS: Final = frozenset({"create", "add", "delete", "remove", "destroy"})
+_PUT_CONTRADICTIONS: Final = frozenset({"delete", "remove", "destroy"})
 _BAD = (
     "from fastapi import APIRouter\n"
     "router = APIRouter()\n"
@@ -46,7 +47,7 @@ class NoMethodContradictingRoute(Rule):
     id = "no-method-contradicting-route"
     code = "SARJ690"
     documentation = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="A route's path and handler name must not contradict its HTTP method.",
         rationale=(
             "Generated clients and readers take the operation name and path at face value. A PUT path that ends in "
@@ -61,15 +62,16 @@ class NoMethodContradictingRoute(Rule):
         autofix=AutofixPolicy.NONE,
         limitations=(
             (
-                "Only literal paths and function names on a FastAPI or APIRouter receiver created in the same file "
+                "Only literal paths (including literal `APIRouter(prefix=...)` prefixes for empty or root route paths) "
+                "and function names on a FastAPI or APIRouter receiver created in the same file "
                 "are checked. POST create segments are covered by `no-create-verb-in-post-path`."
             ),
             (
-                "A PUT route is reported when the final path segment is exactly `create`. A DELETE handler is "
-                "reported when its name starts with create, add, update, edit, modify, replace, upload or patch; a "
-                "PATCH handler when it starts with create, add, delete, remove or destroy. `put`, `post` and `set` "
-                "are not contradictions (`put_on_hold`, `post_delete_cleanup`). Names are split on underscores; "
-                "camel case is not split."
+                "A PUT or DELETE route is reported when the final path segment is exactly `create`. A DELETE handler "
+                "is reported when its name starts with create, add, update, edit, modify, replace, upload or patch; "
+                "a PATCH handler when it starts with create, add, delete, remove or destroy; a PUT handler when it "
+                "starts with delete, remove or destroy. `put`, `post` and `set` are not contradictions "
+                "(`put_on_hold`, `post_delete_cleanup`). Names are split on underscores; camel case is not split."
             ),
             "Tests and generated files are excluded.",
         ),
@@ -100,20 +102,35 @@ class NoMethodContradictingRoute(Rule):
         for function, routes in route_functions(context):
             first_word = function.name.lstrip("_").split("_", maxsplit=1)[0].lower()
             for route in routes:
-                message = _contradiction(route.method, route.path, first_word)
+                message = _contradiction(route.method, _effective_path(route), first_word)
                 if message is None or context.suppressions.is_suppressed(route.decorator.lineno, self.code):
                     continue
                 findings.append(_diagnostic(context, route.decorator, self.code, message))
         return findings
 
 
+def _effective_path(route: Route) -> str | None:
+    if route.path is None:
+        return None
+    if route.path.strip("/"):
+        return route.path
+    if isinstance(route.inherited_prefix, ast.Constant) and isinstance(route.inherited_prefix.value, str):
+        return route.inherited_prefix.value
+    return route.path
+
+
 def _diagnostic(context: PythonFileContext, node: ast.Call, code: str, message: str) -> Diagnostic:
-    return Diagnostic(context.path, node.lineno, node.col_offset + 1, code, message, severity=Severity.WARNING)
+    return Diagnostic(context.path, node.lineno, node.col_offset + 1, code, message, severity=Severity.ERROR)
 
 
 def _contradiction(method: str, path: str | None, first_word: str) -> str | None:
-    if method == "put" and path is not None and path.rstrip("/").rsplit("/", 1)[-1].lower() == "create":
+    last_segment = path.rstrip("/").rsplit("/", 1)[-1].lower() if path is not None else ""
+    if method == "put" and last_segment == "create":
         return "A PUT route replaces a known resource. Create with POST on the collection path instead of `/create`."
+    if method == "put" and first_word in _PUT_CONTRADICTIONS:
+        return f"A PUT route is named `{first_word}_*`, which contradicts replacing the resource. Use DELETE or rename the handler."
+    if method == "delete" and last_segment == "create":
+        return "A DELETE route removes a resource. Create with POST on the collection path instead of `/create`."
     if method == "delete" and first_word in _DELETE_CONTRADICTIONS:
         return f"A DELETE route is named `{first_word}_*`, which contradicts removing the resource. Rename the handler."
     if method == "patch" and first_word in _PATCH_CONTRADICTIONS:

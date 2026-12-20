@@ -12,7 +12,7 @@ import time
 from copy import deepcopy
 from random import randint
 from threading import RLock
-from typing import Any, Final, Optional
+from typing import Any, Final
 
 from can import CanOperationError
 from can.bus import BusABC, CanProtocol
@@ -58,6 +58,7 @@ class VirtualBus(BusABC):
         rx_queue_size: int = 0,
         preserve_timestamps: bool = False,
         protocol: CanProtocol = CanProtocol.CAN_20,
+        listen_only: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -84,6 +85,9 @@ class VirtualBus(BusABC):
         :param protocol: The protocol implemented by this bus instance. The
             value does not affect the operation of the bus instance and can
             be set to an arbitrary value for testing purposes.
+        :param listen_only: If set to True, the bus instance only receives
+            messages and :meth:`send` raises
+            :class:`~can.exceptions.CanOperationError`.
         :param kwargs: Additional keyword arguments passed to the parent
             constructor.
         """
@@ -99,6 +103,7 @@ class VirtualBus(BusABC):
         self.channel_info = f"Virtual bus channel {self.channel_id}"
         self.receive_own_messages = receive_own_messages
         self.preserve_timestamps = preserve_timestamps
+        self._listen_only = bool(listen_only)
         self._open = True
 
         with channels_lock:
@@ -118,9 +123,7 @@ class VirtualBus(BusABC):
         if not self._open:
             raise CanOperationError("Cannot operate on a closed bus")
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         self._check_if_open()
         try:
             msg = self.queue.get(block=True, timeout=timeout)
@@ -129,8 +132,10 @@ class VirtualBus(BusABC):
         else:
             return msg, False
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
         self._check_if_open()
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
 
         timestamp = msg.timestamp if self.preserve_timestamps else time.time()
         # Add message to all listening on this channel

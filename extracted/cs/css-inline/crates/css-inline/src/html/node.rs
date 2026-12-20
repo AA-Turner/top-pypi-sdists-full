@@ -1,6 +1,6 @@
 use super::attributes::Attributes;
 use html5ever::{tendril::StrTendril, QualName};
-use std::num::NonZeroUsize;
+use std::num::NonZeroU32;
 
 /// Single node in the DOM.
 #[derive(Debug)]
@@ -40,23 +40,17 @@ impl Node {
             _ => None,
         }
     }
-    #[inline]
-    pub(crate) fn as_text(&self) -> Option<&str> {
-        match &self.data {
-            NodeData::Text { text } => Some(&**text),
-            _ => None,
-        }
-    }
 }
 
 /// `NodeId` is a unique identifier for each `Node` in the document.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct NodeId(NonZeroUsize);
+pub(crate) struct NodeId(NonZeroU32);
 
 impl NodeId {
     #[inline]
     pub(super) fn new(value: usize) -> NodeId {
-        NodeId(NonZeroUsize::new(value).expect("Value is zero"))
+        let value = u32::try_from(value).expect("Too many nodes");
+        NodeId(NonZeroU32::new(value).expect("Value is zero"))
     }
     #[inline]
     pub(super) fn document_id() -> NodeId {
@@ -64,7 +58,7 @@ impl NodeId {
     }
     #[inline]
     pub(crate) fn get(self) -> usize {
-        self.0.get()
+        self.0.get() as usize
     }
 }
 
@@ -76,19 +70,52 @@ pub(crate) enum NodeData {
         name: StrTendril,
     },
     Text {
-        text: StrTendril,
+        text: Text,
     },
     Comment {
         text: StrTendril,
     },
+    /// Template code from text content, written back as is.
+    Template {
+        text: StrTendril,
+    },
     Element {
-        element: ElementData,
+        element: Box<ElementData>,
         inlining_ignored: bool,
     },
-    ProcessingInstruction {
-        target: StrTendril,
-        data: StrTendril,
-    },
+}
+
+/// Text of a text node.
+#[derive(Debug, Clone)]
+pub(crate) enum Text {
+    /// Bytes `start..start + len` of the input HTML.
+    Input { start: u32, len: u32 },
+    /// Text that differs from the input, such as rewritten line breaks or the rules a `<style>`
+    /// tag keeps after inlining.
+    Owned(StrTendril),
+}
+
+impl Text {
+    /// The text, given the input HTML the document was parsed from.
+    #[inline]
+    pub(crate) fn as_str<'a>(&'a self, input: &'a str) -> &'a str {
+        match self {
+            Text::Input { start, len } => {
+                let start = *start as usize;
+                input
+                    .get(start..start.saturating_add(*len as usize))
+                    .expect("Text range is outside the input")
+            }
+            Text::Owned(text) => text,
+        }
+    }
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Text::Input { len, .. } => *len == 0,
+            Text::Owned(text) => text.is_empty(),
+        }
+    }
 }
 
 #[derive(Debug)]

@@ -60,12 +60,30 @@ class _Registry:
         self.pushed = False
         self.fail_build = fail_build
         self.repo_dir = Path("/merged-tree")
+        self.env: dict[str, str] = {}
+        self.stdin: list[tuple[str, str]] = []
+        self.login_exit = 0
+
+    def _runner(
+        self, argv: Sequence[str], **kw: object
+    ) -> subprocess.CompletedProcess[str]:
+        """The applier's own runner: carries stdin, which the push secret travels on."""
+        args = list(argv)
+        self.stdin.append((args[0] + " " + args[1], str(kw.get("input", ""))))
+        if args[:2] == ["docker", "login"]:
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, self.login_exit, "", "")
+        kw.pop("input", None)
+        return self._run(args)
 
     def build_and_import(self, *, tree: Path, dockerfile: str, **kw: object) -> None:
         """The capture's recipe: one docker build of the migrate bundle."""
         target = str(kw["target"])
         self.calls.append(["docker", "build", "-f", dockerfile, "-t", target])
-        if self.fail_build == "migrate":
+        if self.fail_build == "migrate" or (
+            self.fail_build == "cloud-migrate"
+            and target.startswith("omninode-cloud-migrate:")
+        ):
             raise subprocess.CalledProcessError(1, "docker build")
 
     def archive_overlay(self, destination: Path) -> str:
@@ -93,8 +111,15 @@ class _Registry:
         return subprocess.CompletedProcess(args, 0, out, "")
 
 
-def _build_pushed(tmp_path: Path, lane: str, fail_build: str = "") -> _Registry:
+def _build_pushed(
+    tmp_path: Path,
+    lane: str,
+    fail_build: str = "",
+    extra_env: dict[str, str] | None = None,
+    login_exit: int = 0,
+) -> _Registry:
     registry = _Registry(fail_build=fail_build)
+    registry.login_exit = login_exit
     runtime = runtime_mod.LabShadowRollRuntime(
         lambda: registry,
         state_dir=tmp_path,
@@ -102,6 +127,7 @@ def _build_pushed(tmp_path: Path, lane: str, fail_build: str = "") -> _Registry:
         env={
             "DEPLOY_AGENT_LAB_MERGE_BUILD_PREFIX": _PREFIX,
             "DEPLOY_AGENT_LAB_MERGE_BUILD_SOURCES": _SOURCES,
+            **(extra_env or {}),
         },
         queue=SimpleNamespace(handle=lambda r: None, shutdown=lambda: None),
     )
@@ -120,8 +146,13 @@ def test_golden_chain_pushes_the_integration_lane_build(tmp_path: Path) -> None:
     tags = [c for c in registry.calls if c[:2] == ["docker", "tag"]]
     assert tags[0][2] == _INTEGRATION_IMAGE
     pushes = [c[2] for c in registry.calls if c[:2] == ["docker", "push"]]
-    assert len(pushes) == 3
-    for name in ("omninode-runtime", "infra-migrate", "onex-api"):
+    assert len(pushes) == 4
+    for name in (
+        "omninode-runtime",
+        "infra-migrate",
+        "onex-api",
+        "omninode-cloud-migrate",
+    ):
         assert any(f"/{_PREFIX}/{name}:" in p and p.endswith(_SHA[:8]) for p in pushes)
     files = list((tmp_path / "lab-attestations").glob("*.json"))
     assert len(files) == 1
@@ -130,6 +161,7 @@ def test_golden_chain_pushes_the_integration_lane_build(tmp_path: Path) -> None:
         "omninode-runtime": _DIGEST,
         "infra-migrate": _DIGEST,
         "onex-api": _DIGEST,
+        "omninode-cloud-migrate": _DIGEST,
     }
     assert record["revision_vector"]["omnibase_infra"] == _SHA
 
@@ -151,17 +183,46 @@ def test_golden_chain_builds_the_api_from_the_runtime_just_built(
     builds = [c for c in registry.calls if c[:2] == ["docker", "build"]]
     migrate = [c for c in builds if "docker/Dockerfile.migrate" in c]
     api = [c for c in builds if "docker/onex-api/Dockerfile" in c]
-    assert len(migrate) == 1
+    assert len(migrate) == 2
     assert len(api) == 1
     runtime_local = next(c[3] for c in registry.calls if c[:2] == ["docker", "tag"])
     assert f"RUNTIME_IMAGE={runtime_local}" in api[0]
 
 
-@pytest.mark.parametrize("failing", ["migrate", "api"])
+@pytest.mark.parametrize("failing", ["migrate", "cloud-migrate", "api"])
 def test_error_chain_a_failed_companion_build_pushes_nothing(
     tmp_path: Path, failing: str
 ) -> None:
     registry = _build_pushed(tmp_path, "integration", fail_build=failing)
+
+    assert [c for c in registry.calls if c[:2] == ["docker", "push"]] == []
+    assert not list((tmp_path / "lab-attestations").glob("*.json"))
+
+
+_PUSH_SECRET = "s3cret-push-value"
+_AUTH_ENV = {
+    "DEPLOY_AGENT_LAB_REGISTRY_PUSH_USER": "pusher",
+    "DEPLOY_AGENT_LAB_REGISTRY_PUSH_SECRET_KEY": "LAB_REGISTRY_PUSH_SECRET",
+    "DEPLOY_AGENT_LAB_REGISTRY_PUSH_SECRET": _PUSH_SECRET,
+}
+
+
+def test_golden_chain_logs_in_before_the_push_and_keeps_the_secret_off_argv(
+    tmp_path: Path,
+) -> None:
+    registry = _build_pushed(tmp_path, "integration", extra_env=_AUTH_ENV)
+
+    kinds = [tuple(c[:2]) for c in registry.calls]
+    assert kinds.index(("docker", "login")) < kinds.index(("docker", "push"))
+    assert not any(_PUSH_SECRET in part for c in registry.calls for part in c)
+    assert ("docker login", _PUSH_SECRET) in registry.stdin
+    assert len(list((tmp_path / "lab-attestations").glob("*.json"))) == 1
+    for path in (tmp_path / "lab-attestations").glob("*.json"):
+        assert _PUSH_SECRET not in path.read_text()
+
+
+def test_error_chain_a_refused_login_pushes_nothing(tmp_path: Path) -> None:
+    registry = _build_pushed(tmp_path, "integration", extra_env=_AUTH_ENV, login_exit=1)
 
     assert [c for c in registry.calls if c[:2] == ["docker", "push"]] == []
     assert not list((tmp_path / "lab-attestations").glob("*.json"))

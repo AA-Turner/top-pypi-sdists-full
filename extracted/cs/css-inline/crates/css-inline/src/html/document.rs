@@ -2,10 +2,11 @@ use super::{
     attributes::{hash_class_name, is_selector_whitespace},
     element::Element,
     iter::{select, Select},
-    node::{ElementData, Node, NodeData, NodeId},
+    node::{ElementData, Node, NodeData, NodeId, Text},
     parser,
     selectors::{ParseError, Selector},
-    serializer::serialize_to,
+    serializer::{serialize_to, AttributeConversions, HeadStyle},
+    templates::{TemplateDelimiters, Templates},
     variables::{contains_var, CssVariables},
     InliningMode,
 };
@@ -15,6 +16,7 @@ use rustc_hash::FxHashMap;
 use selectors::{context::SelectorCaches, parser::Component};
 use smallvec::SmallVec;
 use std::{
+    borrow::Cow,
     cell::{Cell, OnceCell},
     fmt,
     fmt::Formatter,
@@ -25,6 +27,14 @@ use std::{
 /// Minimum input size (bytes) to build element indexes.
 /// For smaller inputs, linear scan is faster than hash map operations.
 const INDEX_SIZE_THRESHOLD: usize = 1024;
+
+/// Whether `style` and `link` tags for another medium were skipped without being kept as written,
+/// ignoring `style` tags with `data-css-inline="keep"`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SkippedTags {
+    pub(crate) styles: bool,
+    pub(crate) links: bool,
+}
 
 /// HTML document representation.
 ///
@@ -51,7 +61,11 @@ const INDEX_SIZE_THRESHOLD: usize = 1024;
 ///
 /// Each Node within the `Document` is interconnected with its siblings, and has a parent-child
 /// relationship with its descendants.
-pub(crate) struct Document {
+pub(crate) struct Document<'i> {
+    /// The input HTML, which holds the text of text nodes the parser kept as written.
+    pub(crate) input: &'i str,
+    /// The parser's input when template code was masked: text node ranges point into it.
+    pub(crate) masked_input: Option<StrTendril>,
     pub(crate) nodes: Vec<Node>,
     /// Ids of Element nodes & caches for their nth index selectors.
     pub(crate) elements: Vec<NodeId>,
@@ -80,9 +94,13 @@ pub(crate) struct Document {
     ancestor_names: OnceCell<Vec<NameSet>>,
     /// Candidates checked before `ancestor_names` was built.
     ancestor_demand: Cell<usize>,
+    /// Template code the parser saw as placeholders.
+    pub(crate) templates: Option<Templates>,
+    /// Template syntax is set: template code is protected, so attribute values can be escaped.
+    pub(crate) escape_markup: bool,
 }
 
-impl fmt::Debug for Document {
+impl fmt::Debug for Document<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Document")
             .field("nodes", &self.nodes)
@@ -93,24 +111,38 @@ impl fmt::Debug for Document {
     }
 }
 
-impl Document {
+impl<'i> Document<'i> {
+    #[cfg(test)]
     pub(crate) fn parse_with_options(
-        html: &str,
+        html: &'i str,
         preallocate_node_capacity: usize,
         mode: InliningMode,
-    ) -> Document {
-        parser::parse_with_options(html, preallocate_node_capacity, mode)
+    ) -> Document<'i> {
+        parser::parse_with_options(html, preallocate_node_capacity, mode, None)
     }
 
-    pub(super) fn with_capacity(capacity: usize, input_size: usize) -> Self {
+    pub(crate) fn parse_with_templates(
+        html: &'i str,
+        preallocate_node_capacity: usize,
+        mode: InliningMode,
+        templates: Option<&TemplateDelimiters>,
+    ) -> Document<'i> {
+        let mut document =
+            parser::parse_with_options(html, preallocate_node_capacity, mode, templates);
+        document.escape_markup = templates.is_some();
+        document
+    }
+
+    pub(super) fn with_capacity(input: &'i str, capacity: usize) -> Self {
         // Usually there are a lot of nodes, hence, reserve space for them and the two below
         let mut nodes = Vec::with_capacity(capacity.saturating_add(2));
         // Dummy node at index 0 so that other indices fit in NonZero
         nodes.push(Node::new(NodeData::Document));
         nodes.push(Node::new(NodeData::Document));
         // Only build indexes for larger documents where the lookup benefit outweighs overhead
-        let use_indexes = input_size >= INDEX_SIZE_THRESHOLD;
+        let use_indexes = input.len() >= INDEX_SIZE_THRESHOLD;
         Document {
+            input,
             nodes,
             elements: Vec::with_capacity(capacity),
             styles: Vec::new(),
@@ -123,6 +155,9 @@ impl Document {
             by_attribute: OnceCell::new(),
             ancestor_names: OnceCell::new(),
             ancestor_demand: Cell::new(0),
+            templates: None,
+            masked_input: None,
+            escape_markup: false,
         }
     }
 
@@ -135,17 +170,117 @@ impl Document {
         }
     }
 
+    /// The text that `Text::Input` ranges point into.
+    #[inline]
+    pub(crate) fn text_input(&self) -> &str {
+        self.masked_input.as_deref().unwrap_or(self.input)
+    }
+
     /// Add a new `style` element node.
     pub(super) fn add_style(&mut self, node: NodeId) {
         self.styles.push(node);
     }
 
     /// Iterator over blocks of CSS defined inside `style` tags.
-    pub(crate) fn styles(&self) -> impl Iterator<Item = (NodeId, &str)> + '_ {
+    pub(crate) fn styles(&self) -> impl Iterator<Item = (NodeId, Cow<'_, str>)> + '_ {
+        self.style_contents().map(|(node_id, css)| match css {
+            StyleContent::Text(text) => (node_id, Cow::Borrowed(text.as_str(self.text_input()))),
+            StyleContent::Joined(css) => (node_id, Cow::Owned(css)),
+        })
+    }
+
+    /// The text of each `style` tag, sharing its buffer with the document or the input.
+    pub(crate) fn style_texts(&self) -> impl Iterator<Item = (NodeId, Text)> + '_ {
+        self.style_contents().map(|(node_id, css)| match css {
+            StyleContent::Text(text) => (node_id, text.clone()),
+            StyleContent::Joined(css) => (node_id, Text::Owned(StrTendril::from(css))),
+        })
+    }
+
+    /// `style` nodes whose CSS is not collected, as they start with another node, such as a
+    /// comment inside `<svg>`.
+    pub(crate) fn uncollected_styles(&self) -> Vec<NodeId> {
+        self.styles
+            .iter()
+            .copied()
+            .filter(|node_id| {
+                self[*node_id].first_child.is_some_and(|first| {
+                    !matches!(
+                        self[first].data,
+                        NodeData::Text { .. } | NodeData::Template { .. }
+                    )
+                }) && self.has_uncollected_css(*node_id)
+            })
+            .collect()
+    }
+
+    /// Whether a `style` node has CSS that is not collected: text after another node, such as a
+    /// comment inside `<svg>`, or anything when it starts with such a node.
+    pub(crate) fn has_uncollected_css(&self, node: NodeId) -> bool {
+        let Some(first) = self[node].first_child else {
+            return false;
+        };
+        let starts_with_text = matches!(
+            self[first].data,
+            NodeData::Text { .. } | NodeData::Template { .. }
+        );
+        let mut has_template = false;
+        let mut has_text = false;
+        let mut next = Some(first);
+        while let Some(id) = next {
+            match &self[id].data {
+                NodeData::Template { .. } => has_template = true,
+                NodeData::Text { text } if id != first || !starts_with_text => {
+                    has_text |= !text.as_str(self.text_input()).trim().is_empty();
+                }
+                _ => {}
+            }
+            next = self[id].next_sibling;
+        }
+        // Text joined with template code is collected whole.
+        if starts_with_text {
+            has_text && !has_template
+        } else {
+            has_text || has_template
+        }
+    }
+
+    /// Whether this `style` node has `data-css-inline="keep"`.
+    pub(crate) fn is_marked_keep(&self, node: NodeId) -> bool {
+        self[node]
+            .as_element()
+            .is_some_and(|element| element.attributes.get_css_inline() == Some("keep"))
+    }
+
+    fn style_contents(&self) -> impl Iterator<Item = (NodeId, StyleContent<'_>)> + '_ {
         self.styles.iter().filter_map(|node_id| {
-            self[*node_id]
-                .first_child
-                .and_then(|child_id| self[child_id].as_text().map(|text| (*node_id, text)))
+            let first = self[*node_id].first_child?;
+            let first_text = match &self[first].data {
+                NodeData::Text { text } => Some(text),
+                NodeData::Template { .. } => None,
+                _ => return None,
+            };
+            // Template code inside `<svg>` splits the CSS into several nodes
+            let mut has_template = first_text.is_none();
+            let mut next = self[first].next_sibling;
+            while let Some(id) = next {
+                has_template |= matches!(self[id].data, NodeData::Template { .. });
+                next = self[id].next_sibling;
+            }
+            if let (Some(text), false) = (first_text, has_template) {
+                return Some((*node_id, StyleContent::Text(text)));
+            }
+            let mut css = String::new();
+            let mut next = Some(first);
+            while let Some(id) = next {
+                match &self[id].data {
+                    NodeData::Text { text } => css.push_str(text.as_str(self.text_input())),
+                    NodeData::Template { text } => css.push_str(text),
+                    _ => {}
+                }
+                next = self[id].next_sibling;
+            }
+            Some((*node_id, StyleContent::Joined(css)))
         })
     }
 
@@ -165,25 +300,40 @@ impl Document {
         applies: impl Fn(&str) -> bool,
         keep_styles: bool,
         keep_links: bool,
-    ) {
+    ) -> SkippedTags {
         let nodes = &self.nodes;
         let kept = &mut self.kept_stylesheets;
-        let mut filter = |ids: &mut Vec<NodeId>, keep: bool| {
+        let mut filter = |ids: &mut Vec<NodeId>, keep: bool, marks_keep: bool| {
+            let mut unkept = false;
             ids.retain(|node_id| {
-                let media = nodes[node_id.get()]
-                    .as_element()
-                    .and_then(|element| element.attributes.get(local_name!("media")));
+                let element = nodes[node_id.get()].as_element();
+                let media =
+                    element.and_then(|element| element.attributes.get(local_name!("media")));
                 if media.is_none_or(&applies) {
                     return true;
                 }
                 if keep {
                     kept.push(*node_id);
+                } else {
+                    unkept |= !marks_keep
+                        || element.is_none_or(|element| {
+                            element.attributes.get_css_inline() != Some("keep")
+                        });
                 }
                 false
             });
+            unkept
         };
-        filter(&mut self.styles, keep_styles);
-        filter(&mut self.linked_stylesheets, keep_links);
+        SkippedTags {
+            styles: filter(&mut self.styles, keep_styles, true),
+            // `data-css-inline="keep"` has no effect on `link` tags
+            links: filter(&mut self.linked_stylesheets, keep_links, false),
+        }
+    }
+
+    /// Keep this `style` node in the output whatever the `keep_style_tags` option says.
+    pub(crate) fn keep_stylesheet(&mut self, node: NodeId) {
+        self.kept_stylesheets.push(node);
     }
 
     /// Whether this `style` or `link` node is kept as written.
@@ -619,7 +769,8 @@ impl Document {
         })
     }
 
-    /// Serialize the document to HTML string.
+    /// Serialize the document to HTML. Returns whether a `<link rel="stylesheet">` tag was left
+    /// out.
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     pub(crate) fn serialize<'a, W: Write>(
         &self,
@@ -628,15 +779,15 @@ impl Document {
         keep_style_tags: bool,
         keep_link_tags: bool,
         minify_css: bool,
-        at_rules: Option<&String>,
+        head_style: Option<&HeadStyle>,
         mode: InliningMode,
-        apply_width_attributes: bool,
-        apply_height_attributes: bool,
+        attributes: AttributeConversions,
         keep_classes: bool,
         keep_ids: bool,
+        keep_important: bool,
         rewrite_urls_against: Option<&'a Url>,
         variables: CssVariables,
-    ) -> Result<(), InlineError> {
+    ) -> Result<bool, InlineError> {
         serialize_to(
             self,
             writer,
@@ -644,12 +795,12 @@ impl Document {
             keep_style_tags,
             keep_link_tags,
             minify_css,
-            at_rules,
+            head_style,
             mode,
-            apply_width_attributes,
-            apply_height_attributes,
+            attributes,
             keep_classes,
             keep_ids,
+            keep_important,
             rewrite_urls_against,
             variables,
         )
@@ -665,7 +816,15 @@ impl Document {
     }
 }
 
-impl std::ops::Index<NodeId> for Document {
+/// The CSS of a `style` tag.
+enum StyleContent<'a> {
+    /// The text node holding all of it.
+    Text(&'a Text),
+    /// Text and template code from several nodes.
+    Joined(String),
+}
+
+impl std::ops::Index<NodeId> for Document<'_> {
     type Output = Node;
 
     #[inline]
@@ -674,7 +833,7 @@ impl std::ops::Index<NodeId> for Document {
     }
 }
 
-impl std::ops::IndexMut<NodeId> for Document {
+impl std::ops::IndexMut<NodeId> for Document<'_> {
     #[inline]
     fn index_mut(&mut self, id: NodeId) -> &mut Node {
         &mut self.nodes[id.get()]
@@ -793,7 +952,10 @@ mod tests {
 
     fn new_element() -> NodeData {
         NodeData::Element {
-            element: ElementData::new(QualName::new(None, ns!(), local_name!("span")), vec![]),
+            element: Box::new(ElementData::new(
+                QualName::new(None, ns!(), local_name!("span")),
+                vec![],
+            )),
             inlining_ignored: false,
         }
     }
@@ -803,14 +965,14 @@ mod tests {
         let doc = Document::parse_with_options(input, 0, InliningMode::Document);
         doc.serialize(
             &mut buffer,
-            vec![None; doc.nodes.len()],
+            DocumentStyleMap::default(),
             false,
             false,
             false,
             None,
             InliningMode::Document,
-            false,
-            false,
+            AttributeConversions::default(),
+            true,
             true,
             true,
             None,
@@ -971,7 +1133,7 @@ mod tests {
 
     #[test]
     fn test_insert_before() {
-        let mut doc = Document::with_capacity(0, 0);
+        let mut doc = Document::with_capacity("", 0);
 
         let node1_id = doc.push_node(new_element());
         let node2_id = doc.push_node(new_element());
@@ -989,7 +1151,7 @@ mod tests {
 
     #[test]
     fn test_append() {
-        let mut doc = Document::with_capacity(0, 0);
+        let mut doc = Document::with_capacity("", 0);
 
         let node1_id = doc.push_node(new_element());
         let node2_id = doc.push_node(new_element());

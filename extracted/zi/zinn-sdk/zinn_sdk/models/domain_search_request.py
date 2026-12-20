@@ -15,7 +15,9 @@ T = TypeVar("T", bound="DomainSearchRequest")
 class DomainSearchRequest:
     """
     Attributes:
-        query (str): A bare name (`acme`) checked across `tlds`, or a full FQDN (`acme.com`). Example: acme.
+        query (str): A bare name (`acme`) checked across `tlds`, or a full FQDN (`acme.com`). A Unicode name
+            (`neonkoşusu`) is checked and returned as its IDNA A-label (`xn--neonkousu-52b.com`); the dashboard shows it in
+            Unicode. Example: acme.
         tlds (list[str] | Unset): TLDs to check a bare name against. Ignored for a dotted query. Omitted, a bare name
             expands to the catalogue's most popular extensions — the top ten on the public endpoint and the top twenty-five
             on this one — and NOT to every offered extension, which is 2,000+ and exceeds the per-request candidate cap.

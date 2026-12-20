@@ -90,6 +90,20 @@ contents = st.builds(
     )
 
 
+class TestTimestamp(unittest.TestCase):
+
+    milliseconds = st.integers(min_value=0, max_value=10 ** 10 * 3_600_000 - 1)
+
+    @given(milliseconds, milliseconds)
+    def test_milliseconds_round_trip_and_ordering(self, first, second):
+        left = webvtt.Timestamp.from_milliseconds(first)
+        right = webvtt.Timestamp.from_milliseconds(second)
+        self.assertEqual(left.in_milliseconds(), first)
+        self.assertEqual(right.in_milliseconds(), second)
+        self.assertEqual(left < right, first < second)
+        self.assertEqual(left == right, first == second)
+
+
 class TestParsing(unittest.TestCase):
 
     @untimed
@@ -211,6 +225,15 @@ class TestText(unittest.TestCase):
                     min_size=1, max_size=4))
     def test_text_of_escaped_text_is_the_text(self, lines):
         caption = Caption(text=[webvtt.escape(line) for line in lines])
+        self.assertEqual(caption.text, '\n'.join(lines))
+
+    @untimed
+    @given(st.lists(st.text(st.characters(exclude_characters='\r\n')),
+                    min_size=1, max_size=4))
+    @example(['<i>Tom &amp; Jerry</i>', '&'])
+    def test_text_reads_back_as_set(self, lines):
+        caption = Caption()
+        caption.text = lines
         self.assertEqual(caption.text, '\n'.join(lines))
 
     @untimed

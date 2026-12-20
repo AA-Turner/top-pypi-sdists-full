@@ -27,8 +27,9 @@ from sarj_python_lint.rules._declared_contracts import (
 )
 from sarj_python_lint.rules._imports import TYPING_SOURCES
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._project_index import SymbolRef
 from sarj_python_lint.rules._pydantic_field_contract import model_namespace_hazards, unique_members
-from sarj_python_lint.rules._scalar_aliases import declares_bound, scalar_members
+from sarj_python_lint.rules._scalar_aliases import declares_bound, new_type_scalar_members, scalar_members
 from sarj_python_lint.rules._store_writes import own_nodes
 from sarj_python_lint.rules._value_models import stable_native, value_model
 
@@ -68,6 +69,8 @@ _VIEWS: Final = frozenset({"values"})
 _MAPPINGS: Final = frozenset({"dict", "Mapping", "MutableMapping", "OrderedDict", "defaultdict"})
 _SEQUENCES: Final = frozenset({"list", "Sequence", "MutableSequence", "set", "frozenset", "AbstractSet", "Iterable"})
 _MAX_DEPTH: Final = 8
+_ORDERINGS: Final = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
+_SCOPES: Final = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.Module)
 _BUILTIN_CONTAINERS: Final = frozenset({"dict", "list", "set", "frozenset", "tuple"})
 _SQL_QUERY: Final = re.compile(r"\b(?:SELECT|RETURNING)\b", re.IGNORECASE)
 _SQL_PROJECTION: Final = re.compile(r'"?\b\w+"?\."?(?P<column>\w+)"?\s+AS\s+"?(?P<alias>\w+)\b"?', re.IGNORECASE)
@@ -185,13 +188,13 @@ class NoErasedNumericBound(ProjectRule):
         category=RuleCategory.CORRECTNESS,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source, is a call to the builtin `len()`, or reads a `status_code` attribute (directly, through `int(...)`, or through a local whose every assignment in the function is such a read, a `status_code=` match capture or `None`). Differences such as `len(a) - len(b)` and arithmetic on a status are not proven bounded and are ignored.",
+            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source, is a call to the builtin `len()`, or reads a `status_code` attribute (directly, through `int(...)`, or through a local whose every assignment in the function is such a read, a `status_code=` match capture or `None`). Differences such as `len(a) - len(b)` and arithmetic on a status are not proven bounded and are ignored. A `NewType` over a bare `int` or `float` counts as bare; one over a bounded alias does not.",
             "A source is bounded when its field uses a Pydantic `PositiveInt`/`NonNegativeInt`/`PositiveFloat`/`NonNegativeFloat` family type, `conint`/`confloat`, `Annotated` bound metadata (`Field(ge=...)`, `annotated_types.Ge`, ...), a local or imported alias of those, or a `Field(...)` default with bound keywords.",
             "Direct Pydantic `Target.model_validate(source, from_attributes=True)` calls also report same-name, same-kind numeric bound erasure at warning level. This requires plain Pydantic declarations and a source resolved from a typed parameter or its declared fields and local reads. Dynamic arguments, field aliases, and customized class or field validation are out of scope.",
-            "The source object's class is resolved from parameter annotations, `self`, local assignments whose name has no attribute store in the same scope, constructor and `model_validate` calls, annotated results of methods and of local or imported functions, and element reads (`.get()`, subscripts, `for` loops, `.values()`) of a resolved field, annotated parameter or annotated local typed as a mapping or sequence of models. Other receivers, positional arguments, string bounds and tests are out of scope.",
+            "The source object's class is resolved from parameter annotations, `self`, local assignments whose name has no attribute store in the same scope, constructor and `model_validate` calls, annotated results of methods and of local or imported functions (also called as `module.function`), and element reads (`.get()`, subscripts, `for` loops, `.values()`) of a resolved field, annotated parameter, annotated local or imported function result typed as a mapping or sequence of models. Other receivers, positional arguments, string bounds and tests are out of scope.",
             "A positional builtin `len()` is also reported at warning level for a locally declared stdlib dataclass with a plain generated initializer, required builtin-typed fields and a complete positional argument list. Inheritance, custom initialization, dynamic calls and uncertain field order are out of scope.",
             "Warns on direct builtin `len()` values in a sole literal `model_copy(update={...})` with unique string keys when a local helper explicitly returns a plain, locally declared Pydantic model and the matching field is a bare `int`.",
-            "The reverse copy, an unchanged read of a bare `int` or `float` field of a resolved first-party dataclass, Pydantic model, NamedTuple or TypedDict passed into a bounded field, is reported at error level. Transformed values such as `min(...)` or arithmetic, plain classes and third-party sources are ignored.",
+            "The reverse copy, an unchanged read of a bare `int` or `float` field of a resolved first-party dataclass, Pydantic model, NamedTuple or TypedDict passed into a bounded field, is reported at error level. Transformed values such as `min(...)` or arithmetic, plain classes and third-party sources are ignored, and so is a copy that an ordering comparison of the same expression guards in the same function: an enclosing `if` or conditional expression, a comprehension filter, or an earlier `if` that ends in `raise` or `return`.",
             "Within one module, a bare `int` or `float` field of a value model is reported at error level when a `SELECT` or `RETURNING` string literal renames a column into it (`alias.column AS field`) and a value model of the module declares that column's name as a bounded field. Columns whose name is also a bare field of the module are ambiguous and ignored; SQL built outside string literals is out of scope.",
             "Within one module, a bare `int` field of a value model is reported at warning level when every `AS` alias of its name in the module's `SELECT` or `RETURNING` string literals names a whole select item that is a counting aggregate (`count`, `countIf`, `countDistinct` or a ClickHouse `uniq` variant), optionally cast with `::type` or followed by `FILTER (...)`. Such a column is never negative, so the field should be `NonNegativeInt`. Arithmetic on a count, window counts, `CASE` and function wrappers, and aliases that any other expression of the module also produces are ignored.",
         ),
@@ -475,7 +478,7 @@ class _Checker:
         ):
             return None
         origin = self.contracts.model_fields(source, inherited=True).get(value.attr)
-        if origin is None or not _bare_number(origin, source, self.contracts, self.facts):
+        if origin is None or not _bare_number(origin, source, self.contracts, self.facts) or self._range_guarded(value):
             return None
         return Diagnostic(
             self.context.path,
@@ -487,6 +490,18 @@ class _Checker:
             "(ideally one shared alias) so the record that produces the value states its domain.",
             severity=Severity.ERROR,
         )
+
+    def _range_guarded(self, value: ast.Attribute) -> bool:
+        expected = ast.dump(value)
+        child: ast.AST = value
+        parent = self.context.parents.get(child)
+        while parent is not None:
+            if _guards(parent, child, expected):
+                return True
+            if isinstance(parent, _SCOPES):
+                return False
+            child, parent = parent, self.context.parents.get(parent)
+        return False
 
     def _erased(self, target: DeclaredClass, name: str, value: ast.Attribute) -> Diagnostic | None:
         if (source := self.receivers.resolve(value.value, value)) is None:
@@ -601,6 +616,70 @@ class _Checker:
         )
 
 
+def _guards(parent: ast.AST, child: ast.AST, expected: str) -> bool:
+    match parent:
+        case ast.If(test=test) | ast.IfExp(test=test) if child is not test and _compares(test, expected):
+            return True
+        case (
+            ast.ListComp(generators=loops)
+            | ast.SetComp(generators=loops)
+            | ast.GeneratorExp(generators=loops)
+            | ast.DictComp(generators=loops)
+        ) if any(_compares(condition, expected) for loop in loops for condition in loop.ifs):
+            return True
+        case _:
+            pass
+    return isinstance(child, ast.stmt) and any(
+        _early_exit(statement, expected)
+        for statements in _blocks(parent)
+        if child in statements
+        for statement in statements[: statements.index(child)]
+    )
+
+
+def _blocks(node: ast.AST) -> tuple[list[ast.stmt], ...]:
+    match node:
+        case (
+            ast.If(body=body, orelse=orelse)
+            | ast.For(body=body, orelse=orelse)
+            | ast.AsyncFor(body=body, orelse=orelse)
+            | ast.While(body=body, orelse=orelse)
+        ):
+            return (body, orelse)
+        case (
+            ast.Try(body=body, orelse=orelse, finalbody=final) | ast.TryStar(body=body, orelse=orelse, finalbody=final)
+        ):
+            return (body, orelse, final)
+        case (
+            ast.FunctionDef(body=body)
+            | ast.AsyncFunctionDef(body=body)
+            | ast.With(body=body)
+            | ast.AsyncWith(body=body)
+            | ast.ExceptHandler(body=body)
+            | ast.match_case(body=body)
+        ):
+            return (body,)
+        case _:
+            return ()
+
+
+def _early_exit(statement: ast.stmt, expected: str) -> bool:
+    match statement:
+        case ast.If(test=test, body=[*_, ast.Raise() | ast.Return()], orelse=[]):
+            return _compares(test, expected)
+        case _:
+            return False
+
+
+def _compares(test: ast.expr, expected: str) -> bool:
+    return any(
+        isinstance(node, ast.Compare)
+        and all(isinstance(operator, _ORDERINGS) for operator in node.ops)
+        and any(ast.dump(operand) == expected for operand in (node.left, *node.comparators))
+        for node in ast.walk(test)
+    )
+
+
 def _plain_dataclass_options(options: Sequence[ast.keyword]) -> bool:
     return all(
         option.arg in _POSITIONAL_DATACLASS_OPTIONS
@@ -683,7 +762,7 @@ def _bare_number(
 ) -> bool:
     if _bounded_default(field.value, contracts.imports_for(owner.unit)):
         return False
-    members = scalar_members(field.annotation, owner.unit, contracts.project)
+    members = new_type_scalar_members(field.annotation, owner.unit, contracts.project)
     return bool(members) and all(
         member is not None
         and member.primitive in _NUMERIC
@@ -741,6 +820,11 @@ def _bounded_subscript(node: ast.Subscript, unit: SourceUnit, contracts: Declare
             )
         case "Optional", [member]:
             return _bounded_annotation(member, unit, contracts, depth + 1)
+        case "Union", members:
+            non_none = [member for member in members if not is_none(member)]
+            return bool(non_none) and all(
+                _bounded_annotation(member, unit, contracts, depth + 1) for member in non_none
+            )
         case _:
             return False
 
@@ -1057,8 +1141,8 @@ class _Receivers:
                 return self._element(container, at, depth)
             case ast.Call(func=ast.Attribute(value=model, attr=method)) if method.startswith("model_validate"):
                 return self.declared(model, unit, at)
-            case ast.Call(func=ast.Attribute(value=owner, attr=method)):
-                return self._method(owner, method, at, depth)
+            case ast.Call(func=ast.Attribute(value=owner, attr=method) as function):
+                return self._method(owner, method, at, depth) or self._imported_result(function, unit, at)
             case ast.Call(func=function):
                 return (
                     self.declared(function, unit, at)
@@ -1156,8 +1240,13 @@ class _Receivers:
                 return None
 
     def _imported_result(self, function: ast.expr, unit: SourceUnit, at: ast.AST) -> DeclaredClass | None:
-        symbol = self.contracts.project.resolve(unit, function)
-        source = self.contracts.project.source_unit(symbol.module) if symbol is not None else None
+        returns = self._imported_returns(function, unit)
+        return self.annotation(returns.expression, returns.unit, at) if returns is not None else None
+
+    def _imported_returns(self, function: ast.expr, unit: SourceUnit) -> DeclaredAnnotation | None:
+        project = self.contracts.project
+        symbol = project.resolve(unit, function) or _submodule_member(function, unit)
+        source = project.source_unit(symbol.module) if symbol is not None else None
         if symbol is None or source is None or source is unit or source.tree is None:
             return None
         found = [
@@ -1169,7 +1258,7 @@ class _Receivers:
             case [ast.FunctionDef(returns=ast.expr() as returns, decorator_list=[])] | [
                 ast.AsyncFunctionDef(returns=ast.expr() as returns, decorator_list=[])
             ]:
-                return self.annotation(returns, source, at)
+                return DeclaredAnnotation(source, returns)
             case _:
                 return None
 
@@ -1181,6 +1270,11 @@ class _Receivers:
                 return self._element_model(owner, attribute, at, depth)
             case ast.Name():
                 return self._declared_element(container, at)
+            case ast.Call(func=function) if (unit := self.contracts.unit) is not None and (
+                returns := self._imported_returns(function, unit)
+            ) is not None:
+                element = _element_annotation(returns.expression, self.contracts.imports_for(returns.unit))
+                return self.annotation(element, returns.unit, at) if element is not None else None
             case _:
                 return None
 
@@ -1221,6 +1315,14 @@ class _Receivers:
             return None
         element = _element_annotation(field.expression, self.contracts.imports_for(field.unit))
         return self.annotation(element, field.unit, at) if element is not None else None
+
+
+def _submodule_member(function: ast.expr, unit: SourceUnit) -> SymbolRef | None:
+    match function:
+        case ast.Attribute(value=ast.Name(id=owner), attr=name) if (imported := unit.imports.get(owner)) is not None:
+            return SymbolRef(f"{imported.module}.{imported.name}", name)
+        case _:
+            return None
 
 
 def _parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:

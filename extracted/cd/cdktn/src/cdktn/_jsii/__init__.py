@@ -21,7 +21,7 @@ _SUBMODULE_FQN_MAP = {
 }
 
 __jsii_assembly__ = jsii.JSIIAssembly.load(
-    "cdktn", "0.25.2", __name__[0:-6], "cdktn@0.25.2.jsii.tgz"
+    "cdktn", "0.25.3", __name__[0:-6], "cdktn@0.25.3.jsii.tgz"
 )
 
 __all__ = [

@@ -7,11 +7,11 @@ from typing import Callable
 
 from cryptography import exceptions
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import dsa, ec, rsa
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.padding import MGF1, PSS, PKCS1v15
 
-from ._mldsa import _MLDSAPublicKey, _public_key_types, _validate_signature_context
-from .algorithms import SignatureMethod, digest_algorithm_implementations
+from ._signature_keys import _check_signing_key, _MessagePublicKey, _public_key_types, _validate_signature_context
+from .algorithms import SignatureMethod, _check_signing_algorithms, digest_algorithm_implementations
 from .exceptions import InvalidInput, InvalidSignature
 
 
@@ -19,7 +19,7 @@ from .exceptions import InvalidInput, InvalidSignature
 class SigningRequest:
     """The message and algorithm supplied to an external signing callback.
 
-    Use :attr:`data` with a message-mode provider. For ML-DSA, pass
+    Use :attr:`data` with a message-mode provider. EdDSA signs these bytes directly. For ML-DSA, pass
     :attr:`signature_context` as the context argument when signing :attr:`data`.
     RSA, ECDSA, and DSA providers that accept prehashed input can use :attr:`digest`.
     The message is canonicalized ``SignedInfo``, including all reference digests and signature annotations.
@@ -35,11 +35,12 @@ class SigningRequest:
     "The ML-DSA context string, up to 255 bytes. The default is empty."
 
     def __post_init__(self):
+        _check_signing_algorithms(self.signature_algorithm)
         _validate_signature_context(self.signature_algorithm, self.signature_context)
 
     @property
     def hash_algorithm(self) -> hashes.HashAlgorithm:
-        "The cryptography hash algorithm selected by the method. Pure ML-DSA raises InvalidInput."
+        "The cryptography hash algorithm selected by the method. EdDSA and pure ML-DSA raise InvalidInput."
         hash_type = digest_algorithm_implementations.get(self.signature_algorithm)
         if hash_type is None:
             raise InvalidInput(f"{self.signature_algorithm.name} requires message-mode signing")
@@ -49,7 +50,7 @@ class SigningRequest:
     def digest(self) -> bytes:
         """The hash of data for a provider's digest mode, without RSA DigestInfo wrapping.
 
-        Pure ML-DSA raises InvalidInput.
+        EdDSA and pure ML-DSA raise InvalidInput.
         """
         hasher = hashes.Hash(self.hash_algorithm)
         hasher.update(self.data)
@@ -64,16 +65,17 @@ class ExternalSigningKey:
     provider, which can be a cloud service, HSM, hardware token, or OS keystore.
 
     :param public_key:
-        The corresponding cryptography RSA, EC, DSA, or ML-DSA public-key object.
+        The corresponding cryptography RSA, EC, DSA, EdDSA, or ML-DSA public-key object.
         SignXML uses it to populate KeyInfo and verify the callback's result.
+        RSA signing keys must be at least 2048 bits.
     :param signer:
         A synchronous callable taking one :class:`SigningRequest` and returning
-        signature bytes. Return raw RSA or ML-DSA signature bytes, or an ASN.1 DER
+        signature bytes. Return raw RSA, EdDSA, or ML-DSA signature bytes, or an ASN.1 DER
         Dss-Sig-Value for ECDSA/DSA, as cryptography's sign methods do. Do not
         return base64 or XML. SignXML converts DER signatures to XMLDSig's
         fixed-width format and base64-encodes the result.
 
-    RSA_* methods require PKCS#1 v1.5 padding. *_RSA_MGF1 methods require PSS,
+    ``RSA_*`` methods require PKCS#1 v1.5 padding. ``*_RSA_MGF1`` methods require PSS,
     MGF1 with the signature hash, and a salt of the hash's digest size.
     The callback must honor the requested method or raise an exception.
 
@@ -87,28 +89,28 @@ class ExternalSigningKey:
     def __init__(
         self,
         *,
-        public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey | dsa.DSAPublicKey | _MLDSAPublicKey,
+        public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey | dsa.DSAPublicKey | _MessagePublicKey,
         signer: Callable[[SigningRequest], bytes],
     ):
         if not isinstance(
             public_key, (rsa.RSAPublicKey, ec.EllipticCurvePublicKey, dsa.DSAPublicKey, *_public_key_types.values())
         ):
-            raise InvalidInput("ExternalSigningKey requires an RSA, EC, DSA, or ML-DSA public key")
+            raise InvalidInput("ExternalSigningKey requires an RSA, EC, DSA, EdDSA, or ML-DSA public key")
         if not callable(signer):
             raise InvalidInput("ExternalSigningKey requires a callable signer")
         self._public_key = public_key
         self._signer = signer
 
-    def public_key(self) -> rsa.RSAPublicKey | ec.EllipticCurvePublicKey | dsa.DSAPublicKey | _MLDSAPublicKey:
+    def public_key(self) -> rsa.RSAPublicKey | ec.EllipticCurvePublicKey | dsa.DSAPublicKey | _MessagePublicKey:
         "Return the public key used to check the provider's signatures."
         return self._public_key
 
     @property
     def key_size(self) -> int:
-        "The size in bits of an RSA, EC, or DSA key. ML-DSA uses named parameter sets and raises InvalidInput."
+        "The size in bits of an RSA, EC, or DSA key. EdDSA and ML-DSA raise InvalidInput."
         if isinstance(self._public_key, (rsa.RSAPublicKey, ec.EllipticCurvePublicKey, dsa.DSAPublicKey)):
             return self._public_key.key_size
-        raise InvalidInput("ML-DSA uses named parameter sets and has no key_size")
+        raise InvalidInput("EdDSA and ML-DSA keys have no key_size")
 
     def _check_signature_algorithm(self, algorithm: SignatureMethod) -> None:
         if isinstance(self._public_key, rsa.RSAPublicKey):
@@ -122,6 +124,7 @@ class ExternalSigningKey:
             supported = expected_key_type is not None and isinstance(self._public_key, expected_key_type)
         if not supported:
             raise InvalidInput(f"Signature method {algorithm.name} is incompatible with the external public key")
+        _check_signing_key(self._public_key)
 
     def sign(self, request: SigningRequest) -> bytes:
         """Call the provider and verify its result before returning signature bytes.
@@ -145,6 +148,8 @@ class ExternalSigningKey:
                 self._public_key.verify(signature, request.data, ec.ECDSA(request.hash_algorithm))
             elif isinstance(self._public_key, dsa.DSAPublicKey):
                 self._public_key.verify(signature, request.data, request.hash_algorithm)
+            elif isinstance(self._public_key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+                self._public_key.verify(signature, request.data)
             else:
                 self._public_key.verify(signature, request.data, request.signature_context)
         except (exceptions.InvalidSignature, ValueError) as exc:

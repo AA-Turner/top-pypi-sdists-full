@@ -30,24 +30,31 @@ import os
 import re
 import time
 import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Set, Tuple
 
 from connectrpc.code import Code
 from connectrpc.errors import ConnectError
+from flyte.remote._client.auth._session import create_session_config
+from flyte.syncify import syncify
 from flyteidl2.common import phase_pb2
 
 from flyteplugins.union.errors import SandboxNotFound, SandboxNotSupported, SandboxUsageError
 from flyteplugins.union.errors import SandboxSessionError as SessionError
 from flyteplugins.union.internal.sandbox.v1 import sandbox_service_pb2 as pb
+from flyteplugins.union.io._sandbox_volume import SandboxVolume
 from flyteplugins.union.remote import _sandbox as remote
+from flyteplugins.union.remote._cluster_aware_support import _host, _org
+from flyteplugins.union.remote._loop import call
 from flyteplugins.union.sandbox import _session
 from flyteplugins.union.sandbox._session import (
     END_GRACE_SECONDS,
     ROUTE_ENV,
     UNPLACED_PHASES,
     ConnectPhase,
+    ConnectStep,
     Ready,
     Route,
     SessionSpec,
@@ -60,6 +67,20 @@ logger = logging.getLogger(__name__)
 _Seen = Optional[Callable[[pb.Sandbox], None]]
 #: What a connect tells its caller's ``on_phase``.
 OnPhase = Optional[Callable[[ConnectPhase], None]]
+
+
+def base_of(disk: Optional[Dict[str, Any]]) -> Optional[remote.SandboxBaseDisk]:
+    """The committed volume a session's disk is forked from (its ``disk``
+    fields), as its sandbox's create records it; None for a new or scratch
+    disk, or a volume that names no published version."""
+    if not disk or disk.get("disk") not in ("fork", "snapshot") or not disk.get("disk_volume"):
+        return None
+    volume = SandboxVolume.model_validate_json(disk["disk_volume"])
+    if not volume.locator:
+        return None
+    artifact = volume.last_published_artifact_name or (volume.artifact.name if volume.artifact else "")
+    version = volume.published_artifact_version or volume.last_published_artifact_version or ""
+    return remote.SandboxBaseDisk(uri=volume.locator, artifact=artifact or "", artifact_version=version)
 
 
 def tell(on_phase: OnPhase, event: ConnectPhase) -> None:
@@ -176,22 +197,230 @@ def _outside_cluster() -> bool:
     return not os.environ.get("KUBERNETES_SERVICE_HOST")
 
 
-def _route(sid: pb.SandboxIdentifier, sandbox: Optional[pb.Sandbox] = None) -> Route:
+class _RefusedByCluster(Exception):
+    """SelectCluster refused to answer by cluster (PERMISSION_DENIED)."""
+
+
+#: SelectCluster's answer, or the sign-in made for it: a dataplane's base URL
+#: and the Connect client arguments for it. None is the control plane.
+_Found = Optional[Tuple[str, Callable[[], Dict[str, Any]]]]
+
+
+class _SessionService:
+    """Finds the dataplane that serves a sandbox session, as this plugin's other
+    cluster-routed services find theirs (``remote._metrics``,
+    ``remote._cluster_aware_support``): ``ClusterService.SelectCluster``, then
+    a sign-in for the host it names, made as the caller's own with tokens from
+    the control plane. A host that is the control plane's own, compared by
+    host rather than by whole URL, is the control plane.
+
+    It keeps the answer for each ``(org, cluster)``, the orgs whose callers
+    were refused an answer by cluster, and one sign-in per dataplane host,
+    for as long as the flyte client it was made for (a grant added later is
+    used once flyte is initialised again). Concurrent lookups of one cluster share one
+    SelectCluster, and concurrent sign-ins for one host share one: all of it
+    runs on flyte's event loop, so no lock is needed. A failure is kept by
+    none of them.
+    """
+
+    def __init__(self, cluster_service: Any, session_config: Any):
+        self._cluster_service = cluster_service
+        self._session_config = session_config
+        self._host = _host(session_config.endpoint)
+        # (org, cluster) -> its dataplane, or None for the control plane.
+        self._clusters: Dict[Tuple[str, str], _Found] = {}
+        # dataplane host -> its base URL and the sign-in made for it.
+        self._dataplanes: Dict[str, Tuple[str, Callable[[], Dict[str, Any]]]] = {}
+        # Orgs whose callers SelectCluster refused to answer by cluster.
+        self._refused: Set[str] = set()
+        self._asking: Dict[Tuple[str, str], "asyncio.Future[_Found]"] = {}
+        self._signing_in: Dict[str, "asyncio.Future[Tuple[str, Callable[[], Dict[str, Any]]]]"] = {}
+
+    @property
+    def _workload_token(self) -> bool:
+        return (self._session_config.auth_kwargs or {}).get("auth_type") == "WorkloadToken"
+
+    async def find(self, org: str, cluster: str, attempt: Callable[[], Any]) -> _Found:
+        """The dataplane that serves a session, or None for the control plane.
+
+        A caller signed in with a workload token goes to the control plane
+        without asking: a dataplane's ingress accepts OAuth tokens only. A
+        session on a named ``cluster`` is asked for by it, once per ``(org,
+        cluster)``. Asking by cluster takes a grant on the whole org, so an
+        org refused it, and an address that names no cluster, asks by the
+        run's root attempt (``attempt()``), which takes one on its project.
+        That answer is never kept: a wrong pick is mended on the next
+        connect, since the wrong cluster's gateway can't resolve the session.
+        """
+        if self._workload_token:
+            return None
+        if cluster and org not in self._refused:
+            key = (org, cluster)
+            if key in self._clusters:
+                return self._clusters[key]
+            try:
+                return await _shared(self._asking, key, lambda: self._by_cluster(key))
+            except _RefusedByCluster:
+                logger.debug("SelectCluster by cluster refused in org %r; asking by the run's root attempt", org)
+        return await self._dataplane(await self._select(action_attempt_id=attempt()))
+
+    async def _by_cluster(self, key: Tuple[str, str]) -> _Found:
+        from flyteidl2.common import identifier_pb2  # noqa: PLC0415
+
+        org, cluster = key
+        try:
+            endpoint = await self._select(cluster_id=identifier_pb2.ClusterIdentifier(organization=org, name=cluster))
+        except _RefusedByCluster:
+            self._refused.add(org)
+            raise
+        found = await self._dataplane(endpoint)
+        self._clusters[key] = found
+        return found
+
+    async def _select(self, **resource: Any) -> str:
+        """The endpoint SelectCluster names for ``resource``; "" for the
+        control plane, which is also what serves an older control plane's
+        callers (INVALID_ARGUMENT, UNIMPLEMENTED). Asking by cluster raises
+        :class:`_RefusedByCluster` when it is refused; any other failure is a
+        ``RuntimeError``."""
+        from flyteidl2.cluster import payload_pb2 as cluster_pb  # noqa: PLC0415
+
+        request = cluster_pb.SelectClusterRequest(
+            operation=cluster_pb.SelectClusterRequest.Operation.OPERATION_SANDBOX_SESSION, **resource
+        )
+        try:
+            return (await call(self._cluster_service.select_cluster(request))).cluster_endpoint
+        except ConnectError as e:
+            if e.code in (Code.INVALID_ARGUMENT, Code.UNIMPLEMENTED):
+                logger.debug("SelectCluster failed (%s); using the control plane", e.code)
+                return ""
+            if e.code == Code.PERMISSION_DENIED and "cluster_id" in resource:
+                raise _RefusedByCluster from e
+            raise RuntimeError(f"SelectCluster failed for OPERATION_SANDBOX_SESSION: {e}") from e
+        except Exception as e:
+            raise RuntimeError(f"SelectCluster failed for OPERATION_SANDBOX_SESSION: {e}") from e
+
+    async def _dataplane(self, endpoint: str) -> _Found:
+        """The base URL of ``endpoint`` and a sign-in for it, made once per
+        host; None for no endpoint, or the control plane's own host."""
+        host = _host(endpoint) if endpoint else ""
+        if not host or host == self._host:
+            return None
+        found = self._dataplanes.get(host)
+        if found is not None:
+            return found
+        return await _shared(self._signing_in, host, lambda: self._sign_in(host, endpoint))
+
+    async def _sign_in(self, host: str, endpoint: str) -> Tuple[str, Callable[[], Dict[str, Any]]]:
+        # The caller's own auth type, not create_session_config's default (a
+        # browser login), with tokens from the control plane.
+        config = self._session_config
+        try:
+            signed_in = await create_session_config(
+                endpoint,
+                config.api_key,
+                insecure=config.insecure,
+                insecure_skip_verify=config.insecure_skip_verify,
+                auth_endpoint=config.endpoint,
+                **dict(config.auth_kwargs or {}),
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to create session for cluster endpoint '{endpoint}': {e}") from e
+        connect_kwargs = signed_in.connect_kwargs()
+        found = (str(connect_kwargs["address"]).rstrip("/"), lambda: dict(connect_kwargs))
+        self._dataplanes[host] = found
+        return found
+
+
+async def _shared(pending: Dict[Any, "asyncio.Future[Any]"], key: Any, make: Callable[[], Awaitable[Any]]) -> Any:
+    """``make()``'s answer, shared by every caller that asks for ``key`` while
+    it is being made. Its entry in ``pending`` is gone once it is made, so a
+    failure is raised to each of them and the next caller makes it again. A
+    caller that stops waiting leaves it to the others."""
+
+    async def run() -> Any:
+        try:
+            return await make()
+        finally:
+            del pending[key]
+
+    task = pending.get(key)
+    if task is None:
+        task = asyncio.ensure_future(run())
+        # Read, so a failure nobody waits for any more is not logged as unread.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        pending[key] = task
+    return await asyncio.shield(task)
+
+
+#: Per flyte client, its session service. Weak, so a re-initialised flyte
+#: starts afresh.
+_services: "weakref.WeakKeyDictionary[Any, _SessionService]" = weakref.WeakKeyDictionary()
+
+
+def _session_service(client: Any) -> _SessionService:
+    """Flyte ``client``'s session service."""
+    service = _services.get(client)
+    if service is None:
+        service = _SessionService(client.cluster_service, client.session_config)
+        _services[client] = service
+    return service
+
+
+@syncify
+async def _select_dataplane(client: Any, sid: pb.SandboxIdentifier, run: str, cluster: str, org: str) -> _Found:
+    """The base URL of the dataplane that serves the session of ``run``, and
+    the Connect client arguments of a sign-in for it, as
+    ``ClusterService.SelectCluster`` names it to flyte ``client``; None for
+    the control plane (see :class:`_SessionService`). On flyte's event loop,
+    as every call made with its sign-in is (see ``remote._loop``): a
+    session's ``cluster`` is asked for by it, and one with none by its run's
+    root attempt (action ``a0``, attempt 1).
+    """
+    from flyteidl2.common import identifier_pb2  # noqa: PLC0415
+
+    org = org or _org(_host(client.session_config.endpoint))
+
+    def root_attempt() -> Any:
+        run_id = identifier_pb2.RunIdentifier(org=org, project=sid.project, domain=sid.domain, name=run)
+        return identifier_pb2.ActionAttemptIdentifier(
+            action_id=identifier_pb2.ActionIdentifier(run=run_id, name="a0"), attempt=1
+        )
+
+    return await _session_service(client).find(org, cluster, root_attempt)
+
+
+async def _route(sid: pb.SandboxIdentifier, sandbox: Optional[pb.Sandbox] = None) -> Route:
     """The data proxy route to sandbox ``sid``: the root action of the run
     that is the sandbox now, which is what SandboxService runs it as. That
     run is the sandbox's own name until a resume starts another
-    (``sandbox.run``)."""
+    (``sandbox.run``), so each run's host is looked up.
+
+    The host is the dataplane ``ClusterService.SelectCluster`` names for the
+    session, or the control plane when it names none or the control plane's
+    own host; the control plane is reached at the address flyte is signed in
+    to, path included, with that sign-in. A caller signed in with a workload
+    token, which only the control plane accepts, goes to the control plane
+    without asking.
+    """
     from flyte._initialize import get_client  # noqa: PLC0415
 
-    session = get_client().session_config
+    client = get_client()
+    session = client.session_config
     run = (sandbox.run if sandbox is not None else "") or sid.name
+    cluster = sandbox.address.cluster if sandbox is not None else ""
+    # The org as the platform answered it: the one flyte was initialised
+    # with may be unset.
+    org = (sandbox.id.org if sandbox is not None else "") or sid.org
+    found = await _select_dataplane.aio(client, sid, run, cluster, org)
+    base, connect = found or (str(session.connect_kwargs()["address"]).rstrip("/"), session.connect_kwargs)
     return Route(
-        base=str(session.connect_kwargs()["address"]).rstrip("/"),
+        base=base,
         project=sid.project,
         domain=sid.domain,
         run=run,
         action="a0",
-        connect=session.connect_kwargs,
+        connect=connect,
     )
 
 
@@ -376,7 +605,7 @@ async def _until_ready(
         ask_at = time.monotonic() + ASK_EVERY_SECONDS
 
 
-def _ready(sid: pb.SandboxIdentifier, sandbox: pb.Sandbox, startup: SessionStartup, spec: SessionSpec) -> Ready:
+async def _ready(sid: pb.SandboxIdentifier, sandbox: pb.Sandbox, startup: SessionStartup, spec: SessionSpec) -> Ready:
     """The session of ``sandbox``, as a watch reported it ready: only a
     watch's answer carries its address."""
     address = _address(sandbox.address)
@@ -419,16 +648,18 @@ def _ready(sid: pb.SandboxIdentifier, sandbox: pb.Sandbox, startup: SessionStart
             await asyncio.sleep(0.25)
 
     if _outside_cluster():
-        route = _route(sid, sandbox)
+        route = await _route(sid, sandbox)
         return Ready(
             name=sid.name,
             address=address,
             endpoint=route.api,
-            startup=startup,
+            # Looking its host up is part of connecting to it.
+            startup=dataclasses.replace(startup, connect=time.monotonic() - started),
             stop=stop,
             ended=ended,
             route=route,
             generation=generation,
+            base_disk=remote.Sandbox(pb2=sandbox).base_disk,
             forget=forget,
         )
     if url is None:
@@ -441,6 +672,7 @@ def _ready(sid: pb.SandboxIdentifier, sandbox: pb.Sandbox, startup: SessionStart
         stop=stop,
         ended=ended,
         generation=generation,
+        base_disk=remote.Sandbox(pb2=sandbox).base_disk,
         forget=forget,
     )
 
@@ -460,7 +692,8 @@ async def start_remote(
     enqueues the session before it has finished recording its run.
 
     ``ready_timeout`` bounds the whole of it, the create included: a call or
-    a stream that never answers fails the start, and never holds it.
+    a stream that never answers fails the start, and never holds it. The
+    lookup of a ready session's dataplane (:func:`_route`) is not bounded by it.
     """
     sid = _identifier(sandbox_name(name))
     task = _session.session_task(spec, env_name=env_name, disk=disk, display_name=name or "")
@@ -472,7 +705,14 @@ async def start_remote(
     created = False
     try:
         create = asyncio.ensure_future(
-            remote.Sandbox.create.aio(sid.name, task_spec, queue=spec.queue, labels=dict(spec.labels), **_where(sid))
+            remote.Sandbox.create.aio(
+                sid.name,
+                task_spec,
+                queue=spec.queue,
+                labels=dict(spec.labels),
+                base_disk=base_of(disk),
+                **_where(sid),
+            )
         )
         done, _ = await asyncio.wait({create}, timeout=ready_timeout)
         if not done:
@@ -484,7 +724,7 @@ async def start_remote(
         sandbox = await _until_ready(sid, watch, max(ready_timeout - (submitted - started), 0.001))
         watch.cancel()  # it may still be open, if the sandbox said so itself
         addressed = time.monotonic()
-        return _ready(
+        return await _ready(
             sid,
             sandbox,
             # The address can arrive before the create returns; it is never
@@ -523,7 +763,11 @@ async def _bounded(awaitable: Any, timeout: float) -> Any:
 
 
 async def _find(
-    sid: pb.SandboxIdentifier, task_spec: Any, spec: SessionSpec, timeout: float
+    sid: pb.SandboxIdentifier,
+    task_spec: Any,
+    spec: SessionSpec,
+    timeout: float,
+    base_disk: Optional[remote.SandboxBaseDisk] = None,
 ) -> Tuple[pb.Sandbox, bool, bool]:
     """The sandbox named ``sid``: (it, whether this call created it, whether
     this call started it again after its run had ended).
@@ -540,7 +784,13 @@ async def _find(
     if task_spec is not None:
         got = await _bounded(
             remote.Sandbox.create.aio(
-                sid.name, task_spec, queue=spec.queue, labels=dict(spec.labels), resumable=True, **_where(sid)
+                sid.name,
+                task_spec,
+                queue=spec.queue,
+                labels=dict(spec.labels),
+                resumable=True,
+                base_disk=base_disk,
+                **_where(sid),
             ),
             timeout,
         )
@@ -665,7 +915,9 @@ async def connect_remote(
     never starts one that ended again): what ``env.connect(name, create=False)``
     is.
 
-    It is a loop, bounded by ``ready_timeout`` as a whole::
+    It is a loop, bounded by ``ready_timeout`` as a whole but for the lookup
+    of a ready session's dataplane (:func:`_route`), which is not bounded by
+    it and whose time comes out of it::
 
         find (create, or get)  ──  wait until ready or ended  ──  resume, or check it answers
           ▲                                                        │
@@ -689,9 +941,11 @@ async def connect_remote(
     check_connect_name(name)
     sid = _identifier(name)
     task_spec = None
+    base = None
     if create:
         task = _session.session_task(spec, env_name=env_name, disk=disk, display_name=name)
         task_spec = _wire_spec(task, sid)
+        base = base_of(disk)
 
     started = time.monotonic()
     deadline = started + ready_timeout
@@ -705,7 +959,7 @@ async def connect_remote(
     latest: Optional[pb.Sandbox] = None
     told: Optional[Tuple[str, str, str, int]] = None
 
-    def say(step: str, sandbox: Optional[pb.Sandbox] = None, message: str = "") -> None:
+    def say(step: ConnectStep, sandbox: Optional[pb.Sandbox] = None, message: str = "") -> None:
         nonlocal told
         sandbox = sandbox if sandbox is not None else latest
         state, phase = (_state(sandbox), _phase(sandbox)) if sandbox is not None else ("", "")
@@ -740,7 +994,7 @@ async def connect_remote(
                 raise asyncio.TimeoutError
             say("finding")
             try:
-                sandbox, made, revived = await _find(sid, task_spec, spec, deadline - time.monotonic())
+                sandbox, made, revived = await _find(sid, task_spec, spec, deadline - time.monotonic(), base)
             except ConnectError as e:
                 if e.code not in _TRANSIENT:
                     raise
@@ -770,7 +1024,7 @@ async def connect_remote(
                 # says it can't be.
                 last = f"it ended: {_why_ended(sandbox)}"
                 continue
-            ready = _ready(
+            ready = await _ready(
                 sid,
                 sandbox,
                 SessionStartup(submit=submitted - started, ready=max(time.monotonic() - submitted, 0.0)),

@@ -8,7 +8,7 @@ JSON spec says everything needed to run it:
     pipelines    inference and training. Both have the SAME shape: adapter steps (with that pipeline's adapter
                  parameters) + stages + mission metadata + schedule. They differ only in parameters and stages.
     owner        the agent that runs it (its `owner_agent`, the mission's agent_name); optional, the caller's default
-    tier         system | product | operator (docs/plans/active/agent-tiers-and-sentinels.md); optional, informational
+    tier         system | product | operator (docs/plans/completed/agent-tiers-and-sentinels.md); optional, informational
 
 Specs live in an owner's folder (platform defaults, reviewed in git). A tenant adds or overrides sentinels in
 <folder>/<tenant>/*.json: the same sentinel_id replaces the default; {"sentinel_id": "...", "enabled": false} alone

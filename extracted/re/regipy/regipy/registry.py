@@ -12,6 +12,7 @@ from construct import (
     EnumIntegerString,
     GreedyRange,
     Int32sl,
+    Int32ub,
     Int32ul,
     Int64ul,
     StreamError,
@@ -126,7 +127,148 @@ class RIRecord:
         self.header = INDEX_ROOT.parse_stream(stream)  # type: ignore[union-attr]
 
 
-class RegistryHive:
+def _traversal_values(key, as_json, trim_values):
+    if trim_values:
+        values = key.iter_values(as_json=as_json)
+        return [asdict(value) for value in values] if as_json else list(values)
+
+    # For full exports, read binary values as bytes before encoding them for JSON.
+    values = key.iter_values(trim_values=False)
+    if not as_json:
+        return list(values)
+
+    result = []
+    for value in values:
+        item = asdict(value)
+        if isinstance(value.value, bytes):
+            item["value"] = value.value.hex()
+        elif isinstance(value.value, dt.datetime):
+            item["value"] = value.value.isoformat()
+        result.append(item)
+    return result
+
+
+class _SubkeyTraversal:
+    """Walk either backend's NK records using their common iterator API."""
+
+    root: Any
+    partial_hive_path: Optional[str]
+
+    def recurse_subkeys(
+        self,
+        nk_record=None,
+        path_root=None,
+        as_json=False,
+        is_init=True,
+        fetch_values=True,
+        trim_values=True,
+        _visited: Optional[set] = None,
+    ):
+        """
+        Recurse over a subkey, and yield all of its subkeys and values
+        :param nk_record: an instance of NKRecord from which to start iterating, if None, will start from Root
+        :param path_root: If we are iterating an incomplete hive, for example a hive tree starting
+                          from ControlSet001 and not SYSTEM, there is no way to know that.
+                          This string will be added as prefix to all paths.
+        :param as_json: Whether to normalize the data as JSON or not
+        :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
+        :param trim_values: Set to False to keep full values. Binary data is returned as bytes or hex for JSON.
+        :param _visited: Internal only: cell offsets already visited on this walk, used to
+                         stop subkey-list cycles in crafted/corrupt hives (gh #361).
+        """
+        # If None, will start iterating from Root NK entry
+        if not nk_record:
+            nk_record = self.root
+
+        # A valid hive is a tree, so a repeated NK cell offset can only come from
+        # a subkey list pointing back at an ancestor (or itself). Without this
+        # guard such a hive recurses until RecursionError (gh #361). Returning
+        # here still lets the caller yield the cyclic subkey once, so the
+        # anomaly stays visible in the output.
+        if _visited is None:
+            _visited = set()
+        if nk_record.cell_offset in _visited:
+            display_path = path_root or "\\"
+            logger.warning(
+                f"cycle detected in subkey traversal at {display_path} (cell offset {nk_record.cell_offset}); skipping"
+            )
+            return
+        _visited.add(nk_record.cell_offset)
+
+        # Iterate over subkeys
+        if nk_record.header.subkey_count:
+            for subkey in nk_record.iter_subkeys():
+                if path_root:
+                    subkey_path = rf"{path_root}\{subkey.name}" if path_root else rf"\{subkey.name}"
+                else:
+                    subkey_path = f"\\{subkey.name}"
+
+                # Leaf Index records do not contain subkeys
+                if isinstance(subkey, LIRecord):
+                    continue
+
+                if subkey.subkey_count:
+                    yield from self.recurse_subkeys(
+                        nk_record=subkey,
+                        path_root=subkey_path,
+                        as_json=as_json,
+                        is_init=False,
+                        fetch_values=fetch_values,
+                        trim_values=trim_values,
+                        _visited=_visited,
+                    )
+
+                values = []
+                if fetch_values and subkey.values_count:
+                    try:
+                        values = _traversal_values(subkey, as_json, trim_values)
+                    except RegistryParsingException as ex:
+                        logger.exception(
+                            f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root or '')}: {ex}"
+                        )
+
+                ts = convert_wintime(subkey.header.last_modified, as_json=False)
+                assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
+                # When as_json=True, convert timestamp to ISO format string
+                if as_json:
+                    ts = ts.isoformat()
+                yield Subkey(
+                    subkey_name=subkey.name,
+                    path=subkey_path,
+                    timestamp=ts,
+                    values=values,
+                    values_count=subkey.values_count,
+                    actual_path=(f"{self.partial_hive_path}{subkey_path}" if self.partial_hive_path else None),
+                )
+
+        if is_init:
+            # Get the values of the subkey
+            values = []
+            # The original traversal always fetched the starting key's preview.
+            if nk_record.values_count and (fetch_values or trim_values):
+                try:
+                    values = _traversal_values(nk_record, as_json, trim_values)
+                except RegistryParsingException as ex:
+                    logger.exception(f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root)}: {ex}")
+                    values = []
+
+            ts = convert_wintime(nk_record.header.last_modified, as_json=False)
+            assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
+            # When as_json=True, convert timestamp to ISO format string
+            if as_json:
+                ts = ts.isoformat()
+            subkey_path = path_root or "\\"
+            yield Subkey(
+                subkey_name=nk_record.name,
+                path=subkey_path,
+                timestamp=ts,
+                values=values,
+                values_count=len(values),
+                actual_path=(f"{self.partial_hive_path}\\{subkey_path}" if self.partial_hive_path else None),
+            )
+
+
+class RegistryHive(_SubkeyTraversal):
     CONTROL_SETS = [r"\ControlSet001", r"\ControlSet002"]
 
     def __init__(self, hive_path, hive_type=None, partial_hive_path=None):
@@ -170,102 +312,6 @@ class RegistryHive:
 
         if partial_hive_path:
             self.partial_hive_path = partial_hive_path
-
-    def recurse_subkeys(
-        self,
-        nk_record=None,
-        path_root=None,
-        as_json=False,
-        is_init=True,
-        fetch_values=True,
-    ):
-        """
-        Recurse over a subkey, and yield all of its subkeys and values
-        :param nk_record: an instance of NKRecord from which to start iterating, if None, will start from Root
-        :param path_root: If we are iterating an incomplete hive, for example a hive tree starting
-                          from ControlSet001 and not SYSTEM, there is no way to know that.
-                          This string will be added as prefix to all paths.
-        :param as_json: Whether to normalize the data as JSON or not
-        :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
-        """
-        # If None, will start iterating from Root NK entry
-        if not nk_record:
-            nk_record = self.root
-
-        # Iterate over subkeys
-        if nk_record.header.subkey_count:
-            for subkey in nk_record.iter_subkeys():
-                if path_root:
-                    subkey_path = rf"{path_root}\{subkey.name}" if path_root else rf"\{subkey.name}"
-                else:
-                    subkey_path = f"\\{subkey.name}"
-
-                # Leaf Index records do not contain subkeys
-                if isinstance(subkey, LIRecord):
-                    continue
-
-                if subkey.subkey_count:
-                    yield from self.recurse_subkeys(
-                        nk_record=subkey,
-                        path_root=subkey_path,
-                        as_json=as_json,
-                        is_init=False,
-                        fetch_values=fetch_values,
-                    )
-
-                values = []
-                if fetch_values and subkey.values_count:
-                    try:
-                        if as_json:
-                            values = [asdict(x) for x in subkey.iter_values(as_json=as_json)]
-                        else:
-                            values = list(subkey.iter_values(as_json=as_json))
-                    except RegistryParsingException as ex:
-                        logger.exception(
-                            f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root or '')}: {ex}"
-                        )
-
-                ts = convert_wintime(subkey.header.last_modified, as_json=False)
-                assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
-                # When as_json=True, convert timestamp to ISO format string
-                if as_json:
-                    ts = ts.isoformat()
-                yield Subkey(
-                    subkey_name=subkey.name,
-                    path=subkey_path,
-                    timestamp=ts,
-                    values=values,
-                    values_count=subkey.values_count,
-                    actual_path=(f"{self.partial_hive_path}{subkey_path}" if self.partial_hive_path else None),
-                )
-
-        if is_init:
-            # Get the values of the subkey
-            values = []
-            if nk_record.values_count:
-                try:
-                    if as_json:
-                        values = [asdict(x) for x in nk_record.iter_values(as_json=as_json)]
-                    else:
-                        values = list(nk_record.iter_values(as_json=as_json))
-                except RegistryParsingException as ex:
-                    logger.exception(f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root)}: {ex}")
-                    values = []
-
-            ts = convert_wintime(nk_record.header.last_modified, as_json=False)
-            assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
-            # When as_json=True, convert timestamp to ISO format string
-            if as_json:
-                ts = ts.isoformat()
-            subkey_path = path_root or "\\"
-            yield Subkey(
-                subkey_name=nk_record.name,
-                path=subkey_path,
-                timestamp=ts,
-                values=values,
-                values_count=len(values),
-                actual_path=(f"{self.partial_hive_path}\\{subkey_path}" if self.partial_hive_path else None),
-            )
 
     def get_hbin_at_offset(self, offset=0):
         """
@@ -361,6 +407,23 @@ class HBin:
             offset += stream.tell() + bytes_to_read
 
 
+# Value types whose resident (data_size >= 0x80000000) values iter_values rebuilds
+# from the VK data_offset field. For these, the out-of-line buffer returned by
+# NKRecord.read_value is never used, so its read can be skipped without changing
+# output (see #350). Every other type (REG_FILETIME, REG_RESOURCE_*, unknown and
+# DEVPROP types) consumes that buffer even for resident-flagged values, and its
+# output must stay byte-identical to earlier versions and to the Rust backend.
+_RESIDENT_SAFE_TYPES = (
+    0,  # REG_NONE
+    1,  # REG_SZ
+    2,  # REG_EXPAND_SZ
+    3,  # REG_BINARY
+    4,  # REG_DWORD
+    7,  # REG_MULTI_SZ
+    11,  # REG_QWORD
+)
+
+
 class NKRecord:
     """
     The NKRecord represents a Name Key entry
@@ -368,6 +431,9 @@ class NKRecord:
 
     def __init__(self, cell, stream):
         stream.seek(cell.offset)
+        # Retained as the identity of this NK cell: recurse_subkeys() uses it
+        # to detect subkey lists that point back at an ancestor (gh #361).
+        self.cell_offset = cell.offset
         self.header = CM_KEY_NODE.parse_stream(stream)  # type: ignore[union-attr]
         self._stream = stream
 
@@ -468,7 +534,22 @@ class NKRecord:
         """
         stream.seek(REGF_HEADER_SIZE + 4 + vk.data_offset)
         data_type = vk.data_type
-        data = stream.read(vk.data_size)
+        # Resident values (data_size >= 0x80000000) store their data inline in the
+        # data_offset field and have no out-of-line data cell. For the types whose
+        # resident branches in iter_values rebuild the value from data_offset, the
+        # buffer returned here is never used, so the read can be skipped. Without
+        # this, each resident value asked the stream for ~2 GiB and copied the
+        # entire tail of the hive into memory (see #350).
+        #
+        # Every other type keeps the original read on purpose: REG_FILETIME,
+        # REG_RESOURCE_*, unknown types and DEVPROP types (e.g. 0xFFFF0001, which
+        # iter_values reassigns to the non-resident-checked REG_SZ branch) all
+        # consume this buffer even for resident-flagged values, and their output
+        # must stay byte-identical to earlier versions and to the Rust backend.
+        if vk.data_size >= 0x80000000 and int(data_type) in _RESIDENT_SAFE_TYPES:
+            data = b""
+        else:
+            data = stream.read(vk.data_size)
         return VKRecord(
             value_type=data_type,
             value_type_str=str(data_type),
@@ -607,6 +688,11 @@ class NKRecord:
                 elif data_type == "REG_DWORD":
                     # If the data size is bigger than 0x80000000, data is actually stored in the VK data offset.
                     actual_value = vk.data_offset if vk.data_size >= 0x80000000 else Int32ul.parse(value.value)  # type: ignore[union-attr]
+                elif data_type == "REG_DWORD_BIG_ENDIAN" and vk.data_size & 0x7FFFFFFF == 4:
+                    # Same storage as REG_DWORD (inline in data_offset when resident), but big endian.
+                    # Other sizes are DEVPROP property data that reuse the type number, left as before.
+                    be_data = Int32ul.build(vk.data_offset) if vk.data_size >= 0x80000000 else value.value  # type: ignore[union-attr]
+                    actual_value = Int32ub.parse(be_data)  # type: ignore[union-attr]
                 elif data_type == "REG_QWORD":
                     actual_value = vk.data_offset if vk.data_size >= 0x80000000 else Int64ul.parse(value.value)  # type: ignore[union-attr]
                 elif data_type == "REG_MULTI_SZ":

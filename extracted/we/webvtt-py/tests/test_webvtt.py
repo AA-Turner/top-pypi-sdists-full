@@ -5,10 +5,12 @@ import fractions
 import unittest
 import unittest.mock
 import os
+import pickle
 import io
 import textwrap
 import warnings
 import tempfile
+import threading
 import shutil
 import pathlib
 
@@ -19,7 +21,6 @@ from webvtt.errors import (
     MalformedFileError, MalformedCaptionError, MissingFilenameError
     )
 
-from .helpers import deprecated
 
 PATH_TO_SAMPLES = pathlib.Path(__file__).resolve().parent / 'samples'
 
@@ -491,22 +492,9 @@ class TestWebVTT(unittest.TestCase):
                     '''
                     ).strip())
 
-    def test_deprecated_read_buffer(self):
-        with open(PATH_TO_SAMPLES / 'sample.vtt', 'r', encoding='utf-8') as f:
-            with warnings.catch_warnings(record=True) as warns:
-                warnings.simplefilter('always')
-                vtt = webvtt.read_buffer(f)
-
-                self.assertIsInstance(vtt.captions, list)
-                self.assertEqual(len(warns), 1)
-                self.assertIs(warns[0].category, DeprecationWarning)
-                self.assertEqual(
-                    'Deprecated: use from_buffer instead.',
-                    str(warns[0].message)
-                    )
-                # the warning points to the code calling read_buffer
-                self.assertEqual(os.path.basename(warns[0].filename),
-                                 os.path.basename(__file__))
+    def test_read_buffer_removed(self):
+        self.assertFalse(hasattr(webvtt, 'read_buffer'))
+        self.assertFalse(hasattr(webvtt.WebVTT, 'read_buffer'))
 
     def test_read_memory_buffer(self):
         buffer = io.StringIO(
@@ -830,6 +818,43 @@ class TestWebVTT(unittest.TestCase):
                 self.assertEqual(vtt.encoding, encoding)
                 self.assertEqual(vtt.content, content)
 
+    def test_read_file_with_bom(self):
+        # the Byte Order Mark is read before the encoding given
+        content = 'WEBVTT\n\n00:00:00.500 --> 00:00:07.000\nCaption ñ\n'
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td, 'captions.vtt')
+            for encoding in CODEC_BOMS:
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(
+                        CODEC_BOMS[encoding] + content.encode(encoding)
+                        )
+                    vtt = webvtt.read(path, encoding='latin-1')
+
+                    self.assertEqual(vtt[0].text, 'Caption ñ')
+                    self.assertEqual(vtt.encoding, encoding)
+                    self.assertEqual(vtt.file, str(path))
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'needs named pipes')
+    def test_read_named_pipe(self):
+        # the file is opened once, so a pipe such as <(command) in bash is
+        # read whole, while a second open would wait for another writer
+        content = b'WEBVTT\n\n00:00:00.500 --> 00:00:07.000\nCaption\n'
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, 'captions.vtt')
+            os.mkfifo(path)
+            results = []
+            reader = threading.Thread(
+                target=lambda: results.append(webvtt.read(path)),
+                daemon=True
+                )
+            reader.start()
+            with open(path, 'wb') as f:
+                f.write(content)
+            reader.join(timeout=10)
+
+            self.assertFalse(reader.is_alive(), 'reading the pipe blocked')
+            self.assertEqual([c.text for c in results[0]], ['Caption'])
+
     def test_from_buffer_binary_with_bom_saves_bom(self):
         content = 'WEBVTT\n\n00:00:00.500 --> 00:00:07.000\nCaption ñ\n'
         vtt = webvtt.from_buffer(io.BytesIO(
@@ -852,7 +877,7 @@ class TestWebVTT(unittest.TestCase):
         vtt = webvtt.from_buffer(buffer, encoding='latin-1')
 
         self.assertEqual(vtt[0].text, 'Caption ñ')
-        self.assertEqual(vtt.encoding, webvtt.webvtt.DEFAULT_ENCODING)
+        self.assertEqual(vtt.encoding, 'utf-8')
 
         buffer.seek(0)
         with self.assertRaises(UnicodeDecodeError):
@@ -969,6 +994,9 @@ class TestWebVTT(unittest.TestCase):
                     path.write_bytes(content)
                     with self.assertRaises(LookupError):
                         read(path, errors='unknown')
+                    # before the file is opened
+                    with self.assertRaises(LookupError):
+                        read(pathlib.Path(td, 'missing'), errors='unknown')
 
         for buffer in (io.BytesIO(vtt), io.StringIO(vtt.decode('utf-8'))):
             with self.subTest(buffer=type(buffer).__name__):
@@ -1177,19 +1205,9 @@ class TestWebVTT(unittest.TestCase):
             self.assertIn('use webvtt.read()', str(cm.exception))
             self.assertEqual(pathlib.Path(vtt_file).read_text(), content)
 
-    def test_deprecated_file_argument(self):
-        with warnings.catch_warnings(record=True) as warns:
-            warnings.simplefilter('always')
-            vtt = webvtt.WebVTT(file='captions.vtt')
-
-        self.assertEqual(vtt.file, 'captions.vtt')
-        self.assertEqual(len(warns), 1)
-        self.assertIs(warns[0].category, DeprecationWarning)
-        self.assertIn('The file argument of WebVTT() is deprecated',
-                      str(warns[0].message))
-        # the warning points to the code creating the instance
-        self.assertEqual(os.path.basename(warns[0].filename),
-                         os.path.basename(__file__))
+    def test_file_argument_removed(self):
+        with self.assertRaises(TypeError):
+            webvtt.WebVTT(file='captions.vtt')
 
     def test_readers_set_file_without_warnings(self):
         sample = str(PATH_TO_SAMPLES / 'sample.vtt')
@@ -1214,9 +1232,10 @@ class TestWebVTT(unittest.TestCase):
                     self.assertEqual(vtt.file, expected)
 
     def test_reading_and_writing_do_not_set_text(self):
-        # setting Caption.text to cue text warns, which the library itself
-        # must not do
-        with warnings.catch_warnings():
+        # Reading and writing must preserve cue markup without escaping it.
+        with (warnings.catch_warnings(),
+              unittest.mock.patch.object(Caption, 'text',
+                                         property(Caption.text.fget))):
             warnings.simplefilter('error')
             for name in ('cue_tags.vtt', 'styles_colours.vtt',
                          'styles_colours.srt', 'sample.sbv'):
@@ -1613,6 +1632,17 @@ class TestWebVTT(unittest.TestCase):
             content = output.read_bytes()
 
         self.assertTrue(content.startswith(codecs.BOM_UTF8))
+
+    def test_copy_and_pickle_preserve_caption_times(self):
+        vtt = webvtt.WebVTT(captions=[Caption(1, 2, 'Hello')])
+        for duplicate in (copy.copy(vtt), copy.deepcopy(vtt)):
+            self.assertEqual(duplicate, vtt)
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            with self.subTest(protocol=protocol):
+                duplicate = pickle.loads(pickle.dumps(vtt, protocol))
+                self.assertEqual(duplicate, vtt)
+                self.assertEqual(duplicate.captions[0].start_time,
+                                 Timestamp.from_milliseconds(1000))
 
     def test_deepcopy(self):
         vtt = webvtt.from_string(self.EQUALITY_CONTENT)
@@ -2286,9 +2316,6 @@ class TestWebVTT(unittest.TestCase):
                          [('00:00:00.009', '00:00:00.012')])
 
     def test_sync_invalid_points(self):
-        with deprecated():
-            before_zero = Timestamp(0, 0, -4, 0)
-            not_int = Timestamp(0, 0, 4.5, 0)
         for points, error in (
                 ((), ValueError),
                 (((1, 2),), ValueError),
@@ -2297,8 +2324,6 @@ class TestWebVTT(unittest.TestCase):
                 (((1, 5), (2, 5)), ValueError),
                 (((1, 2), (3, -4)), ValueError),
                 (((1, 2), (3, float('nan'))), ValueError),
-                (((1, 2), (3, before_zero)), ValueError),
-                (((1, 2), (3, not_int)), TypeError),
                 (((1, 2), (3,)), TypeError),
                 (((1, 2), '34'), TypeError),
                 (((1, 2), (3, None)), TypeError),
@@ -3137,6 +3162,25 @@ class TestWebVTT(unittest.TestCase):
 
 class TestParseSRT(unittest.TestCase):
 
+    def test_blank_lines_after_first_index(self):
+        vtt = webvtt.from_string(
+            '1\n\n \t\n00:00:00,500 --> 00:00:01,000\nHello\n\n'
+            '2\n\n00:00:01,000 --> 00:00:02,000\nWorld\n',
+            format='srt'
+            )
+        self.assertEqual([(c.start, c.text) for c in vtt],
+                         [('00:00:00.500', 'Hello'),
+                          ('00:00:01.000', 'World')])
+        self.assertEqual(vtt.parse_issues, [])
+
+    def test_text_after_first_index_is_not_a_blank_line(self):
+        for text in ('Not a timing', '\u00a0'):
+            with self.subTest(text=text), self.assertRaises(MalformedFileError):
+                webvtt.from_string(
+                    f'1\n{text}\n00:00:00,500 --> 00:00:01,000\nHello\n',
+                    format='srt'
+                    )
+
     def test_parse_empty_file(self):
         self.assertRaises(
             webvtt.errors.MalformedFileError,
@@ -3736,8 +3780,7 @@ class TestParseSBV(unittest.TestCase):
         copies[1].lines.append('changed')
         copies[1].comments.append('changed')
         copies[1].settings.line = '0'
-        with deprecated():
-            copies[1].start_time.seconds = 1
+        copies[1].start_time = 1
         self.assertEqual(vtt.captions[1].text, 'b')
         self.assertEqual(vtt.captions[1].comments, [])
         self.assertFalse(vtt.captions[1].settings)
@@ -3751,9 +3794,8 @@ class TestParseSBV(unittest.TestCase):
         x, y = vtt.iter_slice('00:00:02.000', '00:00:02.500',
                               overlapping=True, clip=True
                               )
-        with deprecated():
-            x.start_time.seconds = 0
-            x.end_time.seconds = 0
+        x.start_time = 0
+        x.end_time = 0
         self.assertEqual((y.start, y.end), ('00:00:02.000', '00:00:02.500'))
 
     def test_iter_slice_clip_needs_overlapping(self):
@@ -3816,10 +3858,8 @@ class TestParseSBV(unittest.TestCase):
 
     def test_iter_slice_invalid_times_of_other_types(self):
         vtt = self._iter_slice_captions()
-        with deprecated():
-            before_zero = Timestamp(0, 0, -1, 0)
         for value in (-1, float('nan'), True, datetime.timedelta(seconds=-1),
-                      before_zero, b'00:00:02.000'):
+                      b'00:00:02.000'):
             for kwargs in ({'start': value}, {'end': value}):
                 with self.subTest(kwargs=kwargs):
                     with self.assertRaises(MalformedCaptionError):
@@ -3898,6 +3938,18 @@ class TestFormats(unittest.TestCase):
 
     def captions(self):
         return webvtt.from_string(self.VTT)
+
+    def test_write_plain_text_set_on_caption(self):
+        caption = Caption(0, 1)
+        caption.text = 'a < b & c\nd > e'
+        vtt = webvtt.WebVTT(captions=[caption])
+        for format, lines in (
+                ('vtt', ['a &lt; b &amp; c', 'd &gt; e']),
+                ('srt', ['a < b & c', 'd > e']),
+                ('sbv', ['a < b & c', 'd > e'])):
+            with self.subTest(format=format):
+                self.assertEqual(
+                    vtt.to_string(format).splitlines()[-2:], lines)
 
     def test_from_string_formats(self):
         for format, string in (('vtt', self.VTT),

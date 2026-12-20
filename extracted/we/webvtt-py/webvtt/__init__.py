@@ -1,19 +1,6 @@
 """Main webvtt package."""
 
-__version__ = '0.9.0'
-
-from .webvtt import WebVTT
-from . import segmenter
-from .models import (  # noqa
-    Caption, CueSettings, ParseIssue, Region, Style, Timestamp,
-    ValidationIssue, escape
-    )
-from .errors import (  # noqa
-    WebVTTError, MalformedFileError, MalformedCaptionError,
-    MalformedRegionError, MissingFilenameError
-    )
-# the names before 0.9.0 of the internal modules, deprecated until 1.0
-from . import sbv, srt, utils, vtt  # noqa
+__version__ = '1.0.0'
 
 # the public API, see the package reference in the documentation, with
 # __version__ too, which is left out so that a star import does not replace
@@ -27,8 +14,18 @@ __all__ = [
     'escape'
     ]
 
+from .webvtt import WebVTT
+from . import segmenter
+from .models import (  # noqa
+    Caption, CueSettings, ParseIssue, Region, Style, Timestamp,
+    ValidationIssue, escape
+    )
+from .errors import (  # noqa
+    WebVTTError, MalformedFileError, MalformedCaptionError,
+    MalformedRegionError, MissingFilenameError
+    )
+
 read = WebVTT.read
-read_buffer = WebVTT.read_buffer
 from_buffer = WebVTT.from_buffer
 from_srt = WebVTT.from_srt
 from_sbv = WebVTT.from_sbv

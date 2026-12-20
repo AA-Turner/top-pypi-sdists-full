@@ -26,12 +26,14 @@ _TKV_KV_CACHE_DTYPE = "tkv"
 # tkv-bypass``. Same ``turbo-attn`` backend; the pool allocates the
 # engine-declared native slot instead of the packed uint8 codec slab.
 _TKV_BYPASS_KV_CACHE_DTYPE = "tkv-bypass"
-_TKV_KV_CACHE_DTYPES = (_TKV_KV_CACHE_DTYPE, _TKV_BYPASS_KV_CACHE_DTYPE)
+_TKV_BF16_KV_CACHE_DTYPE = "tkv-bf16"
+_TKV_BYPASS_KV_CACHE_DTYPES = (_TKV_BYPASS_KV_CACHE_DTYPE, _TKV_BF16_KV_CACHE_DTYPE)
+_TKV_KV_CACHE_DTYPES = (_TKV_KV_CACHE_DTYPE, *_TKV_BYPASS_KV_CACHE_DTYPES)
 _TKV_ATTENTION_BACKEND = "turbo-attn"
 # Provenance of the declarations tkv makes during SGLang's resolution.
 _TKV_DECLARATION_SOURCE = "tkv"
 # The upstream SGLang release arbicity/sglang-turbo `main` is rebased onto.
-_SGLANG_BASE = "v0.5.23"
+_SGLANG_BASE = "v1.0.0"
 
 
 def _reject_conflicting_backend(server_args) -> None:
@@ -147,7 +149,7 @@ def _tkv_default_page_size(server_args) -> int | None:
     if (
         getattr(server_args, "page_size", None) is None
         and not tkv_flags().page_size
-        and getattr(server_args, "kv_cache_dtype", None) != _TKV_BYPASS_KV_CACHE_DTYPE
+        and getattr(server_args, "kv_cache_dtype", None) not in _TKV_BYPASS_KV_CACHE_DTYPES
         and _model_takes_paged_codec(server_args)
     ):
         want = DEFAULT_CODEC_PAGE_SIZE

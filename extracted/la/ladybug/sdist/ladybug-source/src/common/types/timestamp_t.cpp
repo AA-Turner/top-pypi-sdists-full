@@ -4,10 +4,8 @@
 #include <string>
 
 #include "common/exception/conversion.h"
-#include "common/exception/overflow.h"
-#include "function/arithmetic/add.h"
+#include "common/types/temporal_arith.h"
 #include "function/arithmetic/multiply.h"
-#include "function/arithmetic/subtract.h"
 #include <format>
 
 namespace lbug {
@@ -86,38 +84,16 @@ timestamp_t timestamp_t::operator+(const interval_t& interval) const {
     time.micros += diff;
     if (time.micros >= Interval::MICROS_PER_DAY) {
         time.micros -= Interval::MICROS_PER_DAY;
-        int32_t lDays = date.days, one = 1;
-        try {
-            function::Add::operation(lDays, one, date.days);
-        } catch (const OverflowException& e) {
-            throw OverflowException{"Timestamp value is out of range"};
-        }
+        date.days = temporal::add<int32_t>(date.days, 1, temporal::Kind::TIMESTAMP);
     } else if (time.micros < 0) {
         time.micros += Interval::MICROS_PER_DAY;
-        int32_t lDays = date.days, one = 1;
-        try {
-            function::Subtract::operation(lDays, one, date.days);
-        } catch (const OverflowException& e) {
-            throw OverflowException{"Timestamp value is out of range"};
-        }
+        date.days = temporal::sub<int32_t>(date.days, 1, temporal::Kind::TIMESTAMP);
     }
     return Timestamp::fromDateTime(date, time);
 }
 
 timestamp_t timestamp_t::operator-(const interval_t& interval) const {
-    interval_t inverseRight{};
-    int32_t zero32 = 0;
-    int64_t zero64 = 0;
-    int32_t negMonths = interval.months, negDays = interval.days;
-    int64_t negMicros = interval.micros;
-    try {
-        function::Subtract::operation(zero32, negMonths, inverseRight.months);
-        function::Subtract::operation(zero32, negDays, inverseRight.days);
-        function::Subtract::operation(zero64, negMicros, inverseRight.micros);
-    } catch (const OverflowException& e) {
-        throw OverflowException{"Interval value is out of range"};
-    }
-    return (*this) + inverseRight;
+    return (*this) + Interval::negate(interval);
 }
 
 interval_t timestamp_t::operator-(const timestamp_t& rhs) const {
@@ -147,17 +123,21 @@ interval_t timestamp_t::operator-(const timestamp_t& rhs) const {
 
 static_assert(sizeof(timestamp_t) == sizeof(int64_t), "timestamp_t was padded");
 
-bool Timestamp::tryConvertTimestamp(const char* str, uint64_t len, timestamp_t& result) {
+// nanos receives the seventh to ninth fractional digits of the seconds.
+static bool tryConvertTimestampParts(const char* str, uint64_t len, timestamp_t& result,
+    int32_t& nanos) {
     uint64_t pos = 0;
     date_t date;
     dtime_t time;
+    bool hasOffset = false;
+    nanos = 0;
 
     if (!Date::tryConvertDate(str, len, pos, date, true /*allowTrailing*/)) {
         return false;
     }
     if (pos == len) {
         // no time: only a date
-        result = fromDateTime(date, dtime_t(0));
+        result = Timestamp::fromDateTime(date, dtime_t(0));
         return true;
     }
     // try to parse a time field
@@ -165,11 +145,10 @@ bool Timestamp::tryConvertTimestamp(const char* str, uint64_t len, timestamp_t& 
         pos++;
     }
     uint64_t time_pos = 0;
-    if (!Time::tryConvertTime(str + pos, len - pos, time_pos, time)) {
+    if (!Time::tryConvertTime(str + pos, len - pos, time_pos, time, nanos)) {
         return false;
     }
     pos += time_pos;
-    result = fromDateTime(date, time);
     if (pos < len) {
         // skip a "Z" at the end (as per the ISO8601 specs)
         if (str[pos] == 'Z') {
@@ -177,8 +156,15 @@ bool Timestamp::tryConvertTimestamp(const char* str, uint64_t len, timestamp_t& 
         }
         int hour_offset = 0, minute_offset = 0;
         if (Timestamp::tryParseUTCOffset(str, pos, len, hour_offset, minute_offset)) {
-            result.value -= hour_offset * Interval::MICROS_PER_HOUR +
-                            minute_offset * Interval::MICROS_PER_MINUTE;
+            // The offset is applied to the date and time before they become a timestamp: a local
+            // time outside the range can name an instant inside it. The parsed date is in the
+            // DATE range and a two-digit offset moves it by a few days at most.
+            auto micros = time.micros - (hour_offset * Interval::MICROS_PER_HOUR +
+                                            minute_offset * Interval::MICROS_PER_MINUTE);
+            auto days = micros / Interval::MICROS_PER_DAY - (micros % Interval::MICROS_PER_DAY < 0);
+            date.days += static_cast<int32_t>(days);
+            time.micros = micros - days * Interval::MICROS_PER_DAY;
+            hasOffset = true;
         }
         // skip any spaces at the end
         while (pos < len && isspace(str[pos])) {
@@ -188,7 +174,41 @@ bool Timestamp::tryConvertTimestamp(const char* str, uint64_t len, timestamp_t& 
             return false;
         }
     }
+    if (!hasOffset) {
+        result = Timestamp::fromDateTime(date, time);
+        return true;
+    }
+    // An offset that moves the instant out of the range fails the parse.
+    try {
+        result = Timestamp::fromDateTime(date, time);
+    } catch (const OverflowException&) {
+        return false;
+    }
     return true;
+}
+
+bool Timestamp::tryConvertTimestamp(const char* str, uint64_t len, timestamp_t& result) {
+    int32_t nanos = 0;
+    return tryConvertTimestampParts(str, len, result, nanos);
+}
+
+bool Timestamp::tryConvertTimestampNanos(const char* str, uint64_t len, int64_t& result) {
+    timestamp_t micros;
+    int32_t nanos = 0;
+    if (!tryConvertTimestampParts(str, len, micros, nanos)) {
+        return false;
+    }
+    // Near the int64 minimum, micros * 1000 is out of range while micros * 1000 + nanos is not, so
+    // a negative value with nanoseconds starts from the next microsecond up.
+    auto value = micros.value;
+    int64_t offset = nanos;
+    if (value < 0 && nanos > 0) {
+        value += 1;
+        offset -= Interval::NANOS_PER_MICRO;
+    }
+    int64_t scale = Interval::NANOS_PER_MICRO;
+    return function::TryMultiply::operation(value, scale, result) &&
+           function::AddInPlace::operation(result, offset, result);
 }
 
 // string format is YYYY-MM-DDThh:mm:ss[.mmmmmm]
@@ -280,6 +300,9 @@ bool Timestamp::tryParseUTCOffset(const char* str, uint64_t& pos, uint64_t len, 
     }
     // we have an MM specifier: parse it
     minute_offset = (str[curpos] - '0') * 10 + (str[curpos + 1] - '0');
+    if (minute_offset >= Interval::MINS_PER_HOUR) {
+        return false;
+    }
     if (sign_char == '-') {
         minute_offset = -minute_offset;
     }
@@ -336,38 +359,35 @@ std::string Timestamp::getDateTimeHeader(const timestamp_t& timestamp) {
 }
 
 date_t Timestamp::getDate(timestamp_t timestamp) {
-    return date_t((timestamp.value + (timestamp.value < 0)) / Interval::MICROS_PER_DAY -
-                  (timestamp.value < 0));
+    // |INT64_MIN / MICROS_PER_DAY| < 2^27, so the day count fits int32.
+    return date_t(
+        static_cast<int32_t>(temporal::floorDiv(timestamp.value, Interval::MICROS_PER_DAY)));
 }
 
 dtime_t Timestamp::getTime(timestamp_t timestamp) {
-    date_t date = Timestamp::getDate(timestamp);
-    return dtime_t(timestamp.value - (int64_t(date.days) * int64_t(Interval::MICROS_PER_DAY)));
+    return dtime_t(temporal::floorMod(timestamp.value, Interval::MICROS_PER_DAY));
 }
 
 timestamp_t Timestamp::fromDateTime(date_t date, dtime_t time) {
     timestamp_t result;
-    // date_t holds a wider int32 range than [Date::MIN_YEAR, Date::MAX_YEAR];
-    // Date::convert DASSERTs (aborting Debug builds) on out-of-range inputs,
-    // so reject them here with an OverflowException instead.
-    {
-        static const int32_t minDays = Date::fromDate(Date::MIN_YEAR, 1, 1).days;
-        static const int32_t maxDays = Date::fromDate(Date::MAX_YEAR, 12, 31).days;
-        if (date.days < minDays || date.days > maxDays) {
-            throw OverflowException{"Timestamp value is out of range"};
-        }
+    // Reject dates outside the DATE range with the TIMESTAMP message before
+    // Date::convert rejects them with the DATE one.
+    if (date.days < Date::MIN_DAYS || date.days > Date::MAX_DAYS) {
+        temporal::throwOutOfRange(temporal::Kind::TIMESTAMP);
     }
     int32_t year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, microsecond = -1;
     Date::convert(date, year, month, day);
     Time::convert(time, hour, minute, second, microsecond);
-    try {
-        int64_t dayMicros = 0;
-        function::Multiply::operation((int64_t)date.days, Interval::MICROS_PER_DAY, dayMicros);
-        function::Add::operation(dayMicros, time.micros, result.value);
-    } catch (const OverflowException& e) {
-        throw OverflowException{"Timestamp value is out of range"};
-    }
+    auto dayMicros =
+        temporal::mul<int64_t>(date.days, Interval::MICROS_PER_DAY, temporal::Kind::TIMESTAMP);
+    result.value = temporal::add(dayMicros, time.micros, temporal::Kind::TIMESTAMP);
     return result;
+}
+
+void Timestamp::validate(timestamp_t timestamp) {
+    if (!isValid(timestamp)) {
+        temporal::throwOutOfRange(temporal::Kind::TIMESTAMP);
+    }
 }
 
 void Timestamp::convert(timestamp_t timestamp, date_t& out_date, dtime_t& out_time) {

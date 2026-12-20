@@ -1,5 +1,7 @@
-from typing import Any
+from typing import Any, TypeAlias
 from .tracing import Node
+
+Affine: TypeAlias = tuple[float, dict[tuple, tuple[Node, float]]]
 
 def _node_width(node: Node) -> int | None: ...
 def decompose_chain(

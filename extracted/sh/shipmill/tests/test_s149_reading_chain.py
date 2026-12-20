@@ -3,6 +3,7 @@ reading's holder with spec 146's `placed` and `carrier`"""
 
 import ast
 import dataclasses
+import datetime as dt
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ import pytest
 from shipmill import model
 from shipmill.model import ClauseHold, Holder, Item, ItemFacts, ItemRef, Kind, Placement, Reading, Walk, chain
 from shipmill.start import Clause
+
+from . import source_tree
 
 SRC = Path(model.__file__).parent
 REPO = "acme/widget"
@@ -67,10 +70,10 @@ def test_s149_1_reading_holds_the_item_and_declares_none_of_its_fields() -> None
 
 
 def test_s149_1_no_module_but_model_declares_an_item_record_or_a_walk_status_enum() -> None:
-    for path in sorted(SRC.rglob("*.py")):
-        if path == SRC / "model.py":
+    for path in source_tree.files():
+        if path == source_tree.SRC / "model.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in source_tree.nodes(path):
             if not isinstance(node, ast.ClassDef):
                 continue
             if (path.stem, node.name) not in OTHER_RECORDS:
@@ -153,6 +156,41 @@ def test_s149_3_the_chain_follows_only_this_repos_open_items_and_ends_on_a_cycle
 
     outside = Reading(item(3, waits_on=(f"{REPO}#1",)), own=Holder.NOBODY)
     assert chain([first, second, outside], REPO)[3] == Placement(Holder.POSTPONED, (1,), 1, "#1's condition", ())
+
+
+MERGED_PART = "#3104:merged(part)"  # #3119: NEEDS_PR's note, the linked pull requests and their states
+
+
+def test_s149_3_a_needs_pr_issue_clears_by_its_condition_never_its_linked_pull_list() -> None:
+    needs = Reading(dataclasses.replace(item(ISSUE, note=MERGED_PART), state="NEEDS_PR"), own=Holder.AGENT)
+    assert needs.clears == needs.item.why == f"#{ISSUE}'s condition"
+    assert chain([needs], REPO)[ISSUE].clears == needs.item.why
+
+    # every other state's note still says what moves it
+    blocked = Reading(dataclasses.replace(item(ISSUE, note="revert #5 of #4 open"), state="BLOCKED"), own=Holder.AGENT)
+    assert blocked.clears == "revert #5 of #4 open"
+
+
+class NeedsPr:
+    """The rules of one open issue the triage state rule reads NEEDS_PR with a merged partial pull"""
+
+    retry = dt.timedelta(hours=4)
+
+    def issue(self, facts: ItemFacts, known: object, now: dt.datetime) -> model.Triaged:
+        return model.Triaged("NEEDS_PR", MERGED_PART, Holder.AGENT, "ISSUES", 6)
+
+    def pull(self, facts: ItemFacts, known: object, now: dt.datetime) -> model.PullRow:
+        raise AssertionError("no pull request here")
+
+
+def test_s149_3_a_derived_needs_pr_issue_names_no_merged_pull_as_what_clears_it() -> None:
+    now = dt.datetime(2026, 12, 19, 12, tzinfo=dt.UTC)
+    (reading,), _ = model.derive([ItemFacts(ItemRef(REPO, ISSUE), Kind.ISSUE)], model.GateRecord(), now, NeedsPr())
+    placed = chain([reading], REPO)[ISSUE]
+    for clears in (reading.clears, placed.clears, reading.item.why):
+        assert clears and "#3104" not in clears, clears
+    assert reading.clears == placed.clears == reading.item.why
+    assert reading.item.note == MERGED_PART  # the state listing keeps it
 
 
 def test_s149_3_a_clause_item_also_waited_on_is_one_link() -> None:

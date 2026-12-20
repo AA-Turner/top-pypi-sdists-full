@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flyteplugins-union
-Version: 0.26.3
+Version: 0.27.0
 Summary: Union SDK - Proprietary extensions for Flyte
 Author-email: unionai <info@union.ai>
 Project-URL: Homepage, https://www.union.ai/
@@ -8,16 +8,15 @@ Project-URL: Documentation, https://docs.union.ai/
 Classifier: Intended Audience :: Science/Research
 Classifier: Intended Audience :: Developers
 Classifier: License :: Other/Proprietary License
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Software Development
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: flyte<2.16.0,>=2.13.4
+Requires-Dist: flyte<2.18.0,>=2.16.1
 Requires-Dist: httpx-ws>=0.6.0
 Requires-Dist: kubernetes>=27.2.0
 Provides-Extra: tui
@@ -50,7 +49,9 @@ uv pip install -e .
 
 | flyteplugins-union | Requires flyte    |
 | ------------------ | ----------------- |
-| 0.21.1+            | `>=2.13.4,<2.15.0` |
+| 0.27.0+ (Python 3.11+) | `>=2.16.1,<2.18.0` |
+| 0.26.2 – 0.26.3    | `>=2.13.4,<2.16.0` |
+| 0.21.1 – 0.26.1    | `>=2.13.4,<2.15.0` |
 | 0.21.0             | `>=2.10.1,<2.15.0` |
 | 0.18.0 – 0.20.x    | `>=2.10.1,<2.13.0` |
 | 0.18.0b1 – 0.18.0b2 | `>=2.10.1,<2.12.0` |
@@ -101,6 +102,51 @@ export FLYTE_API_KEY="<your-api-key>"
 
 Then use the Flyte CLI as normal - it will authenticate using the API key instead of prompting for interactive login.
 
+### Rotating an API Key
+
+To issue a new secret for an existing key (for example, after it leaked or when
+nobody has the original), rotate it. The client ID, name and policy assignments
+stay the same. An old secret used in the last 10 minutes can keep working for
+up to 10 minutes after rotation, so rotation is not an instant revocation.
+
+```bash
+flyte update api-key ci-pipeline --rotate-secret
+```
+
+Only keys on Zitadel can be rotated. For other keys the command fails and the
+key is left as is.
+
+### Sandbox Pools
+
+A sandbox pool is the nodes that run your organization's sandboxes in a cluster pool. Managing them needs
+Union admin access to the organization.
+
+First make the template every session disk in the pool starts from. This runs a cached task in the cluster
+pool (on one of its active queues), in the project and domain, and publishes the template as the artifact
+`sandbox-template-<cluster pool>`:
+
+```bash
+flyte create sandbox-template --cluster-pool gpu
+```
+
+Then create the pool with it. `--runtime` is `microvm` (default) or `gvisor`; `--concurrency` is how many
+sessions one node runs, `--max-replicas` the most nodes, and `--replicas` how many nodes to keep warm:
+
+```bash
+flyte create sandbox-pool --cluster-pool gpu --template sandbox-template-gpu --max-replicas 8 --replicas 2
+flyte get sandbox-pool                     # every pool, with its warm nodes
+flyte update sandbox-pool --cluster-pool gpu --replicas 4
+flyte delete sandbox-pool --cluster-pool gpu
+```
+
+`--template` takes `NAME` (its latest version) or `NAME:VERSION`. On update it is optional: without it the
+pool keeps its template. Options not given on update keep their current values; `--concurrency 0` or
+`--max-replicas 0` goes back to the platform's default.
+
+The template is cached: `flyte create sandbox-template` again returns the one already made. If its artifact was
+deleted, or its data removed from storage (by a bucket lifecycle rule, say), make a new one with
+`flyte create sandbox-template --cluster-pool gpu --force` and update the pool with `--template`.
+
 ## Architecture
 
 The Union SDK is structured as follows:
@@ -119,6 +165,7 @@ The SDK registers CLI plugins via entry points in `pyproject.toml`:
 "create.api-key" = "flyteplugins.union.cli.api_key:create_api_key"
 "delete.api-key" = "flyteplugins.union.cli.api_key:delete_api_key"
 "get.api-key" = "flyteplugins.union.cli.api_key:get_api_key"
+"update.api-key" = "flyteplugins.union.cli.api_key:update_api_key"
 ```
 
 This makes Union commands available seamlessly through the Flyte CLI.

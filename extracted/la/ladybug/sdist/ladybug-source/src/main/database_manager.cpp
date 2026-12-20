@@ -52,15 +52,24 @@ struct GraphWALReplayRequest {
 };
 
 void DatabaseManager::registerAttachedDatabase(std::unique_ptr<AttachedDatabase> attachedDatabase) {
-    if (defaultDatabase == "") {
-        defaultDatabase = attachedDatabase->getDBName();
-    }
     if (hasAttachedDatabase(attachedDatabase->getDBName())) {
         throw RuntimeException{std::format(
             "Duplicate attached database name: {}. Attached database name must be unique.",
             attachedDatabase->getDBName())};
     }
+    if (attachedDatabase->getCatalog() != nullptr) {
+        attachedDatabase->getCatalog()->setGlobalPlanVersionCounter(globalPlanVersionCounter);
+    }
+    // DuckDB-style catalog-owning storage extensions keep the native database as default until
+    // the user explicitly switches via `USE <alias>`. Legacy foreign extensions and attached LBUG
+    // databases preserve the historical auto-default behavior.
+    if (defaultDatabase.empty() &&
+        (!attachedDatabase->ownsCatalog() ||
+            attachedDatabase->getDBType() == common::ATTACHED_LBUG_DB_TYPE)) {
+        defaultDatabase = attachedDatabase->getDBName();
+    }
     attachedDatabases.push_back(std::move(attachedDatabase));
+    bumpGlobalCatalogPlanVersion();
 }
 
 bool DatabaseManager::hasAttachedDatabase(const std::string& name) {
@@ -98,6 +107,7 @@ void DatabaseManager::detachDatabase(const std::string& databaseName) {
             if (StringUtils::getUpper(defaultDatabase) == upperCaseName) {
                 defaultDatabase.clear();
             }
+            bumpGlobalCatalogPlanVersion();
             return;
         }
     }
@@ -105,6 +115,10 @@ void DatabaseManager::detachDatabase(const std::string& databaseName) {
 }
 
 void DatabaseManager::setDefaultDatabase(const std::string& databaseName) {
+    if (StringUtils::caseInsensitiveEquals(databaseName, "main")) {
+        defaultDatabase.clear();
+        return;
+    }
     if (!hasAttachedDatabase(databaseName)) {
         throw RuntimeException{std::format("No database named {}.", databaseName)};
     }
@@ -123,6 +137,7 @@ void DatabaseManager::invalidateCache() {
     for (auto& attachedDatabase : attachedDatabases) {
         attachedDatabase->invalidateCache();
     }
+    bumpGlobalCatalogPlanVersion();
 }
 
 DatabaseManager* DatabaseManager::Get(const ClientContext& context) {
@@ -211,6 +226,7 @@ void DatabaseManager::createGraph(const std::string& graphName,
 
     auto catalog = std::make_unique<catalog::Catalog>();
     catalog->setCatalogName(graphName);
+    catalog->setGlobalPlanVersionCounter(globalPlanVersionCounter);
     // Extension functions are registered in the main catalog only; let function
     // lookup fall back to it while the session is on this graph.
     catalog->setFunctionFallback(mainCatalog);
@@ -220,7 +236,8 @@ void DatabaseManager::createGraph(const std::string& graphName,
                          storage::StorageUtils::getGraphPath(dbPath, graphName);
     auto storageManager = std::make_unique<storage::StorageManager>(graphPath, false, false,
         *memoryManager, false, clientContext->getDBConfig()->enableDefaultHashIndex,
-        common::VirtualFileSystem::GetUnsafe(*clientContext));
+        common::VirtualFileSystem::GetUnsafe(*clientContext),
+        clientContext->getDBConfig()->enableInMemoryHashIndex);
     storageManager->initDataFileHandle(common::VirtualFileSystem::GetUnsafe(*clientContext),
         clientContext);
     catalog->setStorageManager(std::move(storageManager));
@@ -234,6 +251,7 @@ void DatabaseManager::createGraph(const std::string& graphName,
         graphIdentities.insert(catalog.get());
         graphs.push_back(std::move(catalog));
     }
+    bumpGlobalCatalogPlanVersion();
     // NOTE: Do NOT set defaultGraph here. Setting defaultGraph before the transaction
     // commits causes Catalog::Get() in Transaction::publishCommit() to return the graph's
     // catalog instead of the main catalog, so the main catalog's version is never
@@ -314,6 +332,7 @@ void DatabaseManager::dropGraph(const std::string& graphName, main::ClientContex
             newHeader->metadataPageRange.startPageIdx = common::INVALID_PAGE_IDX;
             newHeader->metadataPageRange.numPages = 0;
             dbStorageManager->setDatabaseHeader(std::move(newHeader));
+            bumpGlobalCatalogPlanVersion();
             return;
         }
     }
@@ -399,6 +418,7 @@ bool DatabaseManager::loadGraph(main::ClientContext* clientContext,
     auto graphName = graphEntry->getName();
     auto catalog = std::make_unique<catalog::Catalog>();
     catalog->setCatalogName(graphName);
+    catalog->setGlobalPlanVersionCounter(globalPlanVersionCounter);
     // Extension functions are registered in the main catalog only; let
     // function lookup fall back to it while the session is on this graph.
     auto* mainCatalog = clientContext->getDatabase()->getCatalog();
@@ -420,9 +440,10 @@ bool DatabaseManager::loadGraph(main::ClientContext* clientContext,
         return false;
     }
 
-    auto storageManager = std::make_unique<storage::StorageManager>(graphPath,
-        clientContext->getDBConfig()->readOnly, false, *memoryManager, false,
-        clientContext->getDBConfig()->enableDefaultHashIndex, vfs);
+    auto storageManager =
+        std::make_unique<storage::StorageManager>(graphPath, clientContext->getDBConfig()->readOnly,
+            false, *memoryManager, false, clientContext->getDBConfig()->enableDefaultHashIndex, vfs,
+            clientContext->getDBConfig()->enableInMemoryHashIndex);
     storageManager->initDataFileHandle(vfs, clientContext);
     storage::WALReplayer walReplayer{*clientContext};
     auto recoveryState = walReplayer.prepareGraphCheckpoint(*storageManager, checkpointBundle,
@@ -594,6 +615,7 @@ std::unique_ptr<catalog::Catalog> DatabaseManager::unloadGraphCatalog(
         [&unloadedStorageManager](const std::unique_ptr<GraphWALReplayRequest>& request) {
             return request->storageManager == unloadedStorageManager;
         });
+    bumpGlobalCatalogPlanVersion();
     return unloadedCatalog;
 }
 

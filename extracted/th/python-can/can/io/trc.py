@@ -9,15 +9,15 @@ Version 1.1 will be implemented as it is most commonly used
 
 import logging
 import os
-from collections.abc import Generator
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable, Generator
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from io import TextIOWrapper
-from typing import Any, Callable, Optional, TextIO, Union
+from typing import Any, TextIO
 
 from ..message import Message
 from ..typechecking import StringPathLike
-from ..util import channel2int, len2dlc
+from ..util import channel2int, dlc2len, len2dlc
 from .generic import TextIOMessageReader, TextIOMessageWriter
 
 logger = logging.getLogger("can.io.trc")
@@ -38,6 +38,12 @@ class TRCFileVersion(Enum):
         return NotImplemented
 
 
+def _bus_to_channel(bus: str) -> int | None:
+    """Convert a 1-based TRC bus number to a 0-based message channel."""
+    number = int(bus)
+    return number - 1 if number > 0 else None
+
+
 class TRCReader(TextIOMessageReader):
     """
     Iterator of CAN messages from a TRC logging file.
@@ -45,7 +51,7 @@ class TRCReader(TextIOMessageReader):
 
     def __init__(
         self,
-        file: Union[StringPathLike, TextIO],
+        file: StringPathLike | TextIO,
         **kwargs: Any,
     ) -> None:
         """
@@ -62,14 +68,12 @@ class TRCReader(TextIOMessageReader):
         if not self.file:
             raise ValueError("The given file cannot be None")
 
-        self._parse_cols: Callable[[tuple[str, ...]], Optional[Message]] = (
-            lambda x: None
-        )
+        self._parse_cols: Callable[[tuple[str, ...]], Message | None] = lambda x: None
 
     @property
-    def start_time(self) -> Optional[datetime]:
+    def start_time(self) -> datetime | None:
         if self._start_time:
-            return datetime.fromtimestamp(self._start_time, timezone.utc)
+            return datetime.fromtimestamp(self._start_time, UTC)
         return None
 
     def _extract_header(self) -> str:
@@ -96,7 +100,7 @@ class TRCReader(TextIOMessageReader):
                 logger.debug("TRCReader: Found start time '%s'", line)
                 try:
                     self._start_time = (
-                        datetime(1899, 12, 30, tzinfo=timezone.utc)
+                        datetime(1899, 12, 30, tzinfo=UTC)
                         + timedelta(days=float(line.split("=")[1]))
                     ).timestamp()
                 except IndexError:
@@ -114,13 +118,11 @@ class TRCReader(TextIOMessageReader):
             else:
                 break
 
-        if self.file_version >= TRCFileVersion.V1_1:
-            if self._start_time is None:
-                raise ValueError("File has no start time information")
+        if self.file_version >= TRCFileVersion.V1_1 and self._start_time is None:
+            raise ValueError("File has no start time information")
 
-        if self.file_version >= TRCFileVersion.V2_0:
-            if not self.columns:
-                raise ValueError("File has no column information")
+        if self.file_version >= TRCFileVersion.V2_0 and not self.columns:
+            raise ValueError("File has no column information")
 
         if self.file_version == TRCFileVersion.UNKNOWN:
             logger.info(
@@ -140,7 +142,7 @@ class TRCReader(TextIOMessageReader):
 
         return line
 
-    def _parse_msg_v1_0(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_msg_v1_0(self, cols: tuple[str, ...]) -> Message | None:
         arbit_id = cols[2]
         if arbit_id == "FFFFFFFF":
             logger.info("TRCReader: Dropping bus info line")
@@ -150,7 +152,7 @@ class TRCReader(TextIOMessageReader):
         msg.timestamp = float(cols[1]) / 1000
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = 1
+        msg.channel = 0
         msg.dlc = int(cols[3])
         if len(cols) > 4 and cols[4] == "RTR":
             msg.is_remote_frame = True
@@ -158,14 +160,14 @@ class TRCReader(TextIOMessageReader):
             msg.data = bytearray([int(cols[i + 4], 16) for i in range(msg.dlc)])
         return msg
 
-    def _parse_msg_v1_1(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_msg_v1_1(self, cols: tuple[str, ...]) -> Message | None:
         arbit_id = cols[3]
 
         msg = Message()
         msg.timestamp = float(cols[1]) / 1000 + self._start_time
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = 1
+        msg.channel = 0
         msg.dlc = int(cols[4])
         if len(cols) > 5 and cols[5] == "RTR":
             msg.is_remote_frame = True
@@ -174,14 +176,14 @@ class TRCReader(TextIOMessageReader):
         msg.is_rx = cols[2] == "Rx"
         return msg
 
-    def _parse_msg_v1_3(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_msg_v1_3(self, cols: tuple[str, ...]) -> Message | None:
         arbit_id = cols[4]
 
         msg = Message()
         msg.timestamp = float(cols[1]) / 1000 + self._start_time
         msg.arbitration_id = int(arbit_id, 16)
         msg.is_extended_id = len(arbit_id) > 4
-        msg.channel = int(cols[2])
+        msg.channel = _bus_to_channel(cols[2])
         msg.dlc = int(cols[6])
         if len(cols) > 7 and cols[7] == "RTR":
             msg.is_remote_frame = True
@@ -190,35 +192,34 @@ class TRCReader(TextIOMessageReader):
         msg.is_rx = cols[3] == "Rx"
         return msg
 
-    def _parse_msg_v2_x(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_msg_v2_x(self, cols: tuple[str, ...]) -> Message | None:
         type_ = cols[self.columns["T"]]
         bus = self.columns.get("B", None)
 
+        msg = Message()
+        msg.is_fd = type_ in {"FD", "FB", "FE", "BI"}
         if "l" in self.columns:
-            length = int(cols[self.columns["l"]])
-            dlc = len2dlc(length)
+            msg.dlc = int(cols[self.columns["l"]])
         elif "L" in self.columns:
             dlc = int(cols[self.columns["L"]])
+            msg.dlc = dlc2len(dlc) if msg.is_fd and 0 <= dlc <= 15 else dlc
         else:
             raise ValueError("No length/dlc columns present.")
 
-        msg = Message()
         msg.timestamp = float(cols[self.columns["O"]]) / 1000 + self._start_time
         msg.arbitration_id = int(cols[self.columns["I"]], 16)
         msg.is_extended_id = len(cols[self.columns["I"]]) > 4
-        msg.channel = int(cols[bus]) if bus is not None else 1
-        msg.dlc = dlc
+        msg.channel = _bus_to_channel(cols[bus]) if bus is not None else 0
         msg.is_remote_frame = type_ in {"RR"}
-        if dlc and not msg.is_remote_frame:
+        if msg.dlc and not msg.is_remote_frame:
             msg.data = bytearray.fromhex(cols[self.columns["D"]])
         msg.is_rx = cols[self.columns["d"]] == "Rx"
-        msg.is_fd = type_ in {"FD", "FB", "FE", "BI"}
-        msg.bitrate_switch = type_ in {"FB", "FE"}
+        msg.bitrate_switch = type_ in {"FB", "BI"}
         msg.error_state_indicator = type_ in {"FE", "BI"}
 
         return msg
 
-    def _parse_cols_v1_1(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_cols_v1_1(self, cols: tuple[str, ...]) -> Message | None:
         dtype = cols[2]
         if dtype in ("Tx", "Rx"):
             return self._parse_msg_v1_1(cols)
@@ -226,7 +227,7 @@ class TRCReader(TextIOMessageReader):
             logger.info("TRCReader: Unsupported type '%s'", dtype)
             return None
 
-    def _parse_cols_v1_3(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_cols_v1_3(self, cols: tuple[str, ...]) -> Message | None:
         dtype = cols[3]
         if dtype in ("Tx", "Rx"):
             return self._parse_msg_v1_3(cols)
@@ -234,7 +235,7 @@ class TRCReader(TextIOMessageReader):
             logger.info("TRCReader: Unsupported type '%s'", dtype)
             return None
 
-    def _parse_cols_v2_x(self, cols: tuple[str, ...]) -> Optional[Message]:
+    def _parse_cols_v2_x(self, cols: tuple[str, ...]) -> Message | None:
         dtype = cols[self.columns["T"]]
         if dtype in {"DT", "FD", "FB", "FE", "BI", "RR"}:
             return self._parse_msg_v2_x(cols)
@@ -242,7 +243,7 @@ class TRCReader(TextIOMessageReader):
             logger.info("TRCReader: Unsupported type '%s'", dtype)
             return None
 
-    def _parse_line(self, line: str) -> Optional[Message]:
+    def _parse_line(self, line: str) -> Message | None:
         logger.debug("TRCReader: Parse '%s'", line)
         try:
             cols = tuple(line.split(maxsplit=self._num_columns))
@@ -286,13 +287,14 @@ class TRCWriter(TextIOMessageWriter):
     """
 
     FORMAT_MESSAGE = (
-        "{msgnr:>7} {time:13.3f} DT {channel:>2} {id:>8} {dir:>2} -  {dlc:<4} {data}"
+        "{msgnr:>7} {time:13.3f} {type} {channel:>2} {id:>8} {dir:>2} -  "
+        "{dlc:<4} {data}"
     )
     FORMAT_MESSAGE_V1_0 = "{msgnr:>6}) {time:7.0f} {id:>8} {dlc:<1} {data}"
 
     def __init__(
         self,
-        file: Union[StringPathLike, TextIO, TextIOWrapper],
+        file: StringPathLike | TextIO | TextIOWrapper,
         channel: int = 1,
         **kwargs: Any,
     ) -> None:
@@ -314,7 +316,7 @@ class TRCWriter(TextIOMessageWriter):
         self.filepath = os.path.abspath(self.file.name)
         self.header_written = False
         self.msgnr = 0
-        self.first_timestamp: Optional[float] = None
+        self.first_timestamp: float | None = None
         self.file_version = TRCFileVersion.V2_1
         self._msg_fmt_string = self.FORMAT_MESSAGE_V1_0
         self._format_message = self._format_message_init
@@ -341,9 +343,7 @@ class TRCWriter(TextIOMessageWriter):
         self.file.writelines(line + "\n" for line in lines)
 
     def _write_header_v2_1(self, start_time: datetime) -> None:
-        header_time = start_time - datetime(
-            year=1899, month=12, day=30, tzinfo=timezone.utc
-        )
+        header_time = start_time - datetime(year=1899, month=12, day=30, tzinfo=UTC)
         lines = [
             ";$FILEVERSION=2.1",
             f";$STARTTIME={header_time/timedelta(days=1)}",
@@ -372,20 +372,35 @@ class TRCWriter(TextIOMessageWriter):
         else:
             arb_id = f"{msg.arbitration_id:04X}"
 
-        data = [f"{byte:02X}" for byte in msg.data]
+        if msg.is_remote_frame:
+            # version 1.0 marks a remote frame in the data column, 2.1 by its type
+            data = "RTR" if self.file_version == TRCFileVersion.V1_0 else ""
+        else:
+            data = " ".join(f"{byte:02X}" for byte in msg.data)
 
         if self.first_timestamp is None:
             raise ValueError
         serialized = self._msg_fmt_string.format(
             msgnr=self.msgnr,
             time=(msg.timestamp - self.first_timestamp) * 1000,
+            type=self._message_type(msg),
             channel=channel,
             id=arb_id,
             dir="Rx" if msg.is_rx else "Tx",
-            dlc=msg.dlc,
-            data=" ".join(data),
+            dlc=len2dlc(msg.dlc) if msg.is_fd else msg.dlc,
+            data=data,
         )
         return serialized
+
+    @staticmethod
+    def _message_type(msg: Message) -> str:
+        if msg.is_remote_frame:
+            return "RR"
+        if not msg.is_fd:
+            return "DT"
+        if msg.bitrate_switch:
+            return "BI" if msg.error_state_indicator else "FB"
+        return "FE" if msg.error_state_indicator else "FD"
 
     def _format_message_init(self, msg: Message, channel: int) -> str:
         if self.file_version == TRCFileVersion.V1_0:
@@ -401,7 +416,7 @@ class TRCWriter(TextIOMessageWriter):
 
     def write_header(self, timestamp: float) -> None:
         # write start of file header
-        start_time = datetime.fromtimestamp(timestamp, timezone.utc)
+        start_time = datetime.fromtimestamp(timestamp, UTC)
 
         if self.file_version == TRCFileVersion.V1_0:
             self._write_header_v1_0(start_time)
@@ -418,15 +433,12 @@ class TRCWriter(TextIOMessageWriter):
         self.file.write(message + "\n")
 
     def on_message_received(self, msg: Message) -> None:
-        if self.first_timestamp is None:
-            self.first_timestamp = msg.timestamp
-
         if msg.is_error_frame:
             logger.warning("TRCWriter: Logging error frames is not implemented")
             return
 
-        if msg.is_remote_frame:
-            logger.warning("TRCWriter: Logging remote frames is not implemented")
+        if msg.is_fd and self.file_version == TRCFileVersion.V1_0:
+            logger.warning("TRCWriter: CAN FD cannot be logged in file version 1.0")
             return
 
         channel = channel2int(msg.channel)
@@ -436,9 +448,9 @@ class TRCWriter(TextIOMessageWriter):
             # Many interfaces start channel numbering at 0 which is invalid
             channel += 1
 
-        if msg.is_fd:
-            logger.warning("TRCWriter: Logging CAN FD is not implemented")
-            return
+        # the first written message also sets $STARTTIME
+        if self.first_timestamp is None:
+            self.first_timestamp = msg.timestamp
 
         serialized = self._format_message(msg, channel)
         self.msgnr += 1

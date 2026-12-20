@@ -2017,6 +2017,11 @@ from .claim_ads_word_press_site_body import ClaimAdsWordPressSiteBody
 from .claim_ads_word_press_site_response_201 import ClaimAdsWordPressSiteResponse201
 from .claim_compute_trial_credit_request import ClaimComputeTrialCreditRequest
 from .claim_connector_backup_job_body import ClaimConnectorBackupJobBody
+from .claim_connector_malware_scan_body import ClaimConnectorMalwareScanBody
+from .claim_connector_malware_scan_response_200 import ClaimConnectorMalwareScanResponse200
+from .claim_connector_malware_scan_response_200_signatures_item import (
+    ClaimConnectorMalwareScanResponse200SignaturesItem,
+)
 from .claim_connector_pairing_body import ClaimConnectorPairingBody
 from .claim_connector_pairing_response_201 import ClaimConnectorPairingResponse201
 from .claim_media_offload_pairing_body import ClaimMediaOffloadPairingBody
@@ -2160,6 +2165,7 @@ from .compute_image_os_family import ComputeImageOsFamily
 from .compute_install_media import ComputeInstallMedia
 from .compute_limits import ComputeLimits
 from .compute_line_config import ComputeLineConfig
+from .compute_line_config_architecture import ComputeLineConfigArchitecture
 from .compute_line_config_blueprint import ComputeLineConfigBlueprint
 from .compute_line_config_management import ComputeLineConfigManagement
 from .compute_move_floating_ip_request import ComputeMoveFloatingIpRequest
@@ -2211,6 +2217,11 @@ from .compute_server_billing_mode import ComputeServerBillingMode
 from .compute_server_blueprint import ComputeServerBlueprint
 from .compute_server_cancel_request import ComputeServerCancelRequest
 from .compute_server_capacity import ComputeServerCapacity
+from .compute_server_certificates import ComputeServerCertificates
+from .compute_server_certificates_counts import ComputeServerCertificatesCounts
+from .compute_server_certificates_reason import ComputeServerCertificatesReason
+from .compute_server_certificates_sites_item import ComputeServerCertificatesSitesItem
+from .compute_server_certificates_sites_item_state import ComputeServerCertificatesSitesItemState
 from .compute_server_cluster_role import ComputeServerClusterRole
 from .compute_server_console import ComputeServerConsole
 from .compute_server_console_kind import ComputeServerConsoleKind
@@ -2289,6 +2300,7 @@ from .compute_server_overage import ComputeServerOverage
 from .compute_server_overage_price_per_tb_type_0 import ComputeServerOveragePricePerTbType0
 from .compute_server_panel_state import ComputeServerPanelState
 from .compute_server_php import ComputeServerPhp
+from .compute_server_php_default_update import ComputeServerPhpDefaultUpdate
 from .compute_server_php_reason_type_1 import ComputeServerPhpReasonType1
 from .compute_server_php_reason_type_2_type_1 import ComputeServerPhpReasonType2Type1
 from .compute_server_php_reason_type_3_type_1 import ComputeServerPhpReasonType3Type1
@@ -2337,6 +2349,7 @@ from .compute_server_sites_licence_offer_type_0 import ComputeServerSitesLicence
 from .compute_server_sites_php_versions_by_line import ComputeServerSitesPhpVersionsByLine
 from .compute_server_snapshot import ComputeServerSnapshot
 from .compute_server_snapshots import ComputeServerSnapshots
+from .compute_server_snapshots_estimate_type_0 import ComputeServerSnapshotsEstimateType0
 from .compute_server_software import ComputeServerSoftware
 from .compute_server_software_list import ComputeServerSoftwareList
 from .compute_server_ssh_key_add import ComputeServerSshKeyAdd
@@ -2477,6 +2490,8 @@ from .contact_marketplace_freelancer_response_201 import ContactMarketplaceFreel
 from .container_abuse_state import ContainerAbuseState
 from .container_abuse_state_state import ContainerAbuseStateState
 from .container_app import ContainerApp
+from .container_app_crash_type_0 import ContainerAppCrashType0
+from .container_app_crash_type_0_kind import ContainerAppCrashType0Kind
 from .container_app_create import ContainerAppCreate
 from .container_app_create_env import ContainerAppCreateEnv
 from .container_app_create_plan import ContainerAppCreatePlan
@@ -2487,6 +2502,7 @@ from .container_app_status import ContainerAppStatus
 from .container_app_update import ContainerAppUpdate
 from .container_app_update_env import ContainerAppUpdateEnv
 from .container_build import ContainerBuild
+from .container_build_failure_code import ContainerBuildFailureCode
 from .container_build_status import ContainerBuildStatus
 from .container_logs import ContainerLogs
 from .container_logs_pods_item import ContainerLogsPodsItem
@@ -2659,6 +2675,7 @@ from .create_social_approval_link_body import CreateSocialApprovalLinkBody
 from .create_social_inbound_hook_body import CreateSocialInboundHookBody
 from .create_social_inbound_hook_body_mode import CreateSocialInboundHookBodyMode
 from .create_social_video_body import CreateSocialVideoBody
+from .create_social_video_body_aspect import CreateSocialVideoBodyAspect
 from .credential_field import CredentialField
 from .credits_offer import CreditsOffer
 from .crypto_auto_renew_request import CryptoAutoRenewRequest
@@ -2689,6 +2706,12 @@ from .decide_social_post_approval_body_action import DecideSocialPostApprovalBod
 from .decline_ads_geo_holdout_response_200 import DeclineAdsGeoHoldoutResponse200
 from .decline_public_proposal_body import DeclinePublicProposalBody
 from .default_registrant_envelope import DefaultRegistrantEnvelope
+from .deindex_isolation import DeindexIsolation
+from .deindex_isolation_diagnosis import DeindexIsolationDiagnosis
+from .deindex_isolation_list import DeindexIsolationList
+from .deindex_isolation_state import DeindexIsolationState
+from .deindex_responder import DeindexResponder
+from .deindex_responder_update import DeindexResponderUpdate
 from .delegated_access_revoke import DelegatedAccessRevoke
 from .delegated_access_revoke_result import DelegatedAccessRevokeResult
 from .delegated_access_set import DelegatedAccessSet
@@ -2910,6 +2933,7 @@ from .domain_watch_mute import DomainWatchMute
 from .domain_watch_page import DomainWatchPage
 from .domain_watch_source import DomainWatchSource
 from .downgrade_site_quota_resource_resource import DowngradeSiteQuotaResourceResource
+from .download_app_sumo_pro_plugin_slug import DownloadAppSumoProPluginSlug
 from .download_partner_licensed_plugin_package_plugin import DownloadPartnerLicensedPluginPackagePlugin
 from .download_partner_plugin_package_plugin import DownloadPartnerPluginPackagePlugin
 from .draft_site_mode_page_body import DraftSiteModePageBody
@@ -3270,6 +3294,11 @@ from .external_backup_connection_channel_type_1 import ExternalBackupConnectionC
 from .external_backup_data_path import ExternalBackupDataPath
 from .external_backup_restore_test import ExternalBackupRestoreTest
 from .external_backup_restore_test_outcome import ExternalBackupRestoreTestOutcome
+from .external_malware_scan import ExternalMalwareScan
+from .external_malware_scan_findings_item import ExternalMalwareScanFindingsItem
+from .external_malware_scan_status_type_1 import ExternalMalwareScanStatusType1
+from .external_malware_scan_status_type_2_type_1 import ExternalMalwareScanStatusType2Type1
+from .external_malware_scan_status_type_3_type_1 import ExternalMalwareScanStatusType3Type1
 from .external_shop_check import ExternalShopCheck
 from .external_shop_check_list import ExternalShopCheckList
 from .external_shop_check_state import ExternalShopCheckState
@@ -4046,6 +4075,7 @@ from .list_container_builds_response_200 import ListContainerBuildsResponse200
 from .list_container_releases_response_200 import ListContainerReleasesResponse200
 from .list_content_targets_cms import ListContentTargetsCms
 from .list_content_targets_suitability import ListContentTargetsSuitability
+from .list_deindex_isolations_state import ListDeindexIsolationsState
 from .list_delegated_access_response_200 import ListDelegatedAccessResponse200
 from .list_deployable_plans_response_200 import ListDeployablePlansResponse200
 from .list_dns_records_not_hosted import ListDnsRecordsNotHosted
@@ -4790,6 +4820,10 @@ from .notification_phone_state_channels_item_channel import NotificationPhoneSta
 from .notification_phone_state_event_groups import NotificationPhoneStateEventGroups
 from .notification_phone_state_events_by_topic import NotificationPhoneStateEventsByTopic
 from .notification_preference import NotificationPreference
+from .notification_webhook_payload import NotificationWebhookPayload
+from .notification_webhook_payload_data import NotificationWebhookPayloadData
+from .notification_webhook_payload_topic import NotificationWebhookPayloadTopic
+from .notification_webhook_payload_type import NotificationWebhookPayloadType
 from .notify_seo_indexing_body import NotifySeoIndexingBody
 from .notify_seo_indexing_body_type import NotifySeoIndexingBodyType
 from .notify_seo_indexing_response_200 import NotifySeoIndexingResponse200
@@ -4848,6 +4882,7 @@ from .order_card_payment_start_intent_kind import OrderCardPaymentStartIntentKin
 from .order_card_payment_start_rail import OrderCardPaymentStartRail
 from .order_card_payment_start_status import OrderCardPaymentStartStatus
 from .order_compute_server_request import OrderComputeServerRequest
+from .order_compute_server_request_architecture import OrderComputeServerRequestArchitecture
 from .order_compute_server_request_blueprint import OrderComputeServerRequestBlueprint
 from .order_compute_server_request_management import OrderComputeServerRequestManagement
 from .order_config import OrderConfig
@@ -5832,6 +5867,10 @@ from .repo_branch import RepoBranch
 from .report_connected_server_body import ReportConnectedServerBody
 from .report_connected_server_response_200 import ReportConnectedServerResponse200
 from .report_connected_server_response_200_data import ReportConnectedServerResponse200Data
+from .report_connector_malware_scan_body import ReportConnectorMalwareScanBody
+from .report_connector_malware_scan_body_findings_item import ReportConnectorMalwareScanBodyFindingsItem
+from .report_connector_malware_scan_response_200 import ReportConnectorMalwareScanResponse200
+from .report_connector_malware_scan_response_200_status import ReportConnectorMalwareScanResponse200Status
 from .report_managed_care_body import ReportManagedCareBody
 from .report_managed_care_response_200 import ReportManagedCareResponse200
 from .report_managed_care_response_200_data import ReportManagedCareResponse200Data
@@ -5845,6 +5884,9 @@ from .report_schedule_page import ReportSchedulePage
 from .report_trial_guest_body import ReportTrialGuestBody
 from .report_trial_guest_response_200 import ReportTrialGuestResponse200
 from .report_trial_guest_response_200_data import ReportTrialGuestResponse200Data
+from .report_zinn_hub_moz_usage_body import ReportZinnHubMozUsageBody
+from .report_zinn_hub_moz_usage_response_200 import ReportZinnHubMozUsageResponse200
+from .report_zinn_hub_moz_usage_response_200_project import ReportZinnHubMozUsageResponse200Project
 from .request_connected_server_panel_body import RequestConnectedServerPanelBody
 from .request_container_abuse_review_body import RequestContainerAbuseReviewBody
 from .request_domain_vetting_bulk_body import RequestDomainVettingBulkBody
@@ -5892,7 +5934,9 @@ from .reseller_brand_write_palette import ResellerBrandWritePalette
 from .reseller_client import ResellerClient
 from .reseller_client_counts import ResellerClientCounts
 from .reseller_client_extra_order import ResellerClientExtraOrder
+from .reseller_client_extra_order_billed_to import ResellerClientExtraOrderBilledTo
 from .reseller_client_extra_purchase import ResellerClientExtraPurchase
+from .reseller_client_extra_purchase_billed_to import ResellerClientExtraPurchaseBilledTo
 from .reseller_client_owed_item import ResellerClientOwedItem
 from .reseller_client_page import ResellerClientPage
 from .reseller_client_plan import ResellerClientPlan
@@ -5949,6 +5993,8 @@ from .reseller_line_list import ResellerLineList
 from .reseller_line_write import ResellerLineWrite
 from .reseller_mail_brand import ResellerMailBrand
 from .reseller_mail_brand_input import ResellerMailBrandInput
+from .reseller_mail_brand_tls_hosts_item import ResellerMailBrandTlsHostsItem
+from .reseller_mail_brand_tls_hosts_item_state import ResellerMailBrandTlsHostsItemState
 from .reseller_nameserver_glue import ResellerNameserverGlue
 from .reseller_nameserver_glue_type import ResellerNameserverGlueType
 from .reseller_nameservers import ResellerNameservers
@@ -6214,6 +6260,10 @@ from .seo_autopilot_plan_bindings import SeoAutopilotPlanBindings
 from .seo_autopilot_plan_granted_plan_type_1 import SeoAutopilotPlanGrantedPlanType1
 from .seo_autopilot_plan_granted_plan_type_2_type_1 import SeoAutopilotPlanGrantedPlanType2Type1
 from .seo_autopilot_plan_granted_plan_type_3_type_1 import SeoAutopilotPlanGrantedPlanType3Type1
+from .seo_autopilot_progress import SeoAutopilotProgress
+from .seo_autopilot_progress_cycle_type_0 import SeoAutopilotProgressCycleType0
+from .seo_autopilot_progress_day import SeoAutopilotProgressDay
+from .seo_autopilot_progress_totals import SeoAutopilotProgressTotals
 from .seo_autopilot_report import SeoAutopilotReport
 from .seo_autopilot_report_ai_mentions_item import SeoAutopilotReportAiMentionsItem
 from .seo_autopilot_report_ai_mentions_item_engines_item import SeoAutopilotReportAiMentionsItemEnginesItem
@@ -7193,6 +7243,9 @@ from .site_lve_state_upgrade_limits_reason import SiteLveStateUpgradeLimitsReaso
 from .site_lve_state_upgrade_offers_item import SiteLveStateUpgradeOffersItem
 from .site_lve_state_upgrade_offers_item_tier import SiteLveStateUpgradeOffersItemTier
 from .site_lve_state_upgrade_plan_tier import SiteLveStateUpgradePlanTier
+from .site_mail_sender_switch import SiteMailSenderSwitch
+from .site_mail_sender_switch_mode import SiteMailSenderSwitchMode
+from .site_mail_sender_switch_update import SiteMailSenderSwitchUpdate
 from .site_mail_smtp import SiteMailSmtp
 from .site_mail_smtp_port import SiteMailSmtpPort
 from .site_mail_smtp_status import SiteMailSmtpStatus
@@ -7833,6 +7886,7 @@ from .social_variant_create import SocialVariantCreate
 from .social_variant_create_delete_after_hours import SocialVariantCreateDeleteAfterHours
 from .social_variant_update import SocialVariantUpdate
 from .social_video import SocialVideo
+from .social_video_aspect import SocialVideoAspect
 from .social_video_status import SocialVideoStatus
 from .social_videos import SocialVideos
 from .social_webhook_endpoint import SocialWebhookEndpoint
@@ -8453,6 +8507,9 @@ from .upsert_synced_listing_project import UpsertSyncedListingProject
 from .uptime_alert_routing import UptimeAlertRouting
 from .uptime_allowance import UptimeAllowance
 from .uptime_escalation import UptimeEscalation
+from .uptime_heartbeat import UptimeHeartbeat
+from .uptime_heartbeat_create import UptimeHeartbeatCreate
+from .uptime_heartbeat_ping import UptimeHeartbeatPing
 from .uptime_history_point import UptimeHistoryPoint
 from .uptime_incident import UptimeIncident
 from .uptime_incident_reason import UptimeIncidentReason
@@ -8469,11 +8526,23 @@ from .uptime_migration_offer import UptimeMigrationOffer
 from .uptime_migration_offer_reason import UptimeMigrationOfferReason
 from .uptime_monitor import UptimeMonitor
 from .uptime_monitor_create import UptimeMonitorCreate
+from .uptime_monitor_create_http_method import UptimeMonitorCreateHttpMethod
+from .uptime_monitor_create_kind import UptimeMonitorCreateKind
+from .uptime_monitor_create_record_type import UptimeMonitorCreateRecordType
+from .uptime_monitor_create_request_headers_item import UptimeMonitorCreateRequestHeadersItem
 from .uptime_monitor_detail import UptimeMonitorDetail
+from .uptime_monitor_domain_expiry_type_0 import UptimeMonitorDomainExpiryType0
 from .uptime_monitor_down_reason import UptimeMonitorDownReason
+from .uptime_monitor_http_method import UptimeMonitorHttpMethod
+from .uptime_monitor_kind import UptimeMonitorKind
 from .uptime_monitor_list import UptimeMonitorList
+from .uptime_monitor_request_headers_item import UptimeMonitorRequestHeadersItem
 from .uptime_monitor_state import UptimeMonitorState
+from .uptime_monitor_target_type_0 import UptimeMonitorTargetType0
+from .uptime_monitor_target_type_0_record_type import UptimeMonitorTargetType0RecordType
 from .uptime_monitor_update import UptimeMonitorUpdate
+from .uptime_monitor_update_http_method import UptimeMonitorUpdateHttpMethod
+from .uptime_monitor_update_request_headers_item import UptimeMonitorUpdateRequestHeadersItem
 from .uptime_summary import UptimeSummary
 from .uptime_vitals_point import UptimeVitalsPoint
 from .uptime_vitals_point_source import UptimeVitalsPointSource
@@ -10703,6 +10772,9 @@ __all__ = (
     "ClaimAdsWordPressSiteResponse201",
     "ClaimComputeTrialCreditRequest",
     "ClaimConnectorBackupJobBody",
+    "ClaimConnectorMalwareScanBody",
+    "ClaimConnectorMalwareScanResponse200",
+    "ClaimConnectorMalwareScanResponse200SignaturesItem",
     "ClaimConnectorPairingBody",
     "ClaimConnectorPairingResponse201",
     "ClaimMediaOffloadPairingBody",
@@ -10846,6 +10918,7 @@ __all__ = (
     "ComputeInstallMedia",
     "ComputeLimits",
     "ComputeLineConfig",
+    "ComputeLineConfigArchitecture",
     "ComputeLineConfigBlueprint",
     "ComputeLineConfigManagement",
     "ComputeMoveFloatingIpRequest",
@@ -10897,6 +10970,11 @@ __all__ = (
     "ComputeServerBlueprint",
     "ComputeServerCancelRequest",
     "ComputeServerCapacity",
+    "ComputeServerCertificates",
+    "ComputeServerCertificatesCounts",
+    "ComputeServerCertificatesReason",
+    "ComputeServerCertificatesSitesItem",
+    "ComputeServerCertificatesSitesItemState",
     "ComputeServerClusterRole",
     "ComputeServerConsole",
     "ComputeServerConsoleKind",
@@ -10971,6 +11049,7 @@ __all__ = (
     "ComputeServerOveragePricePerTbType0",
     "ComputeServerPanelState",
     "ComputeServerPhp",
+    "ComputeServerPhpDefaultUpdate",
     "ComputeServerPhpReasonType1",
     "ComputeServerPhpReasonType2Type1",
     "ComputeServerPhpReasonType3Type1",
@@ -11017,6 +11096,7 @@ __all__ = (
     "ComputeServerSitesPhpVersionsByLine",
     "ComputeServerSnapshot",
     "ComputeServerSnapshots",
+    "ComputeServerSnapshotsEstimateType0",
     "ComputeServerSoftware",
     "ComputeServerSoftwareList",
     "ComputeServerSshKeyAdd",
@@ -11157,6 +11237,8 @@ __all__ = (
     "ContainerAbuseState",
     "ContainerAbuseStateState",
     "ContainerApp",
+    "ContainerAppCrashType0",
+    "ContainerAppCrashType0Kind",
     "ContainerAppCreate",
     "ContainerAppCreateEnv",
     "ContainerAppCreatePlan",
@@ -11167,6 +11249,7 @@ __all__ = (
     "ContainerAppUpdate",
     "ContainerAppUpdateEnv",
     "ContainerBuild",
+    "ContainerBuildFailureCode",
     "ContainerBuildStatus",
     "ContainerLogs",
     "ContainerLogsPodsItem",
@@ -11337,6 +11420,7 @@ __all__ = (
     "CreateSocialInboundHookBody",
     "CreateSocialInboundHookBodyMode",
     "CreateSocialVideoBody",
+    "CreateSocialVideoBodyAspect",
     "CredentialField",
     "CreditsOffer",
     "CryptoAutoRenewRequest",
@@ -11363,6 +11447,12 @@ __all__ = (
     "DeclineAdsGeoHoldoutResponse200",
     "DeclinePublicProposalBody",
     "DefaultRegistrantEnvelope",
+    "DeindexIsolation",
+    "DeindexIsolationDiagnosis",
+    "DeindexIsolationList",
+    "DeindexIsolationState",
+    "DeindexResponder",
+    "DeindexResponderUpdate",
     "DelegatedAccessRevoke",
     "DelegatedAccessRevokeResult",
     "DelegatedAccessSet",
@@ -11584,6 +11674,7 @@ __all__ = (
     "DomainWatchPage",
     "DomainWatchSource",
     "DowngradeSiteQuotaResourceResource",
+    "DownloadAppSumoProPluginSlug",
     "DownloadPartnerLicensedPluginPackagePlugin",
     "DownloadPartnerPluginPackagePlugin",
     "DraftSiteModePageBody",
@@ -11934,6 +12025,11 @@ __all__ = (
     "ExternalBackupDataPath",
     "ExternalBackupRestoreTest",
     "ExternalBackupRestoreTestOutcome",
+    "ExternalMalwareScan",
+    "ExternalMalwareScanFindingsItem",
+    "ExternalMalwareScanStatusType1",
+    "ExternalMalwareScanStatusType2Type1",
+    "ExternalMalwareScanStatusType3Type1",
     "ExternalShopCheck",
     "ExternalShopCheckList",
     "ExternalShopCheckState",
@@ -12646,6 +12742,7 @@ __all__ = (
     "ListContainerReleasesResponse200",
     "ListContentTargetsCms",
     "ListContentTargetsSuitability",
+    "ListDeindexIsolationsState",
     "ListDelegatedAccessResponse200",
     "ListDeployablePlansResponse200",
     "ListDnsRecordsNotHosted",
@@ -13338,6 +13435,10 @@ __all__ = (
     "NotificationPhoneStateEventGroups",
     "NotificationPhoneStateEventsByTopic",
     "NotificationPreference",
+    "NotificationWebhookPayload",
+    "NotificationWebhookPayloadData",
+    "NotificationWebhookPayloadTopic",
+    "NotificationWebhookPayloadType",
     "NotifySeoIndexingBody",
     "NotifySeoIndexingBodyType",
     "NotifySeoIndexingResponse200",
@@ -13392,6 +13493,7 @@ __all__ = (
     "OrderCardPaymentStartRail",
     "OrderCardPaymentStartStatus",
     "OrderComputeServerRequest",
+    "OrderComputeServerRequestArchitecture",
     "OrderComputeServerRequestBlueprint",
     "OrderComputeServerRequestManagement",
     "OrderConfig",
@@ -14328,6 +14430,10 @@ __all__ = (
     "ReportConnectedServerBody",
     "ReportConnectedServerResponse200",
     "ReportConnectedServerResponse200Data",
+    "ReportConnectorMalwareScanBody",
+    "ReportConnectorMalwareScanBodyFindingsItem",
+    "ReportConnectorMalwareScanResponse200",
+    "ReportConnectorMalwareScanResponse200Status",
     "ReportManagedCareBody",
     "ReportManagedCareResponse200",
     "ReportManagedCareResponse200Data",
@@ -14341,6 +14447,9 @@ __all__ = (
     "ReportTrialGuestBody",
     "ReportTrialGuestResponse200",
     "ReportTrialGuestResponse200Data",
+    "ReportZinnHubMozUsageBody",
+    "ReportZinnHubMozUsageResponse200",
+    "ReportZinnHubMozUsageResponse200Project",
     "RequestConnectedServerPanelBody",
     "RequestContainerAbuseReviewBody",
     "RequestDomainVettingBulkBody",
@@ -14384,7 +14493,9 @@ __all__ = (
     "ResellerClient",
     "ResellerClientCounts",
     "ResellerClientExtraOrder",
+    "ResellerClientExtraOrderBilledTo",
     "ResellerClientExtraPurchase",
+    "ResellerClientExtraPurchaseBilledTo",
     "ResellerClientOwedItem",
     "ResellerClientPage",
     "ResellerClientPlan",
@@ -14441,6 +14552,8 @@ __all__ = (
     "ResellerLineWrite",
     "ResellerMailBrand",
     "ResellerMailBrandInput",
+    "ResellerMailBrandTlsHostsItem",
+    "ResellerMailBrandTlsHostsItemState",
     "ResellerNameserverGlue",
     "ResellerNameserverGlueType",
     "ResellerNameservers",
@@ -14702,6 +14815,10 @@ __all__ = (
     "SeoAutopilotPlanGrantedPlanType1",
     "SeoAutopilotPlanGrantedPlanType2Type1",
     "SeoAutopilotPlanGrantedPlanType3Type1",
+    "SeoAutopilotProgress",
+    "SeoAutopilotProgressCycleType0",
+    "SeoAutopilotProgressDay",
+    "SeoAutopilotProgressTotals",
     "SeoAutopilotReport",
     "SeoAutopilotReportAiMentionsItem",
     "SeoAutopilotReportAiMentionsItemEnginesItem",
@@ -15645,6 +15762,9 @@ __all__ = (
     "SiteLveStateUpgradeOffersItem",
     "SiteLveStateUpgradeOffersItemTier",
     "SiteLveStateUpgradePlanTier",
+    "SiteMailSenderSwitch",
+    "SiteMailSenderSwitchMode",
+    "SiteMailSenderSwitchUpdate",
     "SiteMailSmtp",
     "SiteMailSmtpPort",
     "SiteMailSmtpStatus",
@@ -16285,6 +16405,7 @@ __all__ = (
     "SocialVariantCreateDeleteAfterHours",
     "SocialVariantUpdate",
     "SocialVideo",
+    "SocialVideoAspect",
     "SocialVideos",
     "SocialVideoStatus",
     "SocialWebhookEndpoint",
@@ -16895,6 +17016,9 @@ __all__ = (
     "UptimeAlertRouting",
     "UptimeAllowance",
     "UptimeEscalation",
+    "UptimeHeartbeat",
+    "UptimeHeartbeatCreate",
+    "UptimeHeartbeatPing",
     "UptimeHistoryPoint",
     "UptimeIncident",
     "UptimeIncidentReason",
@@ -16911,11 +17035,23 @@ __all__ = (
     "UptimeMigrationOfferReason",
     "UptimeMonitor",
     "UptimeMonitorCreate",
+    "UptimeMonitorCreateHttpMethod",
+    "UptimeMonitorCreateKind",
+    "UptimeMonitorCreateRecordType",
+    "UptimeMonitorCreateRequestHeadersItem",
     "UptimeMonitorDetail",
+    "UptimeMonitorDomainExpiryType0",
     "UptimeMonitorDownReason",
+    "UptimeMonitorHttpMethod",
+    "UptimeMonitorKind",
     "UptimeMonitorList",
+    "UptimeMonitorRequestHeadersItem",
     "UptimeMonitorState",
+    "UptimeMonitorTargetType0",
+    "UptimeMonitorTargetType0RecordType",
     "UptimeMonitorUpdate",
+    "UptimeMonitorUpdateHttpMethod",
+    "UptimeMonitorUpdateRequestHeadersItem",
     "UptimeSummary",
     "UptimeVitalsPoint",
     "UptimeVitalsPointSource",

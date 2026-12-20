@@ -1004,7 +1004,7 @@ pub(crate) fn file_column_problem(
             return Some(format!(
                 "the table has no {column} column, so {} cannot {missing}; {}",
                 spec.strategy,
-                column_fix(spec, request.live)
+                column_fix(spec, request.live, true)
             ));
         }
     }
@@ -1127,6 +1127,14 @@ pub(crate) async fn merge_ledger(
     if request.options.reload && spec.strategy != WriteStrategy::Merge {
         return Ok(Err(format!(
             "--reload rebuilds only a merge's table in file order, so it would {what} every file in one commit and lose their order; drop the table and load again to {what} every file anew"
+        )));
+    }
+    if request.options.reload
+        && request.live.is_some()
+        && sql_adapter(spec.warehouse).keeps_tables()
+    {
+        return Ok(Err(format!(
+            "--reload of a merge files table rebuilds it in file order, and SQLLoad never drops and recreates a Postgres table, so it would {what} every file again into the rows the table holds; empty the table and load again to {what} every file anew"
         )));
     }
     if request.options.reload && spec.unnest != Unnest::None {

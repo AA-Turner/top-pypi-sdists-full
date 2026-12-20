@@ -136,10 +136,11 @@ class PreferGroupedSettings(ProjectRule):
         namespaces = self._namespaces(contracts, model)
         findings: list[Diagnostic] = []
         for prefix, members in groups.items():
-            if _already_grouped(prefix, fields, namespaces, nested_fields=nested_fields):
-                continue
-            first = next(iter(members.values()))
-            if context.suppressions.is_suppressed(first.lineno, self.code):
+            if (
+                _already_grouped(prefix, fields, namespaces, nested_fields=nested_fields)
+                or (first := next(iter(members.values()), None)) is None
+                or context.suppressions.is_suppressed(first.lineno, self.code)
+            ):
                 continue
             names = ", ".join(f"`{name}`" for name in members)
             findings.append(
@@ -196,7 +197,13 @@ def _nested_ownership_index(contracts: DeclaredContracts) -> dict[tuple[Path, st
     ownership: dict[tuple[Path, str], set[str]] = defaultdict(set)
     for source in contracts.project.source_snapshot().units:
         unit = contracts.project.unit(source.key)
-        if unit is None or unit.tree is None or is_test_path(unit.path) or is_generated(unit.path, unit.source):
+        if (
+            unit is None
+            or is_test_path(unit.path)
+            or "class" not in unit.source
+            or unit.tree is None
+            or is_generated(unit.path, unit.source)
+        ):
             continue
         context = PythonFileContext(unit.path, unit.source)
         context.session.project = contracts.project

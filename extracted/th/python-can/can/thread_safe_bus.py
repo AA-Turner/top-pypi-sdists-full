@@ -1,12 +1,13 @@
-from contextlib import nullcontext
 from threading import RLock
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, cast
 
-from can import typechecking
-from can.bus import BusABC, BusState, CanProtocol
-from can.message import Message
-
+from . import typechecking
+from .bus import BusState, CanProtocol
 from .interface import Bus
+from .message import Message
+
+if TYPE_CHECKING:
+    from .bus import BusABC
 
 try:
     # Only raise an exception on instantiation but allow module
@@ -15,16 +16,19 @@ try:
 
     import_exc = None
 except ImportError as exc:
-    ObjectProxy = object
+    ObjectProxy = None  # type: ignore[misc,assignment]
     import_exc = exc
 
 
-class ThreadSafeBus(ObjectProxy):  # pylint: disable=abstract-method
+class ThreadSafeBus(
+    ObjectProxy
+):  # pylint: disable=abstract-method  # type: ignore[assignment]
     """
     Contains a thread safe :class:`can.BusABC` implementation that
     wraps around an existing interface instance. All public methods
     of that base class are now safe to be called from multiple threads.
     The send and receive methods are synchronized separately.
+    Default thread-based periodic sends share the send lock.
 
     Use this as a drop-in replacement for :class:`~can.BusABC`.
 
@@ -36,13 +40,11 @@ class ThreadSafeBus(ObjectProxy):  # pylint: disable=abstract-method
         instead of :meth:`~can.BusABC.recv` directly.
     """
 
-    __wrapped__: BusABC
-
     def __init__(
         self,
-        channel: Optional[typechecking.Channel] = None,
-        interface: Optional[str] = None,
-        config_context: Optional[str] = None,
+        channel: typechecking.Channel | None = None,
+        interface: str | None = None,
+        config_context: str | None = None,
         ignore_config: bool = False,
         **kwargs: Any,
     ) -> None:
@@ -59,58 +61,71 @@ class ThreadSafeBus(ObjectProxy):  # pylint: disable=abstract-method
             )
         )
 
-        # now, BusABC.send_periodic() does not need a lock anymore, but the
-        # implementation still requires a context manager
-        self.__wrapped__._lock_send_periodic = nullcontext()  # type: ignore[assignment]
+        # store wrapped bus as a proxy-local attribute. Name it with the
+        # `_self_` prefix so wrapt won't forward it onto the wrapped object.
+        self._self_wrapped = cast(
+            "BusABC", object.__getattribute__(self, "__wrapped__")
+        )
 
         # init locks for sending and receiving separately
-        self._lock_send = RLock()
-        self._lock_recv = RLock()
+        self._self_lock_send = RLock()
+        self._self_lock_recv = RLock()
 
-    def recv(self, timeout: Optional[float] = None) -> Optional[Message]:
-        with self._lock_recv:
-            return self.__wrapped__.recv(timeout=timeout)
+        # Default periodic tasks call the wrapped backend directly, so their
+        # worker threads must share the lock used by explicit sends.
+        self._self_wrapped._lock_send_periodic = self._self_lock_send  # type: ignore[assignment]
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
-        with self._lock_send:
-            return self.__wrapped__.send(msg=msg, timeout=timeout)
+    def recv(self, timeout: float | None = None) -> Message | None:
+        with self._self_lock_recv:
+            return self._self_wrapped.recv(timeout=timeout)
 
-    # send_periodic does not need a lock, since the underlying
-    # `send` method is already synchronized
+    def send(self, msg: Message, timeout: float | None = None) -> None:
+        with self._self_lock_send:
+            return self._self_wrapped.send(msg=msg, timeout=timeout)
 
     @property
-    def filters(self) -> Optional[typechecking.CanFilters]:
-        with self._lock_recv:
-            return self.__wrapped__.filters
+    def filters(self) -> typechecking.CanFilters | None:
+        with self._self_lock_recv:
+            return self._self_wrapped.filters
 
     @filters.setter
-    def filters(self, filters: Optional[typechecking.CanFilters]) -> None:
-        with self._lock_recv:
-            self.__wrapped__.filters = filters
+    def filters(self, filters: typechecking.CanFilters | None) -> None:
+        with self._self_lock_recv:
+            self._self_wrapped.filters = filters
 
-    def set_filters(self, filters: Optional[typechecking.CanFilters] = None) -> None:
-        with self._lock_recv:
-            return self.__wrapped__.set_filters(filters=filters)
+    def set_filters(self, filters: typechecking.CanFilters | None = None) -> None:
+        with self._self_lock_recv:
+            return self._self_wrapped.set_filters(filters=filters)
 
     def flush_tx_buffer(self) -> None:
-        with self._lock_send:
-            return self.__wrapped__.flush_tx_buffer()
+        with self._self_lock_send:
+            return self._self_wrapped.flush_tx_buffer()
 
     def shutdown(self) -> None:
-        with self._lock_send, self._lock_recv:
-            return self.__wrapped__.shutdown()
+        with self._self_lock_send, self._self_lock_recv:
+            return self._self_wrapped.shutdown()
 
     @property
     def state(self) -> BusState:
-        with self._lock_send, self._lock_recv:
-            return self.__wrapped__.state
+        # Reading the state must not wait for the locks: a thread blocking in
+        # recv() holds the receive lock for its whole timeout.
+        return self._self_wrapped.state
 
     @state.setter
     def state(self, new_state: BusState) -> None:
-        with self._lock_send, self._lock_recv:
-            self.__wrapped__.state = new_state
+        with self._self_lock_send, self._self_lock_recv:
+            self._self_wrapped.state = new_state
+
+    @property
+    def listen_only(self) -> bool:
+        # like state, reading must not wait for a thread blocking in recv()
+        return self._self_wrapped.listen_only
+
+    @listen_only.setter
+    def listen_only(self, value: bool) -> None:
+        with self._self_lock_send, self._self_lock_recv:
+            self._self_wrapped.listen_only = value
 
     @property
     def protocol(self) -> CanProtocol:
-        with self._lock_send, self._lock_recv:
-            return self.__wrapped__.protocol
+        return self._self_wrapped.protocol

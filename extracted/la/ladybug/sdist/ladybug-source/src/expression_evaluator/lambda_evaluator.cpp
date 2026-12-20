@@ -1,9 +1,12 @@
 #include "expression_evaluator/lambda_evaluator.h"
 
+#include <algorithm>
 #include <cstring>
+#include <unordered_set>
 
 #include "binder/expression/lambda_expression.h"
 #include "common/exception/runtime.h"
+#include "expression_evaluator/case_evaluator.h"
 #include "expression_evaluator/expression_evaluator_visitor.h"
 #include "expression_evaluator/list_slice_info.h"
 #include "function/list/vector_list_functions.h"
@@ -155,17 +158,150 @@ static void gatherSlice(ValueVector& dst, const SelectionVector& dstSel, const V
     }
 }
 
+static std::unordered_set<std::string> subtractNestedParamNames(
+    const ListLambdaEvaluator& nestedLambda, const std::unordered_set<std::string>& paramNames) {
+    const auto& nestedParamNames = nestedLambda.getExpression()
+                                       ->getChild(1)
+                                       ->constCast<binder::LambdaExpression>()
+                                       .getParsedLambdaExpr()
+                                       ->constCast<parser::ParsedLambdaExpression>()
+                                       .getVarNames();
+    std::unordered_set<std::string> unshadowed = paramNames;
+    for (const auto& name : nestedParamNames) {
+        unshadowed.erase(name);
+    }
+    return unshadowed;
+}
+
+static bool referencesParamNames(ExpressionEvaluator* evaluator,
+    const std::unordered_set<std::string>& paramNames) {
+    if (evaluator == nullptr || paramNames.empty()) {
+        return false;
+    }
+    switch (evaluator->getEvaluatorType()) {
+    case EvaluatorType::LAMBDA_PARAM: {
+        return paramNames.contains(evaluator->ptrCast<LambdaParamEvaluator>()->getVarName());
+    }
+    case EvaluatorType::CASE_ELSE: {
+        auto& caseEvaluator = evaluator->constCast<CaseExpressionEvaluator>();
+        if (referencesParamNames(caseEvaluator.getElseEvaluator(), paramNames)) {
+            return true;
+        }
+        for (auto& alt : caseEvaluator.getAlternativeEvaluators()) {
+            if (referencesParamNames(alt.whenEvaluator.get(), paramNames) ||
+                referencesParamNames(alt.thenEvaluator.get(), paramNames)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    case EvaluatorType::LIST_LAMBDA: {
+        for (auto& child : evaluator->getChildren()) {
+            if (referencesParamNames(child.get(), paramNames)) {
+                return true;
+            }
+        }
+        auto& nestedLambda = evaluator->constCast<ListLambdaEvaluator>();
+        return referencesParamNames(nestedLambda.getLambdaRootEvaluator(),
+            subtractNestedParamNames(nestedLambda, paramNames));
+    }
+    default: {
+        for (auto& child : evaluator->getChildren()) {
+            if (referencesParamNames(child.get(), paramNames)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    }
+}
+
+static bool hasCorrelatedNestedListLambda(ExpressionEvaluator* evaluator,
+    const std::unordered_set<std::string>& outerParamNames) {
+    if (evaluator == nullptr || outerParamNames.empty()) {
+        return false;
+    }
+    switch (evaluator->getEvaluatorType()) {
+    case EvaluatorType::LIST_LAMBDA: {
+        auto& nestedLambda = evaluator->constCast<ListLambdaEvaluator>();
+        if (referencesParamNames(nestedLambda.getLambdaRootEvaluator(),
+                subtractNestedParamNames(nestedLambda, outerParamNames))) {
+            return true;
+        }
+        for (auto& child : evaluator->getChildren()) {
+            if (hasCorrelatedNestedListLambda(child.get(), outerParamNames)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    case EvaluatorType::CASE_ELSE: {
+        auto& caseEvaluator = evaluator->constCast<CaseExpressionEvaluator>();
+        if (hasCorrelatedNestedListLambda(caseEvaluator.getElseEvaluator(), outerParamNames)) {
+            return true;
+        }
+        for (auto& alt : caseEvaluator.getAlternativeEvaluators()) {
+            if (hasCorrelatedNestedListLambda(alt.whenEvaluator.get(), outerParamNames) ||
+                hasCorrelatedNestedListLambda(alt.thenEvaluator.get(), outerParamNames)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    default: {
+        for (auto& child : evaluator->getChildren()) {
+            if (hasCorrelatedNestedListLambda(child.get(), outerParamNames)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    }
+}
+
 void ListLambdaEvaluator::init(const ResultSet& resultSet, ClientContext* clientContext) {
     for (auto& child : children) {
         child->init(resultSet, clientContext);
     }
     DASSERT(children.size() == 1);
     auto listInputVector = children[0]->resultVector.get();
-    // Find all param in lambda, e.g. find x in x->x+1
+    // Find params belonging to this lambda level, e.g. find x in x->x+1. The collector
+    // also descends into nested lambdas so outer levels see their variables used inside
+    // (e.g. `n` in `all(n ... single(m ... m = n))`); filter by this lambda's var names
+    // so each level only binds its own variables and leaves outer ones to their owner.
+    // Nested lambdas init afterwards and bind only their own names.
+    const auto& paramNames = getExpression()
+                                 ->getChild(1)
+                                 ->constCast<binder::LambdaExpression>()
+                                 .getParsedLambdaExpr()
+                                 ->constCast<parser::ParsedLambdaExpression>()
+                                 .getVarNames();
     auto collector = LambdaParamEvaluatorCollector();
     collector.visit(lambdaRootEvaluator.get());
     auto evaluators = collector.getEvaluators();
+    std::unordered_set<ExpressionEvaluator*> seen;
+    std::vector<ExpressionEvaluator*> ownedEvaluators;
+    for (auto* evaluator : evaluators) {
+        if (!seen.insert(evaluator).second) {
+            continue;
+        }
+        auto paramName = evaluator->ptrCast<LambdaParamEvaluator>()->getVarName();
+        if (std::find(paramNames.begin(), paramNames.end(), paramName) != paramNames.end()) {
+            ownedEvaluators.push_back(evaluator);
+        }
+    }
+    evaluators = std::move(ownedEvaluators);
+    std::unordered_set<std::string> paramNameSet(paramNames.begin(), paramNames.end());
+    hasCorrelatedNestedLambda =
+        hasCorrelatedNestedListLambda(lambdaRootEvaluator.get(), paramNameSet);
     auto lambdaVarState = std::make_shared<DataChunkState>();
+    if (hasCorrelatedNestedLambda) {
+        // Present correlated outer variables (for both slice-based lambdas and list_reduce)
+        // as a single-element flat vector so nested lambdas broadcast them across all inner
+        // elements regardless of operand order.
+        lambdaVarState->initOriginalAndSelectedSize(1);
+        lambdaVarState->setToFlat();
+    }
     memoryManager = MemoryManager::Get(*clientContext);
     const auto& elementType = ListType::getChildType(listInputVector->dataType);
     if (listLambdaType != ListLambdaType::LIST_REDUCE && !evaluators.empty()) {
@@ -179,6 +315,9 @@ void ListLambdaEvaluator::init(const ResultSet& resultSet, ClientContext* client
                 sliceParamVector :
                 std::make_shared<ValueVector>(elementType.copy(), memoryManager);
         evaluator->resultVector->state = lambdaVarState;
+        if (hasCorrelatedNestedLambda) {
+            evaluator->ptrCast<LambdaParamEvaluator>()->setResultFlat(true);
+        }
         lambdaParamEvaluators.push_back(evaluator->ptrCast<LambdaParamEvaluator>());
     }
     if (sliceParamVector != nullptr) {
@@ -199,12 +338,24 @@ void ListLambdaEvaluator::evaluateInternal() {
             ListVector::getDataVectorSize(inputVector));
     }
     ListSliceInfo sliceInfo{inputVector};
+    if (hasCorrelatedNestedLambda && listLambdaType != ListLambdaType::LIST_REDUCE) {
+        // A correlated nested list lambda must observe each outer element separately: evaluating
+        // the whole outer slice at once would compare the inner and outer slices element-wise
+        // instead of evaluating the inner lambda once per outer element (e.g.
+        // `all(n ... single(m ... m = n))` would see [a=a, b=b] rather than per-n
+        // [a=a, b=a] and [a=b, b=b]). Uncorrelated nested lambdas and non-nested lambdas keep
+        // the vectorized full-capacity slice path.
+        sliceInfo.setMaxSliceSize(1);
+    }
     bindData.sliceInfo = &sliceInfo;
     auto selVectors = SelectionVector::fromValueVectors(params);
     do {
         sliceInfo.nextSlice();
         if (sliceParamVector != nullptr) {
             copySliceToParamVector(sliceInfo, *inputVector);
+            if (hasCorrelatedNestedLambda && sliceInfo.getSliceSize() == 1) {
+                sliceParamVector->state->setToFlat();
+            }
         }
         execFunc(params, selVectors, *resultVector, resultVector->getSelVectorPtr(), &bindData);
     } while (!sliceInfo.done());

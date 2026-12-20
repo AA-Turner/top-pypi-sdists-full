@@ -38,9 +38,7 @@ def _parse_since(since: str) -> datetime:
 def _parse_since_time(since_time: str) -> datetime:
     """An absolute RFC3339 time. Naive input is read as UTC, as the server stores it."""
     try:
-        # `fromisoformat` only learned to read a trailing Z in 3.11, and this
-        # package supports 3.10.
-        parsed = datetime.fromisoformat(since_time.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(since_time)
     except ValueError as e:
         raise click.ClickException(
             f"Invalid --since-time '{since_time}'. Use RFC3339, e.g. 2026-08-20T10:00:00Z."

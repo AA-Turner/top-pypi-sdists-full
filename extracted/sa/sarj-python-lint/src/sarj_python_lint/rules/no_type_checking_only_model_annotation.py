@@ -64,7 +64,9 @@ _BAD = (
     "class Invoice(BaseModel):\n"
     "    total: Decimal\n"
 )
-_FIXED = "from pydantic import BaseModel\n\nfrom decimal import Decimal\n\n\nclass Invoice(BaseModel):\n    total: Decimal\n"
+_FIXED = (
+    "from pydantic import BaseModel\n\nfrom decimal import Decimal\n\n\nclass Invoice(BaseModel):\n    total: Decimal\n"
+)
 _GOOD = "from decimal import Decimal\nfrom pydantic import BaseModel\nclass Invoice(BaseModel):\n    total: Decimal\n"
 
 
@@ -280,7 +282,7 @@ def _nested_blocks(statement: ast.If | ast.Try | ast.With) -> Iterator[ast.stmt]
             return
 
 
-def _import_names(statements: list[ast.stmt]) -> Iterator[str]:
+def _import_names(statements: Sequence[ast.stmt]) -> Iterator[str]:
     for statement in statements:
         if isinstance(statement, ast.Import | ast.ImportFrom):
             for alias in statement.names:
@@ -634,7 +636,7 @@ def _cleanup_type_checking_imports(
 ) -> tuple[TextEdit, ...] | None:
     if not emptied_blocks:
         return ()
-    guards: list[_GuardRef] = []
+    guards: dict[_GuardRef, None] = {}
     for block in emptied_blocks:
         match block.test:
             case ast.Name(id=guard_name):
@@ -643,8 +645,7 @@ def _cleanup_type_checking_imports(
                 guard = _GuardRef(kind="import", symbol=module_name)
             case _:
                 return None
-        if guard not in guards:
-            guards.append(guard)
+        guards[guard] = None
     min_block_line = min((block.lineno for block in emptied_blocks), default=0)
     edits: list[TextEdit] = []
     seen_statement_ids: set[int] = set()

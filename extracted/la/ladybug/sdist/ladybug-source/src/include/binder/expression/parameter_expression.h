@@ -22,8 +22,12 @@ public:
           parameterName(parameterName), value{std::move(value)} {}
 
     void cast(const common::LogicalType& type) override;
+    // Gives STRING to the parts of a nested value that are still untyped: a NULL or an empty LIST
+    // that no use has typed.
+    void typeUntypedParts();
 
     common::Value getValue() const { return *value; }
+    const common::Value& getValueRef() const { return *value; }
 
     // Records that this parameter's value was frozen into a plan at plan-build time
     // (bind/optimize/map), e.g. via ExpressionUtil::evaluateAsSkipLimit. Such statements

@@ -1,5 +1,5 @@
 """
-Which Langfuse evaluators judge this mission (docs/plans/active/mission-gates-purpose-and-runtime.md, "Which missions
+Which Langfuse evaluators judge this mission (docs/plans/completed/mission-gates-purpose-and-runtime.md, "Which missions
 get which evaluations").
 
 Sutram resolves the mission's evaluators down the chain (tool-registry POST /evals/resolve: default, purpose, agent,

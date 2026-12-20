@@ -11,7 +11,7 @@ from setuptools import setup, Extension
 
 
 PACKAGE_NAME = 'sqlcipher3'
-VERSION = '0.6.3'
+VERSION = '0.7.0'
 
 CONAN_ARCHS = {
     'x86_64': ['amd64', 'x86_64', 'x64'],
@@ -58,12 +58,6 @@ def install_openssl(arch):
     settings.append('arch=%s' % arch)
     options.append('openssl/*:no_zlib=True')
 
-    build = ['missing']
-
-    # Need to compile openssl if musllinux.
-    if os.path.isdir('/lib') and any(e.startswith('libc.musl') for e in os.listdir('/lib')):
-        build.append('openssl*')
-
     subprocess.run(['conan', 'profile', 'detect', '-f'])
     # Latest openssl need center2.conan.io instead of center.conan.io
     subprocess.run(['conan', 'remote', 'update', 'conancenter', '--url=https://center2.conan.io'])
@@ -72,7 +66,7 @@ def install_openssl(arch):
     result = subprocess.run([
         'conan', 'install',
         *[x for s in settings for x in ('-s', s)],
-        *[x for b in build for x in ('-b', b)],
+        '-b', 'missing',
         *[x for o in options for x in ('-o', o)],
         '-of', conan_output, '--deployer=direct_deploy', '--format=json', '.'
         ], stdout=subprocess.PIPE).stdout.decode()

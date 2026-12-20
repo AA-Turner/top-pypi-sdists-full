@@ -11,7 +11,7 @@ import torch
 
 from tkv.config import tkv_flags
 from tkv.core import is_exact_head
-from tkv.runtime.memory_plan import device_cast, host_master, persistent_cast
+from tkv.runtime.memory_plan import device_cast_into, persistent_cast
 
 
 def _rotation_accum_dtype(activation_dtype: torch.dtype) -> torch.dtype:
@@ -212,19 +212,20 @@ class RotationState:
         return self._head_size != self._d_pad
 
     def _ensure_fp32(self) -> None:
-        """Materialize the fp32 device-resident rotation tensors once."""
+        """Materialize the fp32 host-master rotation tensors once."""
         if self._scaled_k_R_fwd_f32 is not None:
             return
-        # Codec ops may be CPU-resident (vLLM TkvOps default; SGLang too).
-        # Materialize the scaled rotation matrices on ``self._device``
-        # so ``rotate_q`` / ``rotate_output`` matmuls run on the
-        # accelerator the engine actually uses.
+        # Build the fp32 masters on CPU so no transient fp32 product lands in
+        # the device default pool; pin them when targeting CUDA so H2D copies
+        # stay fast and CUDA-graph-safe.
         dev = self._device
-        k_s = self._ops.k_per_channel_scale.to(device=dev, dtype=torch.float32)
-        v_s = self._ops.v_per_channel_scale.to(device=dev, dtype=torch.float32)
-        k_R_fwd = self._ops.k_R_fwd.to(device=dev, dtype=torch.float32)
-        v_R_inv = self._ops.v_R_inv.to(device=dev, dtype=torch.float32)
-        v_R_fwd = self._ops.v_R_fwd.to(device=dev, dtype=torch.float32)
+        cpu = torch.device("cpu")
+        pin = dev.type == "cuda"
+        k_s = self._ops.k_per_channel_scale.to(device=cpu, dtype=torch.float32)
+        v_s = self._ops.v_per_channel_scale.to(device=cpu, dtype=torch.float32)
+        k_R_fwd = self._ops.k_R_fwd.to(device=cpu, dtype=torch.float32)
+        v_R_inv = self._ops.v_R_inv.to(device=cpu, dtype=torch.float32)
+        v_R_fwd = self._ops.v_R_fwd.to(device=cpu, dtype=torch.float32)
         hs = self._head_size
         # A padded head's logical vector is zero beyond ``head_size``, so the
         # rows of a matrix that consumes one, and the columns of a matrix that
@@ -242,24 +243,26 @@ class RotationState:
         # ``q_rot`` already carries it, so ``q_rot . (k @ this) ==
         # scale * q . k`` exactly like against dequantized cache K.
         self._inv_scaled_k_R_fwd_f32 = ((1.0 / k_s).unsqueeze(1) * k_R_fwd)[:hs].contiguous()
-        self._build_oscar(dev, k_s, v_s)
-        # No kernel reads these fp32 masters, only the per-dtype casts built
-        # from them (``_k_R_fwd`` and friends, ``_oscar_mats``): keep them in
-        # pinned host memory, not one set per layer on the device.
-        self._scaled_k_R_fwd_f32 = host_master(self._scaled_k_R_fwd_f32)
-        self._folded_v_R_inv_f32 = host_master(self._folded_v_R_inv_f32)
-        self._inv_folded_v_R_fwd_f32 = host_master(self._inv_folded_v_R_fwd_f32)
-        self._inv_scaled_k_R_fwd_f32 = host_master(self._inv_scaled_k_R_fwd_f32)
-        self._oscar_q = host_master(self._oscar_q)
-        self._oscar_kfresh = host_master(self._oscar_kfresh)
-        self._oscar_vfresh = host_master(self._oscar_vfresh)
-        self._oscar_out = host_master(self._oscar_out)
+        self._build_oscar(cpu, k_s, v_s)
+        if pin:
+            self._scaled_k_R_fwd_f32 = self._scaled_k_R_fwd_f32.pin_memory()
+            self._folded_v_R_inv_f32 = self._folded_v_R_inv_f32.pin_memory()
+            self._inv_folded_v_R_fwd_f32 = self._inv_folded_v_R_fwd_f32.pin_memory()
+            self._inv_scaled_k_R_fwd_f32 = self._inv_scaled_k_R_fwd_f32.pin_memory()
+            if self._oscar_q is not None:
+                self._oscar_q = self._oscar_q.pin_memory()
+            if self._oscar_kfresh is not None:
+                self._oscar_kfresh = self._oscar_kfresh.pin_memory()
+            if self._oscar_vfresh is not None:
+                self._oscar_vfresh = self._oscar_vfresh.pin_memory()
+            if self._oscar_out is not None:
+                self._oscar_out = self._oscar_out.pin_memory()
         if self._oscar_inv_out is not None:
             self._oscar_inv_out = self._oscar_vfresh
         # Per-channel fused-rotation prescale (scale * s_k). This is the
         # only piece of the Q rotation that's data-independent — the
         # Hadamard + 1/sqrt(D_PAD) are baked into the kernel prologue.
-        self._q_prescale_f32 = (self._scale * k_s).contiguous()
+        self._q_prescale_f32 = (self._scale * k_s).to(device=dev).contiguous()
 
     # ── EXPERIMENTAL OSCAR rotation (the calibration store's OSCAR basis) ───
     #
@@ -325,17 +328,36 @@ class RotationState:
         if cached is not None:
             return cached
 
-        def build() -> torch.Tensor:
-            cast = device_cast(mats_f32, self._device, dtype)
-            if cast.shape[0] != num_heads:
-                if cast.shape[0] <= 0 or num_heads % cast.shape[0] != 0:
-                    raise ValueError(
-                        f"OSCAR matrix heads {cast.shape[0]} do not divide input heads {num_heads}"
-                    )
-                cast = cast.repeat_interleave(num_heads // cast.shape[0], dim=0)
-            return cast.contiguous()
+        src_heads = mats_f32.shape[0]
+        if src_heads != num_heads and (src_heads <= 0 or num_heads % src_heads != 0):
+            raise ValueError(
+                f"OSCAR matrix heads {src_heads} do not divide input heads {num_heads}"
+            )
+        shape = (num_heads, *mats_f32.shape[1:])
 
-        return persistent_cast(self._oscar_mats_by_dtype, key, build)
+        def fill(out: torch.Tensor) -> None:
+            if src_heads == num_heads:
+                device_cast_into(mats_f32, out)
+                return
+            rep = num_heads // src_heads
+            if (
+                mats_f32.device.type == "cpu"
+                and out.device.type != "cpu"
+                and not (torch.cuda.is_available() and torch.cuda.is_current_stream_capturing())
+            ):
+                src = mats_f32.to(out.dtype) if mats_f32.dtype != out.dtype else mats_f32
+                out.copy_(src.repeat_interleave(rep, dim=0).contiguous())
+            else:
+                out.view(src_heads, rep, *mats_f32.shape[1:]).copy_(mats_f32.unsqueeze(1))
+
+        return persistent_cast(
+            self._oscar_mats_by_dtype,
+            key,
+            shape=shape,
+            dtype=dtype,
+            device=self._device,
+            fill=fill,
+        )
 
     def _oscar_rotate(
         self, slot: str, x: torch.Tensor, mats_f32: torch.Tensor, *, rows_kernel: bool = False
@@ -369,10 +391,14 @@ class RotationState:
         return self._oscar_mats("q_kv", dtype, self._oscar_q, self._oscar_q.shape[0])
 
     def oscar_output_matrix(self, dtype: torch.dtype) -> torch.Tensor | None:
-        """Return the per-Q-head OSCAR output matrix."""
+        """Return the OSCAR output matrices, one per KV head.
+
+        The decode kernels take query head ``h`` to matrix ``h // (heads // kv_heads)`` and rotate a
+        KV head's query heads together, so a step reads each matrix once; a per-query-head copy
+        would have them read it once per query head."""
         if self._oscar_out is None:
             return None
-        return self._oscar_mats("out", dtype, self._oscar_out, self._num_heads)
+        return self._oscar_mats("out_kv", dtype, self._oscar_out, self._oscar_out.shape[0])
 
     def _k_R_fwd(self, dtype: torch.dtype) -> torch.Tensor:
         """Return the scaled K-rotation matrix cast to ``dtype`` (cached)."""
@@ -380,10 +406,15 @@ class RotationState:
         cached = self._k_R_fwd_by_dtype.get(dtype)
         if cached is not None and cached.dtype == dtype:
             return cached
+        master = self._scaled_k_R_fwd_f32
+        assert master is not None
         return persistent_cast(
             self._k_R_fwd_by_dtype,
             dtype,
-            lambda: device_cast(self._scaled_k_R_fwd_f32, self._device, dtype).contiguous(),
+            shape=tuple(master.shape),
+            dtype=dtype,
+            device=self._device,
+            fill=lambda out: device_cast_into(master, out),
         )
 
     def _v_R_inv(self, dtype: torch.dtype) -> torch.Tensor:
@@ -392,10 +423,15 @@ class RotationState:
         cached = self._v_R_inv_by_dtype.get(dtype)
         if cached is not None and cached.dtype == dtype:
             return cached
+        master = self._folded_v_R_inv_f32
+        assert master is not None
         return persistent_cast(
             self._v_R_inv_by_dtype,
             dtype,
-            lambda: device_cast(self._folded_v_R_inv_f32, self._device, dtype).contiguous(),
+            shape=tuple(master.shape),
+            dtype=dtype,
+            device=self._device,
+            fill=lambda out: device_cast_into(master, out),
         )
 
     def _inv_folded_v(self, dtype: torch.dtype) -> torch.Tensor:
@@ -404,10 +440,15 @@ class RotationState:
         cached = self._inv_folded_v_by_dtype.get(dtype)
         if cached is not None and cached.dtype == dtype:
             return cached
+        master = self._inv_folded_v_R_fwd_f32
+        assert master is not None
         return persistent_cast(
             self._inv_folded_v_by_dtype,
             dtype,
-            lambda: device_cast(self._inv_folded_v_R_fwd_f32, self._device, dtype).contiguous(),
+            shape=tuple(master.shape),
+            dtype=dtype,
+            device=self._device,
+            fill=lambda out: device_cast_into(master, out),
         )
 
     def _inv_scaled_k(self, dtype: torch.dtype) -> torch.Tensor:
@@ -416,10 +457,15 @@ class RotationState:
         cached = self._inv_scaled_k_by_dtype.get(dtype)
         if cached is not None and cached.dtype == dtype:
             return cached
+        master = self._inv_scaled_k_R_fwd_f32
+        assert master is not None
         return persistent_cast(
             self._inv_scaled_k_by_dtype,
             dtype,
-            lambda: device_cast(self._inv_scaled_k_R_fwd_f32, self._device, dtype).contiguous(),
+            shape=tuple(master.shape),
+            dtype=dtype,
+            device=self._device,
+            fill=lambda out: device_cast_into(master, out),
         )
 
     def rotate_k_fresh(self, k: torch.Tensor) -> torch.Tensor:

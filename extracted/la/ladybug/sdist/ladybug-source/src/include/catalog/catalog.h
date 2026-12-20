@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <shared_mutex>
 
 #include "catalog/catalog_entry/function_catalog_entry.h"
 #include "catalog/catalog_entry/graph_catalog_entry.h"
@@ -16,8 +17,29 @@ struct DBConfig;
 
 namespace lbug {
 namespace main {
+class AttachedDatabase;
 class AttachedLbugDatabase;
+class ClientContext;
 } // namespace main
+
+namespace parser {
+struct DropInfo;
+} // namespace parser
+
+namespace planner {
+class LogicalCopyFrom;
+class LogicalDelete;
+class LogicalExtend;
+class LogicalInsert;
+class LogicalMerge;
+class LogicalScanNodeTable;
+class LogicalSetProperty;
+} // namespace planner
+
+namespace processor {
+class PhysicalOperator;
+class PlanMapper;
+} // namespace processor
 
 namespace binder {
 struct BoundAlterInfo;
@@ -38,6 +60,7 @@ class WAL;
 } // namespace storage
 
 namespace transaction {
+class StorageTransaction;
 class Transaction;
 } // namespace transaction
 
@@ -66,15 +89,15 @@ public:
     // ----------------------------- Tables ----------------------------
 
     // Check if table entry exists.
-    bool containsTable(const transaction::Transaction* transaction, const std::string& tableName,
-        bool useInternal = true) const;
-    bool containsTable(const transaction::Transaction* transaction, common::table_id_t tableID,
-        bool useInternal = true) const;
+    virtual bool containsTable(const transaction::Transaction* transaction,
+        const std::string& tableName, bool useInternal = true) const;
+    virtual bool containsTable(const transaction::Transaction* transaction,
+        common::table_id_t tableID, bool useInternal = true) const;
     // Get table entry with name.
-    TableCatalogEntry* getTableCatalogEntry(const transaction::Transaction* transaction,
+    virtual TableCatalogEntry* getTableCatalogEntry(const transaction::Transaction* transaction,
         const std::string& tableName, bool useInternal = true) const;
     // Get table entry with id.
-    TableCatalogEntry* getTableCatalogEntry(const transaction::Transaction* transaction,
+    virtual TableCatalogEntry* getTableCatalogEntry(const transaction::Transaction* transaction,
         common::table_id_t tableID) const;
     // Calls `read` with the newest version-chain head for a table OID, bypassing transaction
     // visibility (see CatalogSet::readHeadEntryOfOID). The head is null when no chain head
@@ -84,14 +107,55 @@ public:
     NodeTableCatalogEntry* getPartitionParentForWrite(transaction::Transaction* transaction,
         common::table_id_t tableID);
     // Get all node table entries.
-    std::vector<NodeTableCatalogEntry*> getNodeTableEntries(
+    virtual std::vector<NodeTableCatalogEntry*> getNodeTableEntries(
         const transaction::Transaction* transaction, bool useInternal = true) const;
     // Get all rel table entries.
-    std::vector<RelGroupCatalogEntry*> getRelGroupEntries(
+    virtual std::vector<RelGroupCatalogEntry*> getRelGroupEntries(
         const transaction::Transaction* transaction, bool useInternal = true) const;
     // Get all table entries.
-    std::vector<TableCatalogEntry*> getTableEntries(const transaction::Transaction* transaction,
-        bool useInternal = true) const;
+    virtual std::vector<TableCatalogEntry*> getTableEntries(
+        const transaction::Transaction* transaction, bool useInternal = true) const;
+
+    // ---------------------- Extension DDL & DML Hooks -----------------------
+    // Back-reference to the owning AttachedDatabase (nullptr for native/graph catalogs).
+    main::AttachedDatabase* getAttachedDatabase() const { return attachedDatabase; }
+    void setAttachedDatabase(main::AttachedDatabase* db) { attachedDatabase = db; }
+    // Convenience helpers for extension catalogs to obtain their StorageTransaction from
+    // Ladybug's active Transaction.
+    transaction::StorageTransaction* tryGetStorageTransaction(
+        const transaction::Transaction* transaction) const;
+    transaction::StorageTransaction& getStorageTransaction(
+        const transaction::Transaction* transaction) const;
+
+    // Extension-owned DDL hooks (invoked for attached databases with ownsCatalog() == true).
+    virtual CatalogEntry* createTable(main::ClientContext& context,
+        transaction::StorageTransaction& transaction, const binder::BoundCreateTableInfo& info);
+    virtual void dropTable(main::ClientContext& context,
+        transaction::StorageTransaction& transaction, const parser::DropInfo& dropInfo);
+    virtual void alterTable(main::ClientContext& context,
+        transaction::StorageTransaction& transaction, const binder::BoundAlterInfo& alterInfo);
+
+    // Extension-owned Scan & DML planning hooks (DuckDB-style, invoked by PlanMapper).
+    virtual std::unique_ptr<processor::PhysicalOperator> planScanNodeTable(
+        processor::PlanMapper& mapper, const planner::LogicalScanNodeTable& scan);
+    virtual std::unique_ptr<processor::PhysicalOperator> planExtend(processor::PlanMapper& mapper,
+        const planner::LogicalExtend& extend,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
+    virtual std::unique_ptr<processor::PhysicalOperator> planInsert(processor::PlanMapper& mapper,
+        const planner::LogicalInsert& insert,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
+    virtual std::unique_ptr<processor::PhysicalOperator> planSetProperty(
+        processor::PlanMapper& mapper, const planner::LogicalSetProperty& setProperty,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
+    virtual std::unique_ptr<processor::PhysicalOperator> planDelete(processor::PlanMapper& mapper,
+        const planner::LogicalDelete& del,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
+    virtual std::unique_ptr<processor::PhysicalOperator> planMerge(processor::PlanMapper& mapper,
+        const planner::LogicalMerge& merge,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
+    virtual std::unique_ptr<processor::PhysicalOperator> planCopyFrom(processor::PlanMapper& mapper,
+        const planner::LogicalCopyFrom& copyFrom,
+        std::unique_ptr<processor::PhysicalOperator> prevOperator);
 
     // Create table catalog entry.
     CatalogEntry* createTableEntry(transaction::Transaction* transaction,
@@ -184,6 +248,10 @@ public:
     // Get all constraint entries for given table.
     std::vector<ConstraintCatalogEntry*> getConstraintEntries(
         const transaction::Transaction* transaction, common::table_id_t tableID) const;
+    // Returns true if another transaction created a constraint on `tableID` after
+    // `transaction`'s snapshot (committed or uncommitted).
+    bool hasUnseenLatestConstraint(const transaction::Transaction* transaction,
+        common::table_id_t tableID) const;
 
     // Create constraint entry.
     common::oid_t createConstraint(transaction::Transaction* transaction,
@@ -265,7 +333,12 @@ public:
     // Drop graph entry with name.
     void dropGraph(transaction::Transaction* transaction, const std::string& name);
 
-    void incrementVersion() { version.fetch_add(1, std::memory_order_relaxed); }
+    void incrementVersion() {
+        version.fetch_add(1, std::memory_order_relaxed);
+        if (globalPlanVersionCounter != nullptr) {
+            globalPlanVersionCounter->fetch_add(1, std::memory_order_release);
+        }
+    }
     uint64_t getVersion() const { return version.load(std::memory_order_relaxed); }
     // Returns the number of catalog changes committed since the last checkpoint.
     // Use this for user-visible version numbers (e.g. CALL catalog_version()).
@@ -284,7 +357,15 @@ public:
         lastCheckpointColumnIDsVersion = columnIDsVersion.load(std::memory_order_relaxed);
     }
     // Bumped when a checkpoint renumbers column IDs: no definition changes, so version stays.
-    void incrementColumnIDsVersion() { columnIDsVersion.fetch_add(1, std::memory_order_relaxed); }
+    void incrementColumnIDsVersion() {
+        columnIDsVersion.fetch_add(1, std::memory_order_relaxed);
+        if (globalPlanVersionCounter != nullptr) {
+            globalPlanVersionCounter->fetch_add(1, std::memory_order_release);
+        }
+    }
+    void setGlobalPlanVersionCounter(std::atomic<uint64_t>* counter) {
+        globalPlanVersionCounter = counter;
+    }
     // Changes whenever a bound plan may be stale: after a catalog change or a renumbering.
     // The sum is exact, not a hash: both counters only ever increase (resetVersion touches
     // lastCheckpointVersion only), so it changes iff either counter does and equality implies
@@ -310,7 +391,12 @@ public:
 
     void serialize(common::Serializer& ser) const;
     void serializeSnapshot(common::Serializer& ser, common::transaction_t snapshotTS) const;
-    void deserialize(common::Deserializer& deSer);
+    // hasGraphs is false for files written before 0.15.0, which end at internalFunctions. It has
+    // no default: a caller that reads a `graphs` set from such a file parses stale bytes.
+    void deserialize(common::Deserializer& deSer, bool hasGraphs);
+
+    size_t pruneObsoleteVersions(common::transaction_t horizon);
+    size_t getTotalVersionChainNodes() const;
 
     template<class TARGET>
     TARGET* ptrCast() {
@@ -368,6 +454,16 @@ private:
     std::unique_ptr<storage::StorageManager> storageManager;
     // Main catalog for function lookup (nullptr for the main catalog itself).
     Catalog* functionFallback = nullptr;
+    // Database-wide monotonic plan version counter (owned by Database; nullptr for standalone
+    // catalogs). Bumped whenever version or columnIDsVersion increments. Appended at END for ABI.
+    std::atomic<uint64_t>* globalPlanVersionCounter = nullptr;
+    // Owning AttachedDatabase for extension/attached catalogs (nullptr for native/graph).
+    main::AttachedDatabase* attachedDatabase = nullptr;
+
+protected:
+    // Synchronizes CatalogExtension::invalidateCache() replacing `tables` against concurrent
+    // readers/writers on `tables`. Appended at END for ABI safety.
+    mutable std::shared_mutex tablesSwapMtx;
 };
 
 } // namespace catalog

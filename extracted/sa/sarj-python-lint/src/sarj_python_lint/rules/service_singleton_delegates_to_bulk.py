@@ -708,7 +708,7 @@ def _local_invocation(read: ast.Name, method: _Method, context: PythonFileContex
     return True
 
 
-def _symbol(value: ast.expr, symbols: dict[str, _Symbol]) -> _Symbol:
+def _symbol(value: ast.expr, symbols: Mapping[str, _Symbol]) -> _Symbol:
     match value:
         case ast.Name(id=name):
             return symbols.get(name, _UNKNOWN)
@@ -722,8 +722,9 @@ def _symbol(value: ast.expr, symbols: dict[str, _Symbol]) -> _Symbol:
             return _UNKNOWN
 
 
-def _collection_symbols(value: ast.List | ast.Tuple | ast.Set, symbols: dict[str, _Symbol]) -> list[_Symbol] | None:
+def _collection_symbols(value: ast.List | ast.Tuple | ast.Set, symbols: Mapping[str, _Symbol]) -> list[_Symbol] | None:
     items: list[_Symbol] = []
+    seen_immutable: set[_Symbol] = set()
     for element in value.elts:
         if not isinstance(element, ast.Starred):
             item = _symbol(element, symbols)
@@ -735,8 +736,11 @@ def _collection_symbols(value: ast.List | ast.Tuple | ast.Set, symbols: dict[str
             if symbol.item is None:
                 return None
             item = symbol.item
-        if not (isinstance(value, ast.Set) and item.immutable and item in items):
-            items.append(item)
+        if isinstance(value, ast.Set) and item.immutable:
+            if item in seen_immutable:
+                continue
+            seen_immutable.add(item)
+        items.append(item)
     return items
 
 
@@ -859,7 +863,7 @@ def _eager_nodes(statement: ast.stmt) -> list[ast.AST]:
     return nodes
 
 
-def _bind(call: ast.Call, method: _Method, symbols: dict[str, _Symbol]) -> dict[str, _Symbol] | None:
+def _bind(call: ast.Call, method: _Method, symbols: Mapping[str, _Symbol]) -> dict[str, _Symbol] | None:
     positional = [*method.args.posonlyargs, *method.args.args][1:]
     parameters = _parameters(method)
     if len(call.args) > len(positional) or any(isinstance(arg, ast.Starred) for arg in call.args):

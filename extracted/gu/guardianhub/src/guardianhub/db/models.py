@@ -1131,6 +1131,12 @@ class GatewayProfile(Base, BaseMixin):
         JSONB, nullable=False, default=dict
     )
 
+    # Runtime governance for the missions this profile governs (models/governance.py RuntimePolicy): risk bands,
+    # budget, plan confidence, steps held, purpose, review. Sutram stamps it into each run's metadata.governance.
+    runtime_policy: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+
     assigned_users: Mapped[List["User"]] = relationship(
         "User",
         secondary=gateway_profile_user_association,
@@ -1164,6 +1170,7 @@ class GatewayProfile(Base, BaseMixin):
             "ui_node_name": resolved_node_name or "",
             "enabled_gateways": self.enabled_gateways or [],
             "dna_mappings": self.dna_mappings or {},
+            "runtime_policy": self.runtime_policy or {},
             "assigned_users": [
                 {
                     "user_id": str(u.id),

@@ -14,7 +14,7 @@ from dreamscale_transport import _catalog_client as catalog
 from dreamscale import errors
 from dreamscale.model_names import public_model
 
-from . import isaac_libero, sana_libero, verne_libero
+from . import isaac_libero, verne_libero
 from .abc_catalog import MODELS as ABC_MODELS
 
 BENCHMARK_LABELS = {"libero": "LIBERO", "robocasa365": "RoboCasa365",
@@ -42,10 +42,6 @@ class LiberoRunner:
 
 
 _LIBERO_RUNNERS = (
-    LiberoRunner(
-        sana_libero.is_sana_libero, lambda **options: sana_libero.run_sana_libero(**options),
-        default_mode="sync",
-    ),
     LiberoRunner(
         verne_libero.is_verne_libero,
         lambda **options: verne_libero.run_verne_libero(real_time=True, **options),

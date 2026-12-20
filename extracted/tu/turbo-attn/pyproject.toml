@@ -16,7 +16,7 @@ authors = [
 maintainers = [
     {name = "Dmitri Evseev (Arbi City)", email = "dmitri.evseev@arbi.city"},
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 keywords = [
     "kv-cache",
     "quantization",
@@ -35,9 +35,9 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",

@@ -46,10 +46,11 @@ from ..tools.reads.samples import SamplesQuery, SamplesSort, SamplesView, SortDi
 from ..tools.tools import ResearchReadService
 from ..source.people import PeopleFilters
 from probe.mcp.server.compute import register_compute
+from probe.mcp.server.episodes import register_episodes
 from probe.mcp.server.browse_args import (
     FILTER_JSON_SCHEMA, NAME_QUERY_MODES, _browse_args_for_mode, normalize_browse_scope, normalize_text_filter,
 )
-from probe.mcp.server.samples_args import _EpisodeKey, _SampleText, _SampleTexts, _SnapshotText, _TaskKey
+from probe.mcp.server.samples_args import _SampleText, _SampleTexts, _SnapshotText, _TaskKey
 from probe.mcp.server.limits import _WEB_MAX_LIMIT, _WEB_QUERY_CHARS, TokenBudget, _clamp
 from probe.mcp.server.metric_mode import _METRIC_ROUTES, _metric_args_for_mode
 from probe.mcp.server.metric_modes.series import _SERIES_BUDGET, _SERIES_OFFSET
@@ -131,26 +132,10 @@ from probe.mcp.server.tool_text import (
     _SK_TOP_K_DOC,
     _SK_UNTIL_DOC,
     _SK_WORKSPACE_DOC,
-    _SM_AFTER_DOC,
-    _SM_AT_DOC,
-    _SM_BY_DOC,
-    _SM_FILTER_DOC,
-    _SM_GREP_DOC,
-    _SM_HUNG_AFTER_DOC,
-    _SM_INCLUDE_DOC,
-    _SM_LIMIT_DOC,
-    _SM_MEASURE_DOC,
-    _SM_METRIC_DOC,
-    _SM_PASS_DOC,
-    _SM_RUN_DOC,
-    _SM_EPOCH_OF_DOC,
-    _SM_SAMPLE_DOC, _SM_ROLLOUT_DOC, _SM_EPISODE_DOC, _SM_GROUP_BY_DOC, _SM_ORDER_DOC, _SM_RANGE_DOC, _SM_STEP_DOC,
-    _SM_SPLIT_DOC, _SM_TEXT_DOC, _SM_TURNS_DOC, _SM_EPISODE_FILTER_DOC, _SM_SEARCH_DOC, _SM_TASK_SEARCH_DOC,
-    _SM_MIXED_ONLY_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC, _SM_THEN_BY_DOC,
-    _SM_STATE_DOC,
-    _SM_TASK_DOC,
-    _SM_VIEW_DOC,
-    _SM_WHERE_DOC,
+    _SM_AT_DOC, _SM_BY_DOC, _SM_FILTER_DOC, _SM_GREP_DOC, _SM_INCLUDE_DOC, _SM_LIMIT_DOC, _SM_MEASURE_DOC,
+    _SM_METRIC_DOC, _SM_PASS_DOC, _SM_RUN_DOC, _SM_SAMPLE_DOC, _SM_RANGE_DOC, _SM_STEP_DOC, _SM_SPLIT_DOC,
+    _SM_TURNS_DOC, _SM_TASK_FILTER_DOC, _SM_SEARCH_DOC, _SM_SNAPSHOT_DOC, _SM_SORT_DOC, _SM_DIRECTION_DOC,
+    _SM_TASK_DOC, _SM_VIEW_DOC, _SM_WHERE_DOC,
     _TOKEN_BUDGET_DOC,
     _VERBOSE_DOC,
     _VIEW_DOC,
@@ -205,6 +190,7 @@ def create_server(
     _register_sql_and_papers(mcp, svc)
     _register_events(mcp, svc)
     _register_samples(mcp, svc)
+    register_episodes(mcp, svc)
     register_compute(mcp, svc)
 
     # The three deprecation stubs (`get_metrics_grouped`,
@@ -915,28 +901,24 @@ def _register_events(mcp, svc):
 
 
 def _register_samples(mcp, svc):
-    """Register `samples`, read-only (rl-next W34, D49, D61); `episodes` 2026-11-30 to 12-18, renamed outright (B6)."""
+    """Register `samples`, read-only (rl-next W34, D49, D61): a run's saved rows, any run. Its RL views moved to
+    `episodes` on 2026-12-18 (`MOVED_VIEWS`)."""
 
     @mcp.tool(description=SAMPLES_DESCRIPTION)
     @_tool
     def samples(
         view: Annotated[SamplesView, Field(description=_SM_VIEW_DOC)],
         run: Annotated[_SampleText, Field(description=_SM_RUN_DOC)] = "",
-        episode: Annotated[_EpisodeKey, Field(description=_SM_EPISODE_DOC)] = "",
-        epoch_of: Annotated[_SampleText, Field(description=_SM_EPOCH_OF_DOC)] = "",
         sample: Annotated[_SampleText, Field(description=_SM_SAMPLE_DOC)] = "",
-        rollout: Annotated[_SampleText, Field(description=_SM_ROLLOUT_DOC)] = "",
         task: Annotated[_TaskKey, Field(description=_SM_TASK_DOC)] = "",
+        # `all` reaches read_samples, which names `episodes` view=list, not a type error.
         step: Annotated[Annotated[int, Field(ge=0)] | Literal["all"] | None, Field(description=_SM_STEP_DOC)] = None,
         result: Annotated[_SampleText, Field(description=_SM_FILTER_DOC)] = "",
         reward: Annotated[float | None, Field(description=_SM_FILTER_DOC)] = None,
         split: Annotated[_SampleText, Field(description=_SM_SPLIT_DOC)] = "",
-        group_by: Annotated[_SampleText, Field(description=_SM_GROUP_BY_DOC)] = "",
-        order: Annotated[_SampleText, Field(description=_SM_ORDER_DOC)] = "",
         start: Annotated[int | None, Field(ge=0, description=_SM_RANGE_DOC)] = None,
         end: Annotated[int | None, Field(ge=0, description=_SM_RANGE_DOC)] = None,
         turns: Annotated[_SampleText, Field(max_length=32, description=_SM_TURNS_DOC)] = "",
-        text: Annotated[int | None, Field(ge=0, le=1_000_000, description=_SM_TEXT_DOC)] = None,
         where: Annotated[_SampleTexts, Field(description=_SM_WHERE_DOC)] = None,
         include: Annotated[_SampleTexts, Field(description=_SM_INCLUDE_DOC)] = None,
         grep: Annotated[_SampleText, Field(description=_SM_GREP_DOC)] = "",
@@ -946,28 +928,20 @@ def _register_samples(mcp, svc):
         at: Annotated[_SampleTexts, Field(description=_SM_AT_DOC)] = None,
         metric: Annotated[_SampleText, Field(description=_SM_METRIC_DOC)] = "",
         mode: Annotated[_SampleText, Field(description=_SM_METRIC_DOC)] = "",
-        state: Annotated[_SampleTexts, Field(description=_SM_STATE_DOC)] = None,
-        hung_after: Annotated[_SampleText, Field(description=_SM_HUNG_AFTER_DOC)] = "",
-        after: Annotated[int | None, Field(ge=0, description=_SM_AFTER_DOC)] = None,
-        filter: Annotated[_SampleText, Field(max_length=64, description=_SM_EPISODE_FILTER_DOC)] = "",
+        filter: Annotated[_SampleText, Field(max_length=64, description=_SM_TASK_FILTER_DOC)] = "",
         search: Annotated[_SampleText, Field(description=_SM_SEARCH_DOC)] = "",
-        task_search: Annotated[_SampleText, Field(description=_SM_TASK_SEARCH_DOC)] = "",
-        mixed_only: Annotated[bool | None, Field(description=_SM_MIXED_ONLY_DOC)] = None,
         snapshot: Annotated[_SnapshotText, Field(description=_SM_SNAPSHOT_DOC)] = "",
         sort: Annotated[SamplesSort | None, Field(description=_SM_SORT_DOC)] = None,
         direction: Annotated[SortDirection | None, Field(description=_SM_DIRECTION_DOC)] = None,
-        then_by: Annotated[_SampleText, Field(max_length=512, description=_SM_THEN_BY_DOC)] = "",
         limit: Annotated[int | None, Field(ge=1, le=1000, description=_SM_LIMIT_DOC)] = None,
         token_budget: Annotated[TokenBudget, Field(description=_RESP_BUDGET_DOC)] = 2000,
         cursor: Annotated[str | None, Field(description=_RESP_CURSOR_DOC)] = None,
     ) -> dict:
         query = SamplesQuery(
-            run=run, episode=episode, epoch_of=epoch_of, sample=sample, rollout=rollout, task=task, step=step, result=result,
-            reward=reward, split=split, group_by=group_by, order=order, start=start, end=end, turns=turns, text=text,
-            where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()), at=list(at or ()),
-            measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode, state=list(state or ()),
-            hung_after=hung_after, after=after, filter=filter, search=search, task_search=task_search,
-            show_mixed_only=mixed_only, snapshot=snapshot, sort=sort or "", direction=direction or "", then_by=then_by,
+            run=run, sample=sample, task=task, step=step, result=result, reward=reward, split=split, start=start,
+            end=end, turns=turns, where=list(where or ()), include=list(include or ()), grep=grep, by=list(by or ()),
+            at=list(at or ()), measure=list(measure or ()), pass_rule=pass_rule, metric=metric, mode=mode,
+            filter=filter, search=search, snapshot=snapshot, sort=sort or "", direction=direction or "",
             cursor=cursor, limit=limit,
         )  # fmt: skip
         with svc() as service:

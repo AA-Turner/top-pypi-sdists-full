@@ -3,13 +3,27 @@
 
 #include <net-snmp/library/lcd_time.h>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
+
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "exceptionsbase.h"
@@ -371,5 +385,209 @@ SockCleanupGuard::~SockCleanupGuard() {
 void snmp_check_null_response(netsnmp_pdu const *response) {
    if (response == NULL) {
       throw PacketErrorBase("received NULL response from snmp_sess_synch_response");
+   }
+}
+
+namespace {
+
+constexpr size_t kMaxCapturedStderrBytes = 8192;
+std::mutex g_parse_args_mutex;
+
+class StderrCaptureGuard {
+  public:
+   StderrCaptureGuard() {
+      std::fflush(stderr);
+#ifdef _WIN32
+      m_saved_fd = _dup(_fileno(stderr));
+      if (m_saved_fd >= 0 && _pipe(m_pipe, 16384, _O_BINARY | _O_NOINHERIT) == 0 &&
+          _dup2(m_pipe[1], _fileno(stderr)) == 0) {
+         close_fd(m_pipe[1]);
+         m_active = true;
+         m_reader = std::thread(&StderrCaptureGuard::drain_pipe, this);
+      }
+#else
+      m_saved_fd = dup(STDERR_FILENO);
+      if (m_saved_fd >= 0) {
+         fcntl(m_saved_fd, F_SETFD, FD_CLOEXEC);
+      }
+      if (m_saved_fd >= 0 && pipe(m_pipe) == 0) {
+         fcntl(m_pipe[0], F_SETFD, FD_CLOEXEC);
+         fcntl(m_pipe[1], F_SETFD, FD_CLOEXEC);
+         int const flags = fcntl(m_pipe[0], F_GETFL, 0);
+         if (flags >= 0) {
+            fcntl(m_pipe[0], F_SETFL, flags | O_NONBLOCK);
+         }
+         if (dup2(m_pipe[1], STDERR_FILENO) >= 0) {
+            close_fd(m_pipe[1]);
+            m_active = true;
+            m_reader = std::thread(&StderrCaptureGuard::drain_pipe, this);
+         }
+      }
+#endif
+   }
+
+   ~StderrCaptureGuard() noexcept {
+      stop_capture();
+      close_fd(m_pipe[0]);
+      close_fd(m_pipe[1]);
+      close_fd(m_saved_fd);
+   }
+
+   std::string finish() {
+      if (!m_active) {
+         return "";
+      }
+      stop_capture();
+      close_fd(m_pipe[0]);
+      while (!m_captured.empty() &&
+             (m_captured.back() == '\n' || m_captured.back() == '\r' || m_captured.back() == ' ')) {
+         m_captured.pop_back();
+      }
+      if (m_truncated) {
+         m_captured += "...";
+      }
+      return m_captured;
+   }
+
+   StderrCaptureGuard(StderrCaptureGuard const &) = delete;
+   StderrCaptureGuard &operator=(StderrCaptureGuard const &) = delete;
+
+  private:
+   int m_pipe[2] = {-1, -1};
+   int m_saved_fd = -1;
+   bool m_active = false;
+   bool m_truncated = false;
+   std::atomic<bool> m_stop_requested{false};
+   std::string m_captured;
+   std::thread m_reader;
+
+   static void close_fd(int &fd) noexcept {
+      if (fd >= 0) {
+#ifdef _WIN32
+         _close(fd);
+#else
+         close(fd);
+#endif
+         fd = -1;
+      }
+   }
+
+   void restore_stderr_fd() noexcept {
+      std::fflush(stderr);
+#ifdef _WIN32
+      _dup2(m_saved_fd, _fileno(stderr));
+#else
+      dup2(m_saved_fd, STDERR_FILENO);
+#endif
+      close_fd(m_saved_fd);
+   }
+
+   void stop_capture() noexcept {
+      if (m_active) {
+         m_active = false;
+         restore_stderr_fd();
+         m_stop_requested.store(true);
+      }
+      if (m_reader.joinable()) {
+         m_reader.join();
+      }
+   }
+
+   void append_chunk(char const *buf, size_t count) {
+      size_t const remaining = kMaxCapturedStderrBytes - m_captured.size();
+      size_t const to_copy = (std::min)(count, remaining);
+      if (to_copy > 0) {
+         m_captured.append(buf, to_copy);
+      }
+      if (to_copy < count) {
+         m_truncated = true;
+      }
+   }
+
+   void drain_pipe() {
+      char buf[512];
+#ifdef _WIN32
+      int n = 0;
+      while ((n = _read(m_pipe[0], buf, sizeof(buf))) > 0) {
+         append_chunk(buf, static_cast<size_t>(n));
+      }
+#else
+      for (;;) {
+         ssize_t n = read(m_pipe[0], buf, sizeof(buf));
+         if (n > 0) {
+            append_chunk(buf, static_cast<size_t>(n));
+            continue;
+         }
+         // If restore_stderr_fd() already ran and no bytes remain buffered,
+         // exit promptly even if another thread or spawned child inherited a
+         // duplicate of the pipe write end (preventing an infinite join deadlock).
+         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) &&
+             !m_stop_requested.load()) {
+            struct pollfd pfd{};
+            pfd.fd = m_pipe[0];
+            pfd.events = POLLIN;
+            (void)poll(&pfd, 1, 20);
+            continue;
+         }
+         break;
+      }
+#endif
+   }
+};
+
+std::string format_parse_args_error(char const *code, std::string const &captured_stderr) {
+   if (captured_stderr.empty()) {
+      return code;
+   }
+   return std::string(code) + ": " + captured_stderr;
+}
+
+} // namespace
+
+int ezsnmp_parse_args(int argc,
+                      char *const *argv,
+                      netsnmp_session *session,
+                      char const *localOpts,
+                      void (*proc)(int, char *const *, int),
+                      std::string const &optproc_error) {
+   std::lock_guard<std::mutex> parse_lock(g_parse_args_mutex);
+
+   // Reset getopt() state so a prior early-exit/error parse cannot leave
+   // BSD/glibc internal pointers dangling into a freed argv buffer.
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+   optreset = 1;
+   optind = 1;
+#elif defined(__GLIBC__)
+   optind = 0;
+#elif !defined(_WIN32)
+   optind = 1;
+#endif
+
+   int arg = 0;
+   std::string captured_stderr;
+   {
+      StderrCaptureGuard capture;
+      arg = snmp_parse_args(argc, const_cast<char **>(argv), session, localOpts, proc);
+      captured_stderr = capture.finish();
+   }
+
+   if (!optproc_error.empty()) {
+      throw ParseErrorBase(optproc_error);
+   }
+
+   switch (arg) {
+      case NETSNMP_PARSE_ARGS_ERROR:
+         throw ParseErrorBase(format_parse_args_error("NETSNMP_PARSE_ARGS_ERROR", captured_stderr));
+
+      case NETSNMP_PARSE_ARGS_SUCCESS_EXIT:
+         throw ParseErrorBase(
+             format_parse_args_error("NETSNMP_PARSE_ARGS_SUCCESS_EXIT", captured_stderr));
+
+      case NETSNMP_PARSE_ARGS_ERROR_USAGE:
+         throw ParseErrorBase(
+             format_parse_args_error("NETSNMP_PARSE_ARGS_ERROR_USAGE", captured_stderr));
+
+      default:
+         return arg;
    }
 }

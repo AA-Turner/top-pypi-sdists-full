@@ -1,6 +1,6 @@
 [package]
 name = "xpd"
-version = "12.2.0"
+version = "12.3.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Fast, opinionated linter for Python library habits with pandas, NumPy, SciPy, scikit-learn and dozens more data and ML libraries, for humans and coding agents"
@@ -54,6 +54,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal
 tokio-util = "0.7"
 toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
 tower-service = "0.3"
+unicode-normalization = "0.1.26"
 sha2 = "0.11.3"
 faster-hex = { version = "2.1.0", default-features = false, features = ["std"] }
 gix = { version = "0.91.0", default-features = false, features = ["sha1", "sha256"] }

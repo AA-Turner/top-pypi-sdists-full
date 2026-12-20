@@ -122,6 +122,22 @@ class ClaudeProcessPort(Protocol):
 
 
 @runtime_checkable
+class PaneThreads(Protocol):
+    """Standalone transcripts open in the pane and whether an attachment is open too."""
+
+    def main_hint(self, home: str, path: str) -> str | None:
+        """Check a hook path against its launch home and the file version read for the pane."""
+        ...
+
+    def open_threads(self, pane_pid: int) -> tuple[tuple[str, ...], bool]: ...
+
+    def only_root(self, pane_pid: int, thread: str) -> bool | None:
+        """True: `thread`'s complete rollout is open and no other transcript file of the account. False: it is, beside
+        other complete standalone rollouts only. None: not open, or beside a file that is incomplete or not a root."""
+        ...
+
+
+@runtime_checkable
 class PaneAgentLookup(Protocol):
     """More about the agent in a pane, from an agent plugin that knows it (Claude Code's)."""
 

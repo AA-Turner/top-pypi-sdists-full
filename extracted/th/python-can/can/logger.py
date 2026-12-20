@@ -1,13 +1,12 @@
 import argparse
 import errno
+import signal
 import sys
-from datetime import datetime
-from typing import (
-    TYPE_CHECKING,
-    Union,
-)
+import threading
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
-from can import BusState, Logger, SizedRotatingLogger
+from can import Logger, SizedRotatingLogger
 from can.cli import (
     _add_extra_args,
     _parse_additional_config,
@@ -16,6 +15,7 @@ from can.cli import (
     create_bus_from_namespace,
 )
 from can.typechecking import TAdditionalCliArgs
+from can.util import _warn_listen_only_deprecated
 
 if TYPE_CHECKING:
     from can.io import BaseRotatingLogger
@@ -72,20 +72,15 @@ def _parse_logger_args(
     )
 
     state_group = logger_group.add_mutually_exclusive_group(required=False)
-    state_group.add_argument(
-        "--active",
-        help="Start the bus as active, this is applied by default.",
-        action="store_true",
-    )
-    state_group.add_argument(
-        "--passive", help="Start the bus as passive.", action="store_true"
-    )
+    # deprecated, hidden from the help output
+    state_group.add_argument("--active", help=argparse.SUPPRESS, action="store_true")
+    state_group.add_argument("--passive", help=argparse.SUPPRESS, action="store_true")
 
     # handle remaining arguments
     _add_extra_args(logger_group)
 
     # add bus options
-    add_bus_arguments(parser, filter_arg=True)
+    add_bus_arguments(parser, filter_arg=True, listen_only_arg=True)
 
     # print help message when no arguments were given
     if not args:
@@ -93,24 +88,32 @@ def _parse_logger_args(
         raise SystemExit(errno.EINVAL)
 
     results, unknown_args = parser.parse_known_args(args)
+    listen_only = getattr(results, "listen_only", None)
+    if results.active and listen_only:
+        parser.error("argument --active: not allowed with argument --listen-only")
+    if results.passive and listen_only is False:
+        parser.error("argument --passive: not allowed with argument --no-listen-only")
     additional_config = _parse_additional_config([*results.extra_args, *unknown_args])
     return results, additional_config
 
 
 def main() -> None:
     results, additional_config = _parse_logger_args(sys.argv[1:])
-    bus = create_bus_from_namespace(results)
+    bus_kwargs: dict[str, Any] = {}
+    if results.active:
+        _warn_listen_only_deprecated("The '--active' argument", "'--no-listen-only'")
+        bus_kwargs["listen_only"] = False
+    elif results.passive:
+        _warn_listen_only_deprecated("The '--passive' argument", "'--listen-only'")
+        bus_kwargs["listen_only"] = True
+
+    bus = create_bus_from_namespace(results, **bus_kwargs)
     _set_logging_level_from_namespace(results)
 
-    if results.active:
-        bus.state = BusState.ACTIVE
-    elif results.passive:
-        bus.state = BusState.PASSIVE
-
     print(f"Connected to {bus.__class__.__name__}: {bus.channel_info}")
-    print(f"Can Logger (Started on {datetime.now()})")
+    print(f"Can Logger (Started on {datetime.now(tz=UTC)})")
 
-    logger: Union[MessageWriter, BaseRotatingLogger]
+    logger: MessageWriter | BaseRotatingLogger
     if results.file_size:
         logger = SizedRotatingLogger(
             base_filename=results.log_file,
@@ -125,6 +128,14 @@ def main() -> None:
             **additional_config,
         )
 
+    # stop on SIGTERM (e.g. from systemd) like on Ctrl+C, so the log file is completed;
+    # like Python does for SIGINT, leave a SIGTERM handler alone if one was set
+    take_sigterm = (
+        threading.current_thread() is threading.main_thread()
+        and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    )
+    if take_sigterm:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         while True:
             msg = bus.recv(1)
@@ -133,6 +144,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if take_sigterm:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
         bus.shutdown()
         logger.stop()
 

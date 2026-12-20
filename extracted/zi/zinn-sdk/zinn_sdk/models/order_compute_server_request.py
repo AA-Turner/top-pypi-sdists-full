@@ -6,6 +6,7 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..models.order_compute_server_request_architecture import OrderComputeServerRequestArchitecture
 from ..models.order_compute_server_request_blueprint import OrderComputeServerRequestBlueprint
 from ..models.order_compute_server_request_management import OrderComputeServerRequestManagement
 from ..types import UNSET, Unset
@@ -59,6 +60,12 @@ class OrderComputeServerRequest:
                 sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a range we do
                 not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
                 (`refusal.compute.panel*`) and nothing is charged.
+            architecture (OrderComputeServerRequestArchitecture | Unset): BUILD-CLOUD r396. The CPU family of the machine
+                the order screen showed for this size and location. The order is PINNED to it: when the supplier's stock has
+                moved since the page loaded and only the other family can be built here, the order is refused `422`
+                (`refusal.compute.machineFamilyChanged`) before anything is charged, never silently built on the other family.
+                Blank = the family the engine resolves at the order, which is then stamped on the line and held to at payment
+                and at build (a paid line whose family can no longer be built is HELD, never refunded).
             managed_care (bool | Unset): Server Care on a pay-by-the-hour machine (`orderMeteredComputeServer`; a monthly
                 machine takes it on its cart line). The care's monthly price joins the meter's hourly rate (`ceil((plan + care)
                 / 730)` an hour, never above the month) from the machine's first care report; nothing is charged for care before
@@ -85,6 +92,7 @@ class OrderComputeServerRequest:
     image: str | Unset = UNSET
     ssh_keys: list[str] | Unset = UNSET
     management: OrderComputeServerRequestManagement | Unset = UNSET
+    architecture: OrderComputeServerRequestArchitecture | Unset = UNSET
     managed_care: bool | Unset = False
     blueprint: OrderComputeServerRequestBlueprint | Unset = OrderComputeServerRequestBlueprint.VALUE_0
     term_months: int | Unset = 1
@@ -120,6 +128,10 @@ class OrderComputeServerRequest:
         management: str | Unset = UNSET
         if not isinstance(self.management, Unset):
             management = self.management.value
+
+        architecture: str | Unset = UNSET
+        if not isinstance(self.architecture, Unset):
+            architecture = self.architecture.value
 
         managed_care = self.managed_care
 
@@ -157,6 +169,8 @@ class OrderComputeServerRequest:
             field_dict["ssh_keys"] = ssh_keys
         if management is not UNSET:
             field_dict["management"] = management
+        if architecture is not UNSET:
+            field_dict["architecture"] = architecture
         if managed_care is not UNSET:
             field_dict["managed_care"] = managed_care
         if blueprint is not UNSET:
@@ -213,6 +227,13 @@ class OrderComputeServerRequest:
         else:
             management = OrderComputeServerRequestManagement(_management)
 
+        _architecture = d.pop("architecture", UNSET)
+        architecture: OrderComputeServerRequestArchitecture | Unset
+        if isinstance(_architecture, Unset):
+            architecture = UNSET
+        else:
+            architecture = OrderComputeServerRequestArchitecture(_architecture)
+
         managed_care = d.pop("managed_care", UNSET)
 
         _blueprint = d.pop("blueprint", UNSET)
@@ -240,6 +261,7 @@ class OrderComputeServerRequest:
             image=image,
             ssh_keys=ssh_keys,
             management=management,
+            architecture=architecture,
             managed_care=managed_care,
             blueprint=blueprint,
             term_months=term_months,

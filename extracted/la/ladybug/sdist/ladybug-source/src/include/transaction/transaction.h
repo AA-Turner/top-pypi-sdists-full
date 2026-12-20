@@ -7,6 +7,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "common/constants.h"
 #include "common/types/types.h"
 
 namespace lbug {
@@ -24,6 +25,8 @@ namespace main {
 class ClientContext;
 } // namespace main
 namespace storage {
+class InMemPKHashIndex;
+class NodeTable;
 class Table;
 class LocalWAL;
 class LocalStorage;
@@ -34,6 +37,7 @@ class UpdateInfo;
 struct VectorUpdateInfo;
 class ChunkedNodeGroup;
 class VersionRecordHandler;
+class RelRowLookupCache;
 } // namespace storage
 namespace transaction {
 class TransactionManager;
@@ -95,6 +99,8 @@ public:
     explicit Transaction(TransactionType transactionType) noexcept;
     Transaction(TransactionType transactionType, common::transaction_t ID,
         common::transaction_t startTS) noexcept;
+    Transaction(TransactionType transactionType, common::transaction_t ID,
+        common::transaction_t startTS, main::ClientContext* clientContext) noexcept;
 
     ~Transaction();
 
@@ -130,21 +136,21 @@ public:
 
     storage::LocalStorage* getLocalStorage() const { return localStorage.get(); }
     LocalCacheManager& getLocalCacheManager() { return localCacheManager; }
+    // Null for transactions that cannot update or delete rels.
+    storage::RelRowLookupCache* getRelRowLookupCache();
     bool isUnCommitted(const storage::Table& table, common::offset_t nodeOffset) const;
     bool isUnCommitted(common::table_id_t tableID, common::offset_t nodeOffset) const;
-    common::row_idx_t getLocalRowIdx(const storage::Table& table,
-        common::offset_t nodeOffset) const {
-        return nodeOffset - getMinUncommittedNodeOffset(table);
+    common::row_idx_t getLocalRowIdx(const storage::Table&, common::offset_t nodeOffset) const {
+        return nodeOffset - common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
     }
-    common::row_idx_t getLocalRowIdx(common::table_id_t tableID,
-        common::offset_t nodeOffset) const {
-        return nodeOffset - getMinUncommittedNodeOffset(tableID);
+    common::row_idx_t getLocalRowIdx(common::table_id_t, common::offset_t nodeOffset) const {
+        return nodeOffset - common::StorageConstants::MAX_NUM_ROWS_IN_TABLE;
     }
     std::optional<common::row_idx_t> tryGetLocalRowIdx(const storage::Table& table,
         common::offset_t nodeOffset) const;
-    common::offset_t getUncommittedOffset(const storage::Table& table,
+    common::offset_t getUncommittedOffset(const storage::Table&,
         common::row_idx_t localRowIdx) const {
-        return getMinUncommittedNodeOffset(table) + localRowIdx;
+        return common::StorageConstants::MAX_NUM_ROWS_IN_TABLE + localRowIdx;
     }
 
     main::ClientContext* getClientContext() const { return clientContext; }
@@ -164,16 +170,28 @@ public:
     void pushDeleteInfo(common::node_group_idx_t nodeGroupIdx, common::row_idx_t startRow,
         common::row_idx_t numRows, const storage::VersionRecordHandler* versionRecordHandler) const;
     void pushVectorUpdateInfo(storage::UpdateInfo& updateInfo, common::idx_t vectorIdx,
-        storage::VectorUpdateInfo& vectorUpdateInfo, common::transaction_t version) const;
+        storage::VectorUpdateInfo& vectorUpdateInfo, common::transaction_t version,
+        const storage::VersionRecordHandler* versionRecordHandler) const;
 
     static Transaction* Get(const main::ClientContext& context);
     // Records that `catalog` changed; its version is bumped when the transaction commits.
     void recordCatalogChange(catalog::Catalog* catalog);
     bool hasCatalogChanges() const;
 
+    void markUncommittedNodeCopy(const storage::NodeTable* table) const;
+    bool hasUncommittedNodeCopy(const storage::NodeTable* table) const;
+    void markInMemPKBuildFailed(const storage::NodeTable* table) const;
+    bool hasInMemPKBuildFailed(const storage::NodeTable* table) const;
+    std::shared_ptr<storage::InMemPKHashIndex> getPrivateInMemPKIndex(
+        const storage::NodeTable* table) const;
+    void setPrivateInMemPKIndex(const storage::NodeTable* table,
+        std::shared_ptr<storage::InMemPKHashIndex> index) const;
+    void clearPrivateInMemPKIndexes() const;
+
 private:
     common::offset_t getMinUncommittedNodeOffset(const storage::Table& table) const;
     common::offset_t getMinUncommittedNodeOffset(common::table_id_t tableID) const;
+    void runCallbacks(bool committed);
 
 private:
     TransactionType type;
@@ -190,10 +208,19 @@ private:
     LocalCacheManager localCacheManager;
     std::vector<std::function<void(Transaction&)>> commitCallbacks;
     std::vector<std::function<void(Transaction&)>> rollbackCallbacks;
+    // Guards both callback lists: parallel COPY workers push to them.
+    std::mutex callbacksMutex;
     bool forceCheckpoint;
     std::vector<std::unique_ptr<catalog::Catalog>> retiredGraphCatalogs;
     std::unordered_set<catalog::Catalog*> changedCatalogs;
     mutable std::mutex changedCatalogsMutex;
+    std::unique_ptr<storage::RelRowLookupCache> relRowLookupCache;
+    mutable std::mutex inMemPKCacheMtx;
+    mutable std::unordered_set<const storage::NodeTable*> uncommittedCopyNodeTables;
+    mutable std::unordered_set<const storage::NodeTable*> failedInMemPKBuildTables;
+    mutable std::unordered_map<const storage::NodeTable*,
+        std::shared_ptr<storage::InMemPKHashIndex>>
+        privateInMemPKIndexes;
 };
 
 // TODO(bmwinger): These shouldn't need to be exported

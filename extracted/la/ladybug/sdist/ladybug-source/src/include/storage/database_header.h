@@ -22,6 +22,22 @@ struct DatabaseHeader {
 
     storage_version_t storageVersion{StorageVersionInfo::getStorageVersion()};
 
+    // True when the header on disk ends at the database ID, the layout written before 0.15.0.
+    // Those releases stamp storage version 40 like 0.15.x and 0.16.x, yet their catalog has no
+    // `graphs` set, so the header layout is the only on-disk signal that tells the two apart.
+    bool legacyLayout{false};
+
+    // The `graphs` catalog set and the header format byte were both first released in 0.15.0.
+    // For storage version 40 the answer is a best effort, wrong in two cases. Both read the bytes
+    // after the catalog as a `graphs` set, which is what every reader did before this check:
+    // - the byte after a pre-0.15.0 header is uninitialized and happens to hold the format byte;
+    // - 0.15.x or 0.16.x opened a pre-0.15.0 file and checkpointed it without a catalog change.
+    //   That rewrites the header with the format byte and leaves the old catalog in place. Those
+    //   releases had already read the same bytes as a `graphs` set to open the file.
+    bool hasGraphCatalogSet() const {
+        return storageVersion > StorageVersionInfo::STORAGE_VERSION_40 || !legacyLayout;
+    }
+
     void updateCatalogPageRange(PageManager& pageManager, PageRange newPageRange);
     void freeMetadataPageRange(PageManager& pageManager) const;
     void serialize(common::Serializer& ser) const;

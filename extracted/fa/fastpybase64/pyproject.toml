@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastpybase64"
-version = "0.2.4"
+version = "0.3.0"
 description = "Fast Base64 encoding and decoding for Python, built on simdutf"
 readme = "README.md"
 authors = [
@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
 ]
 
 [project.urls]
@@ -40,10 +41,13 @@ test = ["pytest"]
 bench = ["pybase64"]
 
 [tool.setuptools]
-py-modules = []
+packages = ["fastpybase64"]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+fastpybase64 = ["py.typed", "*.pyi"]
 
 [tool.cibuildwheel]
-skip = ["pp*"]
 test-requires = ["pytest"]
 test-command = "pytest {project}/tests -q"
 

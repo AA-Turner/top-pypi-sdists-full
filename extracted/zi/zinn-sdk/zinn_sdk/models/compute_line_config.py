@@ -6,6 +6,7 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.compute_line_config_architecture import ComputeLineConfigArchitecture
 from ..models.compute_line_config_blueprint import ComputeLineConfigBlueprint
 from ..models.compute_line_config_management import ComputeLineConfigManagement
 from ..types import UNSET, Unset
@@ -61,6 +62,12 @@ class ComputeLineConfig:
                 sends the choice). An explicit `panel` that cannot run (Windows, under 2 GB or an unknown size, a range we do
                 not hold the account for, or with a Docker or Kubernetes `blueprint`) is refused `422`
                 (`refusal.compute.panel*`) and nothing is charged.
+            architecture (ComputeLineConfigArchitecture | Unset): BUILD-CLOUD r396. The CPU family of the machine the order
+                screen showed for this size and location. The order is PINNED to it: when the supplier's stock has moved since
+                the page loaded and only the other family can be built here, the order is refused `422`
+                (`refusal.compute.machineFamilyChanged`) before anything is charged, never silently built on the other family.
+                Blank = the family the engine resolves at the order, which is then stamped on the line and held to at payment
+                and at build (a paid line whose family can no longer be built is HELD, never refunded).
             blueprint (ComputeLineConfigBlueprint | Unset): The software stack installed at first boot on a Zinn® Cloud
                 machine. Refused at add-to-cart on a range whose first boot we do not write.
             managed_care (bool | Unset): SERVERCARE-r1: order the machine Zinn® Managed (patching, monitoring, on-call) from
@@ -103,6 +110,7 @@ class ComputeLineConfig:
     image: str | Unset = UNSET
     ssh_keys: list[str] | Unset = UNSET
     management: ComputeLineConfigManagement | Unset = UNSET
+    architecture: ComputeLineConfigArchitecture | Unset = UNSET
     blueprint: ComputeLineConfigBlueprint | Unset = UNSET
     managed_care: bool | Unset = UNSET
     server_watch: bool | Unset = UNSET
@@ -135,6 +143,10 @@ class ComputeLineConfig:
         management: str | Unset = UNSET
         if not isinstance(self.management, Unset):
             management = self.management.value
+
+        architecture: str | Unset = UNSET
+        if not isinstance(self.architecture, Unset):
+            architecture = self.architecture.value
 
         blueprint: str | Unset = UNSET
         if not isinstance(self.blueprint, Unset):
@@ -172,6 +184,8 @@ class ComputeLineConfig:
             field_dict["ssh_keys"] = ssh_keys
         if management is not UNSET:
             field_dict["management"] = management
+        if architecture is not UNSET:
+            field_dict["architecture"] = architecture
         if blueprint is not UNSET:
             field_dict["blueprint"] = blueprint
         if managed_care is not UNSET:
@@ -213,6 +227,13 @@ class ComputeLineConfig:
         else:
             management = ComputeLineConfigManagement(_management)
 
+        _architecture = d.pop("architecture", UNSET)
+        architecture: ComputeLineConfigArchitecture | Unset
+        if isinstance(_architecture, Unset):
+            architecture = UNSET
+        else:
+            architecture = ComputeLineConfigArchitecture(_architecture)
+
         _blueprint = d.pop("blueprint", UNSET)
         blueprint: ComputeLineConfigBlueprint | Unset
         if isinstance(_blueprint, Unset):
@@ -238,6 +259,7 @@ class ComputeLineConfig:
             image=image,
             ssh_keys=ssh_keys,
             management=management,
+            architecture=architecture,
             blueprint=blueprint,
             managed_care=managed_care,
             server_watch=server_watch,

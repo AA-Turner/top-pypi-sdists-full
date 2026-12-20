@@ -60,7 +60,7 @@ from ..conditions.base import (
     ScenarioResult,
     find_actor_by_role_name,
 )
-from ..coordinate.map_manager import MapManager, run_carla_map
+from ..coordinate.map_manager import run_carla_map
 from ..coordinate.poses import CarlaWorldPose, Lanelet2Pose
 from ..coordinate.transform import on_lanelet, project_onto_lanelet, to_carla_world
 from ..route.geometry import MapFeatures
@@ -387,9 +387,10 @@ class ConstructionZoneAction(_BackendAction):
         lanelet_id, base = found
         start_s = base + self._start_s
         end_s = base + self._end_s
-        manager = MapManager.get_instance()
-        features = MapFeatures(manager.lanelet_map, manager.routing_graph)
-        start: ConstLanelet = manager.lanelet_map.laneletLayer[lanelet_id]
+        from ..route.active import map_features  # noqa: PLC0415
+
+        features = map_features()
+        start: ConstLanelet = features.map.laneletLayer[lanelet_id]
         width = _lane_width(start, start_s)
         try:
             # A kerb or opposite side is the map's, where the zone starts.
@@ -438,8 +439,8 @@ class ConstructionZoneAction(_BackendAction):
                 continue
             try:
                 on_id, along = advance_along_lane(
-                    manager.lanelet_map,
-                    manager.routing_graph,
+                    features.map,
+                    features.graph,
                     lanelet_id,
                     0.0,
                     item.s,

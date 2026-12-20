@@ -7,6 +7,7 @@ from muxtower.sessions.ports import (
     ClaudeProcessPort,
     ConversationLookup,
     PaneAgentLookup,
+    PaneThreads,
     ScopedProcesses,
     TranscriptLookup,
 )
@@ -25,6 +26,21 @@ class AgentProcesses:
 
     def name(self, pane_pid: int, screen: str = "") -> str | None:
         return next((found for p in self.plugins if (found := p.name(pane_pid, screen))), None)
+
+    def main_hint(self, home: str, path: str) -> str | None:
+        return next((p.main_hint(home, path) for p in self.plugins if isinstance(p, PaneThreads)), None)
+
+    def open_threads(self, pane_pid: int) -> tuple[tuple[str, ...], bool]:
+        for reader in self.plugins:
+            if isinstance(reader, PaneThreads):
+                paths, attached = reader.open_threads(pane_pid)
+                if paths or attached:
+                    return paths, attached
+        return (), False
+
+    def only_root(self, pane_pid: int, thread: str) -> bool | None:
+        readers = (p for p in self.plugins if isinstance(p, PaneThreads))
+        return next((found for p in readers if (found := p.only_root(pane_pid, thread)) is not None), None)
 
     def _panes(self) -> list[PaneAgentLookup]:
         return [p for p in self.plugins if isinstance(p, PaneAgentLookup)]

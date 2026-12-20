@@ -46,6 +46,10 @@ public:
 
     uint64_t getReadOffset() const override { return readOffset; }
 
+    uint64_t getRemainingSize() const override {
+        return readOffset < dataSize ? dataSize - readOffset : 0;
+    }
+
 private:
     uint8_t* data;
     uint64_t dataSize;

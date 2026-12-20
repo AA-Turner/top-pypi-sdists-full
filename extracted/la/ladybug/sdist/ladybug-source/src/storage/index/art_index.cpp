@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <optional>
 #include <type_traits>
@@ -16,6 +17,7 @@
 #include "common/serializer/buffer_writer.h"
 #include "common/serializer/deserializer.h"
 #include "common/serializer/serializer.h"
+#include "common/types/interval_t.h"
 #include "common/types/value/value.h"
 #include "common/vector/value_vector.h"
 #include "storage/index/art_index_disk_utils.h"
@@ -52,6 +54,10 @@ void appendIntegral(std::vector<uint8_t>& bytes, T value) {
 template<typename T>
 void appendFloat(std::vector<uint8_t>& bytes, T value) {
     using U = std::conditional_t<sizeof(T) == sizeof(uint32_t), uint32_t, uint64_t>;
+    // All NaNs are one key, above +inf (see comparison_functions.h).
+    if (std::isnan(value)) {
+        value = std::numeric_limits<T>::quiet_NaN();
+    }
     U encoded = 0;
     std::memcpy(&encoded, &value, sizeof(T));
     const auto signBit = U{1} << (sizeof(T) * 8 - 1);
@@ -113,8 +119,8 @@ bool shouldPrintDestructorStats() {
 
 ArtPrimaryKeyIndex::Node::Node() = default;
 
-ArtPrimaryKeyIndex::NodeBlock::NodeBlock()
-    : nodes{static_cast<Node*>(::operator new(sizeof(Node) * NODE_BLOCK_CAPACITY))} {}
+ArtPrimaryKeyIndex::NodeBlock::NodeBlock(uint64_t capacity)
+    : nodes{static_cast<Node*>(::operator new(sizeof(Node) * capacity))}, capacity{capacity} {}
 
 ArtPrimaryKeyIndex::NodeBlock::~NodeBlock() {
     for (auto i = 0u; i < used; ++i) {
@@ -124,9 +130,10 @@ ArtPrimaryKeyIndex::NodeBlock::~NodeBlock() {
 }
 
 ArtPrimaryKeyIndex::NodeBlock::NodeBlock(NodeBlock&& other) noexcept
-    : nodes{other.nodes}, used{other.used} {
+    : nodes{other.nodes}, used{other.used}, capacity{other.capacity} {
     other.nodes = nullptr;
     other.used = 0;
+    other.capacity = 0;
 }
 
 ArtPrimaryKeyIndex::NodeBlock& ArtPrimaryKeyIndex::NodeBlock::operator=(
@@ -138,8 +145,10 @@ ArtPrimaryKeyIndex::NodeBlock& ArtPrimaryKeyIndex::NodeBlock::operator=(
         ::operator delete(nodes);
         nodes = other.nodes;
         used = other.used;
+        capacity = other.capacity;
         other.nodes = nullptr;
         other.used = 0;
+        other.capacity = 0;
     }
     return *this;
 }
@@ -149,8 +158,8 @@ ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::Node::getChild(uint8_t byte) const
     case Kind::NODE4:
     case Kind::NODE16: {
         for (auto i = 0u; i < count; ++i) {
-            if (small.keys[i] == byte) {
-                return small.children[i];
+            if (smallChildren.keys[i] == byte) {
+                return smallChildren.children[i];
             }
         }
         return nullptr;
@@ -188,8 +197,8 @@ void ArtPrimaryKeyIndex::Node::insertChild(ArtPrimaryKeyIndex& index, uint8_t by
             auto children = std::make_unique<Node48Children>();
             children->childIndex.fill(EMPTY_MARKER);
             for (auto i = 0u; i < count; ++i) {
-                children->childIndex[small.keys[i]] = i;
-                children->children[i] = small.children[i];
+                children->childIndex[smallChildren.keys[i]] = i;
+                children->children[i] = smallChildren.children[i];
             }
             node48 = std::move(children);
             index.recordKindChange(*this, Kind::NODE48);
@@ -219,8 +228,8 @@ void ArtPrimaryKeyIndex::Node::insertChild(ArtPrimaryKeyIndex& index, uint8_t by
     switch (kind) {
     case Kind::NODE4:
     case Kind::NODE16: {
-        small.keys[count] = byte;
-        small.children[count++] = child;
+        smallChildren.keys[count] = byte;
+        smallChildren.children[count++] = child;
         return;
     }
     case Kind::NODE48: {
@@ -242,14 +251,14 @@ void ArtPrimaryKeyIndex::Node::removeChild(uint8_t byte) {
     case Kind::NODE4:
     case Kind::NODE16: {
         for (auto i = 0u; i < count; ++i) {
-            if (small.keys[i] != byte) {
+            if (smallChildren.keys[i] != byte) {
                 continue;
             }
             for (auto j = i + 1; j < count; ++j) {
-                small.keys[j - 1] = small.keys[j];
-                small.children[j - 1] = small.children[j];
+                smallChildren.keys[j - 1] = smallChildren.keys[j];
+                smallChildren.children[j - 1] = smallChildren.children[j];
             }
-            small.children[count - 1] = nullptr;
+            smallChildren.children[count - 1] = nullptr;
             --count;
             return;
         }
@@ -313,9 +322,233 @@ ArtKey ArtKey::encode(ValueVector* vector, uint64_t vectorPos) {
     return ArtKey{std::move(bytes)};
 }
 
-// For a FLOAT or DOUBLE zero at vectorPos, the other zero's key (see setOtherZeroKey); other values
-// have no second key.
-static ArtKey getOtherZeroKey(ValueVector* vector, uint64_t vectorPos) {
+namespace {
+
+void appendExactNestedValue(std::vector<uint8_t>& out, const Value& value);
+
+void appendExactNestedChildren(std::vector<uint8_t>& out, const Value& value) {
+    const auto count = static_cast<uint64_t>(value.getChildrenSize());
+    appendBigEndian(out, count);
+    for (auto i = 0u; i < count; ++i) {
+        const auto* child = value.getChildValue(i);
+        if (child == nullptr || child->isNull()) {
+            out.push_back(0);
+            continue;
+        }
+        out.push_back(1);
+        appendExactNestedValue(out, *child);
+    }
+}
+
+void appendExactNestedValue(std::vector<uint8_t>& out, const Value& value) {
+    const auto& type = value.getDataType();
+    appendBigEndian(out, static_cast<uint16_t>(type.getLogicalTypeID()));
+    if (value.isNull()) {
+        out.push_back(0);
+        return;
+    }
+    out.push_back(1);
+    switch (type.getPhysicalType()) {
+    case PhysicalTypeID::BOOL: {
+        out.push_back(value.val.booleanVal ? 1 : 0);
+    } break;
+    case PhysicalTypeID::INT8: {
+        appendIntegral(out, value.val.int8Val);
+    } break;
+    case PhysicalTypeID::INT16: {
+        appendIntegral(out, value.val.int16Val);
+    } break;
+    case PhysicalTypeID::INT32: {
+        appendIntegral(out, value.val.int32Val);
+    } break;
+    case PhysicalTypeID::INT64: {
+        appendIntegral(out, value.val.int64Val);
+    } break;
+    case PhysicalTypeID::INT128: {
+        appendInt128(out, value.val.int128Val.high, value.val.int128Val.low);
+    } break;
+    case PhysicalTypeID::UINT8: {
+        appendIntegral(out, value.val.uint8Val);
+    } break;
+    case PhysicalTypeID::UINT16: {
+        appendIntegral(out, value.val.uint16Val);
+    } break;
+    case PhysicalTypeID::UINT32: {
+        appendIntegral(out, value.val.uint32Val);
+    } break;
+    case PhysicalTypeID::UINT64: {
+        appendIntegral(out, value.val.uint64Val);
+    } break;
+    case PhysicalTypeID::UINT128: {
+        appendUInt128(out, value.val.uint128Val.high, value.val.uint128Val.low);
+    } break;
+    case PhysicalTypeID::FLOAT:
+    case PhysicalTypeID::ALP_EXCEPTION_FLOAT: {
+        auto v = value.val.floatVal;
+        if (v == 0) {
+            v = 0.0f;
+        }
+        appendFloat(out, v);
+    } break;
+    case PhysicalTypeID::DOUBLE:
+    case PhysicalTypeID::ALP_EXCEPTION_DOUBLE: {
+        auto v = value.val.doubleVal;
+        if (v == 0) {
+            v = 0.0;
+        }
+        appendFloat(out, v);
+    } break;
+    case PhysicalTypeID::INTERVAL: {
+        const int128_t total = Interval::totalMicros(value.val.intervalVal);
+        appendInt128(out, total.high, total.low);
+    } break;
+    case PhysicalTypeID::INTERNAL_ID: {
+        const auto& id = value.val.internalIDVal;
+        appendBigEndian(out, id.tableID);
+        appendBigEndian(out, id.offset);
+    } break;
+    case PhysicalTypeID::STRING:
+    case PhysicalTypeID::JSON: {
+        appendString(out, value.strVal);
+    } break;
+    case PhysicalTypeID::LIST:
+    case PhysicalTypeID::ARRAY: {
+        appendExactNestedChildren(out, value);
+    } break;
+    case PhysicalTypeID::STRUCT: {
+        const auto& fields = StructType::getFields(type);
+        appendBigEndian(out, static_cast<uint64_t>(fields.size()));
+        for (const auto& field : fields) {
+            appendString(out, field.getName());
+        }
+        appendExactNestedChildren(out, value);
+    } break;
+    default: {
+        appendString(out, value.toString());
+    } break;
+    }
+}
+
+} // namespace
+
+void ArtKey::appendNodeIDKeyPart(std::vector<uint8_t>& out, nodeID_t nodeID) {
+    appendBigEndian(out, nodeID.tableID);
+    appendBigEndian(out, nodeID.offset);
+}
+
+bool ArtKey::appendExactKeyPart(std::vector<uint8_t>& out, const ValueVector* vector,
+    uint64_t vectorPos) {
+    if (vector == nullptr || vector->isNull(vectorPos)) {
+        return false;
+    }
+    switch (vector->dataType.getPhysicalType()) {
+    case PhysicalTypeID::BOOL: {
+        out.push_back(vector->getValue<bool>(vectorPos) ? 1 : 0);
+        return true;
+    }
+    case PhysicalTypeID::INT8: {
+        appendIntegral(out, vector->getValue<int8_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::INT16: {
+        appendIntegral(out, vector->getValue<int16_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::INT32: {
+        appendIntegral(out, vector->getValue<int32_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::INT64: {
+        appendIntegral(out, vector->getValue<int64_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::INT128: {
+        const auto v = vector->getValue<int128_t>(vectorPos);
+        appendInt128(out, v.high, v.low);
+        return true;
+    }
+    case PhysicalTypeID::UINT8: {
+        appendIntegral(out, vector->getValue<uint8_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::UINT16: {
+        appendIntegral(out, vector->getValue<uint16_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::UINT32: {
+        appendIntegral(out, vector->getValue<uint32_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::UINT64: {
+        appendIntegral(out, vector->getValue<uint64_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::UINT128: {
+        const auto v = vector->getValue<uint128_t>(vectorPos);
+        appendUInt128(out, v.high, v.low);
+        return true;
+    }
+    case PhysicalTypeID::FLOAT:
+    case PhysicalTypeID::ALP_EXCEPTION_FLOAT: {
+        auto v = vector->getValue<float>(vectorPos);
+        if (v == 0) {
+            v = 0.0f;
+        }
+        appendFloat(out, v);
+        return true;
+    }
+    case PhysicalTypeID::DOUBLE:
+    case PhysicalTypeID::ALP_EXCEPTION_DOUBLE: {
+        auto v = vector->getValue<double>(vectorPos);
+        if (v == 0) {
+            v = 0.0;
+        }
+        appendFloat(out, v);
+        return true;
+    }
+    case PhysicalTypeID::INTERVAL: {
+        const int128_t total = Interval::totalMicros(vector->getValue<interval_t>(vectorPos));
+        appendInt128(out, total.high, total.low);
+        return true;
+    }
+    case PhysicalTypeID::INTERNAL_ID: {
+        appendNodeIDKeyPart(out, vector->getValue<nodeID_t>(vectorPos));
+        return true;
+    }
+    case PhysicalTypeID::STRING:
+    case PhysicalTypeID::JSON: {
+        appendString(out, vector->getValue<string_t>(vectorPos).getAsStringView());
+        return true;
+    }
+    default: {
+        auto val = vector->getAsValue(vectorPos);
+        appendExactNestedValue(out, *val);
+        return true;
+    }
+    }
+}
+
+std::optional<std::vector<uint8_t>> ArtKey::encodeCompositeSelected(
+    const std::vector<ValueVector*>& vectors) {
+    if (vectors.empty()) {
+        return std::nullopt;
+    }
+    std::vector<uint8_t> out;
+    out.reserve(vectors.size() * 8);
+    for (auto* vec : vectors) {
+        if (vec == nullptr) {
+            return std::nullopt;
+        }
+        DASSERT(vec->state->getSelVector().getSelSize() == 1);
+        const auto pos = vec->state->getSelVector()[0];
+        if (!appendExactKeyPart(out, vec, pos)) {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+ArtKey ArtKey::encodeOtherZero(ValueVector* vector, uint64_t vectorPos) {
     ArtKey otherZero;
     if (!vector->isNull(vectorPos)) {
         TypeUtils::visit(vector->dataType.getPhysicalType(), [&]<typename T>(T) {
@@ -327,8 +560,7 @@ static ArtKey getOtherZeroKey(ValueVector* vector, uint64_t vectorPos) {
     return otherZero;
 }
 
-// The key of a range bound, moved to the right side of the two zeros (see setZeroBoundKey).
-static ArtKey getBoundKey(ValueVector* vector, uint64_t vectorPos, bool inclusive,
+ArtKey ArtKey::encodeBound(ValueVector* vector, uint64_t vectorPos, bool inclusive,
     bool isLowerBound) {
     auto bound = ArtKey::encode(vector, vectorPos);
     if (!vector->isNull(vectorPos)) {
@@ -435,6 +667,7 @@ ArtPrimaryKeyIndex::ArtPrimaryKeyIndex(IndexInfo indexInfo,
         diskTreePageRange = artStorageInfo.treePageRange;
         diskTreeSize = artStorageInfo.treeSize;
         diskBacked = true;
+        dirty = false;
         return;
     }
     loadEntries(artStorageInfo);
@@ -468,13 +701,14 @@ ArtPrimaryKeyIndex::~ArtPrimaryKeyIndex() {
 }
 
 void ArtPrimaryKeyIndex::clear() {
+    freeNodes.clear();
     nodeBlocks.clear();
     root.offset.reset();
     root.overflowOffsets.reset();
     root.prefix.clear();
     root.kind = Node::Kind::NODE4;
     root.count = 0;
-    root.small = Node::SmallChildren();
+    root.smallChildren = Node::SmallChildren();
     root.node48.reset();
     root.node256.reset();
     numAllocatedNodes = 1;
@@ -482,8 +716,18 @@ void ArtPrimaryKeyIndex::clear() {
 }
 
 ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::allocateNode() {
-    if (nodeBlocks.empty() || nodeBlocks.back().used == NODE_BLOCK_CAPACITY) {
-        nodeBlocks.emplace_back();
+    if (!freeNodes.empty()) {
+        auto* node = freeNodes.back();
+        freeNodes.pop_back();
+        ++numNodesByKind[static_cast<uint8_t>(Node::Kind::NODE4)];
+        return node;
+    }
+    if (nodeBlocks.empty() || nodeBlocks.back().used == nodeBlocks.back().capacity) {
+        const auto nextCapacity =
+            nodeBlocks.empty() ?
+                INITIAL_NODE_BLOCK_CAPACITY :
+                std::min<uint64_t>(nodeBlocks.back().capacity * 4, NODE_BLOCK_CAPACITY);
+        nodeBlocks.emplace_back(nextCapacity);
     }
     auto& block = nodeBlocks.back();
     auto* node = block.nodes + block.used++;
@@ -491,6 +735,14 @@ ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::allocateNode() {
     ++numAllocatedNodes;
     ++numNodesByKind[static_cast<uint8_t>(Node::Kind::NODE4)];
     return node;
+}
+
+void ArtPrimaryKeyIndex::releaseNode(Node* node) {
+    DASSERT(node != nullptr && node != &root);
+    --numNodesByKind[static_cast<uint8_t>(node->kind)];
+    resetNodePayload(*node);
+    node->prefix.shrink_to_fit();
+    freeNodes.push_back(node);
 }
 
 void ArtPrimaryKeyIndex::recordKindChange(Node& node, Node::Kind newKind) {
@@ -515,7 +767,7 @@ void ArtPrimaryKeyIndex::resetNodePayload(Node& node) {
     node.prefix.clear();
     node.kind = ArtPrimaryKeyIndex::Node::Kind::NODE4;
     node.count = 0;
-    node.small = ArtPrimaryKeyIndex::Node::SmallChildren();
+    node.smallChildren = ArtPrimaryKeyIndex::Node::SmallChildren();
     node.node48.reset();
     node.node256.reset();
 }
@@ -534,7 +786,7 @@ ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::findOrCreateLeaf(const std::vector
             oldChild->prefix.assign(oldPrefix.begin() + prefixMatch + 1, oldPrefix.end());
             oldChild->kind = node->kind;
             oldChild->count = node->count;
-            oldChild->small = node->small;
+            oldChild->smallChildren = node->smallChildren;
             oldChild->node48 = std::move(node->node48);
             oldChild->node256 = std::move(node->node256);
 
@@ -575,6 +827,9 @@ void ArtPrimaryKeyIndex::validateIndexInfo(const IndexInfo& indexInfo) {
     if (!indexInfo.isBuiltin) {
         throw RuntimeException("ART indexes currently support only built-in indexes.");
     }
+    if (indexInfo.indexType == UNIQUE_INDEX_TYPE_NAME) {
+        return;
+    }
     if (indexInfo.columnIDs.size() != 1 || indexInfo.keyDataTypes.size() != 1) {
         throw RuntimeException("ART indexes currently support exactly one property.");
     }
@@ -604,6 +859,13 @@ std::unique_ptr<ArtPrimaryKeyIndex> ArtPrimaryKeyIndex::createNewIndex(IndexInfo
         std::make_unique<ArtPrimaryKeyIndexStorageInfo>());
 }
 
+std::unique_ptr<ArtPrimaryKeyIndex> ArtPrimaryKeyIndex::createUniqueConstraintIndex(
+    std::string name, table_id_t tableID) {
+    IndexInfo indexInfo{std::move(name), UNIQUE_INDEX_TYPE_NAME, tableID, {}, {},
+        false /* isPrimary */, true /* isBuiltin */};
+    return createNewIndex(std::move(indexInfo));
+}
+
 bool ArtPrimaryKeyIndex::insertInternal(const ArtKey& key, offset_t offset,
     visible_func isVisible) {
     DASSERT(!key.empty());
@@ -618,8 +880,23 @@ bool ArtPrimaryKeyIndex::insertInternal(const ArtKey& key, offset_t offset,
             }
         }
     }
-    node->offset = offset;
-    node->overflowOffsets.reset();
+    if (!node->offset.has_value()) {
+        node->offset = offset;
+        return true;
+    }
+    if (node->offset.value() == offset) {
+        return true;
+    }
+    // Retain older (deleted) offsets alongside the new offset so concurrent snapshot readers
+    // continue to see the row version visible to their snapshot.
+    mayHaveDeadEntries = true;
+    if (!node->overflowOffsets) {
+        node->overflowOffsets = std::make_unique<std::vector<offset_t>>();
+    }
+    if (std::find(node->overflowOffsets->begin(), node->overflowOffsets->end(), offset) ==
+        node->overflowOffsets->end()) {
+        node->overflowOffsets->push_back(offset);
+    }
     return true;
 }
 
@@ -636,9 +913,10 @@ void ArtPrimaryKeyIndex::insertSecondaryInternal(const ArtKey& key, offset_t off
     if (!node->overflowOffsets) {
         node->overflowOffsets = std::make_unique<std::vector<offset_t>>();
     }
-    DASSERT(std::find(node->overflowOffsets->begin(), node->overflowOffsets->end(), offset) ==
-            node->overflowOffsets->end());
-    node->overflowOffsets->push_back(offset);
+    if (std::find(node->overflowOffsets->begin(), node->overflowOffsets->end(), offset) ==
+        node->overflowOffsets->end()) {
+        node->overflowOffsets->push_back(offset);
+    }
 }
 
 bool ArtPrimaryKeyIndex::lookup(const ArtKey& key, offset_t& result,
@@ -662,23 +940,32 @@ bool ArtPrimaryKeyIndex::lookup(const ArtKey& key, offset_t& result,
     return false;
 }
 
-// The offsets stored under the key in the serialized tree, or nullopt if the key is absent.
-static std::optional<std::vector<offset_t>> findDiskOffsets(ArtPageRangeReader& reader,
+// Descends the serialized tree to the node stored under the key and returns its number of offsets,
+// leaving the reader at the first of them, or nullopt if the key is absent. An empty key is not
+// looked up.
+static std::optional<uint64_t> seekDiskLeaf(ArtPageRangeReader& reader,
     const std::vector<uint8_t>& bytes) {
+    if (bytes.empty()) {
+        return std::nullopt;
+    }
     auto depth = 0u;
     while (true) {
-        auto header = readArtDiskNodeHeader(reader);
-        const auto prefixMatch = matchPrefix(header.prefix, bytes, depth);
-        if (prefixMatch != header.prefix.size()) {
+        const auto [prefix, numOffsets] = readArtDiskNodePrefix(reader);
+        const auto prefixMatch = matchPrefix(prefix, bytes, depth);
+        if (prefixMatch != prefix.size()) {
             return std::nullopt;
         }
-        depth += header.prefix.size();
+        depth += prefix.size();
         if (depth == bytes.size()) {
-            return std::move(header.offsets);
+            return numOffsets;
         }
+        for (uint64_t i = 0; i < numOffsets; ++i) {
+            readArtVarUint(reader);
+        }
+        const auto numChildren = readArtVarUint(reader);
         const auto edge = bytes[depth++];
         auto found = false;
-        for (uint64_t i = 0; i < header.numChildren; ++i) {
+        for (uint64_t i = 0; i < numChildren; ++i) {
             uint8_t byte = 0;
             reader.read(&byte, 1);
             uint64_t childSize = 0;
@@ -695,13 +982,28 @@ static std::optional<std::vector<offset_t>> findDiskOffsets(ArtPageRangeReader& 
     }
 }
 
+// The offsets stored under the key in the serialized tree, or nullopt if the key is absent.
+static std::optional<std::vector<offset_t>> findDiskOffsets(ArtPageRangeReader& reader,
+    const std::vector<uint8_t>& bytes) {
+    const auto numOffsets = seekDiskLeaf(reader, bytes);
+    if (!numOffsets.has_value()) {
+        return std::nullopt;
+    }
+    std::vector<offset_t> offsets;
+    offsets.reserve(*numOffsets);
+    for (uint64_t i = 0; i < *numOffsets; ++i) {
+        offsets.push_back(readArtVarUint(reader));
+    }
+    return offsets;
+}
+
 bool ArtPrimaryKeyIndex::lookupPrimaryKey(const transaction::Transaction* transaction,
     ValueVector* keyVector, uint64_t vectorPos, offset_t& result, visible_func isVisible) {
     std::lock_guard lck{mutex};
     // WAL replay re-applies inserts that were accepted when committed; a WAL written before zeros
     // were checked against each other may hold both.
     const auto isReplay = transaction != nullptr && transaction->isRecovery();
-    const auto otherKey = isReplay ? ArtKey{} : getOtherZeroKey(keyVector, vectorPos);
+    const auto otherKey = isReplay ? ArtKey{} : ArtKey::encodeOtherZero(keyVector, vectorPos);
     auto lookupKey = [&](const ArtKey& key) {
         if (!diskBacked) {
             return lookup(key, result, isVisible);
@@ -725,13 +1027,13 @@ bool ArtPrimaryKeyIndex::lookupPrimaryKey(const transaction::Transaction* transa
            (!otherKey.empty() && lookupKey(otherKey));
 }
 
-const ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::findLeaf(const ArtKey& key) const {
-    if (key.empty()) {
+const ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::findLeafBytes(
+    const std::vector<uint8_t>& bytes) const {
+    if (bytes.empty()) {
         return nullptr;
     }
     const auto* node = &root;
     auto depth = 0u;
-    const auto& bytes = key.getBytes();
     while (true) {
         const auto prefixMatch = matchPrefix(node->prefix, bytes, depth);
         if (prefixMatch != node->prefix.size()) {
@@ -749,6 +1051,10 @@ const ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::findLeaf(const ArtKey& key) 
     }
 }
 
+const ArtPrimaryKeyIndex::Node* ArtPrimaryKeyIndex::findLeaf(const ArtKey& key) const {
+    return findLeafBytes(key.getBytes());
+}
+
 void ArtPrimaryKeyIndex::appendVisibleOffsets(const Node& node, std::vector<offset_t>& results,
     const visible_func& isVisible) const {
     if (node.offset.has_value() && isVisible(node.offset.value())) {
@@ -764,7 +1070,7 @@ void ArtPrimaryKeyIndex::appendVisibleOffsets(const Node& node, std::vector<offs
     }
 }
 
-void ArtPrimaryKeyIndex::eraseOffsetFromLeaf(Node& node, offset_t offset) {
+bool ArtPrimaryKeyIndex::eraseOffsetFromLeaf(Node& node, offset_t offset) {
     if (node.offset.has_value() && node.offset.value() == offset) {
         if (node.overflowOffsets && !node.overflowOffsets->empty()) {
             node.offset = node.overflowOffsets->back();
@@ -772,31 +1078,34 @@ void ArtPrimaryKeyIndex::eraseOffsetFromLeaf(Node& node, offset_t offset) {
             if (node.overflowOffsets->empty()) {
                 node.overflowOffsets.reset();
             }
-            return;
+            return true;
         }
         node.offset.reset();
-        return;
+        return true;
     }
     if (!node.overflowOffsets) {
-        return;
+        return false;
     }
     auto it = std::find(node.overflowOffsets->begin(), node.overflowOffsets->end(), offset);
-    if (it != node.overflowOffsets->end()) {
+    const auto found = it != node.overflowOffsets->end();
+    if (found) {
         node.overflowOffsets->erase(it);
     }
     if (node.overflowOffsets->empty()) {
         node.overflowOffsets.reset();
     }
+    return found;
 }
 
-bool ArtPrimaryKeyIndex::eraseInternal(Node& node, const std::vector<uint8_t>& key,
-    uint64_t depth) {
+bool ArtPrimaryKeyIndex::eraseInternal(Node& node, const std::vector<uint8_t>& key, uint64_t depth,
+    bool& erased) {
     const auto prefixMatch = matchPrefix(node.prefix, key, depth);
     if (prefixMatch != node.prefix.size()) {
         return false;
     }
     depth += node.prefix.size();
     if (depth == key.size()) {
+        erased = node.hasOffsets();
         node.offset.reset();
         node.overflowOffsets.reset();
         return node.empty();
@@ -806,26 +1115,205 @@ bool ArtPrimaryKeyIndex::eraseInternal(Node& node, const std::vector<uint8_t>& k
     if (child == nullptr) {
         return false;
     }
-    if (eraseInternal(*child, key, depth + 1)) {
+    if (eraseInternal(*child, key, depth + 1, erased)) {
         node.removeChild(byte);
+        releaseNode(child);
     }
     return node.empty();
 }
 
 void ArtPrimaryKeyIndex::erase(const ArtKey& key) {
     if (!key.empty()) {
-        eraseInternal(root, key.getBytes(), 0);
+        bool erased = false;
+        if (eraseInternal(root, key.getBytes(), 0, erased)) {
+            resetNodePayload(root);
+            root.prefix.shrink_to_fit();
+        }
     }
 }
 
-bool ArtPrimaryKeyIndex::eraseOffsetInternal(Node& node, offset_t offset) {
-    eraseOffsetFromLeaf(node, offset);
+bool ArtPrimaryKeyIndex::containsKey(const std::vector<uint8_t>& key) const {
+    if (key.empty()) {
+        return false;
+    }
+    std::lock_guard lck{mutex};
+    if (diskBacked) {
+        if (!hasDiskTree()) {
+            return false;
+        }
+        ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
+        const auto offsets = findDiskOffsets(reader, key);
+        return offsets.has_value() && !offsets->empty();
+    }
+    const auto* node = findLeafBytes(key);
+    return node != nullptr && node->hasOffsets();
+}
+
+bool ArtPrimaryKeyIndex::insertUniqueKey(const std::vector<uint8_t>& key) {
+    DASSERT(!key.empty());
+    std::lock_guard lck{mutex};
+    materializeDiskTree();
+    auto* node = findOrCreateLeaf(key);
+    if (node->hasOffsets()) {
+        return false;
+    }
+    node->offset = 0;
+    dirty = true;
+    return true;
+}
+
+bool ArtPrimaryKeyIndex::eraseUniqueKey(const std::vector<uint8_t>& key) {
+    if (key.empty()) {
+        return false;
+    }
+    std::lock_guard lck{mutex};
+    materializeDiskTree();
+    bool erased = false;
+    if (eraseInternal(root, key, 0, erased)) {
+        resetNodePayload(root);
+        root.prefix.shrink_to_fit();
+    }
+    if (erased) {
+        dirty = true;
+    }
+    return erased;
+}
+
+bool ArtPrimaryKeyIndex::isEmpty() const {
+    std::lock_guard lck{mutex};
+    if (diskBacked) {
+        if (!hasDiskTree()) {
+            return true;
+        }
+        ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
+        const auto header = readArtDiskNodeHeader(reader);
+        return header.offsets.empty() && header.numChildren == 0;
+    }
+    return root.empty();
+}
+
+void ArtPrimaryKeyIndex::collectAllKeys(const Node& node, std::vector<uint8_t>& key,
+    const std::function<void(const std::vector<uint8_t>&)>& callback) const {
+    const auto prevSize = key.size();
+    key.insert(key.end(), node.prefix.begin(), node.prefix.end());
+    if (node.hasOffsets()) {
+        callback(key);
+    }
+    switch (node.kind) {
+    case Node::Kind::NODE4:
+    case Node::Kind::NODE16: {
+        for (auto i = 0u; i < node.count; ++i) {
+            key.push_back(node.smallChildren.keys[i]);
+            collectAllKeys(*node.smallChildren.children[i], key, callback);
+            key.pop_back();
+        }
+        break;
+    }
+    case Node::Kind::NODE48: {
+        for (auto byte = 0u; byte < node.node48->childIndex.size(); ++byte) {
+            const auto pos = node.node48->childIndex[byte];
+            if (pos == Node::EMPTY_MARKER) {
+                continue;
+            }
+            key.push_back(static_cast<uint8_t>(byte));
+            collectAllKeys(*node.node48->children[pos], key, callback);
+            key.pop_back();
+        }
+        break;
+    }
+    case Node::Kind::NODE256: {
+        for (auto byte = 0u; byte < node.node256->children.size(); ++byte) {
+            if (!node.node256->children[byte]) {
+                continue;
+            }
+            key.push_back(static_cast<uint8_t>(byte));
+            collectAllKeys(*node.node256->children[byte], key, callback);
+            key.pop_back();
+        }
+        break;
+    }
+    default:
+        UNREACHABLE_CODE;
+    }
+    key.resize(prevSize);
+}
+
+void ArtPrimaryKeyIndex::forEachKey(
+    const std::function<void(const std::vector<uint8_t>&)>& callback) const {
+    std::lock_guard lck{mutex};
+    if (diskBacked) {
+        const_cast<ArtPrimaryKeyIndex*>(this)->materializeDiskTree();
+    }
+    std::vector<uint8_t> key;
+    collectAllKeys(root, key, callback);
+}
+
+void ArtPrimaryKeyIndex::stealTreeFrom(ArtPrimaryKeyIndex& other) {
+    if (this == &other) {
+        return;
+    }
+    std::scoped_lock lck{mutex, other.mutex};
+    materializeDiskTree();
+    other.materializeDiskTree();
+    clear();
+    root = std::move(other.root);
+    nodeBlocks = std::move(other.nodeBlocks);
+    freeNodes = std::move(other.freeNodes);
+    numAllocatedNodes = other.numAllocatedNodes;
+    numNodesByKind = other.numNodesByKind;
+    other.root = Node{};
+    other.nodeBlocks.clear();
+    other.freeNodes.clear();
+    other.numAllocatedNodes = 1;
+    other.numNodesByKind = {1, 0, 0, 0};
+    dirty = true;
+}
+
+bool ArtPrimaryKeyIndex::isDirty() const {
+    std::lock_guard lck{mutex};
+    return dirty;
+}
+
+void ArtPrimaryKeyIndex::markDirty() {
+    std::lock_guard lck{mutex};
+    dirty = true;
+}
+
+void ArtPrimaryKeyIndex::clearDirty() {
+    std::lock_guard lck{mutex};
+    dirty = false;
+}
+
+void ArtPrimaryKeyIndex::ensureMaterialized() {
+    std::lock_guard lck{mutex};
+    materializeDiskTree();
+}
+
+uint64_t ArtPrimaryKeyIndex::getCommitVersion() const {
+    std::lock_guard lck{mutex};
+    return commitVersion;
+}
+
+void ArtPrimaryKeyIndex::bumpCommitVersion() {
+    std::lock_guard lck{mutex};
+    ++commitVersion;
+}
+
+uint64_t ArtPrimaryKeyIndex::getAllocatedNodeCount() const {
+    std::lock_guard lck{mutex};
+    return numAllocatedNodes;
+}
+
+template<typename F>
+void ArtPrimaryKeyIndex::pruneChildren(Node& node, F&& visit) {
     switch (node.kind) {
     case Node::Kind::NODE4:
     case Node::Kind::NODE16: {
         for (auto i = 0u; i < node.count;) {
-            if (eraseOffsetInternal(*node.small.children[i], offset)) {
-                node.removeChild(node.small.keys[i]);
+            auto* child = node.smallChildren.children[i];
+            if (visit(node.smallChildren.keys[i], *child)) {
+                node.removeChild(node.smallChildren.keys[i]);
+                releaseNode(child);
                 continue;
             }
             ++i;
@@ -838,25 +1326,122 @@ bool ArtPrimaryKeyIndex::eraseOffsetInternal(Node& node, offset_t offset) {
             if (pos == Node::EMPTY_MARKER) {
                 continue;
             }
-            if (eraseOffsetInternal(*node.node48->children[pos], offset)) {
+            auto* child = node.node48->children[pos];
+            if (visit(static_cast<uint8_t>(byte), *child)) {
                 node.removeChild(static_cast<uint8_t>(byte));
+                releaseNode(child);
             }
         }
         break;
     case Node::Kind::NODE256:
         for (auto byte = 0u; byte < node.node256->children.size(); ++byte) {
-            if (!node.node256->children[byte]) {
+            auto* child = node.node256->children[byte];
+            if (!child) {
                 continue;
             }
-            if (eraseOffsetInternal(*node.node256->children[byte], offset)) {
+            if (visit(static_cast<uint8_t>(byte), *child)) {
                 node.removeChild(static_cast<uint8_t>(byte));
+                releaseNode(child);
             }
         }
         break;
     default:
         UNREACHABLE_CODE;
     }
+}
+
+bool ArtPrimaryKeyIndex::eraseOffsetUnderKey(Node& node, const std::vector<uint8_t>& key,
+    uint64_t depth, offset_t offset) {
+    if (matchPrefix(node.prefix, key, depth) != node.prefix.size()) {
+        return false;
+    }
+    depth += node.prefix.size();
+    if (depth == key.size()) {
+        eraseOffsetFromLeaf(node, offset);
+        return node.empty();
+    }
+    auto* child = node.getChild(key[depth]);
+    if (child == nullptr) {
+        return false;
+    }
+    if (eraseOffsetUnderKey(*child, key, depth + 1, offset)) {
+        node.removeChild(key[depth]);
+        releaseNode(child);
+    }
     return node.empty();
+}
+
+bool ArtPrimaryKeyIndex::pruneEntriesInternal(Node& node, std::vector<uint8_t>& key,
+    const std::function<bool(const std::vector<uint8_t>&, offset_t)>& keepEntry, bool& prunedAny) {
+    const auto prevSize = key.size();
+    key.insert(key.end(), node.prefix.begin(), node.prefix.end());
+    if (node.hasOffsets()) {
+        if (node.overflowOffsets) {
+            const auto beforeSize = node.overflowOffsets->size();
+            std::erase_if(*node.overflowOffsets,
+                [&](offset_t offset) { return !keepEntry(key, offset); });
+            if (node.overflowOffsets->size() != beforeSize) {
+                prunedAny = true;
+            }
+        }
+        if (node.offset.has_value() && !keepEntry(key, node.offset.value())) {
+            node.offset.reset();
+            prunedAny = true;
+        }
+        if (!node.offset.has_value() && node.overflowOffsets && !node.overflowOffsets->empty()) {
+            node.offset = node.overflowOffsets->back();
+            node.overflowOffsets->pop_back();
+        }
+        if (node.overflowOffsets && node.overflowOffsets->empty()) {
+            node.overflowOffsets.reset();
+        }
+    }
+    pruneChildren(node, [&](uint8_t byte, Node& child) {
+        key.push_back(byte);
+        const auto empty = pruneEntriesInternal(child, key, keepEntry, prunedAny);
+        key.pop_back();
+        return empty;
+    });
+    key.resize(prevSize);
+    return node.empty();
+}
+
+bool ArtPrimaryKeyIndex::pruneEntries(
+    const std::function<bool(const std::vector<uint8_t>&, offset_t)>& keepEntry,
+    bool clearDeadFlag) {
+    std::lock_guard lck{mutex};
+    if (!mayHaveDeadEntries) {
+        return false;
+    }
+    materializeDiskTree();
+    std::vector<uint8_t> key;
+    bool prunedAny = false;
+    if (pruneEntriesInternal(root, key, keepEntry, prunedAny)) {
+        resetNodePayload(root);
+        root.prefix.shrink_to_fit();
+    }
+    if (prunedAny) {
+        dirty = true;
+    }
+    if (clearDeadFlag) {
+        mayHaveDeadEntries = false;
+    }
+    return prunedAny;
+}
+
+bool ArtPrimaryKeyIndex::hasPotentialDeadEntries() const {
+    std::lock_guard lck{mutex};
+    return mayHaveDeadEntries;
+}
+
+void ArtPrimaryKeyIndex::markMayHaveDeadEntries() {
+    std::lock_guard lck{mutex};
+    mayHaveDeadEntries = true;
+}
+
+void ArtPrimaryKeyIndex::clearMayHaveDeadEntries() {
+    std::lock_guard lck{mutex};
+    mayHaveDeadEntries = false;
 }
 
 void ArtPrimaryKeyIndex::commitInsert(transaction::Transaction* transaction,
@@ -865,6 +1450,7 @@ void ArtPrimaryKeyIndex::commitInsert(transaction::Transaction* transaction,
     DASSERT(indexVectors.size() == 1);
     std::lock_guard lck{mutex};
     materializeDiskTree();
+    dirty = true;
     auto& keyVector = *indexVectors[0];
     const auto& artInsertState = insertState.cast<InsertState>();
     const auto isReplay = transaction != nullptr && transaction->isRecovery();
@@ -885,7 +1471,7 @@ void ArtPrimaryKeyIndex::commitInsert(transaction::Transaction* transaction,
         }
         // A FLOAT or DOUBLE zero also clashes with the other zero (see setOtherZeroKey), except in
         // WAL replay (see lookupPrimaryKey).
-        const auto otherKey = isReplay ? ArtKey{} : getOtherZeroKey(&keyVector, keyPos);
+        const auto otherKey = isReplay ? ArtKey{} : ArtKey::encodeOtherZero(&keyVector, keyPos);
         offset_t existingOffset = INVALID_OFFSET;
         if ((!otherKey.empty() && lookup(otherKey, existingOffset, artInsertState.isVisible)) ||
             !insertInternal(key, offset, artInsertState.isVisible)) {
@@ -907,10 +1493,14 @@ void ArtPrimaryKeyIndex::update(transaction::Transaction*, const ValueVector& no
     }
     std::lock_guard lck{mutex};
     materializeDiskTree();
+    dirty = true;
+    // Append-only MVCC: keep the previous (oldKey, offset) entry so concurrent snapshot readers
+    // still find the row under its old key; residual value checks filter superseded entries and
+    // checkpoint prunes entries past the retention horizon.
+    mayHaveDeadEntries = true;
     for (auto i = 0u; i < nodeIDVector.state->getSelSize(); i++) {
         const auto nodeIDPos = nodeIDVector.state->getSelVector()[i];
         const auto offset = nodeIDVector.readNodeOffset(nodeIDPos);
-        eraseOffsetInternal(root, offset);
         const auto keyPos = propertyVector.state->getSelVector()[i];
         const auto key = ArtKey::encode(&propertyVector, keyPos);
         if (!key.empty()) {
@@ -919,23 +1509,18 @@ void ArtPrimaryKeyIndex::update(transaction::Transaction*, const ValueVector& no
     }
 }
 
-void ArtPrimaryKeyIndex::delete_(transaction::Transaction*, const ValueVector& nodeIDVector,
-    DeleteState&) {
-    if (indexInfo.isPrimary) {
-        return;
-    }
+void ArtPrimaryKeyIndex::delete_(transaction::Transaction*, const ValueVector&, DeleteState&) {
+    // Append-only MVCC: do not erase entries in place. Visibility checks hide deleted rows from
+    // newer transactions while preserving snapshot isolation for older readers; checkpoint prunes
+    // dead entries past the retention horizon.
     std::lock_guard lck{mutex};
-    materializeDiskTree();
-    for (auto i = 0u; i < nodeIDVector.state->getSelSize(); i++) {
-        const auto nodeIDPos = nodeIDVector.state->getSelVector()[i];
-        eraseOffsetInternal(root, nodeIDVector.readNodeOffset(nodeIDPos));
-    }
+    mayHaveDeadEntries = true;
 }
 
 bool ArtPrimaryKeyIndex::lookupAll(const transaction::Transaction*, ValueVector* keyVector,
     uint64_t vectorPos, std::vector<offset_t>& results, visible_func isVisible) {
     std::lock_guard lck{mutex};
-    const auto otherKey = getOtherZeroKey(keyVector, vectorPos);
+    const auto otherKey = ArtKey::encodeOtherZero(keyVector, vectorPos);
     auto appendKeyOffsets = [&](const ArtKey& key) {
         if (key.empty()) {
             return;
@@ -958,7 +1543,43 @@ bool ArtPrimaryKeyIndex::lookupAll(const transaction::Transaction*, ValueVector*
     };
     appendKeyOffsets(ArtKey::encode(keyVector, vectorPos));
     appendKeyOffsets(otherKey);
+    if (!otherKey.empty() && results.size() > 1) {
+        std::sort(results.begin(), results.end());
+        results.erase(std::unique(results.begin(), results.end()), results.end());
+    }
     return !results.empty();
+}
+
+bool ArtPrimaryKeyIndex::hasDiskTree() const {
+    if (diskTreeSize == 0) {
+        return false;
+    }
+    DASSERT(diskFileHandle != nullptr);
+    return diskFileHandle != nullptr;
+}
+
+uint64_t ArtPrimaryKeyIndex::countKey(ValueVector* keyVector, uint64_t vectorPos) {
+    std::lock_guard lck{mutex};
+    auto countKeyEntries = [&](const ArtKey& key) -> uint64_t {
+        if (key.empty()) {
+            return 0;
+        }
+        if (diskBacked) {
+            if (!hasDiskTree()) {
+                return 0;
+            }
+            ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
+            return seekDiskLeaf(reader, key.getBytes()).value_or(0);
+        }
+        const auto* node = findLeaf(key);
+        if (node == nullptr) {
+            return 0;
+        }
+        return (node->offset.has_value() ? 1 : 0) +
+               (node->overflowOffsets ? node->overflowOffsets->size() : 0);
+    };
+    return countKeyEntries(ArtKey::encode(keyVector, vectorPos)) +
+           countKeyEntries(ArtKey::encodeOtherZero(keyVector, vectorPos));
 }
 
 static int compareKeys(const std::vector<uint8_t>& left, const std::vector<uint8_t>& right) {
@@ -1007,25 +1628,43 @@ static bool mayReachLowerBound(const std::vector<uint8_t>& path, const ArtKey* l
         bound.begin() + length);
 }
 
+// Encodes a range's bounds, or returns false for a NULL bound, which matches nothing.
+static bool encodeRangeBounds(ValueVector* lowerBoundVector, uint64_t lowerBoundPos,
+    bool lowerInclusive, ValueVector* upperBoundVector, uint64_t upperBoundPos, bool upperInclusive,
+    std::optional<ArtKey>& lowerBound, std::optional<ArtKey>& upperBound) {
+    if (lowerBoundVector != nullptr) {
+        lowerBound = ArtKey::encodeBound(lowerBoundVector, lowerBoundPos, lowerInclusive,
+            true /* isLowerBound */);
+        if (lowerBound->empty()) {
+            return false;
+        }
+    }
+    if (upperBoundVector != nullptr) {
+        upperBound = ArtKey::encodeBound(upperBoundVector, upperBoundPos, upperInclusive,
+            false /* isLowerBound */);
+        if (upperBound->empty()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 template<class READER>
-static void collectDiskRange(READER& reader, std::vector<uint8_t>& key, const ArtKey* lowerBound,
-    bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive, idx_t maxResults,
-    std::vector<offset_t>& results, visible_func isVisible) {
+static bool collectDiskRange(READER& reader, std::vector<uint8_t>& key, const ArtKey* lowerBound,
+    bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive,
+    const visible_func& isVisible, std::unordered_set<offset_t>* seenOffsets,
+    const std::function<bool(offset_t)>& emit) {
     const auto header = readArtDiskNodeHeader(reader);
     const auto keySizeBeforePrefix = key.size();
     key.insert(key.end(), header.prefix.begin(), header.prefix.end());
-    if (results.size() >= maxResults) {
-        key.resize(keySizeBeforePrefix);
-        return;
-    }
     if (!header.offsets.empty() && satisfiesLowerBound(key, lowerBound, lowerInclusive) &&
         satisfiesUpperBound(key, upperBound, upperInclusive)) {
         for (const auto offset : header.offsets) {
-            if (isVisible(offset)) {
-                results.push_back(offset);
-                if (results.size() >= maxResults) {
+            if (isVisible(offset) &&
+                (seenOffsets == nullptr || seenOffsets->insert(offset).second)) {
+                if (!emit(offset)) {
                     key.resize(keySizeBeforePrefix);
-                    return;
+                    return false;
                 }
             }
         }
@@ -1036,59 +1675,60 @@ static void collectDiskRange(READER& reader, std::vector<uint8_t>& key, const Ar
         uint64_t childSize = 0;
         reader.read(reinterpret_cast<uint8_t*>(&childSize), sizeof(childSize));
         key.push_back(byte);
+        bool keepGoing = true;
         if (mayReachLowerBound(key, lowerBound) && satisfiesUpperBound(key, upperBound, true)) {
-            collectDiskRange(reader, key, lowerBound, lowerInclusive, upperBound, upperInclusive,
-                maxResults, results, isVisible);
+            keepGoing = collectDiskRange(reader, key, lowerBound, lowerInclusive, upperBound,
+                upperInclusive, isVisible, seenOffsets, emit);
         } else {
             reader.skip(childSize);
         }
         key.pop_back();
-        if (results.size() >= maxResults) {
+        if (!keepGoing) {
             key.resize(keySizeBeforePrefix);
-            return;
+            return false;
+        }
+    }
+    key.resize(keySizeBeforePrefix);
+    return true;
+}
+
+// Counts as collectDiskRange collects, from each node's stored number of offsets.
+template<class READER>
+static void countDiskRange(READER& reader, std::vector<uint8_t>& key, const ArtKey* lowerBound,
+    bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive, uint64_t limit,
+    uint64_t& count) {
+    const auto [prefix, numOffsets] = readArtDiskNodePrefix(reader);
+    const auto keySizeBeforePrefix = key.size();
+    key.insert(key.end(), prefix.begin(), prefix.end());
+    if (numOffsets > 0 && satisfiesLowerBound(key, lowerBound, lowerInclusive) &&
+        satisfiesUpperBound(key, upperBound, upperInclusive)) {
+        count += numOffsets;
+    }
+    if (count < limit) {
+        for (uint64_t i = 0; i < numOffsets; ++i) {
+            readArtVarUint(reader);
+        }
+        const auto numChildren = readArtVarUint(reader);
+        for (uint64_t i = 0; i < numChildren && count < limit; ++i) {
+            uint8_t byte = 0;
+            reader.read(&byte, 1);
+            uint64_t childSize = 0;
+            reader.read(reinterpret_cast<uint8_t*>(&childSize), sizeof(childSize));
+            key.push_back(byte);
+            if (mayReachLowerBound(key, lowerBound) && satisfiesUpperBound(key, upperBound, true)) {
+                countDiskRange(reader, key, lowerBound, lowerInclusive, upperBound, upperInclusive,
+                    limit, count);
+            } else {
+                reader.skip(childSize);
+            }
+            key.pop_back();
         }
     }
     key.resize(keySizeBeforePrefix);
 }
 
-void ArtPrimaryKeyIndex::collectRange(const Node& node, std::vector<uint8_t>& key,
-    const ArtKey* lowerBound, bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive,
-    idx_t maxResults, std::vector<offset_t>& results, visible_func isVisible) const {
-    const auto keySizeBeforePrefix = key.size();
-    key.insert(key.end(), node.prefix.begin(), node.prefix.end());
-    if (results.size() >= maxResults) {
-        key.resize(keySizeBeforePrefix);
-        return;
-    }
-    if (node.hasOffsets() && satisfiesLowerBound(key, lowerBound, lowerInclusive) &&
-        satisfiesUpperBound(key, upperBound, upperInclusive)) {
-        if (node.offset.has_value() && isVisible(node.offset.value())) {
-            results.push_back(node.offset.value());
-            if (results.size() >= maxResults) {
-                key.resize(keySizeBeforePrefix);
-                return;
-            }
-        }
-        if (node.overflowOffsets) {
-            for (const auto offset : *node.overflowOffsets) {
-                if (isVisible(offset)) {
-                    results.push_back(offset);
-                    if (results.size() >= maxResults) {
-                        key.resize(keySizeBeforePrefix);
-                        return;
-                    }
-                }
-            }
-        }
-    }
-    auto visitChild = [&](uint8_t byte, const Node& child) {
-        key.push_back(byte);
-        if (mayReachLowerBound(key, lowerBound) && satisfiesUpperBound(key, upperBound, true)) {
-            collectRange(child, key, lowerBound, lowerInclusive, upperBound, upperInclusive,
-                maxResults, results, isVisible);
-        }
-        key.pop_back();
-    };
+template<typename F>
+void ArtPrimaryKeyIndex::forEachChildInKeyOrder(const Node& node, F&& visit) {
     switch (node.kind) {
     case Node::Kind::NODE4:
     case Node::Kind::NODE16: {
@@ -1098,45 +1738,99 @@ void ArtPrimaryKeyIndex::collectRange(const Node& node, std::vector<uint8_t>& ke
         }
         std::sort(childOrder.begin(), childOrder.begin() + node.count,
             [&node](auto left, auto right) {
-                return node.small.keys[left] < node.small.keys[right];
+                return node.smallChildren.keys[left] < node.smallChildren.keys[right];
             });
         for (auto i = 0u; i < node.count; ++i) {
             const auto pos = childOrder[i];
-            visitChild(node.small.keys[pos], *node.small.children[pos]);
-            if (results.size() >= maxResults) {
-                key.resize(keySizeBeforePrefix);
+            if (!visit(node.smallChildren.keys[pos], *node.smallChildren.children[pos])) {
                 return;
             }
         }
-        break;
+        return;
     }
     case Node::Kind::NODE48:
         for (auto byte = 0u; byte < node.node48->childIndex.size(); ++byte) {
             const auto pos = node.node48->childIndex[byte];
-            if (pos == Node::EMPTY_MARKER) {
-                continue;
-            }
-            visitChild(static_cast<uint8_t>(byte), *node.node48->children[pos]);
-            if (results.size() >= maxResults) {
-                key.resize(keySizeBeforePrefix);
+            if (pos != Node::EMPTY_MARKER &&
+                !visit(static_cast<uint8_t>(byte), *node.node48->children[pos])) {
                 return;
             }
         }
-        break;
+        return;
     case Node::Kind::NODE256:
         for (auto byte = 0u; byte < node.node256->children.size(); ++byte) {
-            if (!node.node256->children[byte]) {
-                continue;
-            }
-            visitChild(static_cast<uint8_t>(byte), *node.node256->children[byte]);
-            if (results.size() >= maxResults) {
-                key.resize(keySizeBeforePrefix);
+            const auto* child = node.node256->children[byte];
+            if (child != nullptr && !visit(static_cast<uint8_t>(byte), *child)) {
                 return;
             }
         }
-        break;
+        return;
     default:
         UNREACHABLE_CODE;
+    }
+}
+
+bool ArtPrimaryKeyIndex::collectRange(const Node& node, std::vector<uint8_t>& key,
+    const ArtKey* lowerBound, bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive,
+    const visible_func& isVisible, std::unordered_set<offset_t>* seenOffsets,
+    const std::function<bool(offset_t)>& emit) const {
+    const auto keySizeBeforePrefix = key.size();
+    key.insert(key.end(), node.prefix.begin(), node.prefix.end());
+    if (node.hasOffsets() && satisfiesLowerBound(key, lowerBound, lowerInclusive) &&
+        satisfiesUpperBound(key, upperBound, upperInclusive)) {
+        if (node.offset.has_value() && isVisible(node.offset.value()) &&
+            (seenOffsets == nullptr || seenOffsets->insert(node.offset.value()).second)) {
+            if (!emit(node.offset.value())) {
+                key.resize(keySizeBeforePrefix);
+                return false;
+            }
+        }
+        if (node.overflowOffsets) {
+            for (const auto offset : *node.overflowOffsets) {
+                if (isVisible(offset) &&
+                    (seenOffsets == nullptr || seenOffsets->insert(offset).second)) {
+                    if (!emit(offset)) {
+                        key.resize(keySizeBeforePrefix);
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    bool keepGoing = true;
+    forEachChildInKeyOrder(node, [&](uint8_t byte, const Node& child) {
+        key.push_back(byte);
+        if (mayReachLowerBound(key, lowerBound) && satisfiesUpperBound(key, upperBound, true)) {
+            keepGoing = collectRange(child, key, lowerBound, lowerInclusive, upperBound,
+                upperInclusive, isVisible, seenOffsets, emit);
+        }
+        key.pop_back();
+        return keepGoing;
+    });
+    key.resize(keySizeBeforePrefix);
+    return keepGoing;
+}
+
+void ArtPrimaryKeyIndex::countRange(const Node& node, std::vector<uint8_t>& key,
+    const ArtKey* lowerBound, bool lowerInclusive, const ArtKey* upperBound, bool upperInclusive,
+    uint64_t limit, uint64_t& count) const {
+    const auto keySizeBeforePrefix = key.size();
+    key.insert(key.end(), node.prefix.begin(), node.prefix.end());
+    if (node.hasOffsets() && satisfiesLowerBound(key, lowerBound, lowerInclusive) &&
+        satisfiesUpperBound(key, upperBound, upperInclusive)) {
+        count += (node.offset.has_value() ? 1 : 0) +
+                 (node.overflowOffsets ? node.overflowOffsets->size() : 0);
+    }
+    if (count < limit) {
+        forEachChildInKeyOrder(node, [&](uint8_t byte, const Node& child) {
+            key.push_back(byte);
+            if (mayReachLowerBound(key, lowerBound) && satisfiesUpperBound(key, upperBound, true)) {
+                countRange(child, key, lowerBound, lowerInclusive, upperBound, upperInclusive,
+                    limit, count);
+            }
+            key.pop_back();
+            return count < limit;
+        });
     }
     key.resize(keySizeBeforePrefix);
 }
@@ -1144,35 +1838,117 @@ void ArtPrimaryKeyIndex::collectRange(const Node& node, std::vector<uint8_t>& ke
 bool ArtPrimaryKeyIndex::scanPrimaryKeyRange(ValueVector* lowerBoundVector, uint64_t lowerBoundPos,
     bool lowerInclusive, ValueVector* upperBoundVector, uint64_t upperBoundPos, bool upperInclusive,
     idx_t maxResults, std::vector<offset_t>& results, visible_func isVisible) {
-    std::lock_guard lck{mutex};
-    auto lowerBound = lowerBoundVector == nullptr ? ArtKey{} :
-                                                    getBoundKey(lowerBoundVector, lowerBoundPos,
-                                                        lowerInclusive, true /* isLowerBound */);
-    auto upperBound = upperBoundVector == nullptr ? ArtKey{} :
-                                                    getBoundKey(upperBoundVector, upperBoundPos,
-                                                        upperInclusive, false /* isLowerBound */);
-    const auto* lowerBoundPtr = lowerBoundVector == nullptr ? nullptr : &lowerBound;
-    const auto* upperBoundPtr = upperBoundVector == nullptr ? nullptr : &upperBound;
-    if ((lowerBoundVector != nullptr && lowerBound.empty()) ||
-        (upperBoundVector != nullptr && upperBound.empty())) {
+    if (results.size() >= maxResults) {
         return true;
     }
+    std::lock_guard lck{mutex};
+    std::optional<ArtKey> lowerBound, upperBound;
+    if (!encodeRangeBounds(lowerBoundVector, lowerBoundPos, lowerInclusive, upperBoundVector,
+            upperBoundPos, upperInclusive, lowerBound, upperBound)) {
+        return true;
+    }
+    const auto* lowerBoundPtr = lowerBound.has_value() ? &*lowerBound : nullptr;
+    const auto* upperBoundPtr = upperBound.has_value() ? &*upperBound : nullptr;
     std::vector<uint8_t> key;
+    std::unordered_set<offset_t> seenOffsets;
+    auto* seenOffsetsPtr = indexInfo.isPrimary ? nullptr : &seenOffsets;
+    auto emit = [&](offset_t offset) {
+        results.push_back(offset);
+        return results.size() < maxResults;
+    };
     if (diskBacked) {
-        DASSERT(diskFileHandle != nullptr);
+        if (!hasDiskTree()) {
+            return true;
+        }
         ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
         collectDiskRange(reader, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive,
-            maxResults, results, std::move(isVisible));
+            isVisible, seenOffsetsPtr, emit);
         return true;
     }
-    collectRange(root, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive,
-        maxResults, results, std::move(isVisible));
+    collectRange(root, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive, isVisible,
+        seenOffsetsPtr, emit);
     return true;
+}
+
+bool ArtPrimaryKeyIndex::scanPrimaryKeyRangePaged(ValueVector* lowerBoundVector,
+    uint64_t lowerBoundPos, bool lowerInclusive, ValueVector* upperBoundVector,
+    uint64_t upperBoundPos, bool upperInclusive, idx_t pageSize, visible_func isVisible,
+    const std::function<bool(std::vector<offset_t>&)>& consumePage) {
+    const auto effectivePageSize = std::max<idx_t>(pageSize, 1);
+    std::lock_guard lck{mutex};
+    std::optional<ArtKey> lowerBound, upperBound;
+    if (!encodeRangeBounds(lowerBoundVector, lowerBoundPos, lowerInclusive, upperBoundVector,
+            upperBoundPos, upperInclusive, lowerBound, upperBound)) {
+        return true;
+    }
+    const auto* lowerBoundPtr = lowerBound.has_value() ? &*lowerBound : nullptr;
+    const auto* upperBoundPtr = upperBound.has_value() ? &*upperBound : nullptr;
+    std::vector<uint8_t> key;
+    std::unordered_set<offset_t> seenOffsets;
+    auto* seenOffsetsPtr = indexInfo.isPrimary ? nullptr : &seenOffsets;
+    std::vector<offset_t> page;
+    page.reserve(std::min<idx_t>(effectivePageSize, DEFAULT_VECTOR_CAPACITY));
+    bool stopped = false;
+    auto emit = [&](offset_t offset) {
+        page.push_back(offset);
+        if (page.size() >= effectivePageSize) {
+            const bool keepGoing = consumePage(page);
+            page.clear();
+            if (!keepGoing) {
+                stopped = true;
+                return false;
+            }
+        }
+        return true;
+    };
+    if (diskBacked) {
+        if (!hasDiskTree()) {
+            return true;
+        }
+        ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
+        collectDiskRange(reader, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive,
+            isVisible, seenOffsetsPtr, emit);
+    } else {
+        collectRange(root, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive,
+            isVisible, seenOffsetsPtr, emit);
+    }
+    if (!stopped && !page.empty()) {
+        consumePage(page);
+    }
+    return true;
+}
+
+uint64_t ArtPrimaryKeyIndex::countPrimaryKeyRange(ValueVector* lowerBoundVector,
+    uint64_t lowerBoundPos, bool lowerInclusive, ValueVector* upperBoundVector,
+    uint64_t upperBoundPos, bool upperInclusive, uint64_t limit) {
+    std::lock_guard lck{mutex};
+    std::optional<ArtKey> lowerBound, upperBound;
+    if (!encodeRangeBounds(lowerBoundVector, lowerBoundPos, lowerInclusive, upperBoundVector,
+            upperBoundPos, upperInclusive, lowerBound, upperBound)) {
+        return 0;
+    }
+    const auto* lowerBoundPtr = lowerBound.has_value() ? &*lowerBound : nullptr;
+    const auto* upperBoundPtr = upperBound.has_value() ? &*upperBound : nullptr;
+    std::vector<uint8_t> key;
+    uint64_t count = 0;
+    if (diskBacked) {
+        if (!hasDiskTree()) {
+            return 0;
+        }
+        ArtPageRangeReader reader{*diskFileHandle, diskTreePageRange, diskTreeSize};
+        countDiskRange(reader, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive,
+            limit, count);
+    } else {
+        countRange(root, key, lowerBoundPtr, lowerInclusive, upperBoundPtr, upperInclusive, limit,
+            count);
+    }
+    return std::min(count, limit);
 }
 
 void ArtPrimaryKeyIndex::discardPrimaryKey(ValueVector* keyVector) {
     std::lock_guard lck{mutex};
     materializeDiskTree();
+    dirty = true;
     for (auto i = 0u; i < keyVector->state->getSelSize(); ++i) {
         const auto pos = keyVector->state->getSelVector()[i];
         erase(ArtKey::encode(keyVector, pos));
@@ -1182,7 +1958,22 @@ void ArtPrimaryKeyIndex::discardPrimaryKey(ValueVector* keyVector) {
 void ArtPrimaryKeyIndex::discardPrimaryKeyAt(ValueVector* keyVector, uint64_t pos) {
     std::lock_guard lck{mutex};
     materializeDiskTree();
+    dirty = true;
     erase(ArtKey::encode(keyVector, pos));
+}
+
+void ArtPrimaryKeyIndex::discardPrimaryKeyOffset(ValueVector* keyVector, uint64_t pos,
+    offset_t offset) {
+    std::lock_guard lck{mutex};
+    materializeDiskTree();
+    const auto key = ArtKey::encode(keyVector, pos);
+    if (!key.empty()) {
+        dirty = true;
+        if (eraseOffsetUnderKey(root, key.getBytes(), 0, offset)) {
+            resetNodePayload(root);
+            root.prefix.shrink_to_fit();
+        }
+    }
 }
 
 } // namespace storage

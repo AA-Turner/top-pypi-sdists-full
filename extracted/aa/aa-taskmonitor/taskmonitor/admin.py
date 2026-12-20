@@ -1,10 +1,7 @@
 """Admin site for Task Monitor."""
 
-# pylint: disable = missing-class-docstring, missing-function-docstring
-
 import datetime as dt
 import json
-from typing import Optional
 from urllib.parse import urlencode
 
 from django.contrib import admin
@@ -169,16 +166,6 @@ class TaskLogAdmin(admin.ModelAdmin):
             del actions["delete_selected"]
         return actions
 
-    def get_readonly_fields(self, request, obj=None):
-        try:
-            field = [f for f in TaskLog._meta.fields if f.name == "kwargs"]
-            if len(field) > 0:
-                field = field[0]
-                field.help_text = "some special help text"
-        except Exception:  # pylint: disable = broad-exception-caught
-            pass
-        return self.readonly_fields
-
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
         extra_context.update(_task_log_stats())
@@ -213,7 +200,7 @@ class TaskLogAdmin(admin.ModelAdmin):
         return html.format_html("<code>{}</code>", obj.exception)
 
     @admin.display(ordering="runtime")
-    def _runtime(self, obj) -> Optional[str]:
+    def _runtime(self, obj) -> str | None:
         return f"{obj.runtime:.1f}" if obj.runtime else None
 
     @admin.display(ordering="state")
@@ -231,10 +218,13 @@ class TaskLogAdmin(admin.ModelAdmin):
     def _timestamp(self, obj: TaskLog) -> str:
         return obj.timestamp_formatted
 
-    @admin.action(description="Delete selected entries (NO CONFIRMATION!")
+    @admin.action(
+        description="Delete selected entries (NO CONFIRMATION!)",
+        permissions=["delete"],
+    )
     def delete_selected_2(self, request, queryset):
         entries_count = queryset.count()
-        queryset._raw_delete(queryset.db)  # pylint: disable = protected-access
+        queryset._raw_delete(queryset.db)
         self.message_user(request, f"Deleted {entries_count} entries.")
 
     @admin.display(description="Result")
@@ -339,11 +329,13 @@ class TaskStatisticAdmin(admin.ModelAdmin):
         return self._format_float(obj.runtime_total)
 
     @staticmethod
-    def _format_float(value) -> str:
+    def _format_float(value: float | None) -> str:
+        if value is None:
+            return "-"
         return f"{value:,.2f}"
 
 
-def _task_log_stats(last_update_at: Optional[dt.datetime] = None) -> dict:
+def _task_log_stats(last_update_at: dt.datetime | None = None) -> dict:
     """Return dict with task log stats."""
     report = cached_reports.report("tasks_basics")
     report_data = report.data()
@@ -361,7 +353,7 @@ def _task_log_stats(last_update_at: Optional[dt.datetime] = None) -> dict:
 
 
 def _format_html_lines(text) -> str:
-    return safestring.mark_safe(
+    return safestring.mark_safe(  # noqa: S308 - each line is escaped
         "<br>".join(
             [html.format_html("<code>{}</code>", line) for line in text.splitlines()]
         )

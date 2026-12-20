@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: regipy
-Version: 6.5.0
+Version: 6.6.0
 Summary: Python Registry Parser
 Author-email: "Martin G. Korman" <martin@centauri.co.il>
 License: MIT
@@ -36,7 +36,7 @@ Requires-Dist: tabulate; extra == "full"
 Requires-Dist: libfwsi-python>=20240315; extra == "full"
 Requires-Dist: libfwps-python>=20240310; extra == "full"
 Provides-Extra: rust
-Requires-Dist: regipy-rs>=0.1.0a1; extra == "rust"
+Requires-Dist: regipy-rs>=0.1.0; extra == "rust"
 Provides-Extra: dev
 Requires-Dist: pytest>=8.0; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
@@ -76,6 +76,11 @@ Using as a library:
 
     # Iterate over a registry hive recursively:
     for entry in reg.recurse_subkeys(as_json=True):
+        print(entry)
+
+    # Keep complete values when exporting. Binary values are hex in JSON
+    # mode and bytes when as_json=False. The default trims long values.
+    for entry in reg.recurse_subkeys(as_json=True, trim_values=False):
         print(entry)
 
     # Iterate over a key and get all subkeys and their modification time:

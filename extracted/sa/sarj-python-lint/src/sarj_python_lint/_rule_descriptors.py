@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from sarj_rule_contracts import RuleId
 
 from sarj_python_lint.rule_metadata import RuleDescriptor
@@ -7,6 +5,60 @@ from sarj_python_lint.rule_metadata import RuleDescriptor
 
 SCHEMA_VERSION = 1
 DESCRIPTORS: tuple[RuleDescriptor, ...] = (
+    RuleDescriptor(
+        rule_id=RuleId("no-base-http-middleware"),
+        module="sarj_python_lint.rules.no_base_http_middleware",
+        class_name="NoBaseHttpMiddleware",
+        code="SARJ763",
+        description="Write Starlette and FastAPI middleware as pure ASGI classes, not BaseHTTPMiddleware.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-vendor-exception-without-client"),
+        module="sarj_python_lint.rules.no_vendor_exception_without_client",
+        class_name="NoVendorExceptionWithoutClient",
+        code="SARJ757",
+        description="Do not import vendor SDK exceptions in modules that do not own the vendor client.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-vendor-sdk-import-outside-adapter"),
+        module="sarj_python_lint.rules.no_vendor_sdk_import_outside_adapter",
+        class_name="NoVendorSdkImportOutsideAdapter",
+        code="SARJ758",
+        description="Restrict configured vendor SDK imports to declared adapter modules or packages.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-raising-abc-method-without-abstractmethod"),
+        module="sarj_python_lint.rules.no_raising_abc_method_without_abstractmethod",
+        class_name="NoRaisingAbcMethodWithoutAbstractmethod",
+        code="SARJ759",
+        description="Decorate raising NotImplementedError stubs on ABC classes with `@abstractmethod`.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("prefer-async-dependency-method"),
+        module="sarj_python_lint.rules.prefer_async_dependency_method",
+        class_name="PreferAsyncDependencyMethod",
+        code="SARJ764",
+        description="Declare a FastAPI dependency method async when it does no blocking work.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-quadratic-lookup-in-loop"),
+        module="sarj_python_lint.rules.no_quadratic_lookup_in_loop",
+        class_name="NoQuadraticLookupInLoop",
+        code="SARJ657",
+        description="Hoist repeated list or tuple lookups out of loops into a set or dict.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
     RuleDescriptor(
         rule_id=RuleId("require-finite-timedelta-input"),
         module="sarj_python_lint.rules.require_finite_timedelta_input",
@@ -130,6 +182,15 @@ DESCRIPTORS: tuple[RuleDescriptor, ...] = (
         class_name="NoDuplicateProtocol",
         code="SARJ737",
         description="Import one shared Protocol instead of redeclaring the same interface in another module.",
+        aliases=(),
+        enabled_by_default=True,
+    ),
+    RuleDescriptor(
+        rule_id=RuleId("no-duplicate-test-record-factory"),
+        module="sarj_python_lint.rules.no_duplicate_test_record_factory",
+        class_name="NoDuplicateTestRecordFactory",
+        code="SARJ755",
+        description="Share one test factory for a first-party record instead of a private copy in each test module.",
         aliases=(),
         enabled_by_default=True,
     ),
@@ -417,7 +478,7 @@ DESCRIPTORS: tuple[RuleDescriptor, ...] = (
         module="sarj_python_lint.rules.prefer_model_validate_json",
         class_name="PreferModelValidateJson",
         code="SARJ713",
-        description="Use model_validate_json or validate_json directly instead of wrapping json.loads.",
+        description="Use Pydantic's direct JSON validation and serialization methods instead of wrapping json.loads or json.dumps.",
         aliases=(),
         enabled_by_default=True,
     ),
@@ -1209,7 +1270,7 @@ DESCRIPTORS: tuple[RuleDescriptor, ...] = (
         module="sarj_python_lint.rules.no_per_call_http_client",
         class_name="NoPerCallHttpClient",
         code="SARJ620",
-        description="Inject an HTTPX client instead of opening and closing one inside a single call.",
+        description="Inject an HTTP client instead of opening and closing one inside a single call.",
         aliases=(),
         enabled_by_default=True,
     ),

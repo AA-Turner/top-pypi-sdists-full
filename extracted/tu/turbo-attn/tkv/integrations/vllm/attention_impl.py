@@ -199,7 +199,9 @@ class TkvAttentionImpl(
         # Turbo CuTeDSL prefill kernels over an uncompressed bf16 KV slab via
         # the shared BypassBf16Attend — no codec, no calibration, no
         # per-layer bit layout. Skip all the codec init below.
-        if kv_cache_dtype == "tkv-bypass":
+        from tkv.integrations.vllm.constants import is_bypass_cache_dtype
+
+        if is_bypass_cache_dtype(kv_cache_dtype):
             from tkv.runtime.bypass_bf16 import BypassBf16Attend, mark_bypass_active
 
             # Record bypass mode process-globally so get_kv_cache_shape can

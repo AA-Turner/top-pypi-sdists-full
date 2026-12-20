@@ -52,6 +52,8 @@ use crate::files_source::constants::SOURCE_ROW_COLUMN;
 use crate::files_source::models::FilesRead;
 use crate::files_source::models::{Compression, SourceFormat};
 use crate::kept_tables::main::adopts::adopts;
+use crate::kept_tables::main::briefly_locked::briefly_locked;
+use crate::kept_tables::main::owner_refusal::owner_checked;
 use crate::kept_tables::main::write_refusal::write_refusal;
 use crate::load_naming::main::is_load_column::is_load_column;
 use crate::loader::_helpers::destination::checked_encoding;
@@ -365,14 +367,16 @@ pub(crate) async fn replan_columns(
                 cdc: spec.cdc.is_some(),
                 keep_existing: spec.keep_existing_tables,
             };
-            let compared = live.as_deref().filter(|_| !options.reload);
+            let rebuilds = rebuilds_on_reload(&spec, options);
+            let compared = live.as_deref().filter(|_| !rebuilds);
             let mut schema = plan_schema(&desired, compared, rules);
-            if options.reload && live.is_some() {
+            if rebuilds && live.is_some() {
                 schema.action = TableAction::Recreate;
             }
             schema
         }
     };
+    let schema = owner_checked(&spec, (destination, live.as_deref()), schema).await?;
     if let Some(blocked) = &schema.blocked {
         let what = match spec.python {
             Some(_) => "the yielded data does",
@@ -645,6 +649,7 @@ async fn checked_writes(
     (mode, live, reload): (&WriteMode, Option<&[LiveColumn]>, bool),
     mut schema: SchemaPlan,
 ) -> Result<(SchemaPlan, TableLayout), LoaderError> {
+    schema = owner_checked(spec, (destination, live), schema).await?;
     if schema.blocked.is_some() {
         return Ok((schema, spec.layout.clone()));
     }
@@ -726,9 +731,10 @@ async fn plan_table_once(
         cdc: spec.cdc.is_some(),
         keep_existing: spec.keep_existing_tables,
     };
-    let compared = live.as_deref().filter(|_| !options.reload);
+    let rebuilds = rebuilds_on_reload(spec, options);
+    let compared = live.as_deref().filter(|_| !rebuilds);
     let mut schema = plan_schema(&desired, compared, rules);
-    if options.reload && live.is_some() {
+    if rebuilds && live.is_some() {
         schema.action = TableAction::Recreate;
     }
     let read_columns = match spec.cdc {
@@ -769,7 +775,7 @@ async fn plan_table_once(
     {
         schema = blocked_plan(vec![format!(
             "the table has no {name} column yet, so this load would read every row again and duplicate the rows already there; {}",
-            column_fix(spec, live.as_deref())
+            column_fix(spec, live.as_deref(), false)
         )]);
     }
     let rows_stop = match lacks_cursor && schema.blocked.is_none() {
@@ -960,8 +966,9 @@ pub(crate) fn schema_statements(table: &TablePlan) -> Option<Vec<String>> {
                 adapter.render_create_schema(&spec.destination),
                 adapter.render_create_loaded_table(spec, &table.schema.write_columns),
             ];
-            if matches!(table.mode, WriteMode::Merge { .. }) {
-                statements.extend(adapter.render_key_index(&spec.destination, &table.mode));
+            if spec.strategy == WriteStrategy::Merge {
+                let merges = write_mode(spec, false, None, None);
+                statements.extend(adapter.render_key_index(&spec.destination, &merges));
             }
             statements.extend(adapter.render_table_comment(&spec.destination, &spec.description));
             Some(statements)
@@ -978,7 +985,7 @@ pub(crate) fn schema_statements(table: &TablePlan) -> Option<Vec<String>> {
                 statements
                     .extend(adapter.render_table_comment(&spec.destination, &spec.description));
             }
-            Some(statements)
+            Some(briefly_locked(table, statements))
         }
     }
 }
@@ -1239,7 +1246,12 @@ pub(crate) struct Window {
     pub(crate) maximum: Option<String>,
 }
 
-/// The write mode of `spec`'s table: `--reload` rebuilds it, except that a files source's merge keeps merging, file by file, into the table it swaps in at the end.
+/// Whether `--reload` rebuilds `spec`'s table: on every warehouse but one that keeps its tables (Postgres), where it empties and refills the table in place, adding the columns the load needs, as `replace` does.
+fn rebuilds_on_reload(spec: &TableSpec, options: &PlanOptions) -> bool {
+    options.reload && !sql_adapter(spec.warehouse).keeps_tables()
+}
+
+/// The write mode of `spec`'s table: `--reload` rebuilds it, or on a warehouse that keeps its tables empties and refills it in one transaction, except that a files source's merge keeps merging, file by file, into the table it swaps in at the end.
 fn write_mode(
     spec: &TableSpec,
     reload: bool,
@@ -1247,7 +1259,9 @@ fn write_mode(
     to: Option<String>,
 ) -> WriteMode {
     let merges_files = spec.files.is_some() && spec.strategy == WriteStrategy::Merge;
+    let keeps_tables = sql_adapter(spec.warehouse).keeps_tables();
     match (reload && !merges_files, spec.strategy) {
+        (true, _) if keeps_tables => WriteMode::Replace,
         (true, _) => WriteMode::Recreate,
         (false, WriteStrategy::Append) => WriteMode::Append,
         (false, WriteStrategy::Replace) => WriteMode::Replace,

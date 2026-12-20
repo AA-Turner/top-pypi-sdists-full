@@ -56,6 +56,31 @@ public:
         DASSERT(nodeGroups.getGroupNoLock(groupIdx)->getNodeGroupIdx() == groupIdx);
         return nodeGroups.getGroup(lock, groupIdx);
     }
+    // A shared_ptr copy of the group taken under the collection lock, so the group outlives a
+    // concurrent rollbackInsert that erases it. nullptr when groupIdx is out of range.
+    std::shared_ptr<NodeGroup> getNodeGroupShared(const common::node_group_idx_t groupIdx) const {
+        const auto lock = nodeGroups.lock();
+        if (groupIdx >= nodeGroups.getNumGroups(lock)) {
+            return nullptr;
+        }
+        return nodeGroups.getGroupShared(lock, groupIdx);
+    }
+    // Lock order: the collection lock (nodeGroups) before a group's chunkedGroups lock, as in
+    // append, checkpoint, rollbackInsert and addColumn. A NodeGroup never calls back into its
+    // collection, so no path takes them in the other order. Holding the collection lock across
+    // the group's check keeps alive a trailing group that a concurrent rollbackInsert would
+    // otherwise remove (and free) between the lookup and the check.
+    struct RowVisibility {
+        bool rowExists = false;
+        // The row's group when the row is visible, else null. A group that holds a visible row
+        // is never removed, so the caller may keep the pointer.
+        const NodeGroup* visibleNodeGroup = nullptr;
+    };
+    RowVisibility getRowVisibility(const transaction::Transaction* transaction,
+        common::node_group_idx_t groupIdx, common::row_idx_t rowIdxInGroup) const;
+    // NodeGroup::getNumLeadingVisibleRows under the collection lock; 0 for a missing group.
+    common::row_idx_t getNumLeadingVisibleRows(const transaction::Transaction* transaction,
+        common::node_group_idx_t groupIdx) const;
     NodeGroup* getOrCreateNodeGroup(const transaction::Transaction* transaction,
         common::node_group_idx_t groupIdx, NodeGroupDataFormat format);
 
@@ -71,6 +96,8 @@ public:
     void clear() {
         const auto lock = nodeGroups.lock();
         nodeGroups.clear(lock);
+        numTotalRows = 0;
+        stats = TableStats{std::span{types}};
     }
 
     common::column_id_t getNumColumns() const {
@@ -79,6 +106,16 @@ public:
     }
 
     void addColumn(TableAddColumnState& addColumnState, PageAllocator* pageAllocator = nullptr);
+
+    void swapColumns(common::column_id_t lhs, common::column_id_t rhs) {
+        const auto lock = nodeGroups.lock();
+        DASSERT(lhs < types.size() && rhs < types.size());
+        std::swap(types[lhs], types[rhs]);
+        stats.swapColumns(lhs, rhs);
+        for (const auto& nodeGroup : nodeGroups.getAllGroups(lock)) {
+            nodeGroup->swapColumns(lhs, rhs);
+        }
+    }
 
     uint64_t getEstimatedMemoryUsage() const;
 
@@ -93,7 +130,7 @@ public:
         auto lock = nodeGroups.lock();
         return stats.copy();
     }
-    TableStats getStats(const common::UniqLock& lock) const {
+    TableStats getStats(const common::SharedMutexUniqLock& lock) const {
         DASSERT(lock.isLocked());
         UNUSED(lock);
         return stats.copy();

@@ -20,6 +20,7 @@ from sarj_python_lint.rule_base import (
 )
 from sarj_python_lint.rules._nullable_outcome import nullable_annotation
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
+from sarj_python_lint.rules._pydantic_strictness import single_non_none
 from sarj_python_lint.rules._runtime_names import RuntimeNames
 from sarj_python_lint.rules.no_erased_enum_argument import (
     _ArgumentResolver,  # pyright: ignore[reportPrivateUsage] -- reuse the first-party call slot resolver.
@@ -134,6 +135,8 @@ _SIGNATURE_KEEPING_DECORATORS: Final = frozenset(
 )
 _PROTOCOLS: Final = frozenset({"typing.Protocol", "typing_extensions.Protocol"})
 _OPTIONAL: Final = frozenset({"typing.Optional", "typing_extensions.Optional"})
+_UNION: Final = frozenset({"typing.Union", "typing_extensions.Union"})
+_ANNOTATED: Final = frozenset({"typing.Annotated", "typing_extensions.Annotated"})
 _FINAL_DECORATORS: Final = frozenset({"typing.final", "typing_extensions.final"})
 _ABC_MODULES: Final = frozenset({"collections.abc", "typing"})
 _BUILTIN_CONTAINERS: Final = frozenset({"list", "dict", "set"})
@@ -179,6 +182,7 @@ _AST_NULLABLE_FIELDS: Final[Mapping[str, frozenset[str]]] = {
 }
 
 _MAX_REFERENCE: Final = 8
+_MAX_CHAIN: Final = 16
 
 _BAD = """\
 def last_caller_turn(turns: list[str]) -> str | None:
@@ -236,7 +240,9 @@ class PreferReadOnlyContainerParameter(ProjectRule):
                 "`index`/`count`), an argument to a reading builtin (`bool`, `len`, `sorted`, `any`, `tuple`, ...) or to "
                 "`str.join`, an argument to a read-only set method (`isdisjoint`, `issubset`, `issuperset`, `union`, "
                 "`intersection`, `difference`, `symmetric_difference`) called on a known set, or an argument to a "
-                "source-resolved first-party function whose matching parameter accepts the suggested interface. A "
+                "source-resolved first-party function whose matching parameter accepts the suggested interface or is "
+                "itself a parameter of the same container kind that this rule reports. That check is transitive, so "
+                "a whole forwarding chain is reported in one run, and recursion without writes counts as a read. A "
                 "set is known when it is a set literal or comprehension, a `set(...)`/`frozenset(...)` call, a set "
                 "operator whose left side is known, or a name or attribute declared as `set`, `frozenset` or "
                 "`AbstractSet` (`| None` allowed) or assigned once from a known set; mutating methods such as "
@@ -323,35 +329,20 @@ class PreferReadOnlyContainerParameter(ProjectRule):
 
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
-        if (
-            context.tree is None
-            or context.generated
-            or context.path.suffix == ".pyi"
-            or is_test_path(context.path)
-            or is_test_support_path(context.path)
-        ):
+        if not _reported_file(context):
             return []
-        names = RuntimeNames(context)
-        parents = context.parents
-        reader = _Reader(context, names)
-        targets: list[_FindingTarget] = []
-        for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-            if (
-                not _plain_body(function)
-                or _protocol_member(function, parents, names)
-                or not all(_keeps_signature(item, names) for item in function.decorator_list)
-            ):
-                continue
-            for candidate in _container_parameters(function, names):
-                parameter, kind = candidate.parameter, candidate.kind
-                if not _only_read(function, parameter.arg, kind, reader) or context.suppressions.is_suppressed(
-                    parameter.lineno, self.code
-                ):
-                    continue
-                targets.append(_FindingTarget(function, candidate))
+        chain = _Chain()
+        reader = chain.reader(context)
+        targets = [
+            _FindingTarget(function, candidate)
+            for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef)
+            if _reported_function(function, reader)
+            for candidate in _container_parameters(function, reader.names)
+            if _reported_parameter(candidate.parameter, context) and chain.only_read(function, candidate, reader)
+        ]
         if not targets:
             return []
-        planned = _AutofixPlanner(context, names, targets).fixes()
+        planned = _AutofixPlanner(context, reader.names, targets).fixes()
         return [
             Diagnostic(
                 path=context.path,
@@ -370,18 +361,98 @@ class PreferReadOnlyContainerParameter(ProjectRule):
         ]
 
 
+def _reported_file(context: PythonFileContext) -> bool:
+    return not (
+        context.tree is None
+        or context.generated
+        or context.path.suffix == ".pyi"
+        or is_test_path(context.path)
+        or is_test_support_path(context.path)
+    )
+
+
+def _reported_function(function: ast.FunctionDef | ast.AsyncFunctionDef, reader: _Reader) -> bool:
+    return (
+        _plain_body(function)
+        and not _protocol_member(function, reader.parents, reader.names)
+        and all(_keeps_signature(item, reader.names) for item in function.decorator_list)
+    )
+
+
+def _reported_parameter(parameter: ast.arg, context: PythonFileContext) -> bool:
+    return not context.suppressions.is_suppressed(parameter.lineno, PreferReadOnlyContainerParameter.code)
+
+
+@final
+class _Chain:
+    def __init__(self) -> None:
+        self._readers: dict[PythonFileContext, _Reader | None] = {}
+        self._known: dict[ast.arg, bool] = {}
+        self._stack: list[ast.arg] = []
+        self._lows: list[int] = []
+
+    def reader(self, context: PythonFileContext) -> _Reader:
+        reader = _Reader(context, RuntimeNames(context), self)
+        self._readers[context] = reader
+        return reader
+
+    def forwarded(self, slot: _Slot, kind: _ReadOnlyType) -> bool:
+        function = slot.declaration
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef) or function.decorator_list:
+            return False
+        context = slot.facts.context
+        if context not in self._readers:
+            self._readers[context] = self.reader(context) if _reported_file(context) else None
+        reader = self._readers[context]
+        if reader is None or not _reported_function(function, reader):
+            return False
+        return any(
+            candidate.parameter.arg == slot.name
+            and candidate.kind is kind
+            and _reported_parameter(candidate.parameter, context)
+            and self.only_read(function, candidate, reader)
+            for candidate in _container_parameters(function, reader.names)
+        )
+
+    def only_read(
+        self, function: ast.FunctionDef | ast.AsyncFunctionDef, candidate: _Candidate, reader: _Reader
+    ) -> bool:
+        key = candidate.parameter
+        if (known := self._known.get(key)) is not None:
+            return known
+        if key in self._stack:
+            self._lows[-1] = min(self._lows[-1], self._stack.index(key))
+            return True
+        if len(self._stack) >= _MAX_CHAIN:
+            return False
+        self._stack.append(key)
+        self._lows.append(len(self._stack) - 1)
+        try:
+            result = _only_read(function, candidate.parameter.arg, candidate.kind, reader)
+        finally:
+            self._stack.pop()
+            low = self._lows.pop()
+        if low >= len(self._stack) or not result:
+            self._known[key] = result
+        elif self._lows:
+            self._lows[-1] = min(self._lows[-1], low)
+        return result
+
+
 @final
 class _Reader:
-    def __init__(self, context: PythonFileContext, names: RuntimeNames) -> None:
+    def __init__(self, context: PythonFileContext, names: RuntimeNames, chain: _Chain) -> None:
         self.parents = context.parents
         self.names = names
         self._context = context
+        self._chain = chain
         self._resolver: _ArgumentResolver | None = None
 
     def forwarded(self, call: ast.Call, value: ast.expr, kind: _ReadOnlyType) -> bool:
         resolver = self._resolve()
         return resolver is not None and any(
-            found.value is value and _read_only_slot(found.slot, kind) for found in resolver.slots(call)
+            found.value is value and (_read_only_slot(found.slot, kind) or self._chain.forwarded(found.slot, kind))
+            for found in resolver.slots(call)
         )
 
     def set_valued(self, node: ast.expr, depth: int = 0) -> bool:
@@ -578,22 +649,37 @@ def _read_only_slot(slot: _Slot, kind: _ReadOnlyType) -> bool:
     declaration = slot.declaration
     if not isinstance(declaration, ast.FunctionDef | ast.AsyncFunctionDef) or declaration.decorator_list:
         return False
-    annotation = slot.annotation
-    match annotation:
-        case (
-            ast.BinOp(op=ast.BitOr(), left=member, right=ast.Constant(value=None))
-            | ast.BinOp(op=ast.BitOr(), left=ast.Constant(value=None), right=member)
-        ):
-            annotation = member
-        case _:
-            pass
+    annotation = _unwrap_slot_annotation(slot.annotation, slot.facts, slot.annotation)
+    if annotation is None:
+        return False
     head = annotation.value if isinstance(annotation, ast.Subscript) else annotation
-    qualified = slot.facts.qualified(head, slot.annotation)
-    if qualified in _OPTIONAL and isinstance(annotation, ast.Subscript):
-        inner = annotation.slice
-        head = inner.value if isinstance(inner, ast.Subscript) else inner
-        qualified = slot.facts.qualified(head, slot.annotation)
-    return qualified in _READ_ONLY_SLOTS[kind]
+    return slot.facts.qualified(head, slot.annotation) in _READ_ONLY_SLOTS[kind]
+
+
+def _unwrap_slot_annotation(annotation: ast.expr, facts: AnnotationOrigins, at: ast.expr) -> ast.expr | None:
+    current = annotation
+    for _ in range(_MAX_REFERENCE):
+        match current:
+            case (
+                ast.BinOp(op=ast.BitOr(), left=member, right=ast.Constant(value=None))
+                | ast.BinOp(op=ast.BitOr(), left=ast.Constant(value=None), right=member)
+            ):
+                current = member
+            case ast.Subscript(value=head, slice=inner):
+                qualified = facts.qualified(head, at)
+                if qualified in _OPTIONAL:
+                    current = inner
+                elif qualified in _ANNOTATED:
+                    current = inner.elts[0] if isinstance(inner, ast.Tuple) and inner.elts else inner
+                elif qualified in _UNION:
+                    if (single := single_non_none(inner)) is None:
+                        return None
+                    current = single
+                else:
+                    return current
+            case _:
+                return current
+    return current
 
 
 def _set_annotation(annotation: ast.expr, facts: AnnotationOrigins) -> bool:
@@ -617,6 +703,7 @@ def _none_check(value: ast.expr, reference: ast.expr) -> bool:
         case (
             ast.UnaryOp(op=ast.Not(), operand=checked)
             | ast.Compare(left=checked, ops=[ast.Is() | ast.IsNot()], comparators=[ast.Constant(value=None)])
+            | ast.Compare(left=ast.Constant(value=None), ops=[ast.Is() | ast.IsNot()], comparators=[checked])
         ):
             pass
         case ast.Call(func=ast.Name(id="isinstance"), args=[checked, _]):
@@ -698,6 +785,9 @@ def _container_annotation(annotation: ast.expr, names: RuntimeNames) -> _Contain
             return _container_annotation(left, names)
         case ast.Subscript(value=head, slice=inner) if names.qualified(head) in _OPTIONAL:
             return _container_annotation(inner, names)
+        case ast.Subscript(value=head, slice=inner) if names.qualified(head) in _UNION:
+            single = single_non_none(inner)
+            return None if single is None else _container_annotation(single, names)
         case ast.Subscript(value=head):
             qualified = names.qualified(head)
             kind = None if qualified is None else _READ_ONLY_TYPE.get(qualified)
@@ -744,9 +834,12 @@ def _read(node: ast.expr, kind: _ReadOnlyType, reader: _Reader) -> bool:
             return _read_method(parent, kind, reader.parents)
         case ast.Subscript(value=value, slice=index, ctx=ast.Load()) if value is node:
             return not isinstance(index, ast.Slice) or _read(parent, kind, reader)
-        case ast.For(iter=iterable) | ast.AsyncFor(iter=iterable) | ast.comprehension(iter=iterable) if (
-            iterable is node
-        ):
+        case (
+            ast.For(iter=iterable)
+            | ast.AsyncFor(iter=iterable)
+            | ast.comprehension(iter=iterable)
+            | ast.YieldFrom(value=iterable)
+        ) if iterable is node:
             return True
         case ast.Compare():
             return _membership_or_identity(node, parent) and not reader.narrows_nullable(parent, node)

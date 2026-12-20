@@ -38,9 +38,17 @@ public:
         const std::vector<join_condition_t>& joinConditions);
 
     const std::vector<join_condition_t>& getJoinConditions() const { return joinConditions; }
+    void addJoinCondition(join_condition_t condition) {
+        joinConditions.push_back(std::move(condition));
+    }
     common::JoinType getJoinType() const { return joinType; }
     bool hasMark() const { return mark != nullptr; }
     std::shared_ptr<binder::Expression> getMark() const { return mark; }
+    // When true, NULL join keys match NULL build keys (IS NOT DISTINCT FROM).
+    // Used exclusively for correlated decorrelation joins (joining outer tuples with their
+    // own EXPRESSIONS_SCAN replay).
+    bool getMatchNullKeys() const { return matchNullKeys; }
+    void setMatchNullKeys(bool value) { matchNullKeys = value; }
 
     SIPInfo& getSIPInfoUnsafe() { return sipInfo; }
     SIPInfo getSIPInfo() const { return sipInfo; }
@@ -62,6 +70,7 @@ private:
     std::vector<join_condition_t> joinConditions;
     common::JoinType joinType;
     std::shared_ptr<binder::Expression> mark; // when joinType is Mark or Left
+    bool matchNullKeys = false;
     SIPInfo sipInfo;
 };
 

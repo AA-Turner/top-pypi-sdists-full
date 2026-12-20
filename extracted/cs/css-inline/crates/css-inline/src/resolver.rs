@@ -1,12 +1,13 @@
 use crate::{InlineError, Result};
+use percent_encoding::percent_decode_str;
 use std::{borrow::Cow, io::ErrorKind, path::Path};
 #[cfg(feature = "async")]
 use std::{future::Future, pin::Pin};
 
 /// Turn a `file://` URL into a filesystem path.
 ///
-/// Percent-decodes the path and handles Windows drive letters. URLs with a host
-/// (e.g. `file://relative-dir/`) keep the legacy prefix-stripping behavior.
+/// Percent-decodes the path and handles Windows drive letters. In URLs with a host
+/// (e.g. `file://relative-dir/`), the host is the first segment of a relative path.
 fn to_file_path(location: &str) -> Cow<'_, Path> {
     #[cfg(any(unix, windows, target_os = "redox", target_os = "wasi"))]
     if let Ok(url) = url::Url::parse(location) {
@@ -16,7 +17,26 @@ fn to_file_path(location: &str) -> Cow<'_, Path> {
             }
         }
     }
-    Cow::Borrowed(Path::new(location.trim_start_matches("file://")))
+    let path = location.trim_start_matches("file://");
+    match percent_decode_str(path).decode_utf8() {
+        Ok(Cow::Owned(decoded)) => Cow::Owned(decoded.into()),
+        _ => Cow::Borrowed(Path::new(path)),
+    }
+}
+
+/// Whether `location` has the `http` or `https` scheme.
+fn is_http_url(location: &str) -> bool {
+    let location = location.as_bytes();
+    location
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"http:"))
+        || location
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"https:"))
+}
+
+fn unsupported(reason: &str) -> InlineError {
+    std::io::Error::new(ErrorKind::Unsupported, reason).into()
 }
 
 /// The future returned by [`StylesheetResolver::retrieve_async`].
@@ -26,15 +46,19 @@ pub type RetrieveFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send
 #[cfg(all(feature = "async", target_family = "wasm"))]
 pub type RetrieveFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + 'a>>;
 
-/// Way of resolving stylesheets from various sources.
+/// Loads external stylesheets. Set a custom one with
+/// [`InlineOptions::resolver`](crate::InlineOptions::resolver).
 pub trait StylesheetResolver: Send + Sync {
-    /// Retrieve a stylesheet from a network or local filesystem location.
+    /// Load the stylesheet at `location`, an absolute URL or a filesystem path. Calls
+    /// [`retrieve_from_url`](Self::retrieve_from_url) for `http` and `https` URLs and
+    /// [`retrieve_from_path`](Self::retrieve_from_path) for everything else.
     ///
     /// # Errors
     ///
-    /// Any network or filesystem related error, or an error during response parsing.
+    /// Returns an error if loading fails, or if the Cargo feature for that kind of location
+    /// (`http` or `file`) is disabled.
     fn retrieve(&self, location: &str) -> Result<String> {
-        if location.starts_with("https") || location.starts_with("http") {
+        if is_http_url(location) {
             #[cfg(feature = "http")]
             {
                 self.retrieve_from_url(location)
@@ -63,45 +87,46 @@ pub trait StylesheetResolver: Send + Sync {
             }
         }
     }
-    /// Retrieve a stylesheet from a network location.
+    /// Load the stylesheet at an `http` or `https` URL.
     ///
     /// # Errors
     ///
-    /// Any network-related error, or an error during response parsing.
+    /// Returns an error if fetching fails. The default implementation always returns an
+    /// [`InlineError::Io`] error of kind `Unsupported`.
     fn retrieve_from_url(&self, url: &str) -> Result<String> {
-        Err(self.unsupported(&format!("Loading external URLs is not supported: {url}")))
+        Err(unsupported(&format!(
+            "Loading external URLs is not supported: {url}"
+        )))
     }
-    /// Retrieve a stylesheet from the local filesystem.
+    /// Load the stylesheet at a filesystem path or `file://` URL.
     ///
     /// # Errors
     ///
-    /// Any filesystem-related error.
+    /// Returns [`InlineError::MissingStylesheet`] if the file does not exist and
+    /// [`InlineError::Io`] if reading it fails.
     fn retrieve_from_path(&self, path: &str) -> Result<String> {
         let path = to_file_path(path);
         std::fs::read_to_string(&path).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => InlineError::MissingStyleSheet {
+            ErrorKind::NotFound => InlineError::MissingStylesheet {
                 path: path.display().to_string(),
             },
             #[cfg(target_family = "wasm")]
-            ErrorKind::Unsupported => self.unsupported(&format!(
+            ErrorKind::Unsupported => unsupported(&format!(
                 "Loading local files is not supported on WASM: {}",
                 path.display()
             )),
             _ => InlineError::Io(error),
         })
     }
-    /// Non-blocking version of [`StylesheetResolver::retrieve`]. Calls it by default.
+    /// Non-blocking version of [`StylesheetResolver::retrieve`]. The default implementation calls
+    /// the blocking `retrieve`; override it to keep the executor free.
     ///
     /// # Errors
     ///
-    /// Any network or filesystem related error, or an error during response parsing.
+    /// Same as [`StylesheetResolver::retrieve`].
     #[cfg(feature = "async")]
     fn retrieve_async<'a>(&'a self, location: &'a str) -> RetrieveFuture<'a> {
         Box::pin(async move { self.retrieve(location) })
-    }
-    /// Return the "Unsupported" kind of error.
-    fn unsupported(&self, reason: &str) -> InlineError {
-        std::io::Error::new(ErrorKind::Unsupported, reason).into()
     }
 }
 
@@ -139,9 +164,21 @@ fn async_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder().build()
 }
 
-/// Default stylesheet resolver.
+/// The resolver inliners use unless [`InlineOptions::resolver`](crate::InlineOptions::resolver)
+/// sets another one.
 #[derive(Debug, Default)]
-pub struct DefaultStylesheetResolver;
+pub struct DefaultStylesheetResolver {
+    _private: (),
+}
+
+impl DefaultStylesheetResolver {
+    /// Create a resolver that loads remote stylesheets with the `http` feature and local files
+    /// with the `file` feature.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 impl StylesheetResolver for DefaultStylesheetResolver {
     #[cfg(all(feature = "http", not(target_family = "wasm")))]
@@ -165,7 +202,7 @@ impl StylesheetResolver for DefaultStylesheetResolver {
     #[cfg(feature = "async")]
     fn retrieve_async<'a>(&'a self, location: &'a str) -> RetrieveFuture<'a> {
         Box::pin(async move {
-            if !(location.starts_with("https") || location.starts_with("http")) {
+            if !is_http_url(location) {
                 #[cfg(target_family = "wasm")]
                 return self.retrieve(location);
                 #[cfg(not(target_family = "wasm"))]
@@ -173,7 +210,7 @@ impl StylesheetResolver for DefaultStylesheetResolver {
                     let (tx, rx) = futures_channel::oneshot::channel();
                     let location = location.to_string();
                     std::thread::spawn(move || {
-                        tx.send(DefaultStylesheetResolver.retrieve(&location))
+                        tx.send(DefaultStylesheetResolver::new().retrieve(&location))
                     });
                     return rx.await.expect("Stylesheet reading thread panicked");
                 }
@@ -197,7 +234,9 @@ impl StylesheetResolver for DefaultStylesheetResolver {
             }
             #[cfg(not(feature = "http"))]
             {
-                Err(self.unsupported("Loading external URLs requires the `http` feature"))
+                Err(unsupported(
+                    "Loading external URLs requires the `http` feature",
+                ))
             }
         })
     }

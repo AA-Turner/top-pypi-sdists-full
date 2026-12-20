@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytrilogy
-Version: 0.3.598
+Version: 0.3.601
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
@@ -367,7 +367,7 @@ query = text_to_query(
     executor.environment,
     "number of flights by month in 2005",
     Provider.OPENAI,
-    "gpt-5.5",
+    "gpt-6-luna",
     api_key,
 )
 

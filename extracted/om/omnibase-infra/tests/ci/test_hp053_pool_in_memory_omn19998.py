@@ -79,7 +79,7 @@ def test_every_job_directory_is_a_bind_under_the_declared_nvme_root_and_none_is_
     None
 ):
     services = _services()
-    assert len(services) == 5
+    assert len(services) == 12
     for name, service in services.items():
         number = name.rsplit("-", 1)[1]
         assert "tmpfs" not in service, name
@@ -112,7 +112,7 @@ def _slice_limit(key: str) -> int:
 
 def test_the_limits_are_the_ones_the_host_memory_reads_allow() -> None:
     services = _services()
-    assert len(services) == 5
+    assert len(services) == 12
     for name, service in services.items():
         assert service["mem_limit"] == service["memswap_limit"] == "6g", name
         assert float(service["cpus"]) == 5.0, name
@@ -120,11 +120,12 @@ def test_the_limits_are_the_ones_the_host_memory_reads_allow() -> None:
     # The slice read from disk must admit every runner at its limit, and cap it with headroom for job containers.
     assert total <= _slice_limit("MemoryHigh") <= _slice_limit("MemoryMax")
     assert _slice_limit("MemoryMax") - total >= 1 * GIB
-    # OMN-26093: the pool shares the slice with the four merge-queue runners (4 GiB each, read 2026-11-19), so all nine
-    # at their limits are 46 GiB, which the slice's MemoryMax admits exactly.
+    # OMN-26093: the pool shares the slice with the four merge-queue runners (4 GiB each, read 2026-11-19), so all
+    # sixteen at their limits are 88 GiB (OMN-25640: twelve general runners), which the slice's MemoryMax admits.
     assert total + 4 * 4 * GIB <= _slice_limit("MemoryMax")
-    # The slice cap stays under the 49 GiB the host showed as its lowest available memory on 2026-11-04.
-    assert _slice_limit("MemoryMax") <= 49 * GIB
+    # OMN-27830: the release-ephemeral pool (eight 6 GiB runners) shares the slice, so the cap is 200 GiB (operator
+    # 2026-12-18) against the host's roughly 380 GiB, and it still admits every limit of both pools.
+    assert _slice_limit("MemoryMax") <= 200 * GIB
 
 
 def _size_bytes_of_limit(value: str) -> int:

@@ -75,6 +75,8 @@ class SessionSpec:
     labels: tuple[tuple[str, str], ...] = ()
     #: What the session runs in.
     runtime_class: RuntimeClass = "microvm"
+    #: A node-local cache disk at ``/cache`` (microVMs only).
+    mount_cache: bool = False
 
 
 @dataclass(kw_only=True)
@@ -112,6 +114,8 @@ class SessionTask(TaskTemplate):
         }
         if spec.network_allow:
             fields["network_allow"] = list(spec.network_allow)
+        if spec.mount_cache:
+            fields["cache"] = True
         fields.update(self.disk)
         return fields
 
@@ -149,19 +153,18 @@ async def _still_running(grace: float = 0.0) -> Optional[str]:
 
 @dataclass(frozen=True)
 class SessionStartup:
-    """How long each step of starting a session took, in seconds (``sb.startup``)."""
+    """Timing breakdown for starting and connecting to a sandbox, in seconds (``sb.startup``)."""
 
-    #: Enqueueing the session's action.
+    #: Time spent submitting the sandbox request.
     submit: float
-    #: From then until the worker reported its address: the VM booting, plus
-    #: scheduling and the address's trip back.
+    #: Time from submission until the sandbox reported ready (scheduling and boot).
     ready: float
-    #: The first connection to the sandbox, which checks it answers.
+    #: Time spent establishing the initial health-check connection.
     connect: float = 0.0
 
     @property
     def total(self) -> float:
-        """From asking for the session until it was usable."""
+        """Total startup time in seconds (``submit + ready + connect``)."""
         return self.submit + self.ready + self.connect
 
 
@@ -170,45 +173,54 @@ class SessionStartup:
 UNPLACED_PHASES = frozenset({"", "unspecified", "queued", "waiting_for_resources"})
 
 
+#: What ``env.connect`` is doing (:attr:`ConnectPhase.step`).
+ConnectStep = Literal[
+    "finding", "waiting", "restoring", "connecting", "resumed", "ending", "retrying", "deleted", "delete_failed"
+]
+
+
 @dataclass(frozen=True)
 class ConnectPhase:
-    """What ``env.connect`` is doing now, for a caller that shows its progress
-    (``on_phase=``). It is told each change, never printed here.
+    """Progress event passed to the ``on_phase`` callback of :meth:`SandboxEnvironment.connect`.
 
     ``step`` is one of:
 
-    - ``finding``: looking the sandbox up, creating it if there is none;
-    - ``waiting``: it is pending, as ``state``/``phase`` say (``placed``
-      tells a run no node has started yet from one starting on a node);
-    - ``restoring``: its run had ended, and it is being started again, as
-      run ``generation``, from what its last run kept;
-    - ``connecting``: it is ready, and is being resumed if suspended, and
-      checked it answers;
-    - ``resumed``: it was suspended, and has been resumed;
-    - ``ending``: it is suspended past its keep, and is waited for to end, to
-      start it again;
-    - ``retrying``: it did not answer (``message`` says how), and is tried again;
-    - ``deleted``: this connect created it, and deleted it, unused (``message``
-      says why); ``delete_failed``: it tried to, and could not.
+    - ``"finding"``: looking up the sandbox, or creating it if missing;
+    - ``"waiting"``: waiting for the sandbox to start (check :attr:`placed` to
+      distinguish queued from starting);
+    - ``"restoring"``: starting a new run (``generation``) after the previous
+      run ended;
+    - ``"connecting"``: sandbox is ready; resuming if suspended and checking
+      connectivity;
+    - ``"resumed"``: resumed a suspended sandbox;
+    - ``"ending"``: waiting for an expired suspended sandbox to finish ending
+      before restoring it;
+    - ``"retrying"``: sandbox did not answer (``message`` explains why) and is
+      being retried;
+    - ``"deleted"``: deleted a newly created sandbox after giving up
+      (``message`` explains why); ``"delete_failed"`` if cleanup failed.
     """
 
-    step: str
-    #: The sandbox's name.
+    #: Current connection step.
+    step: ConnectStep
+    #: Name of the sandbox.
     sandbox: str
-    #: ``pending``, ``ready`` or ``ended``, where known.
+    #: Sandbox state (``"pending"``, ``"ready"``, or ``"ended"``), if known.
     state: str = ""
-    #: The phase of its run (``queued``, ``waiting_for_resources``,
-    #: ``initializing``, ``running``, ...), where known.
+    #: Current run phase (for example ``"queued"``, ``"waiting_for_resources"``,
+    #: ``"initializing"``, or ``"running"``), if known.
     phase: str = ""
+    #: Run generation number (``0`` for the first run).
     generation: int = 0
-    #: The queue it was created on, by this connect (``""``: the default
-    #: queue); None for a sandbox that existed, whose queue isn't known here.
+    #: Queue used when this call created the sandbox (``""`` for the default
+    #: queue), or ``None`` for a pre-existing sandbox.
     queue: Optional[str] = None
+    #: Optional detail message for retries or cleanup failures.
     message: str = ""
 
     @property
     def placed(self) -> bool:
-        """Whether a node has started its run (it may still be booting)."""
+        """``True`` once the sandbox has been placed and started (it may still be booting)."""
         return self.phase not in UNPLACED_PHASES
 
 
@@ -227,17 +239,20 @@ class Route:
     The data proxy finds the session by its action (``run``/``action``),
     checks the caller may create executions in its project, and forwards to
     the node that hosts it, adding the session's token on the way: the caller
-    never holds it. Needs a control plane with the session API route.
+    never holds it. Needs a data proxy with the session API route.
     """
 
-    #: The control plane, e.g. ``https://acme.union.ai``.
+    #: The data proxy that serves the session: its cluster's dataplane, e.g.
+    #: ``https://my-cluster.dp.example.union.ai``, as ``ClusterService.SelectCluster``
+    #: names it, or the control plane, e.g. ``https://example.union.ai``.
     base: str
     project: str
     domain: str
     run: str
     action: str
-    #: The Connect client arguments of the caller's sign-in: ``flyte``'s
-    #: ``session_config.connect_kwargs()``. Its credentials and HTTP client
+    #: The Connect client arguments of the caller's sign-in for ``base``:
+    #: ``connect_kwargs()`` of ``flyte``'s session config, or of one made for
+    #: the dataplane from it. Its credentials and HTTP client
     #: are used; see :meth:`client_kwargs`.
     connect: Callable[[], Dict[str, Any]]
 
@@ -255,7 +270,7 @@ class Route:
         base = self.base
         if scheme == "ws":
             base = "ws" + base[len("http") :]
-        return f"{base}/dataplane/pod/v1/generated_name/{port}/{self._action()}"
+        return f"{base}/dataplane/session/v1/generated_name/{port}/{self._action()}"
 
     def client_kwargs(self) -> Dict[str, Any]:
         """What a Connect client of the session's API is made with: the
@@ -293,6 +308,10 @@ class Ready:
     #: ``resumed`` (it was suspended) or ``restored`` (it had ended, and was
     #: started again from what it kept). Empty for any other session.
     connected: str = ""
+    #: A sandbox reached by name: the committed volume its disk was created
+    #: from, as its create recorded it (None for a new disk, or one that
+    #: records none). Not changed by a resume.
+    base_disk: Any = None
     #: A session started outside a task, as a sandbox of its own: removes that
     #: sandbox once its run has ended, so a session leaves nothing listed
     #: behind it (``flyte get sandbox``). None for any other session.

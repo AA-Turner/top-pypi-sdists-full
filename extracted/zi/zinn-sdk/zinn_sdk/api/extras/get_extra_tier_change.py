@@ -16,6 +16,7 @@ def _get_kwargs(
     code: str,
     *,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -24,6 +25,11 @@ def _get_kwargs(
     if not isinstance(site_id, Unset):
         json_site_id = str(site_id)
     params["site_id"] = json_site_id
+
+    json_mailbox_id: str | Unset = UNSET
+    if not isinstance(mailbox_id, Unset):
+        json_mailbox_id = str(mailbox_id)
+    params["mailbox_id"] = json_mailbox_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -88,6 +94,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Response[Error | ExtraTierChangeEnvelope]:
     """What choosing this SEO tool tier would do to the tier already held.
 
@@ -105,6 +112,7 @@ def sync_detailed(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,6 +125,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         code=code,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     )
 
     response = client.get_httpx_client().request(
@@ -131,6 +140,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Error | ExtraTierChangeEnvelope | None:
     """What choosing this SEO tool tier would do to the tier already held.
 
@@ -148,6 +158,7 @@ def sync(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,6 +172,7 @@ def sync(
         code=code,
         client=client,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     ).parsed
 
 
@@ -169,6 +181,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Response[Error | ExtraTierChangeEnvelope]:
     """What choosing this SEO tool tier would do to the tier already held.
 
@@ -186,6 +199,7 @@ async def asyncio_detailed(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,6 +212,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         code=code,
         site_id=site_id,
+        mailbox_id=mailbox_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -210,6 +225,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     site_id: UUID | Unset = UNSET,
+    mailbox_id: UUID | Unset = UNSET,
 ) -> Error | ExtraTierChangeEnvelope | None:
     """What choosing this SEO tool tier would do to the tier already held.
 
@@ -227,6 +243,7 @@ async def asyncio(
     Args:
         code (str):
         site_id (UUID | Unset):
+        mailbox_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -241,5 +258,6 @@ async def asyncio(
             code=code,
             client=client,
             site_id=site_id,
+            mailbox_id=mailbox_id,
         )
     ).parsed

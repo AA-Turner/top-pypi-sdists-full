@@ -292,6 +292,53 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
             sys.exit(1)
         return
 
+    if "--json" in args:
+        _out: Dict[str, Any] = {}
+        if "--fix" in args:
+            _out["fix"] = EnvironmentAuditor.auto_fix(dry_run="--dry-run" in args)
+        _audit = EnvironmentAuditor.audit()
+        _out["audit"] = _audit
+        try:
+            from tokensafe.quality_score import ContextQualityScore
+            from tokensafe.governor import ContextBudget
+            _window = ContextBudget.resolve_window()
+            _overhead = (
+                int(_audit.get("total_static_tokens_per_turn", 0) or 0)
+                + int((_audit.get("ghost_tokens") or {}).get("ghost_tokens_per_turn", 0) or 0)
+                + int((_audit.get("rules") or {}).get("total_tokens", 0) or 0)
+            )
+            _used_pct = round(min(100.0, (_overhead / _window) * 100.0), 1) if _window > 0 else 0.0
+            _out["quality_score"] = ContextQualityScore.calculate(
+                budget={"used_estimated": _overhead, "window_tokens": _window, "used_pct": _used_pct},
+                audit=_audit,
+            )
+        except Exception:
+            _out["quality_score"] = None
+        try:
+            from tokensafe.guard_telemetry import snapshot as _gs_snap
+            _out["guard_scans"] = _gs_snap()
+        except Exception:
+            _out["guard_scans"] = {}
+        try:
+            _out["mcp_registration"] = EnvironmentAuditor.antigravity_registration()
+        except Exception:
+            _out["mcp_registration"] = {}
+        try:
+            _out["duplicate_mcp_servers"] = EnvironmentAuditor.duplicate_mcp_servers()
+        except Exception:
+            _out["duplicate_mcp_servers"] = []
+        try:
+            from tokensafe.host_capabilities import matrix_rows
+            _out["host_capabilities"] = matrix_rows()
+        except Exception:
+            _out["host_capabilities"] = []
+        try:
+            _out["conflicts"] = CompetitorAuditor.audit()
+        except Exception:
+            _out["conflicts"] = []
+        print(json.dumps(_out, indent=2, ensure_ascii=False, default=str))
+        return
+
     if "--fix" in args:
         print("\n\033[1m\033[36m🔧 TOKENSAFE ENVIRONMENT AUTO-FIX 🔧\033[0m\n")
         if os.name == "nt":
@@ -332,8 +379,17 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
                 print(f"  \033[31m✖\033[0m {path}: {err}")
         except Exception as exc:
             print(f"  \033[33m⚠\033[0m wiring repair failed: {exc}")
+        try:
+            from tokensafe.paths import upgrade_tokensafe_gitignore
+            gi_fix = upgrade_tokensafe_gitignore(os.getcwd(), dry_run="--dry-run" in args)
+            prefix = "would upgrade" if "--dry-run" in args else "upgraded"
+            for path in gi_fix.get("upgraded", []):
+                print(f"  \033[32m✔\033[0m {prefix} .tokensafe/ ignore rules in {path}")
+            for msg in gi_fix.get("skipped", []):
+                print(f"  \033[33m⚠\033[0m {msg}")
+        except Exception:
+            pass
         print()
-
     print(EnvironmentAuditor.format_cli_report())
     # Guard coverage: scanned vs blocked, so "nothing to block" is distinguishable
     # from "the guard never ran".
@@ -377,7 +433,20 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
         print()
     except Exception:
         pass
-    if "--prod" in args:
+    # Project .gitignore audit: warn when review.json/team.json are masked
+    # by a blanket .tokensafe/ rule or when local artifacts are exposed.
+    try:
+        from tokensafe.paths import check_tokensafe_gitignore, format_tokensafe_gitignore_warning
+        _gi = check_tokensafe_gitignore(os.getcwd())
+        if _gi.get("checked") and (_gi.get("has_tokensafe_dir") or not _gi.get("ok")):
+            print("\n\033[1m\033[36m\U0001f4e6 PROJECT .GITIGNORE \U0001f4e6\033[0m")
+            if _gi.get("ok"):
+                print("  \033[32m✔\033[0m .tokensafe/ local artifacts ignored; review.json & team.json visible")
+            else:
+                print(format_tokensafe_gitignore_warning(_gi))
+            print()
+    except Exception:
+        pass
         if "--fix" in args:
             fixed_perms = EnvironmentAuditor.fix_prod_permissions()
             for path in fixed_perms:

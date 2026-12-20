@@ -27,10 +27,9 @@ class TestCommands(TestCase):
         out = StringIO()
         cmd = taskmonitorctl.Command(out, out)
         # when/then
-        with self.assertRaises(SystemExit):
-            with patch(MODULE_PATH + ".my_input") as m:
-                m.return_value = "n"
-                cmd._user_confirmed("question")
+        with self.assertRaises(SystemExit), patch(MODULE_PATH + ".my_input") as m:
+            m.return_value = "n"
+            cmd._user_confirmed("question")
 
     def test_should_inspect_filled_logs(self):
         # given
@@ -63,6 +62,35 @@ class TestCommands(TestCase):
             m.queue_length.return_value = 1
             m._fetch_task_from_all_queues.return_value = [task]
             call_command("taskmonitorctl", "inspect", "queue", stdout=out)
+
+    def test_should_show_progress_until_queue_is_fetched(self):
+        # given
+        out = StringIO()
+        task = QueuedTaskShort.from_dict(QueuedTaskRawFactory())
+        progress = "Fetching data from queue...\r"
+        output_during_fetch = []
+
+        def fetch_tasks():
+            output_during_fetch.append(out.getvalue())
+            return [task]
+
+        # when
+        with patch(MODULE_PATH + ".celery_queues", spec=True) as m:
+            m.queue_length.return_value = 1
+            m._fetch_task_from_all_queues.side_effect = fetch_tasks
+            call_command("taskmonitorctl", "inspect", "queue", stdout=out)
+        # then
+        self.assertTrue(output_during_fetch[0].endswith(progress))
+        self.assertIn(progress + " " * 70 + "\r", out.getvalue())
+
+    def test_should_not_hide_attribute_errors(self):
+        # given
+        out = StringIO()
+        # when/then
+        with patch(MODULE_PATH + ".celery_queues", spec=True) as m:
+            m.queue_length.side_effect = AttributeError("real error")
+            with self.assertRaisesRegex(AttributeError, "real error"):
+                call_command("taskmonitorctl", "inspect", "queue", stdout=out)
 
     def test_should_inspect_settings(self):
         # given
@@ -156,7 +184,9 @@ class TestCommands(TestCase):
         # given
         out = StringIO()
         # when/then
-        with self.assertRaises(SystemExit):
-            with patch(MODULE_PATH + ".Command._user_confirmed", spec=True) as m:
-                m.return_value = None
-                call_command("taskmonitorctl", "purge", "logs", "--all", stdout=out)
+        with (
+            self.assertRaises(SystemExit),
+            patch(MODULE_PATH + ".Command._user_confirmed", spec=True) as m,
+        ):
+            m.return_value = None
+            call_command("taskmonitorctl", "purge", "logs", "--all", stdout=out)

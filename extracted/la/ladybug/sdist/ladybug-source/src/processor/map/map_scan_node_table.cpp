@@ -23,6 +23,37 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapScanNodeTable(
     const LogicalOperator* logicalOperator) {
     auto transaction = transaction::Transaction::Get(*clientContext);
     auto& scan = logicalOperator->constCast<LogicalScanNodeTable>();
+    const auto tableIDs = scan.getTableIDs();
+    {
+        auto& dbMap = scan.getTableDBMap();
+        if (!tableIDs.empty() && !dbMap.empty()) {
+            auto* dbManager = main::DatabaseManager::Get(*clientContext);
+            main::AttachedDatabase* extAttachedDB = nullptr;
+            bool allSameExtDB = true;
+            for (const auto& tableID : tableIDs) {
+                auto it = dbMap.find(tableID);
+                if (it == dbMap.end() || it->second.empty()) {
+                    allSameExtDB = false;
+                    break;
+                }
+                auto* attachedDB = dbManager->getAttachedDatabase(it->second);
+                if (attachedDB == nullptr || !attachedDB->ownsCatalog() ||
+                    attachedDB->getDBType() == common::ATTACHED_LBUG_DB_TYPE) {
+                    allSameExtDB = false;
+                    break;
+                }
+                if (extAttachedDB == nullptr) {
+                    extAttachedDB = attachedDB;
+                } else if (extAttachedDB != attachedDB) {
+                    allSameExtDB = false;
+                    break;
+                }
+            }
+            if (allSameExtDB && extAttachedDB != nullptr) {
+                return extAttachedDB->getCatalog()->planScanNodeTable(*this, scan);
+            }
+        }
+    }
     const auto outSchema = scan.getSchema();
     auto nodeIDPos = getDataPos(*scan.getNodeID(), *outSchema);
     std::vector<DataPos> outVectorsPos;
@@ -30,7 +61,6 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapScanNodeTable(
         outVectorsPos.emplace_back(getDataPos(*expression, *outSchema));
     }
     auto scanInfo = ScanOpInfo(nodeIDPos, outVectorsPos);
-    const auto tableIDs = scan.getTableIDs();
     // Resolve (catalog, storage, entry) for each table ID once, with property-match
     // fallback when dbName is empty (handles ID overlap between databases).
     struct ResolvedTable {
@@ -146,31 +176,32 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapScanNodeTable(
     case LogicalScanNodeTableType::PRIMARY_KEY_SCAN: {
         auto& primaryKeyScanInfo = scan.getExtraInfo()->constCast<PrimaryKeyScanInfo>();
         auto exprMapper = ExpressionMapper(outSchema);
-        auto evaluator =
-            primaryKeyScanInfo.isRange && primaryKeyScanInfo.lowerBound == nullptr ?
-                nullptr :
-                exprMapper.getEvaluator(primaryKeyScanInfo.isRange ? primaryKeyScanInfo.lowerBound :
-                                                                     primaryKeyScanInfo.key);
+        auto isKeyList = primaryKeyScanInfo.keyList != nullptr;
+        auto keyExpr = primaryKeyScanInfo.isRange ? primaryKeyScanInfo.lowerBound :
+                       isKeyList                  ? primaryKeyScanInfo.keyList :
+                                                    primaryKeyScanInfo.key;
+        auto evaluator = keyExpr == nullptr ? nullptr : exprMapper.getEvaluator(keyExpr);
         auto upperBoundEvaluator = primaryKeyScanInfo.upperBound == nullptr ?
                                        nullptr :
                                        exprMapper.getEvaluator(primaryKeyScanInfo.upperBound);
         auto sharedState = std::make_shared<PrimaryKeyScanSharedState>(tableInfos.size());
         auto keyString =
-            primaryKeyScanInfo.key != nullptr        ? primaryKeyScanInfo.key->toString() :
-            primaryKeyScanInfo.lowerBound != nullptr ? primaryKeyScanInfo.lowerBound->toString() :
-                                                       primaryKeyScanInfo.upperBound->toString();
+            keyExpr != nullptr ? keyExpr->toString() : primaryKeyScanInfo.upperBound->toString();
         std::string indexType = "NONE";
         if (tableInfos.size() == 1) {
             auto& nodeTable = tableInfos[0].table->cast<storage::NodeTable>();
-            if (auto* pkIndex = nodeTable.tryGetPrimaryKeyIndex()) {
+            if (auto* pkIndex = nodeTable.tryGetPrimaryKeyIndex(
+                    transaction::Transaction::Get(*clientContext))) {
                 indexType = pkIndex->getIndexInfo().indexType;
+            } else if (nodeTable.canUseInMemPKIndex()) {
+                indexType = "IN_MEM_HASH";
             }
         }
         auto printInfo = std::make_unique<PrimaryKeyScanPrintInfo>(scan.getProperties(), keyString,
             alias, indexType, tableNames);
         return std::make_unique<PrimaryKeyScanNodeTable>(std::move(scanInfo), std::move(tableInfos),
             std::move(evaluator), std::move(upperBoundEvaluator), primaryKeyScanInfo.isRange,
-            false /* isIndexEquality */, primaryKeyScanInfo.lowerInclusive,
+            false /* isIndexEquality */, isKeyList, primaryKeyScanInfo.lowerInclusive,
             primaryKeyScanInfo.upperInclusive, "", std::move(sharedState), getOperatorID(),
             std::move(printInfo));
     }
@@ -183,8 +214,9 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapScanNodeTable(
             secondaryIndexScanInfo.key->toString(), alias, "ART", tableNames);
         return std::make_unique<PrimaryKeyScanNodeTable>(std::move(scanInfo), std::move(tableInfos),
             std::move(evaluator), nullptr /* upperBoundEvaluator */, true /* isRange */,
-            true /* isIndexEquality */, true, true, secondaryIndexScanInfo.indexName,
-            std::move(sharedState), getOperatorID(), std::move(printInfo));
+            true /* isIndexEquality */, false /* isKeyList */, true, true,
+            secondaryIndexScanInfo.indexName, std::move(sharedState), getOperatorID(),
+            std::move(printInfo));
     }
     default:
         UNREACHABLE_CODE;

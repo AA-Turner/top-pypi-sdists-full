@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <shared_mutex>
 
@@ -8,6 +9,7 @@
 #include "storage/table/column.h"
 #include "storage/table/csr_node_group.h"
 #include "storage/table/node_group_collection.h"
+#include "storage/table/rel_row_lookup_cache.h"
 
 namespace lbug {
 namespace catalog {
@@ -36,6 +38,7 @@ public:
         common::row_idx_t numRows, common::transaction_t commitTS) const override;
     void rollbackInsert(main::ClientContext* context, common::node_group_idx_t nodeGroupIdx,
         common::row_idx_t startRow, common::row_idx_t numRows) const override;
+    void onCommittedChange() const override;
 
 private:
     RelTableData* relTableData;
@@ -50,6 +53,7 @@ public:
         common::row_idx_t numRows, common::transaction_t commitTS) const override;
     void rollbackInsert(main::ClientContext* context, common::node_group_idx_t nodeGroupIdx,
         common::row_idx_t startRow, common::row_idx_t numRows) const override;
+    void onCommittedChange() const override;
 
 private:
     RelTableData* relTableData;
@@ -65,13 +69,20 @@ public:
     bool update(transaction::Transaction* transaction, common::ValueVector& boundNodeIDVector,
         const common::ValueVector& relIDVector, common::column_id_t columnID,
         const common::ValueVector& dataVector) const;
+    bool lookup(transaction::Transaction* transaction, common::ValueVector& boundNodeIDVector,
+        const common::ValueVector& relIDVector, const std::vector<common::column_id_t>& columnIDs,
+        const std::vector<common::ValueVector*>& outputVectors,
+        common::sel_t posInOutput = 0) const;
     bool delete_(transaction::Transaction* transaction, common::ValueVector& boundNodeIDVector,
-        const common::ValueVector& relIDVector);
+        const common::ValueVector& relIDVector,
+        const std::function<void(const CSRNodeGroup&, CSRNodeGroupScanSource, common::row_idx_t)>&
+            beforeDelete = nullptr);
     void addColumn(TableAddColumnState& addColumnState, PageAllocator& pageAllocator);
 
     bool checkIfNodeHasRels(transaction::Transaction* transaction,
         common::ValueVector* srcNodeIDVector) const;
 
+    Table& getTable() const { return table; }
     Column* getNbrIDColumn() const { return getColumn(NBR_ID_COLUMN_ID); }
     Column* getCSROffsetColumn() const { return csrHeaderColumns.offset.get(); }
     Column* getCSRLengthColumn() const { return csrHeaderColumns.length.get(); }
@@ -138,6 +149,15 @@ private:
     std::pair<CSRNodeGroupScanSource, common::row_idx_t> findMatchingRow(
         transaction::Transaction* transaction, common::ValueVector& boundNodeIDVector,
         const common::ValueVector& relIDVector) const;
+    // Calls visit(relOffset, source, readRowIdx) on the bound node's committed rels visible to
+    // the transaction until it returns true.
+    template<typename Visit>
+    void scanCommittedRels(transaction::Transaction* transaction,
+        common::ValueVector& boundNodeIDVector, common::node_group_idx_t nodeGroupIdx,
+        Visit visit) const;
+    void buildRowLookupEntry(transaction::Transaction* transaction,
+        common::ValueVector& boundNodeIDVector, common::node_group_idx_t nodeGroupIdx,
+        RelRowLookupCache& cache, RelRowLookupCache::Entry& entry) const;
 
     template<typename T1, typename T2>
     static double divideNoRoundUp(T1 v1, T2 v2) {
@@ -182,6 +202,10 @@ private:
 
     PersistentVersionRecordHandler persistentVersionRecordHandler;
     InMemoryVersionRecordHandler inMemoryVersionRecordHandler;
+
+    const uint64_t rowLookupCacheID = RelRowLookupCache::newTableDataID();
+    // Bumped on every append to committed storage (COPY, commit); see RelRowLookupCache.
+    std::atomic<uint64_t> appendVersion{0};
 };
 
 } // namespace storage

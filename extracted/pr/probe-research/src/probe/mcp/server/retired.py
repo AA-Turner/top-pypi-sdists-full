@@ -9,7 +9,7 @@ import anyio.to_thread
 from mcp.types import CallToolResult, TextContent
 from ...foundation.mcp_sdk.mcp_sdk import BaseServer, HttpOptions, ToolError, is_error, make_http_app, make_server_kwargs
 from ..delivery import accounting
-from ..generated.views import RENAMED_TOOL_CALLS
+from ..generated.views import MOVED_VIEW_CALLS, RENAMED_TOOL_CALLS
 from ...foundation.token_budget.token_budget import (
     MAX_TOKENS,
     MIN_TOKENS,
@@ -50,8 +50,7 @@ _RETIRED_TOOLS: dict[str, str] = {
     # 2026-10-08: renamed outright, no alias (Richard's call). A refusal is not
     # an alias: the old name stays unlisted and never runs; its caller is told.
     "search_knowledge": "search",
-    # `episodes` (2026-12-18, `samples` again): from the backend's one rename table, which the assistant's history
-    # replays too.
+    # From the backend's one rename table, which the assistant's history replays too (empty since 2026-12-18).
     **RENAMED_TOOL_CALLS,
 }
 
@@ -73,6 +72,16 @@ def _retired_tool_message(name: str) -> str:
         "rename -- reconnect this MCP server (restarting the session is enough) "
         "and it will be there. If your SKILL text still names the old tools, "
         "upgrade with `pip install -U probe-research`."
+    )
+
+
+def _build_moved_view_message(name: str, view: str) -> str:
+    """What a caller of a view that moved to another tool or name (2026-12-18, the backend's `MOVED_VIEWS`) is told:
+    the call to make first, then why it may not see that tool yet."""
+    return (
+        f"`{name}` view `{view}` moved. Call `{MOVED_VIEW_CALLS[name][view]}` instead.\n\n"
+        "If that tool is not in your tool list, the list is from before the move -- reconnect this MCP server "
+        "(restarting the session is enough) and it will be there."
     )
 
 
@@ -148,6 +157,10 @@ class _RetiringMCP(BaseServer):
                     raise InvalidBudget("Each reference must be a string of 1 to 256 characters")
             if name in _RETIRED_TOOLS:
                 raise ToolError(_retired_tool_message(name))
+            # Before the view enum check, which would name no replacement (O4).
+            view = arguments.get("view")
+            if isinstance(view, str) and view in MOVED_VIEW_CALLS.get(name, {}):
+                raise ToolError(_build_moved_view_message(name, view))
             declared = self._declared_params.get(name)
             # token_budget is consumed by this wrapper for every tool, so a
             # future tool that does not declare it still gets bounded delivery.

@@ -53,6 +53,11 @@ const html = fs.readFileSync(0, 'utf8');
 const $ = cheerio.load(html);
 const removed = { href: 0, src: 0, srcset: 0 };
 
+// Mercury drops these during initial cleanup, but its short-article fallback
+// reparses the supplied HTML. Keep large inline scripts and styles out of
+// every pass so they can't outweigh the visible text or fill the Node heap.
+$('script, style').remove();
+
 // Hidden alerts can satisfy Mercury's minimum text length and prevent its
 // normal article fallback. Keep findable content in the until-found state.
 // attr('hidden') normalizes boolean attributes; attr() preserves their values.
@@ -109,7 +114,26 @@ $('[srcset]').each((_index, element) => {
 });
 
 (async () => {
+    // Mercury's Reddit extractor targets the previous post markup. Its
+    // fallback reparses nested divs as paragraphs and can pick an avatar
+    // instead of the discussion. Select the saved post and comment bodies
+    // together, leaving feeds and older pages to the built-in extractor.
+    const replies = 'shreddit-comment-tree shreddit-comment [slot="comment"]';
+    const thread = /^https?:\/\/www\.reddit\.com\//i.test(pageUrl) &&
+        $('shreddit-post').length === 1 && $('shreddit-comment-tree').length === 1 && $(replies).length > 0;
     const result = await Parser.parse(pageUrl, {
+        customExtractor: thread ? {
+            domain: 'www.reddit.com',
+            title: {selectors: ['shreddit-post h1[slot="title"]']},
+            author: {selectors: [['shreddit-post', 'author']]},
+            content: {
+                selectors: [['shreddit-post', replies]],
+                clean: ['[slot="credit-bar"]', '[slot="ssr-share-button"]', '[slot="related-community-recommendation"]', 'template'],
+                // These slots already identify content. Generic length and link
+                // density filtering drops short replies and media-only posts.
+                defaultCleaner: false,
+            },
+        } : undefined,
         html: $.html(),
         contentType: 'html',
         fetchAllPages: false,

@@ -48,10 +48,19 @@ _uploader: Any = None
 # happened (a replay in `attach` never reopens a session that has since closed).
 
 
+def weak_telemetry(telemetry: Telemetry | None) -> Telemetry | None:
+    """Wrap a bound telemetry method weakly so callers never keep its policy alive."""
+    if telemetry is None or isinstance(telemetry, _WeakTelemetry):
+        return telemetry
+    if getattr(telemetry, "__self__", None) is not None:
+        return _WeakTelemetry(telemetry)
+    return telemetry
+
+
 def opened(session_id: str, telemetry: Telemetry | None) -> None:
     owner = getattr(telemetry, "__self__", None)
     if owner is not None:
-        telemetry = _WeakTelemetry(telemetry)
+        telemetry = weak_telemetry(telemetry)
         # Collection can run inside this module's lock: the close waits for it on its own thread.
         weakref.finalize(owner, _close_later, session_id).atexit = False
     with _lock:

@@ -43,6 +43,9 @@ class DomainSearchResult:
             check, try again" and never as "taken", because a visitor told their name is gone abandons a name that may be
             free. `premium_quote_unavailable` means the registrar flagged the name premium but returned no figure — we
             decline rather than fall back to the catalogue price, which would sell a premium name at the ordinary rate.
+            `idn_not_supported` means the name is internationalised (its `fqdn` is the A-label, `xn--…`) and this
+            extension's registry does not accept its letters (`.co`, `.eu` for Turkish `ş`, for example): nobody owns it,
+            the extension cannot hold it, so a client MUST NOT render it as "taken".
         price (MoneyAmount | None | Unset): The 1-year register sell price. For a premium name this is the registrar's
             live per-name quote plus margin, not a catalogue price. Null only when the name cannot be sold, in which case
             `reason` says why.

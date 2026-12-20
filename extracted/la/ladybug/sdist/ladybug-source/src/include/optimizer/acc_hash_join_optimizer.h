@@ -10,7 +10,9 @@ namespace optimizer {
 // Database Management System".
 class HashJoinSIPOptimizer final : public LogicalOperatorVisitor {
 public:
-    void rewrite(const planner::LogicalPlan* plan);
+    // Returns true when at least one BUILD_TO_PROBE semi-mask was applied to a RECURSIVE_EXTEND
+    // (enabling a follow-up LimitPushDownOptimizer pass to push limits through the now-1:1 join).
+    bool rewrite(const planner::LogicalPlan* plan);
 
 private:
     void visitOperator(planner::LogicalOperator* op);
@@ -21,11 +23,7 @@ private:
 
     void visitPathPropertyProbe(planner::LogicalOperator* op) override;
 
-    // Query-final literal LIMIT that can be pushed into the probe side of
-    // probeLimitTarget, or nullptr when no such push is result-preserving. Both fields
-    // are recomputed (and reset) at the start of every rewrite().
-    std::shared_ptr<binder::Expression> probeLimit;
-    planner::LogicalOperator* probeLimitTarget = nullptr;
+    bool appliedRecExtendBuildToProbeMask = false;
 };
 
 } // namespace optimizer

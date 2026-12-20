@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from dataclasses import dataclass
-from http import HTTPStatus
 import re
 from typing import TYPE_CHECKING, Final
 
@@ -17,8 +16,6 @@ if TYPE_CHECKING:
     from sarj_python_lint._file_context import PythonFileContext
 
 
-_STATUS_OWNERS: Final = frozenset({"HTTPStatus", "status"})
-_STARLETTE_STATUS: Final = re.compile(r"HTTP_(?P<code>[1-5][0-9]{2})_[A-Z_]+")
 _SEGMENT_WORD: Final = re.compile(r"[-_.]")
 
 
@@ -68,14 +65,11 @@ def final_segment_words(path: str) -> list[str]:
     return [word for word in _SEGMENT_WORD.split(segment.lower()) if word]
 
 
-def http_status(node: ast.expr | None) -> int | None:
-    match node:
-        case ast.Constant(value=int() as value) if not isinstance(value, bool):
-            return value
-        case ast.Attribute(value=ast.Name(id=owner), attr=name) if owner in _STATUS_OWNERS:
-            if (match := _STARLETTE_STATUS.fullmatch(name)) is not None:
-                return int(match.group("code"))
-            member = HTTPStatus.__members__.get(name)
-            return None if member is None else member.value
-        case _:
-            return None
+def effective_route_path(route: RouteDecorator) -> str | None:
+    if route.path is None:
+        return None
+    if route.path.strip("/"):
+        return route.path
+    if isinstance(route.prefix, ast.Constant) and isinstance(route.prefix.value, str):
+        return route.prefix.value
+    return route.path

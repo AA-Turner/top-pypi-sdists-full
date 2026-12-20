@@ -11,8 +11,8 @@ import {
 } from "./comfyui-share-common.js";
 import {
 	free_models, install_pip, install_via_git_url, manager_instance,
-	rebootAPI, setManagerInstance, show_message, customAlert, customPrompt,
-	infoToast, showTerminal, setNeedRestart, generateUUID, sanitizeHTML, sanitizeUrl
+	rebootAPI, setManagerInstance, show_message, show_no_connection, customAlert, customPrompt,
+	infoToast, showTerminal, setNeedRestart, generateUUID, outcomeKind, handle403Response
 } from "./common.js";
 import { CustomNodesManager } from "./custom-nodes-manager.js";
 import { ModelManager } from "./model-manager.js";
@@ -220,6 +220,7 @@ var update_comfyui_button = null;
 var switch_comfyui_button = null;
 var update_all_button = null;
 var restart_stop_button = null;
+var inprogress_mode = false;
 var update_policy_combo = null;
 var update_policy_chosen = false;
 
@@ -244,6 +245,7 @@ function last_visited_gallery() {
 	return url === youml_gallery_url ? url : null;
 }
 var batch_id = null;
+var update_title = null;
 
 
 // copied style from https://github.com/pythongosssss/ComfyUI-Custom-Scripts
@@ -443,6 +445,7 @@ async function set_inprogress_mode() {
 	switch_comfyui_button.style.backgroundColor = "gray";
 
 	restart_stop_button.innerText = 'Stop';
+	inprogress_mode = true;
 }
 
 
@@ -450,7 +453,7 @@ async function reset_action_buttons() {
 	const isElectron = 'electronAPI' in window;
 
 	if(isElectron) {
-		update_all_button.innerText = "Update All Custom Nodes";
+		update_all_button.innerText = "Update All Nodepacks";
 	}
 	else {
 		update_all_button.innerText = "Update All";
@@ -459,6 +462,7 @@ async function reset_action_buttons() {
 	update_comfyui_button.innerText = "Update ComfyUI";
 	switch_comfyui_button.innerText = "Switch ComfyUI";
 	restart_stop_button.innerText = 'Restart';
+	inprogress_mode = false;
 
 	update_comfyui_button.disabled = false;
 	update_all_button.disabled = false;
@@ -477,16 +481,23 @@ async function updateComfyUI() {
 	showTerminal();
 
 	batch_id = generateUUID();
+	update_title = "Update ComfyUI";
 
 	let batch = {};
 	batch['batch_id'] = batch_id;
 	batch['update_comfyui'] = true;
 
-	const res = await api.fetchApi(`/v2/manager/queue/batch`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(batch)
-	});
+	try {
+		await api.fetchApi(`/v2/manager/queue/batch`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(batch)
+		});
+	}
+	catch(exception) {
+		reset_action_buttons();
+		show_no_connection(exception);
+	}
 }
 
 function showVersionSelectorDialog(versions, current, onSelect) {
@@ -617,10 +628,18 @@ async function switchComfyUI() {
 	switch_comfyui_button.disabled = true;
 	switch_comfyui_button.style.backgroundColor = "gray";
 	
-	let res = await api.fetchApi(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" });
-
-	switch_comfyui_button.disabled = false;
-	switch_comfyui_button.style.backgroundColor = "";
+	let res;
+	try {
+		res = await api.fetchApi(`/v2/comfyui_manager/comfyui_versions`, { cache: "no-store" });
+	}
+	catch(exception) {
+		show_no_connection(exception);
+		return;
+	}
+	finally {
+		switch_comfyui_button.disabled = false;
+		switch_comfyui_button.style.backgroundColor = "";
+	}
 
 	if(res.status == 200) {
 		let obj = await res.json();
@@ -634,16 +653,23 @@ async function switchComfyUI() {
 		}
 
 		showVersionSelectorDialog(versions, obj.current, async (selected_version) => {
-			let response = await api.fetchApi('/v2/comfyui_manager/comfyui_switch_version', {
-				method: 'POST',
-				cache: "no-store",
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					ver: selected_version,
-					client_id: api.clientId,
-					ui_id: api.clientId,
-				}),
-			});
+			let response;
+			try {
+				response = await api.fetchApi('/v2/comfyui_manager/comfyui_switch_version', {
+					method: 'POST',
+					cache: "no-store",
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						ver: selected_version,
+						client_id: api.clientId,
+						ui_id: api.clientId,
+					}),
+				});
+			}
+			catch(exception) {
+				show_no_connection(exception);
+				return;
+			}
 			if (response.status == 200) {
 				const update_policy = selected_version == 'nightly' ? 'nightly-comfyui' : 'stable-comfyui';
 				update_policy_chosen = true;
@@ -653,7 +679,7 @@ async function switchComfyUI() {
 				infoToast(`ComfyUI version is switched to ${selected_version}`);
 			}
 			else if (response.status == 403) {
-				customAlert('This action is not allowed with this security level configuration.');
+				await handle403Response(response);
 			}
 			else {
 				customAlert('Failed to switch ComfyUI version.');
@@ -704,79 +730,57 @@ async function onQueueStatus(event) {
 				failed_list.push(k);
 		}
 
-		let msg = "";
-		
-		if(success_list.length == 0 && (comfyui_state == null || comfyui_state.startsWith('skip'))) {
-			if(failed_list.length == 0) {
-				msg += "You are already up to date.";
-			}
+		const pack = (k) => {
+			const { url, title, msg } = event.detail.nodepack_result[k];
+			const name = String(title ?? '') || k;
+			const reason = msg == 'success' ? undefined : msg;
+			return { url, name, reason };
+		};
+
+		let summary = null;
+		let comfyui_updated = false;
+		const failed = failed_list.map(pack);
+		if(comfyui_state == 'success-nightly') {
+			summary = "ComfyUI was updated to the latest nightly version.";
+			comfyui_updated = true;
+			infoToast("ComfyUI has been updated to the latest nightly version.");
 		}
-		else {
-			msg = "To apply the updates, you need to <button class='cm-small-button' id='cm-reboot-button5'>RESTART</button> ComfyUI.<hr>";
+		else if(comfyui_state?.startsWith('success-stable')) {
+			const ver = comfyui_state.split("-").pop();
+			summary = `ComfyUI was updated to ${ver}.`;
+			comfyui_updated = true;
+			infoToast(`ComfyUI has been updated to ${ver}`);
+		}
+		else if(comfyui_state == 'skip') {
+			summary = "ComfyUI is already up to date.";
+		}
+		else if(comfyui_state != null) {
+			failed.unshift({ name: "ComfyUI", reason: comfyui_state });
+		}
 
-			if(comfyui_state == 'success-nightly') {
-				msg += "ComfyUI has been updated to latest nightly version.<BR><BR>";
-				infoToast("ComfyUI has been updated to the latest nightly version.");
-			}
-			else if(comfyui_state?.startsWith('success-stable')) {
-				const ver = comfyui_state.split("-").pop();
-				msg += `ComfyUI has been updated to ${ver}.<BR><BR>`;
-				infoToast(`ComfyUI has been updated to ${ver}`);
-			}
-			else if(comfyui_state == 'skip') {
-				msg += "ComfyUI is already up to date.<BR><BR>"
-			}
-			else if(comfyui_state != null) {
-				msg += "Failed to update ComfyUI.<BR><BR>"
-			}
-
-			if(success_list.length > 0) {
-				msg += "The following custom nodes have been updated:<ul>";
-				for(let x in success_list) {
-					let k = success_list[x];
-					// queue results are server-authored and not escaped upstream
-					let url = sanitizeUrl(event.detail.nodepack_result[k].url);
-					let title = sanitizeHTML(String(event.detail.nodepack_result[k].title ?? ''));
-					if(url) {
-						msg += `<li><a href='${sanitizeHTML(url)}' target='_blank' rel='noopener noreferrer'>${title}</a></li>`;
-					}
-					else {
-						msg += `<li>${sanitizeHTML(String(k))}</li>`;
-					}
-				}
-				msg += "</ul>";
-			}
-
+		const updated = success_list.map(pack);
+		const done = updated.length + (comfyui_updated ? 1 : 0);
+		const need_restart = done > 0;
+		if(need_restart) {
 			setNeedRestart(true);
 		}
-		
-		if(failed_list.length > 0) {
-			msg += '<br>The update for the following custom nodes has failed:<ul>';
-			for(let x in failed_list) {
-				let k = failed_list[x];
-				let url = sanitizeUrl(event.detail.nodepack_result[k].url);
-				let title = sanitizeHTML(String(event.detail.nodepack_result[k].title ?? ''));
-				if(url) {
-					msg += `<li><a href='${sanitizeHTML(url)}' target='_blank' rel='noopener noreferrer'>${title}</a></li>`;
-				}
-				else {
-					msg += `<li>${sanitizeHTML(String(k))}</li>`;
-				}
-			}
-
-			msg += '</ul>'
+		else if(failed.length == 0) {
+			summary = "You are already up to date.";
 		}
 
-		show_message(msg);
-
-		const rebootButton = document.getElementById('cm-reboot-button5');
-		rebootButton?.addEventListener("click",
-			function() {
-				if(rebootAPI()) {
-					manager_dialog.close();
-				}
-			});
+		showUpdateResult({ title: update_title, kind: done + failed.length == 0 ? "info" : outcomeKind(failed.length, done + failed.length), summary, updated, failed, need_restart });
 	}
+}
+
+function showUpdateResult({ title, kind, summary, updated, failed, need_restart }) {
+	const lists = [];
+	if(failed.length > 0) {
+		lists.push({ heading: "Not updated", kind: "error", items: failed });
+	}
+	if(updated.length > 0) {
+		lists.push({ heading: "Updated", kind: "done", items: updated });
+	}
+	show_message({ kind, title, text: summary, lists, restart: need_restart && "Restart ComfyUI to apply the updates." });
 }
 
 api.addEventListener("cm-queue-status", onQueueStatus);
@@ -792,6 +796,7 @@ async function updateAll(update_comfyui) {
 	showTerminal();
 
 	batch_id = generateUUID();
+	update_title = "Update All";
 
 	let batch = {};
 	batch['batch_id'] = batch_id;
@@ -802,11 +807,17 @@ async function updateAll(update_comfyui) {
 
 	batch['update_all'] = mode;
 
-	const res = await api.fetchApi(`/v2/manager/queue/batch`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(batch)
-	});
+	try {
+		await api.fetchApi(`/v2/manager/queue/batch`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(batch)
+		});
+	}
+	catch(exception) {
+		reset_action_buttons();
+		show_no_connection(exception);
+	}
 }
 
 /**
@@ -817,7 +828,7 @@ const isOutputNode = (node) => {
 }
 
 function restartOrStop() {
-	if(restart_stop_button.innerText == 'Restart'){
+	if(!inprogress_mode){
 		rebootAPI();
 	}
 	else {
@@ -865,7 +876,7 @@ class ManagerMenuDialog extends ComfyDialog {
 			update_all_button =
 				$el("button.cm-ui-button.cm-button", {
 					type: "button",
-					textContent: "Update All Custom Nodes",
+					textContent: "Update All Nodepacks",
 					onclick:
 						() => updateAll(false)
 				});
@@ -938,7 +949,7 @@ class ManagerMenuDialog extends ComfyDialog {
 						var url = await customPrompt("Please enter the URL of the Git repository to install", "");
 
 						if (url !== null) {
-							install_via_git_url(url, self);
+							install_via_git_url(url);
 						}
 					}
 				}),
@@ -985,7 +996,7 @@ class ManagerMenuDialog extends ComfyDialog {
 
 		// channel
 		let channel_combo = document.createElement("select");
-		channel_combo.setAttribute("title", "Configure the channel for retrieving data from the Custom Node list (including missing nodes) or the Model list.");
+		channel_combo.setAttribute("title", "Configure the channel for retrieving data from the nodepack list (including missing nodes) or the model list.");
 		channel_combo.className = "cm-menu-combo cm-ui-input";
 		api.fetchApi('/v2/manager/channel_url_list')
 			.then(response => response.json())
@@ -1095,7 +1106,7 @@ class ManagerMenuDialog extends ComfyDialog {
 								var url = await customPrompt("Please enumerate the pip packages to be installed.\n\nExample: insightface opencv-python-headless>=4.1.1\n", "");
 
 								if (url !== null) {
-									install_pip(url, self);
+									install_pip(url);
 								}
 							}
 					})
@@ -1405,7 +1416,7 @@ app.registerExtension({
                         }
                         CustomNodesManager.instance.show(CustomNodesManager.ShowMode.FAVORITES);
 					},
-					tooltip: "Show favorite custom node list"
+					tooltip: "Show favorite nodepack list"
 				}).element,
 				new(await import("../../scripts/ui/components/button.js")).ComfyButton({
 					icon: "vacuum-outline",

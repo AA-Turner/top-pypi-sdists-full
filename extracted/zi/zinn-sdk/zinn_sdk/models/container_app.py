@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 from ..models.container_app_status import ContainerAppStatus
 
 if TYPE_CHECKING:
+    from ..models.container_app_crash_type_0 import ContainerAppCrashType0
     from ..models.container_app_env import ContainerAppEnv
 
 
@@ -30,6 +31,11 @@ class ContainerApp:
         status (ContainerAppStatus): `suspended`: stopped (0 replicas, releases and secrets kept) because the plan
             paying for the app is not paid up; it starts again once it is.
         status_detail (str):
+        crash (ContainerAppCrashType0 | None): Why the app is not serving, machine-readable so a screen can explain it
+            in the customer's language (written by the health sweep; null while it serves). `exited`: the process ended
+            right after starting (`exit_code`; 0 means the image ran a command, not a web server); `out_of_memory`: stopped
+            for using more memory than the plan has; `not_listening`: it runs but nothing answers on `port`; `image_pull`:
+            the image could not be downloaded; `other`: the cluster's own `reason`.
         port (int):
         health_path (str):
         volume (bool):
@@ -51,6 +57,7 @@ class ContainerApp:
     plan: str
     status: ContainerAppStatus
     status_detail: str
+    crash: ContainerAppCrashType0 | None
     port: int
     health_path: str
     volume: bool
@@ -64,6 +71,8 @@ class ContainerApp:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
+
         id = str(self.id)
 
         org_id = str(self.org_id)
@@ -79,6 +88,12 @@ class ContainerApp:
         status = self.status.value
 
         status_detail = self.status_detail
+
+        crash: dict[str, Any] | None
+        if isinstance(self.crash, ContainerAppCrashType0):
+            crash = self.crash.to_dict()
+        else:
+            crash = self.crash
 
         port = self.port
 
@@ -116,6 +131,7 @@ class ContainerApp:
                 "plan": plan,
                 "status": status,
                 "status_detail": status_detail,
+                "crash": crash,
                 "port": port,
                 "health_path": health_path,
                 "volume": volume,
@@ -133,6 +149,7 @@ class ContainerApp:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
         from ..models.container_app_env import ContainerAppEnv  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -151,6 +168,21 @@ class ContainerApp:
         status = ContainerAppStatus(d.pop("status"))
 
         status_detail = d.pop("status_detail")
+
+        def _parse_crash(data: object) -> ContainerAppCrashType0 | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                crash_type_0 = ContainerAppCrashType0.from_dict(data)
+
+                return crash_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ContainerAppCrashType0 | None, data)
+
+        crash = _parse_crash(d.pop("crash"))
 
         port = d.pop("port")
 
@@ -194,6 +226,7 @@ class ContainerApp:
             plan=plan,
             status=status,
             status_detail=status_detail,
+            crash=crash,
             port=port,
             health_path=health_path,
             volume=volume,

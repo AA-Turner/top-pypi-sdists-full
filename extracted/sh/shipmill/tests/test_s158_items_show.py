@@ -5,8 +5,10 @@ the schema 1 text and record went with `status --item` (#3048, D-205)"""
 import ast
 import datetime as dt
 import json
+import sqlite3
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -140,10 +142,10 @@ def test_s158_14_the_drill_is_one_recursive_query_over_links_to_depth_20(cache: 
 
 def test_s158_14_the_drill_reads_what_a_newly_read_row_links_to() -> None:
     store = Store([issue(1, waits_on=(ref(2),)), issue(2, children=(ref(3),)), issue(3), issue(5, waits_on=(ref(1),))])
-    shown = items_show.show(store, ref(1), GateRecord(), Rules({}), NOW, DAY)
+    items_show.show(store, ref(1), GateRecord(), Rules({}), NOW, DAY)
     asked = [r for r, _ in store.reads]
     assert asked[0] == ref(1) and sorted(asked) == [ref(1), ref(2), ref(3), ref(5)]  # each once
-    assert shown.waiters == (ref(5),)
+    # spec 162 (D-213): what waits on N is the graph's `waited by` walk, no field of `show`'s
 
 
 # -- S-158-11
@@ -250,9 +252,9 @@ def test_s158_17_the_cli_exits_0_with_a_link_unread_and_1_with_n_unread(
 ) -> None:
     forge.broken.add(ref(PULL))
     assert run(checkout, forge, str(ISSUE)) == 0
-    found = json.loads(capsys.readouterr().out)  # spec 161: the answer, JSON off a terminal
-    assert found["ref"] == f"{REPO}#4" and found["open"] is True
-    assert found["unread"] == [{"ref": f"{REPO}#9", "why": f"{REPO}#9 can't be read: HTTP 502"}]
+    found = json.loads(capsys.readouterr().out)  # spec 162: the graph, JSON off a terminal
+    assert found["root"] == f"{REPO}#4" and found["nodes"][f"{REPO}#4"]["open"] is True
+    assert found["nodes"][f"{REPO}#9"]["unread"] == f"{REPO}#9 can't be read: HTTP 502"
     forge.broken.add(ref(ISSUE))
     code = run(checkout, forge, str(ISSUE), "--fresh")
     assert code == 1 and "items show: acme/widget#4 can't be read" in capsys.readouterr().err
@@ -265,6 +267,27 @@ def test_s158_16_the_cli_fresh_reads_with_max_age_0(checkout: Path, forge: Forge
     run(checkout, forge, str(ISSUE), "--fresh")
     # spec 161 (S-161-1): N's repo is list-read on every call, --fresh too
     assert forge.item_reads == [ref(ISSUE), ref(BLOCKER), ref(PULL)] and forge.list_reads == [*lists, REPO]
+
+
+def test_s158_31_items_show_records_the_login_its_rules_read_with(checkout: Path) -> None:
+    """#3098: items show's rows record the --bot-login of the rules its reads extracted with
+    (set only once its rules are), folded"""
+    from shipmill.state import triage
+
+    forge = Forge()
+    forge.put(issue(ISSUE))
+    rules = triage.TriageRules(triage.Setup(bot_login="Shipmill-Acme[bot]"), triage.Releases(), DAY)
+    code = cli.main(
+        ["items", "show", str(ISSUE), "--repo", str(checkout)],
+        item_reads=lambda top, bot_login: forge,
+        item_rules=lambda top, repo, cache, fresh: rules,
+        now=NOW,
+    )
+    folder = item_cache.state_folder(checkout)
+    assert code == 0 and folder is not None
+    with closing(sqlite3.connect(folder / item_cache.NAME)) as db:
+        rows = db.execute("SELECT key, login, extraction FROM items").fetchall()
+    assert rows == [(f"{REPO.casefold()}#{ISSUE}", "shipmill-acme[bot]", item_cache.EXTRACTION)]
 
 
 # -- S-158-24, S-158-26
@@ -328,14 +351,18 @@ def test_s158_17_a_failed_list_read_of_a_linked_repo_leaves_its_items_unread(tmp
     assert shown.unread == (Unread(ItemRef("other/gone", 1), why),)
 
 
-def test_s158_17_the_cli_exits_0_when_a_linked_repos_list_read_fails(
+def test_s158_17_the_cli_exits_0_when_a_linked_repos_item_cant_be_read(
     checkout: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Amended in #3116 (D-211): no call lists a linked repo now (as it is lists none, --fresh
+    reads every row again), so a linked item another repo can't give is unread by its own read"""
     forge = Unlisted("other/gone")
     forge.put(issue(ISSUE, waits_on=(ItemRef("other/gone", 1),)))
+    forge.broken.add(ItemRef("other/gone", 1))
     assert run(checkout, forge, str(ISSUE)) == 0
-    (unread,) = json.loads(capsys.readouterr().out)["unread"]  # spec 161: the answer, JSON off a terminal
-    assert unread["ref"] == "other/gone#1" and unread["why"].startswith("the list read of other/gone failed")
+    nodes = json.loads(capsys.readouterr().out)["nodes"]  # spec 162: the graph, JSON off a terminal
+    assert nodes["other/gone#1"]["unread"] == "other/gone#1 can't be read: HTTP 502"
+    assert "other/gone" not in forge.list_reads
 
 
 def test_s158_17_the_cli_exits_1_when_ns_own_repo_cant_be_listed(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pook
-Version: 2.2.0
+Version: 2.2.1
 Summary: HTTP traffic mocking and expectations made easy
 Project-URL: Homepage, https://github.com/h2non/pook
 Author-email: Tomas Aparicio <tomas@aparicio.me>, Sara Marcondes <git@sarayourfriend.pictures>
@@ -55,7 +55,7 @@ Features
 -  Map/filter mocks easily for generic or custom mock expectations.
 -  Custom user-defined mock matcher functions.
 -  Simulated raised error exceptions.
--  Network delay simulation (only available for ``aiohttp``).
+-  Network delay simulation (only available for ``aiohttp`` and the async ``httpx`` and ``httpx2`` clients).
 -  Pluggable and hackable API.
 -  Customizable HTTP traffic mock interceptor engine.
 -  Supports third-party mocking engines, such as `mocket`_.
@@ -75,7 +75,7 @@ the following HTTP clients:
 
 -  ✔  `urllib3`_ v1+
 -  ✔  `requests`_ v2+
--  ✔  `aiohttp`_ v3+
+-  ✔  `aiohttp`_ v3.12.1+
 -  ✔  `urllib`_ / `http.client`_
 -  ✔  `httpx`_ / `httpx2`_
 

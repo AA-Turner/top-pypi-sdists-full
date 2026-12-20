@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import ast
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, final, override
@@ -23,6 +21,7 @@ from sarj_python_lint.rules._store_writes import (
     collection_item,
     decorator_name,
     depends_on_target,
+    is_task_group_binding,
     known_single_iteration,
     methods,
     own_nodes,
@@ -45,6 +44,7 @@ _METHOD_DECORATORS = frozenset(
 _READ_VERBS = frozenset({"get", "find", "fetch", "load", "read", "exists", "count", "has", "is", "lookup"})
 _COLLECTION_PREFIXES = ("_", "list", "search", "find_all", "iter", "stream", "scan", "bulk_", "batch_")
 _COLLECTION_SUFFIXES = ("_many", "_batch", "_by_ids", "_all")
+_SINGULAR_LIST_SUFFIXES = ("_for_user", "_for_email", "_for_call", "_by_call", "_by_email", "_by_user", "_by_id")
 _ITERABLE_WRAPPERS = frozenset({"enumerate", "sorted", "list", "tuple", "reversed", "set", "frozenset"})
 _GROWING_METHODS = frozenset({"append", "extend", "add", "update", "insert", "setdefault"})
 _MAX_ITERABLE_DEPTH = 4
@@ -94,6 +94,16 @@ _FAN_OUT_READ = (
         "    return await asyncio.gather(*(store.get(profile_id) for profile_id in profile_ids))\n"
     )
 )
+_TASK_GROUP_READ = (
+    "import asyncio\n\n"
+    + _READ_STORE
+    + (
+        "\nasync def load(store: AgentProfileStore, profile_ids: list[str]):\n"
+        "    async with asyncio.TaskGroup() as group:\n"
+        "        tasks = [group.create_task(store.get(profile_id)) for profile_id in profile_ids]\n"
+        "    return [task.result() for task in tasks]\n"
+    )
+)
 _BULK_READ = _READ_STORE + (
     "    async def get_many(self, profile_ids: list[str]) -> list[AgentProfile | None]: ...\n\n"
     "async def load(store: AgentProfileStore, profile_ids: list[str]):\n"
@@ -115,14 +125,14 @@ class NoSingletonStoreCallInLoop(ProjectRule):
     id = "no-singleton-store-call-in-loop"
     code = "SARJ710"
     documentation: ClassVar[RuleDocumentation | None] = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Add a bulk store operation instead of awaiting a singleton store method once per item.",
         rationale="Repeated singleton operations can scale database round trips with input size. Eager fan-out can also increase contention for pooled connections. When the store lacks a bulk operation, reducing round trips requires changing its contract.",
         remediation="Declare a bulk store method that takes a bounded collection and call it once per batch. Preserve result order, missing rows, transaction semantics and failure isolation. Keep a per-item call with a reasoned exact suppression when each item needs separate durability.",
         category=RuleCategory.PERFORMANCE,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Checks directly awaited calls in for and async for bodies, awaited comprehension elements, and raw comprehension elements unpacked into import-proven asyncio.gather. Comprehensions require a single generator without filters.",
+            "Checks directly awaited calls in for and async for bodies, awaited comprehension elements, raw comprehension elements unpacked into import-proven asyncio.gather, and calls scheduled inside loops or comprehensions via import-proven asyncio.create_task or an enclosing asyncio.TaskGroup's create_task. Comprehensions require a single generator without filters.",
             "Receivers resolve to typed parameters or constructor-injected attributes on first-party Store or Repository contracts. The method and any bases that can declare a bulk peer must be visible in the declaring module. A bulk-style name or collection parameter can already indicate a bulk operation.",
             "Known bulk member names include a plural, a many or batch suffix, a bulk prefix, a by_ids suffix, and many after the leading verb. Loops with a per-item try, an early exit, an else clause, or a visible loop-carried call argument are excluded.",
             "Literal containers, constant ranges, enum-style class names, uppercase names, and stable locals bound to such expressions are treated as bounded. Known mutations of a local literal can invalidate that evidence.",
@@ -154,6 +164,24 @@ class NoSingletonStoreCallInLoop(ProjectRule):
                 files={"app/profiles.py": _FAN_OUT_READ},
                 focus_path="app/profiles.py",
                 expected_count=1,
+                public=True,
+            ),
+            "task-group-store-read": RuleExample(
+                scenario="task-group-read",
+                title="Schedule a singleton read per profile in a TaskGroup",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/profiles.py": _TASK_GROUP_READ},
+                focus_path="app/profiles.py",
+                expected_count=1,
+                public=True,
+            ),
+            "task-group-bulk-read": RuleExample(
+                scenario="task-group-read",
+                title="Read the profiles in one bulk call instead of TaskGroup fan-out",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={"app/profiles.py": _BULK_READ},
+                focus_path="app/profiles.py",
+                expected_count=0,
                 public=True,
             ),
             "bulk-store-read": RuleExample(
@@ -201,38 +229,48 @@ class NoSingletonStoreCallInLoop(ProjectRule):
         ):
             return None
         name = call.func.attr
-        if name.startswith(_COLLECTION_PREFIXES) or name.endswith(_COLLECTION_SUFFIXES):
-            return None
-        if not candidate.effect_only_or_collected and name.partition("_")[0] not in _READ_VERBS:
+        singular_list = _is_singular_list_read(name)
+        if not singular_list and (
+            name.startswith(_COLLECTION_PREFIXES)
+            or name.endswith(_COLLECTION_SUFFIXES)
+            or (not candidate.effect_only_or_collected and name.partition("_")[0] not in _READ_VERBS)
+        ):
             return None
         arguments = [*call.args, *(keyword.value for keyword in call.keywords)]
-        if not any(depends_on_target(argument, candidate.target) for argument in arguments):
-            return None
-        if _bounded(candidate.iterable, owners) or _loop_carried(candidate, arguments):
+        if (
+            not any(depends_on_target(argument, candidate.target) for argument in arguments)
+            or _bounded(candidate.iterable, owners)
+            or _loop_carried(candidate, arguments)
+        ):
             return None
         owner = owners.receiver(call.func.value, call)
         if owner is None or not _declares_singleton(owners, owner[0], owner[1], name):
             return None
         declaration, _ = owner
+        suggested = f"{name}s" if singular_list else f"{name}_many"
         return Diagnostic(
             path=owners.context.path,
             line=call.lineno,
             col=call.col_offset + 1,
             code=self.code,
-            severity=Severity.WARNING,
+            severity=Severity.ERROR,
             message=(
                 f"`{declaration.name}.{name}` runs once per item of this loop and `{declaration.name}` declares no bulk form. "
-                f"Add `{name}_many` that takes the collection in one statement and call it once per bounded batch. "
+                f"Add `{suggested}` that takes the collection in one statement and call it once per bounded batch. "
                 "Keep the per-item call with a reasoned exact suppression when each item needs its own transaction, failure isolation, or durability."
             ),
         )
+
+
+def _is_singular_list_read(name: str) -> bool:
+    return name.startswith("list_") and name.endswith(_SINGULAR_LIST_SUFFIXES)
 
 
 def _repeated_calls(
     node: ast.For | ast.AsyncFor | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp, owners: StoreOwners
 ) -> Iterator[_RepeatedCall]:
     if isinstance(node, ast.For | ast.AsyncFor):
-        yield from _loop_calls(node, owners.context)
+        yield from _loop_calls(node, owners)
         return
     if len(node.generators) != 1 or node.generators[0].ifs:
         return
@@ -242,6 +280,8 @@ def _repeated_calls(
         yield _RepeatedCall(element.value, generator.target, generator.iter, effect_only_or_collected=True)
     elif isinstance(element, ast.Call) and _is_gather_argument(node, owners):
         yield _RepeatedCall(element, generator.target, generator.iter, effect_only_or_collected=True)
+    elif isinstance(element, ast.Call) and (scheduled := _scheduled_store_call(element, owners)) is not None:
+        yield _RepeatedCall(scheduled, generator.target, generator.iter, effect_only_or_collected=True)
 
 
 def _is_gather_argument(comprehension: ast.AST, owners: StoreOwners) -> bool:
@@ -256,9 +296,33 @@ def _is_gather_argument(comprehension: ast.AST, owners: StoreOwners) -> bool:
     )
 
 
-def _loop_calls(loop: ast.For | ast.AsyncFor, context: PythonFileContext) -> Iterator[_RepeatedCall]:
+def _scheduled_store_call(call: ast.Call, owners: StoreOwners) -> ast.Call | None:
+    if not _is_task_scheduler(call, owners):
+        return None
+    if call.args:
+        first = call.args[0]
+        return first if isinstance(first, ast.Call) else None
+    for keyword in call.keywords:
+        if keyword.arg == "coro" and isinstance(keyword.value, ast.Call):
+            return keyword.value
+    return None
+
+
+def _is_task_scheduler(call: ast.Call, owners: StoreOwners) -> bool:
+    if owners.provenance.runtime_import_name(call.func) == "asyncio.create_task":
+        return True
+    return (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "create_task"
+        and isinstance(call.func.value, ast.Name)
+        and is_task_group_binding(call.func.value.id, call, owners)
+    )
+
+
+def _loop_calls(loop: ast.For | ast.AsyncFor, owners: StoreOwners) -> Iterator[_RepeatedCall]:
     if loop.orelse or any(isinstance(node, ast.Break | ast.Return | ast.Raise) for node in direct_nodes(loop)):
         return
+    context = owners.context
     pending: list[ast.AST] = list(loop.body)
     while pending:
         child = pending.pop()
@@ -287,7 +351,27 @@ def _loop_calls(loop: ast.For | ast.AsyncFor, context: PythonFileContext) -> Ite
                 effect_only_or_collected=isinstance(context.parents.get(child), ast.Expr),
                 loop=loop,
             )
+        elif isinstance(child, ast.Call) and (scheduled := _scheduled_store_call(child, owners)) is not None:
+            yield _RepeatedCall(
+                scheduled,
+                loop.target,
+                loop.iter,
+                effect_only_or_collected=_is_collected_or_discarded(context.parents.get(child), child),
+                loop=loop,
+            )
+            continue
         pending.extend(ast.iter_child_nodes(child))
+
+
+def _is_collected_or_discarded(parent: ast.AST | None, call: ast.Call) -> bool:
+    if isinstance(parent, ast.Expr):
+        return True
+    return (
+        isinstance(parent, ast.Call)
+        and isinstance(parent.func, ast.Attribute)
+        and parent.func.attr == "append"
+        and call in parent.args
+    )
 
 
 def _declares_singleton(owners: StoreOwners, declaration: ast.ClassDef, imports: ImportIndex, name: str) -> bool:
@@ -350,9 +434,9 @@ def _local_parents(
     parents: list[ast.ClassDef] = []
     for base in owner.bases:
         target = base.value if isinstance(base, ast.Subscript) else base
-        if imports.resolved_qualified_name(target) in _MARKER_BASES:
-            continue
-        if isinstance(target, ast.Name) and target.id == "object" and imports.builtin_is_unshadowed("object"):
+        if imports.resolved_qualified_name(target) in _MARKER_BASES or (
+            isinstance(target, ast.Name) and target.id == "object" and imports.builtin_is_unshadowed("object")
+        ):
             continue
         parent = classes.get(target.id) if isinstance(target, ast.Name) else None
         if parent is None or parent.lineno >= owner.lineno:
@@ -363,11 +447,14 @@ def _local_parents(
 
 def _is_async_singleton(owner: ast.ClassDef, name: str, imports: ImportIndex) -> bool:
     method = methods(owner).get(name)
-    if not isinstance(method, ast.AsyncFunctionDef) or method.args.vararg or method.args.kwarg:
-        return False
-    if any(
-        decorator_name(decorator, method, owner, imports) not in _METHOD_DECORATORS
-        for decorator in method.decorator_list
+    if (
+        not isinstance(method, ast.AsyncFunctionDef)
+        or method.args.vararg
+        or method.args.kwarg
+        or any(
+            decorator_name(decorator, method, owner, imports) not in _METHOD_DECORATORS
+            for decorator in method.decorator_list
+        )
     ):
         return False
     positional = [*method.args.posonlyargs, *method.args.args]
@@ -424,16 +511,18 @@ def _bounded_call(call: ast.Call, owners: StoreOwners, depth: int) -> bool:
 
 
 def _stable_local_iterable(name: str, binding: ast.AST | None, owners: StoreOwners) -> ast.expr | None:
-    if not isinstance(binding, ast.Name):
-        return None
-    if owners.provenance.bindings.get(owners.provenance.scope(binding), {}).get(name) != (binding,):
+    if not isinstance(binding, ast.Name) or owners.provenance.bindings.get(owners.provenance.scope(binding), {}).get(
+        name
+    ) != (binding,):
         return None
     for read in owners.provenance.binding_reads(name, binding):
-        parent = owners.context.parents.get(read)
-        if isinstance(parent, ast.Attribute) and parent.value is read and parent.attr in _GROWING_METHODS:
-            return None
-        if isinstance(parent, ast.Subscript) and parent.value is read and isinstance(parent.ctx, ast.Store | ast.Del):
-            return None
+        match owners.context.parents.get(read):
+            case ast.Attribute(value=value, attr=attr) if value is read and attr in _GROWING_METHODS:
+                return None
+            case ast.Subscript(value=value, ctx=ast.Store() | ast.Del()) if value is read:
+                return None
+            case _:
+                pass
     match owners.context.parents.get(binding):
         case ast.Assign(targets=[target], value=value) | ast.AnnAssign(target=target, value=value) if target is binding:
             return value

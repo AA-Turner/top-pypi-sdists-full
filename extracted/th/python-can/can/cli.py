@@ -1,19 +1,24 @@
 import argparse
 import re
 from collections.abc import Sequence
-from typing import Any, Optional, Union
+from typing import Any
 
 import can
 from can.typechecking import CanFilter, TAdditionalCliArgs
-from can.util import _dict2timing, cast_from_string
+from can.util import _dict2timing, cast_from_string, load_config
+
+#: Linux ``CAN_INV_FILTER`` flag in the ``can_id`` of a filter. Only the SocketCAN
+#: kernel interprets it; for every other interface it is an ordinary ``can_id`` bit.
+_CAN_INV_FILTER = 0x20000000
 
 
 def add_bus_arguments(
     parser: argparse.ArgumentParser,
     *,
     filter_arg: bool = False,
-    prefix: Optional[str] = None,
-    group_title: Optional[str] = None,
+    listen_only_arg: bool = False,
+    prefix: str | None = None,
+    group_title: str | None = None,
 ) -> None:
     """Adds CAN bus configuration options to an argument parser.
 
@@ -21,6 +26,8 @@ def add_bus_arguments(
         The argument parser to which the options will be added.
     :param filter_arg:
         Whether to include the filter argument.
+    :param listen_only_arg:
+        Whether to include the ``--listen-only``/``--no-listen-only`` argument.
     :param prefix:
         An optional prefix for the argument names, allowing configuration of multiple buses.
     :param group_title:
@@ -77,6 +84,20 @@ def add_bus_arguments(
         action="store_true",
         help="Activate CAN-FD support",
     )
+
+    if listen_only_arg:
+        flags = [f"--{prefix}-listen-only"] if prefix else ["--listen-only"]
+        dest = f"{prefix}_listen_only" if prefix else "listen_only"
+        group.add_argument(
+            *flags,
+            dest=dest,
+            default=argparse.SUPPRESS,
+            action=argparse.BooleanOptionalAction,
+            help="Open the bus in listen-only mode: receive only, never transmit "
+            "frames, acknowledgements or error frames. "
+            f"--no-{flags[0][2:]} opens the bus in normal mode, overriding a "
+            "listen-only mode set in the configuration.",
+        )
 
     flags = [f"--{prefix}-data-bitrate"] if prefix else ["--data-bitrate"]
     dest = f"{prefix}_data_bitrate" if prefix else "data_bitrate"
@@ -144,7 +165,7 @@ def add_bus_arguments(
 def create_bus_from_namespace(
     namespace: argparse.Namespace,
     *,
-    prefix: Optional[str] = None,
+    prefix: str | None = None,
     **kwargs: Any,
 ) -> can.BusABC:
     """Creates and returns a CAN bus instance based on the provided namespace and arguments.
@@ -165,6 +186,7 @@ def create_bus_from_namespace(
         "interface",
         "bitrate",
         "fd",
+        "listen_only",
         "data_bitrate",
         "can_filters",
         "timing",
@@ -181,10 +203,40 @@ def create_bus_from_namespace(
                 config[keyword] = value
 
     try:
+        if any(
+            filt["can_id"] & _CAN_INV_FILTER for filt in config.get("can_filters") or ()
+        ):
+            _ignore_inverted_filters(config)
         return can.Bus(**config)
     except Exception as exc:
         err_msg = f"Unable to instantiate bus from arguments {vars(namespace)}."
         raise argparse.ArgumentError(None, err_msg) from exc
+
+
+def _ignore_inverted_filters(config: dict[str, Any]) -> None:
+    """Make inverted CLI filters (``<can_id>~<can_mask>``) harmless on interfaces
+    that cannot honour them.
+
+    The inversion is encoded with ``CAN_INV_FILTER``, which only SocketCAN passes on
+    to the kernel. Everywhere else the filter would be read as a regular
+    ``can_id``/``can_mask`` pair and match only the frame it should exclude. Use a mask
+    of 0 there, so that the filter lets every frame through.
+    """
+    interface = config.get("interface") or load_config(
+        config=config, context=config.get("config_context")
+    ).get("interface")
+    if interface == "socketcan":
+        return
+
+    can.log.warning(
+        "Inverted filters (<can_id>~<can_mask>) are only supported by the "
+        "socketcan interface and are ignored by %s.",
+        interface,
+    )
+    config["can_filters"] = [
+        {**filt, "can_mask": 0} if filt["can_id"] & _CAN_INV_FILTER else filt
+        for filt in config["can_filters"]
+    ]
 
 
 class _CanFilterAction(argparse.Action):
@@ -192,8 +244,8 @@ class _CanFilterAction(argparse.Action):
         self,
         parser: argparse.ArgumentParser,
         namespace: argparse.Namespace,
-        values: Union[str, Sequence[Any], None],
-        option_string: Optional[str] = None,
+        values: str | Sequence[Any] | None,
+        option_string: str | None = None,
     ) -> None:
         if not isinstance(values, list):
             raise argparse.ArgumentError(self, "Invalid filter argument")
@@ -208,8 +260,8 @@ class _CanFilterAction(argparse.Action):
                 can_mask = int(parts[1], base=16)
             elif "~" in filt:
                 parts = filt.split("~")
-                can_id = int(parts[0], base=16) | 0x20000000  # CAN_INV_FILTER
-                can_mask = int(parts[1], base=16) & 0x20000000  # socket.CAN_ERR_FLAG
+                can_id = int(parts[0], base=16) | _CAN_INV_FILTER
+                can_mask = int(parts[1], base=16) & ~0x20000000  # ~CAN_ERR_FLAG
             else:
                 raise argparse.ArgumentError(self, "Invalid filter argument")
             can_filters.append({"can_id": can_id, "can_mask": can_mask})
@@ -222,8 +274,8 @@ class _BitTimingAction(argparse.Action):
         self,
         parser: argparse.ArgumentParser,
         namespace: argparse.Namespace,
-        values: Union[str, Sequence[Any], None],
-        option_string: Optional[str] = None,
+        values: str | Sequence[Any] | None,
+        option_string: str | None = None,
     ) -> None:
         if not isinstance(values, list):
             raise argparse.ArgumentError(self, "Invalid --timing argument")
@@ -240,7 +292,7 @@ class _BitTimingAction(argparse.Action):
                 ) from None
 
         if not (timing := _dict2timing(timing_dict)):
-            err_msg = "Invalid --timing argument. Incomplete parameters."
+            err_msg = "Invalid --timing argument. Incomplete or invalid parameters."
             raise argparse.ArgumentError(self, err_msg)
 
         setattr(namespace, self.dest, timing)
@@ -252,13 +304,13 @@ class _BusKwargsAction(argparse.Action):
         self,
         parser: argparse.ArgumentParser,
         namespace: argparse.Namespace,
-        values: Union[str, Sequence[Any], None],
-        option_string: Optional[str] = None,
+        values: str | Sequence[Any] | None,
+        option_string: str | None = None,
     ) -> None:
         if not isinstance(values, list):
             raise argparse.ArgumentError(self, "Invalid --bus-kwargs argument")
 
-        bus_kwargs: dict[str, Union[str, int, float, bool]] = {}
+        bus_kwargs: dict[str, str | int | float | bool] = {}
 
         for arg in values:
             try:
@@ -281,7 +333,7 @@ class _BusKwargsAction(argparse.Action):
 
 
 def _add_extra_args(
-    parser: Union[argparse.ArgumentParser, argparse._ArgumentGroup],
+    parser: argparse.ArgumentParser | argparse._ArgumentGroup,
 ) -> None:
     parser.add_argument(
         "extra_args",
@@ -301,7 +353,7 @@ def _parse_additional_config(unknown_args: Sequence[str]) -> TAdditionalCliArgs:
         left, right = _arg.split("=", 1)
         return left.lstrip("-").replace("-", "_"), right
 
-    args: dict[str, Union[str, int, float, bool]] = {}
+    args: dict[str, str | int | float | bool] = {}
     for key, string_val in map(_split_arg, unknown_args):
         args[key] = cast_from_string(string_val)
     return args

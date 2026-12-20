@@ -24,12 +24,12 @@ bool LiteralExpressionEvaluator::selectInternal(SelectionVector&) {
     DASSERT(resultVector->dataType.getLogicalTypeID() == LogicalTypeID::BOOL);
     auto pos = resultVector->state->getSelVector()[0];
     DASSERT(pos == 0u);
-    return resultVector->getValue<bool>(pos) && (!resultVector->isNull(pos));
+    return (!resultVector->isNull(pos)) && resultVector->getValue<bool>(pos);
 }
 
 void LiteralExpressionEvaluator::resolveResultVector(const processor::ResultSet& /*resultSet*/,
     MemoryManager* memoryManager) {
-    resultVector = std::make_shared<ValueVector>(value.getDataType().copy(), memoryManager);
+    resultVector = std::make_shared<ValueVector>(value->getDataType().copy(), memoryManager);
     flatState = DataChunkState::getSingleValueDataChunkState();
     unFlatState = std::make_shared<DataChunkState>();
     resultVector->setState(flatState);
@@ -37,8 +37,8 @@ void LiteralExpressionEvaluator::resolveResultVector(const processor::ResultSet&
     // rather than the frozen copy captured at plan-build time. This enables the cached
     // physical-plan path to pick up changed parameter values between executions.
     const auto& srcValue = expression->expressionType == common::ExpressionType::PARAMETER ?
-                               expression->constCast<binder::ParameterExpression>().getValue() :
-                               value;
+                               expression->constCast<binder::ParameterExpression>().getValueRef() :
+                               *value;
     if (srcValue.isNull()) {
         resultVector->setNull(0 /* pos */, true);
     } else {

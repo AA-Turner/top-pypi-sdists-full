@@ -739,6 +739,7 @@ def _handle_tcp_message(
                     probe_id=message.get("probe_id"),
                     sender_node_id=message.get("sender_node_id"),
                     force_probe=message.get("force_probe") is True,
+                    cancel_connection=connection,
                 )
             )
             send_json(

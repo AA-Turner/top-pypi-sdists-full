@@ -17,6 +17,8 @@ class Transaction;
 }
 namespace storage {
 class MemoryManager;
+struct RelDeleteConstraintHelper;
+struct RelDetachDeleteConstraintHelper;
 
 struct LocalRelTableScanState;
 // Exported for extensions providing columnar table storage (e.g. the lance extension).
@@ -41,10 +43,12 @@ struct LBUG_API RelTableScanState : TableScanState {
     // nodeIDVector) of the bound nodes that belong to it. Empty when the batch is covered by
     // a single node group (the common case).
     std::vector<std::pair<NodeGroup*, std::vector<common::sel_t>>> boundNodeGroupPlan;
-    // All bound node positions of the current batch. Only populated for multi-group
-    // batches, so cachedBoundNodeSelVector can be restored to the full batch once all node
-    // groups have been scanned (the local/uncommitted scan and downstream resume paths
-    // iterate over the full batch).
+    // All bound node positions of the current batch, so cachedBoundNodeSelVector can be
+    // restored to the full batch. Native tables populate it only for multi-group batches and
+    // restore it once all node groups have been scanned (the local/uncommitted scan and
+    // downstream resume paths iterate over the full batch); they leave it populated. Columnar
+    // tables populate it while they scan a batch's repeated bound nodes in rounds, and restore
+    // and clear it when the rounds end.
     std::vector<common::sel_t> allBoundNodePositions;
     // Reusable workspace for RelTable::initScanState: the batch's bound-node positions
     // (copied from the input selection vector, then sorted by node offset). Kept on the
@@ -165,6 +169,7 @@ struct LBUG_API RelTableDeleteState final : TableDeleteState {
     common::ValueVector& dstNodeIDVector;
     common::ValueVector& relIDVector;
     common::RelDataDirection detachDeleteDirection;
+    RelDeleteConstraintHelper* constraintHelper = nullptr;
 
     common::ValueVector& getBoundNodeIDVector(common::RelDataDirection direction) const {
         return direction == common::RelDataDirection::FWD ? srcNodeIDVector : dstNodeIDVector;
@@ -205,6 +210,12 @@ public:
     }
     void insert(transaction::Transaction* transaction, TableInsertState& insertState) override;
     void update(transaction::Transaction* transaction, TableUpdateState& updateState) override;
+    virtual bool tryUpdate(transaction::Transaction* transaction, TableUpdateState& updateState);
+    bool lookup(transaction::Transaction* transaction, common::ValueVector& srcNodeIDVector,
+        common::ValueVector& dstNodeIDVector, const common::ValueVector& relIDVector,
+        const std::vector<common::column_id_t>& columnIDs,
+        const std::vector<common::ValueVector*>& outputVectors,
+        common::sel_t posInOutput = 0) const;
     bool delete_(transaction::Transaction* transaction, TableDeleteState& deleteState) override;
 
     // Deletes all edges attached to the node(s) specified in the deleteState
@@ -298,13 +309,16 @@ private:
         const row_idx_vec_t& rowIndices, common::column_id_t skippedColumn);
 
     void updateRelOffsets(const LocalRelTable& localRelTable);
+    void remapLocalNodeOffsets(const LocalStorage& localStorage,
+        LocalRelTable& localRelTable) const;
 
     static common::offset_t getCommittedOffset(common::offset_t uncommittedOffset,
         common::offset_t maxCommittedOffset);
 
     void detachDeleteForCSRRels(transaction::Transaction* transaction, RelTableData* tableData,
         RelTableData* reverseTableData, RelTableScanState* relDataReadState,
-        RelTableDeleteState* deleteState);
+        RelTableDeleteState* deleteState,
+        const RelDetachDeleteConstraintHelper* constraintHelper = nullptr);
 
     void checkRelMultiplicityConstraint(transaction::Transaction* transaction,
         const TableInsertState& state) const;

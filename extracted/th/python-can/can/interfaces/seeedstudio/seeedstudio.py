@@ -10,9 +10,12 @@ import io
 import logging
 import struct
 from time import time
+from typing import Any
 
 import can
 from can import BusABC, CanProtocol, Message
+from can.typechecking import CanFilters
+from can.util import _warn_listen_only_deprecated
 
 logger = logging.getLogger("seeedbus")
 
@@ -57,14 +60,16 @@ class SeeedBus(BusABC):
 
     def __init__(
         self,
-        channel,
-        baudrate=2000000,
-        timeout=0.1,
-        frame_type="STD",
-        operation_mode="normal",
-        bitrate=500000,
-        **kwargs,
-    ):
+        channel: str,
+        baudrate: int = 2000000,
+        timeout: float = 0.1,
+        frame_type: str = "STD",
+        operation_mode: str = "normal",
+        bitrate: int = 500000,
+        can_filters: CanFilters | None = None,
+        listen_only: bool | None = None,
+        **kwargs: Any,
+    ) -> None:
         """
         :param str channel:
             The serial device to open. For example "/dev/ttyS1" or
@@ -80,11 +85,36 @@ class SeeedBus(BusABC):
             STD or EXT, to select standard or extended messages
 
         :param operation_mode
-            normal, loopback, silent or loopback_and_silent.
+            normal or loopback. With ``listen_only``, loopback selects the
+            device's loopback and silent mode.
+
+            .. deprecated:: 4.7.0
+                The ``"silent"`` and ``"loopback_and_silent"`` modes are
+                deprecated. Use ``listen_only=True`` instead, combined with
+                ``"loopback"`` for ``"loopback_and_silent"``. With
+                ``listen_only=False``, these modes raise :class:`ValueError`.
 
         :param bitrate
             CAN bus bit rate, selected from available list.
 
+        :param can_filters:
+            A list of CAN filter dictionaries. If one filter is provided,
+            it will be used by the high-performance hardware filter. If
+            zero or more than one filter is provided, software-based
+            filtering will be used. The ``extended`` key cannot be passed
+            to the hardware filter, so a filter with this key is also
+            checked in software. :meth:`~can.BusABC.set_filters` applies new
+            filters the same way. Defaults to None (no filtering).
+
+        :param listen_only:
+            If True, open the device in silent mode. In silent mode,
+            :meth:`send` raises :class:`~can.exceptions.CanOperationError`,
+            unless ``operation_mode`` is loopback: then sent messages are not
+            put on the bus, but only looped back by the device. If False or
+            None (the default), the device opens in normal mode.
+
+        :raises ValueError:
+            If ``operation_mode`` is invalid or contradicts ``listen_only``.
         :raises can.CanInitializationError: If the given parameters are invalid.
         :raises can.CanInterfaceNotImplementedError: If the serial module is not installed.
         """
@@ -96,9 +126,35 @@ class SeeedBus(BusABC):
 
         self.bit_rate = bitrate
         self.frame_type = frame_type
+        if operation_mode not in self.OPERATIONMODE:
+            raise ValueError(f"Invalid operation_mode {operation_mode!r}")
+        if operation_mode in ("silent", "loopback_and_silent"):
+            loopback = operation_mode == "loopback_and_silent"
+            _warn_listen_only_deprecated(
+                f"The operation_mode '{operation_mode}'",
+                (
+                    "'listen_only=True' with operation_mode 'loopback'"
+                    if loopback
+                    else "'listen_only=True'"
+                ),
+            )
+            if listen_only is not None and not listen_only:
+                raise ValueError(
+                    f"operation_mode {operation_mode!r} contradicts listen_only=False"
+                )
+            listen_only = True
+            operation_mode = "loopback" if loopback else "normal"
+        if listen_only:
+            operation_mode = (
+                "loopback_and_silent" if operation_mode == "loopback" else "silent"
+            )
+        self._listen_only = bool(listen_only)
         self.op_mode = operation_mode
-        self.filter_id = bytearray([0x00, 0x00, 0x00, 0x00])
-        self.mask_id = bytearray([0x00, 0x00, 0x00, 0x00])
+        # in listen-only mode, sending is only possible with loopback
+        self._send_blocked = operation_mode == "silent"
+        # set by _apply_filters()
+        self._is_filtered = False
+        self.filter_id = self.mask_id = struct.pack("<I", 0)
         self._can_protocol = CanProtocol.CAN_20
 
         if not channel:
@@ -114,8 +170,26 @@ class SeeedBus(BusABC):
                 "could not create the serial device"
             ) from error
 
-        super().__init__(channel=channel, **kwargs)
+        # BusABC.__init__ calls _apply_filters(), which sends the init frame
+        super().__init__(channel=channel, can_filters=can_filters, **kwargs)
+
+    def _apply_filters(self, filters: CanFilters | None) -> None:
+        can_id = 0x00
+        can_mask = 0x00
+        is_filtered = False
+        self._is_filtered = False
+
+        if filters and len(filters) == 1:
+            hw_filter = filters[0]
+            can_id = hw_filter["can_id"]
+            can_mask = hw_filter["can_mask"]
+            # the extended key cannot be passed to the device
+            is_filtered = "extended" not in hw_filter
+
+        self.filter_id = struct.pack("<I", can_id)
+        self.mask_id = struct.pack("<I", can_mask)
         self.init_frame()
+        self._is_filtered = is_filtered
 
     def shutdown(self):
         """
@@ -124,14 +198,10 @@ class SeeedBus(BusABC):
         super().shutdown()
         self.ser.close()
 
-    def init_frame(self, timeout=None):
+    def init_frame(self) -> None:
         """
         Send init message to setup the device for comms. this is called during
-        interface creation.
-
-        :param timeout:
-            This parameter will be ignored. The timeout value of the channel is
-            used instead.
+        interface creation and by :meth:`~can.BusABC.set_filters`.
         """
         byte_msg = bytearray()
         byte_msg.append(0xAA)  # Frame Start Byte 1
@@ -158,14 +228,10 @@ class SeeedBus(BusABC):
     def flush_buffer(self):
         self.ser.flushInput()
 
-    def status_frame(self, timeout=None):
+    def status_frame(self):
         """
         Send status request message over the serial device.  The device will
         respond but details of error codes are unknown but are logged - DEBUG.
-
-        :param timeout:
-            This parameter will be ignored. The timeout value of the channel is
-            used instead.
         """
         byte_msg = bytearray()
         byte_msg.append(0xAA)  # Frame Start Byte 1
@@ -192,7 +258,12 @@ class SeeedBus(BusABC):
         :param timeout:
             This parameter will be ignored. The timeout value of the channel is
             used instead.
+
+        :raises can.CanOperationError:
+            If the bus was opened in listen-only mode without loopback.
         """
+        if self._send_blocked:
+            raise can.CanOperationError("Cannot send in listen-only mode")
 
         byte_msg = bytearray()
         byte_msg.append(0xAA)
@@ -237,8 +308,9 @@ class SeeedBus(BusABC):
                 This parameter will be ignored. The timeout value of the
                 channel is used.
 
-        :returns:
-            Received message and False (because not filtering as taken place).
+        :return:
+            1.  a message that was read or None on timeout
+            2.  a bool that is True if hw_filter is enabled, else False
 
         :rtype:
             can.Message, bool
@@ -251,7 +323,7 @@ class SeeedBus(BusABC):
         except serial.PortNotOpenError as error:
             raise can.CanOperationError("reading from closed port") from error
         except serial.SerialException:
-            return None, False
+            return None, self._is_filtered
 
         if rx_byte_1 and ord(rx_byte_1) == 0xAA:
             try:
@@ -287,10 +359,10 @@ class SeeedBus(BusABC):
                             data=data,
                         )
                         logger.debug("recv message: %s", str(msg))
-                        return msg, False
+                        return msg, self._is_filtered
 
                     else:
-                        return None, False
+                        return None, self._is_filtered
 
             except serial.PortNotOpenError as error:
                 raise can.CanOperationError("reading from closed port") from error
@@ -299,7 +371,7 @@ class SeeedBus(BusABC):
                     "failed to read message information"
                 ) from error
 
-        return None, None
+        return None, self._is_filtered
 
     def fileno(self):
         try:

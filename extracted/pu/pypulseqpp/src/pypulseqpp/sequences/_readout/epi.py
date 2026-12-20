@@ -242,7 +242,7 @@ class _EpiReadout(SequenceModule):
     the echoes in the established train, biasing odd-even phase estimation if used as a
     navigator.
 
-    ``gy_blips``: in a blipped train an entry carries the second half of the step into
+    ``gy_blips``: in a blipped train each entry contains the second half of the phase-encoding step into
     the line and the first half of the step to the next line out of it; in a flyback
     train it is the whole step, played in the rewind block after that line, so the last
     entry is ``None``. ``gz_blips`` is 3D only.
@@ -1098,9 +1098,9 @@ class EpiReadout2D(_EpiReadout):
 class EpiReadout3D(_EpiReadout):
     """A slab-selective EPI train, phase-encoded along y and partition-encoded along z.
 
-    ``fov`` and ``matrix`` take three values, readout first. The partition axis
-    is blipped line by line, so a whole CAIPI pattern is played inside one
-    train.
+    Specify ``fov`` and ``matrix`` in readout, phase-encoding and partition
+    order. Partition blips between lines implement the CAIPI pattern within
+    each echo train.
 
     Examples
     --------

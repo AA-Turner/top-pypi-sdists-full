@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import gzip
 import math
 import os
 import random
@@ -11,6 +12,7 @@ import shutil
 import string
 import tempfile
 import warnings
+import zlib
 from bisect import bisect_left
 from collections.abc import Callable
 from itertools import groupby
@@ -84,6 +86,29 @@ def random_string(length):
     return "".join(random.choices(_RANDOM_STRING_ALPHABET, k=length))  # noqa S311
 
 
+def _decode_content_encoding(data: bytes, content_encoding: str) -> bytes:
+    """Undo the content coding a server applied to a response body.
+
+    ``urlopen`` hands back the bytes exactly as they arrived, so whatever
+    we ask for in ``Accept-Encoding`` we have to undo here. Only the
+    codings listed in that header are handled; anything else is a server
+    ignoring it, which is worth a clear error rather than a PDF parse
+    failure several frames later.
+    """
+    coding = content_encoding.strip().lower()
+    if coding in ("", "identity"):
+        return data
+    if coding in ("gzip", "x-gzip"):
+        return gzip.decompress(data)
+    if coding == "deflate":
+        # RFC 9110 means zlib-wrapped, but raw deflate is common in the wild.
+        try:
+            return zlib.decompress(data)
+        except zlib.error:
+            return zlib.decompress(data, -zlib.MAX_WBITS)
+    raise NotImplementedError(f"Unsupported Content-Encoding: {content_encoding}")
+
+
 def download_url(url: str) -> str | Path:
     """Download file from specified URL.
 
@@ -102,14 +127,19 @@ def download_url(url: str) -> str | Path:
         # Valid url checking has been done in function is_url
         headers = {
             "User-Agent": "Mozilla/5.0",
-            "Accept-Encoding": "gzip;q=1.0, deflate;q=0.9, br;q=0.8, compress;q=0.7, *;q=0.1",
+            # Ask only for codings _decode_content_encoding can undo.
+            "Accept-Encoding": "gzip;q=1.0, deflate;q=0.9, identity;q=0.5",
         }
         request = Request(url, None, headers)  # noqa: S310 - documented URL feature
         obj = urlopen(request)  # noqa: S310 - user-supplied PDF URL; documented feature
         content_type = obj.info().get_content_type()
         if content_type != "application/pdf":
             raise NotImplementedError("File format not supported")
-        f.write(obj.read())
+        f.write(
+            _decode_content_encoding(
+                obj.read(), obj.headers.get("Content-Encoding", "")
+            )
+        )
     filepath = os.path.join(os.path.dirname(f.name), filename)
     shutil.move(f.name, filepath)
     return filepath
@@ -537,6 +567,8 @@ def bbox_from_str(bbox_str):
         )
     try:
         x1, y1, x2, y2 = (float(p) for p in parts)
+        if any(math.isnan(c) for c in (x1, y1, x2, y2)):
+            raise ValueError("a coordinate is not a number")
     except ValueError:
         raise ValueError(
             f"Invalid table area/region {bbox_str!r}: coordinates must be "
@@ -1263,19 +1295,17 @@ def flag_font_size(
     else:
         raise ValueError("Invalid direction provided. Use 'horizontal' or 'vertical'.")
 
-    # Group characters by size
-    size_groups: dict[float, list[str]] = {}
-    for text, size in d:
-        size_groups.setdefault(size, []).append(text)
-
     # Check if we have multiple font sizes
-    if len(size_groups) > 1:
-        min_size = min(size_groups.keys())
+    sizes = {size for _, size in d}
+    if len(sizes) > 1:
+        min_size = min(sizes)
         flist: list[str] = []
 
-        for size, chars in size_groups.items():
-            combined_chars = "".join(chars).strip()
-            if combined_chars:
+        # Walk runs of consecutive same-size characters so the text keeps
+        # its reading order ("H<s>2</s>O", not "HO<s>2</s>").
+        for size, run in groupby(d, itemgetter(1)):
+            combined_chars = "".join(text for text, _ in run)
+            if combined_chars.strip():
                 if size == min_size:
                     flist.append(f"<s>{combined_chars}</s>")
                 else:
@@ -1576,7 +1606,10 @@ def get_table_index(  # noqa: C901  - cyclomatic complexity is inherent to the r
         if c_left <= t_x1 and c_right >= t_x0:
             left = t_x0 if c_left <= t_x0 else c_left
             right = t_x1 if c_right >= t_x1 else c_right
-            ov = abs(left - right) / widths[cidx]
+            # a column of zero width (all the text of the table has no width)
+            # has no fraction to compute; text that lies on it covers it
+            width = widths[cidx]
+            ov = abs(left - right) / width if width else 1.0
             if ov > best_overlap:
                 best_overlap = ov
                 best_c = cidx
@@ -1626,8 +1659,11 @@ def calculate_assignment_error(t, table, r_idx, c_idx):
     Returns
     -------
     float
-        The calculated assignment error.
+        The calculated assignment error in ``[0.0, 1.0]``.
     """
+    if r_idx < 0 or c_idx < 0:
+        return 1.0
+
     y0_offset, y1_offset, x0_offset, x1_offset = [0] * 4
     if t.y0 > table.rows[r_idx][0]:
         y0_offset = abs(t.y0 - table.rows[r_idx][0])
@@ -1643,7 +1679,7 @@ def calculate_assignment_error(t, table, r_idx, c_idx):
 
     charea = x * y
     error = ((x * (y0_offset + y1_offset)) + (y * (x0_offset + x1_offset))) / charea
-    return error
+    return min(error, 1.0)
 
 
 def compute_accuracy(error_weights):
@@ -1666,16 +1702,17 @@ def compute_accuracy(error_weights):
     """
     score_val = 100
     try:
-        score = 0
+        score = 0.0
         if sum([ew[0] for ew in error_weights]) != score_val:
             raise ValueError("Sum of weights should be equal to 100.")
         for ew in error_weights:
             weight = ew[0] / len(ew[1])
             for error_percentage in ew[1]:
-                score += weight * (1 - error_percentage)
+                clamped_error = min(max(error_percentage, 0.0), 1.0)
+                score += weight * (1 - clamped_error)
     except ZeroDivisionError:
-        score = 0
-    return score
+        score = 0.0
+    return min(max(score, 0.0), float(score_val))
 
 
 def compute_whitespace(d: list[list[str]]) -> float:

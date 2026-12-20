@@ -24,7 +24,8 @@ class UptimeIncident:
     Attributes:
         id (UUID):
         started_at (datetime.datetime):
-        reason (UptimeIncidentReason):
+        reason (UptimeIncidentReason): `heartbeat` = a heartbeat monitor's job did not ping in time; `record` (B) = a
+            DNS monitor's name resolved but no record of the type held `expect_text`.
         ended_at (datetime.datetime | None | Unset): null while the outage is still going.
         status_code (int | None | Unset):
         detail (str | Unset): An authored, customer-safe sentence built from `reason` — never an upstream error string,

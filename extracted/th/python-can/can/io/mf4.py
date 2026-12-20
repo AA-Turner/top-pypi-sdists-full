@@ -6,14 +6,17 @@ the ASAM MDF standard (see https://www.asam.net/standards/detail/mdf/)
 """
 
 import abc
+import copy
 import heapq
 import logging
 from collections.abc import Generator, Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import md5
+from importlib import import_module
 from io import BufferedIOBase, BytesIO
 from pathlib import Path
-from typing import Any, BinaryIO, Optional, Union, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from ..message import Message
 from ..typechecking import StringPathLike
@@ -22,20 +25,19 @@ from .generic import BinaryIOMessageReader, BinaryIOMessageWriter
 
 logger = logging.getLogger("can.io.mf4")
 
-try:
-    import asammdf
-    import numpy as np
+if TYPE_CHECKING:
     from asammdf import Signal, Source
     from asammdf.blocks.mdf_v4 import MDF4
-    from asammdf.blocks.v4_blocks import ChannelGroup, SourceInformation
-    from asammdf.blocks.v4_constants import BUS_TYPE_CAN, FLAG_CG_BUS_EVENT, SOURCE_BUS
-    from asammdf.mdf import MDF
+    from asammdf.blocks.v4_blocks import ChannelGroup
+    from numpy.typing import NDArray
+
+try:
+    import numpy as np
 
     STD_DTYPE = np.dtype(
         [
             ("CAN_DataFrame.BusChannel", "<u1"),
             ("CAN_DataFrame.ID", "<u4"),
-            ("CAN_DataFrame.IDE", "<u1"),
             ("CAN_DataFrame.DLC", "<u1"),
             ("CAN_DataFrame.DataLength", "<u1"),
             ("CAN_DataFrame.DataBytes", "(64,)u1"),
@@ -43,6 +45,7 @@ try:
             ("CAN_DataFrame.EDL", "<u1"),
             ("CAN_DataFrame.BRS", "<u1"),
             ("CAN_DataFrame.ESI", "<u1"),
+            ("CAN_DataFrame.OriginalTime", "<f8"),
         ]
     )
 
@@ -50,7 +53,6 @@ try:
         [
             ("CAN_ErrorFrame.BusChannel", "<u1"),
             ("CAN_ErrorFrame.ID", "<u4"),
-            ("CAN_ErrorFrame.IDE", "<u1"),
             ("CAN_ErrorFrame.DLC", "<u1"),
             ("CAN_ErrorFrame.DataLength", "<u1"),
             ("CAN_ErrorFrame.DataBytes", "(64,)u1"),
@@ -58,6 +60,7 @@ try:
             ("CAN_ErrorFrame.EDL", "<u1"),
             ("CAN_ErrorFrame.BRS", "<u1"),
             ("CAN_ErrorFrame.ESI", "<u1"),
+            ("CAN_ErrorFrame.OriginalTime", "<f8"),
         ]
     )
 
@@ -65,16 +68,28 @@ try:
         [
             ("CAN_RemoteFrame.BusChannel", "<u1"),
             ("CAN_RemoteFrame.ID", "<u4"),
-            ("CAN_RemoteFrame.IDE", "<u1"),
             ("CAN_RemoteFrame.DLC", "<u1"),
             ("CAN_RemoteFrame.DataLength", "<u1"),
             ("CAN_RemoteFrame.Dir", "<u1"),
+            ("CAN_RemoteFrame.OriginalTime", "<f8"),
         ]
     )
 except ImportError:
-    asammdf = None
-    MDF4 = None
-    Signal = None
+    pass
+
+
+def _import_asammdf(class_name: str) -> ModuleType:
+    # Import when a reader/writer is created: importing can while asammdf is
+    # initializing must not permanently disable MF4 support.
+    try:
+        return import_module("asammdf")
+    except ModuleNotFoundError as exc:
+        if exc.name != "asammdf":
+            raise
+        raise NotImplementedError(
+            "The asammdf package was not found. Install python-can with "
+            f"the optional dependency [mf4] to use the {class_name}."
+        ) from exc
 
 
 CAN_MSG_EXT = 0x80000000
@@ -86,16 +101,29 @@ class MF4Writer(BinaryIOMessageWriter):
 
     MF4Writer does not support append mode.
 
-    If a message has a timestamp smaller than the previous one or None,
-    it gets assigned the timestamp that was written for the last message.
-    It the first message does not have a timestamp, it is set to zero.
+    The start time of the file is the timestamp of the first message, so
+    messages that were received before the writer was created do not get
+    negative timestamps.
+
+    The time stamps of each channel group (data, error and remote frames)
+    must not decrease. If a message has a timestamp smaller than the one
+    written for the previous message of its group, it gets assigned that
+    timestamp. If the first message of a group is older than the start time
+    of the file, it gets assigned the start time. The timestamp of every
+    message is also stored unchanged in the ``OriginalTime`` member of the
+    bus event, which :class:`MF4Reader` reads back. If a message has no
+    timestamp, it gets assigned the timestamp that was written for the last
+    message.
+    It the first message does not have a timestamp, it is set to zero and
+    the start time of the file is the time the writer was created.
     """
 
     def __init__(
         self,
-        file: Union[StringPathLike, BinaryIO],
-        database: Optional[StringPathLike] = None,
+        file: StringPathLike | BinaryIO,
+        database: StringPathLike | None = None,
         compression_level: int = 2,
+        channel: int = 1,
         **kwargs: Any,
     ) -> None:
         """
@@ -110,12 +138,12 @@ class MF4Writer(BinaryIOMessageWriter):
             * 0 - no compression
             * 1 - deflate (slower, but produces smaller files)
             * 2 - transposition + deflate (slowest, but produces the smallest files)
+        :param channel:
+            default 1-based bus channel to log as when a message has no channel set
+            (default 1)
         """
-        if asammdf is None:
-            raise NotImplementedError(
-                "The asammdf package was not found. Install python-can with "
-                "the optional dependency [mf4] to use the MF4Writer."
-            )
+        asammdf = _import_asammdf("MF4Writer")
+        source_information = import_module("asammdf.blocks.v4_blocks").SourceInformation
 
         if kwargs.get("append", False):
             raise ValueError(
@@ -124,10 +152,14 @@ class MF4Writer(BinaryIOMessageWriter):
             )
 
         super().__init__(file, mode="w+b")
-        now = datetime.now()
-        self._mdf = cast("MDF4", MDF(version="4.10"))
+        self.channel = channel
+        now = datetime.now(tz=UTC)
+        self._mdf = cast("MDF4", asammdf.MDF(version="4.10"))
         self._mdf.header.start_time = now
         self.last_timestamp = self._start_time = now.timestamp()
+        # Latest time stamp written to each channel group
+        self._group_timestamps = [self._start_time] * 3
+        self._first_message = True
 
         self._compression_level = compression_level
 
@@ -141,13 +173,13 @@ class MF4Writer(BinaryIOMessageWriter):
         else:
             attachment = None
 
-        acquisition_source = SourceInformation(
-            source_type=SOURCE_BUS, bus_type=BUS_TYPE_CAN
+        acquisition_source = source_information(
+            source_type=asammdf.Source.SOURCE_BUS, bus_type=asammdf.Source.BUS_TYPE_CAN
         )
 
         # standard frames group
         self._mdf.append(
-            Signal(
+            asammdf.Signal(
                 name="CAN_DataFrame",
                 samples=np.array([], dtype=STD_DTYPE),
                 timestamps=np.array([], dtype="<f8"),
@@ -158,7 +190,7 @@ class MF4Writer(BinaryIOMessageWriter):
 
         # error frames group
         self._mdf.append(
-            Signal(
+            asammdf.Signal(
                 name="CAN_ErrorFrame",
                 samples=np.array([], dtype=ERR_DTYPE),
                 timestamps=np.array([], dtype="<f8"),
@@ -169,7 +201,7 @@ class MF4Writer(BinaryIOMessageWriter):
 
         # remote frames group
         self._mdf.append(
-            Signal(
+            asammdf.Signal(
                 name="CAN_RemoteFrame",
                 samples=np.array([], dtype=RTR_DTYPE),
                 timestamps=np.array([], dtype="<f8"),
@@ -177,6 +209,46 @@ class MF4Writer(BinaryIOMessageWriter):
                 source=acquisition_source,
             )
         )
+
+        # Set the unit on the channels, since asammdf before 8.8.0 ignores
+        # units in dtype metadata. asammdf 9 keeps the members of a structure
+        # in the composition of the structure channel.
+        for group in self._mdf.groups:
+            for ch in group.channels:
+                for member in [ch, *(getattr(ch, "composition", None) or ())]:
+                    if member.name.endswith(".OriginalTime"):
+                        member.unit = "s"
+
+        # Store IDE as a 1-bit channel on bit 31 of the little-endian 32-bit
+        # ID (byte offset + 3, bit 7), so that IDE and ID cannot contradict
+        # each other. asammdf cannot build overlapping channels from a dtype,
+        # so add the channel to each group; the writer only extends and saves
+        # the groups, so asammdf's lookup caches need no update.
+        for group_index, group in enumerate(self._mdf.groups):
+            # The frame structure is channel 1. asammdf 9 keeps its members in
+            # its composition, earlier versions in the channels of the group.
+            members = getattr(group.channels[1], "composition", None)
+            ide = copy.deepcopy(
+                next(
+                    ch
+                    for ch in (group.channels if members is None else members)
+                    if ch.name.endswith(".ID")
+                )
+            )
+            ide.name += "E"
+            # asammdf 9 lists the name of the ID member as a display name
+            ide.display_names = {}
+            ide.byte_offset += 3
+            ide.bit_offset = 7
+            ide.bit_count = 1
+            # Add IDE as the last member of the frame structure
+            if members is not None:
+                group.channels[1].composition = [*members, ide]
+                continue
+            group.channels.append(ide)
+            group.signal_data.append(None)
+            group.channel_dependencies[1].append((group_index, len(group.channels) - 1))
+            group.channel_dependencies.append(None)
 
         self._std_buffer = np.zeros(1, dtype=STD_DTYPE)
         self._err_buffer = np.zeros(1, dtype=ERR_DTYPE)
@@ -197,34 +269,58 @@ class MF4Writer(BinaryIOMessageWriter):
 
     def on_message_received(self, msg: Message) -> None:
         channel = channel2int(msg.channel)
+        if channel is None:
+            channel = self.channel
+        else:
+            # Many interfaces start channel numbering at 0 which is invalid
+            channel += 1
 
         timestamp = msg.timestamp
+        if self._first_message:
+            self._first_message = False
+            if timestamp is not None:
+                # Start the file at the first message instead of the time the
+                # writer was created
+                start = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=timestamp)
+                # The header holds whole microseconds. Round down, so the start
+                # time is never later than the first message
+                if start.timestamp() > timestamp:
+                    start -= timedelta(microseconds=1)
+                self._mdf.header.start_time = start
+                self._start_time = start.timestamp()
+                self._group_timestamps = [self._start_time] * 3
+
         if timestamp is None:
             timestamp = self.last_timestamp
-        else:
-            self.last_timestamp = max(self.last_timestamp, timestamp)
+        original_time = timestamp - self._start_time
+        # The time stamps of a channel group must not decrease
+        group = 2 if msg.is_remote_frame else 1 if msg.is_error_frame else 0
+        self.last_timestamp = max(self._group_timestamps[group], timestamp)
+        self._group_timestamps[group] = self.last_timestamp
+        timestamp = self.last_timestamp - self._start_time
 
-        timestamp -= self._start_time
+        # Bit 31 of the ID marks an extended ID
+        can_id = msg.arbitration_id
+        if msg.is_extended_id:
+            can_id |= CAN_MSG_EXT
 
         if msg.is_remote_frame:
-            if channel is not None:
-                self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
+            self._rtr_buffer["CAN_RemoteFrame.BusChannel"] = channel
 
-            self._rtr_buffer["CAN_RemoteFrame.ID"] = msg.arbitration_id
-            self._rtr_buffer["CAN_RemoteFrame.IDE"] = int(msg.is_extended_id)
+            self._rtr_buffer["CAN_RemoteFrame.ID"] = can_id
             self._rtr_buffer["CAN_RemoteFrame.Dir"] = 0 if msg.is_rx else 1
             self._rtr_buffer["CAN_RemoteFrame.DLC"] = msg.dlc
+            self._rtr_buffer["CAN_RemoteFrame.OriginalTime"] = original_time
 
             sigs = [(np.array([timestamp]), None), (self._rtr_buffer, None)]
             self._mdf.extend(2, sigs)
 
         elif msg.is_error_frame:
-            if channel is not None:
-                self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
+            self._err_buffer["CAN_ErrorFrame.BusChannel"] = channel
 
-            self._err_buffer["CAN_ErrorFrame.ID"] = msg.arbitration_id
-            self._err_buffer["CAN_ErrorFrame.IDE"] = int(msg.is_extended_id)
+            self._err_buffer["CAN_ErrorFrame.ID"] = can_id
             self._err_buffer["CAN_ErrorFrame.Dir"] = 0 if msg.is_rx else 1
+            self._err_buffer["CAN_ErrorFrame.OriginalTime"] = original_time
             data = msg.data
             size = len(data)
             self._err_buffer["CAN_ErrorFrame.DataLength"] = size
@@ -244,12 +340,11 @@ class MF4Writer(BinaryIOMessageWriter):
             self._mdf.extend(1, sigs)
 
         else:
-            if channel is not None:
-                self._std_buffer["CAN_DataFrame.BusChannel"] = channel
+            self._std_buffer["CAN_DataFrame.BusChannel"] = channel
 
-            self._std_buffer["CAN_DataFrame.ID"] = msg.arbitration_id
-            self._std_buffer["CAN_DataFrame.IDE"] = int(msg.is_extended_id)
+            self._std_buffer["CAN_DataFrame.ID"] = can_id
             self._std_buffer["CAN_DataFrame.Dir"] = 0 if msg.is_rx else 1
+            self._std_buffer["CAN_DataFrame.OriginalTime"] = original_time
             data = msg.data
             size = len(data)
             self._std_buffer["CAN_DataFrame.DataLength"] = size
@@ -282,7 +377,9 @@ class FrameIterator(abc.ABC):
     # Number of records to request for each asammdf call
     _chunk_size = 1000
 
-    def __init__(self, mdf: MDF4, group_index: int, start_timestamp: float, name: str):
+    def __init__(
+        self, mdf: "MDF4", group_index: int, start_timestamp: float, name: str
+    ):
         self._mdf = mdf
         self._group_index = group_index
         self._start_timestamp = start_timestamp
@@ -297,7 +394,7 @@ class FrameIterator(abc.ABC):
             if str(channel.name).startswith(f"{self._name}."):
                 self._channel_names.append(channel.name)
 
-    def _get_data(self, current_offset: int) -> Signal:
+    def _get_data(self, current_offset: int) -> "Signal":
         # NOTE: asammdf suggests using select instead of get. Select seem to miss converting some
         #       channels which get does convert as expected.
         data_raw = self._mdf.get(
@@ -310,9 +407,16 @@ class FrameIterator(abc.ABC):
 
         return data_raw
 
+    def _get_times(self, data: "Signal") -> "NDArray[Any]":
+        # Prefer the original time stamp from before time synchronization
+        name = f"{self._name}.OriginalTime"
+        if name in data.samples.dtype.names:
+            return data[name]
+        return data.timestamps
+
     @abc.abstractmethod
-    def __iter__(self) -> Generator[Message, None, None]:
-        pass
+    def __iter__(self) -> Iterator[tuple[float, Message]]:
+        """Yield the time stamp of the master channel and the message."""
 
 
 class MF4Reader(BinaryIOMessageReader):
@@ -320,16 +424,20 @@ class MF4Reader(BinaryIOMessageReader):
     Iterator of CAN messages from a MF4 logging file.
 
     The MF4Reader only supports MF4 files with CAN bus logging.
+
+    The messages are sorted by the time stamps of the master channels. If a
+    bus event has an ``OriginalTime`` member, the timestamp of the message is
+    taken from it instead of the master channel.
     """
 
     # NOTE: Readout based on the bus logging code from asammdf GUI
 
     class _CANDataFrameIterator(FrameIterator):
 
-        def __init__(self, mdf: MDF4, group_index: int, start_timestamp: float):
+        def __init__(self, mdf: "MDF4", group_index: int, start_timestamp: float):
             super().__init__(mdf, group_index, start_timestamp, "CAN_DataFrame")
 
-        def __iter__(self) -> Generator[Message, None, None]:
+        def __iter__(self) -> Generator[tuple[float, Message], None, None]:
             for current_offset in range(
                 0,
                 self._mdf.groups[self._group_index].channel_group.cycles_nr,
@@ -337,20 +445,25 @@ class MF4Reader(BinaryIOMessageReader):
             ):
                 data = self._get_data(current_offset)
                 names = data.samples[0].dtype.names
+                times = self._get_times(data)
 
                 for i in range(len(data)):
                     data_length = int(data["CAN_DataFrame.DataLength"][i])
 
                     kv: dict[str, Any] = {
-                        "timestamp": float(data.timestamps[i]) + self._start_timestamp,
+                        "timestamp": float(times[i]) + self._start_timestamp,
                         "arbitration_id": int(data["CAN_DataFrame.ID"][i]) & 0x1FFFFFFF,
-                        "data": data["CAN_DataFrame.DataBytes"][i][
+                        # A one-record slice also works with asammdf 9, which can
+                        # return array members as records with a single field.
+                        "data": data["CAN_DataFrame.DataBytes"][i : i + 1].tobytes()[
                             :data_length
-                        ].tobytes(),
+                        ],
                     }
 
                     if "CAN_DataFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_DataFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_DataFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_DataFrame.Dir" in names:
                         if data["CAN_DataFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_DataFrame.Dir"][i] == b"Rx"
@@ -358,6 +471,10 @@ class MF4Reader(BinaryIOMessageReader):
                             kv["is_rx"] = int(data["CAN_DataFrame.Dir"][i]) == 0
                     if "CAN_DataFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_DataFrame.IDE"][i])
+                    else:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_DataFrame.ID"][i]) & CAN_MSG_EXT
+                        )
                     if "CAN_DataFrame.EDL" in names:
                         kv["is_fd"] = bool(data["CAN_DataFrame.EDL"][i])
                     if "CAN_DataFrame.BRS" in names:
@@ -365,14 +482,14 @@ class MF4Reader(BinaryIOMessageReader):
                     if "CAN_DataFrame.ESI" in names:
                         kv["error_state_indicator"] = bool(data["CAN_DataFrame.ESI"][i])
 
-                    yield Message(**kv)
+                    yield float(data.timestamps[i]), Message(**kv)
 
     class _CANErrorFrameIterator(FrameIterator):
 
-        def __init__(self, mdf: MDF4, group_index: int, start_timestamp: float):
+        def __init__(self, mdf: "MDF4", group_index: int, start_timestamp: float):
             super().__init__(mdf, group_index, start_timestamp, "CAN_ErrorFrame")
 
-        def __iter__(self) -> Generator[Message, None, None]:
+        def __iter__(self) -> Generator[tuple[float, Message], None, None]:
             for current_offset in range(
                 0,
                 self._mdf.groups[self._group_index].channel_group.cycles_nr,
@@ -380,15 +497,18 @@ class MF4Reader(BinaryIOMessageReader):
             ):
                 data = self._get_data(current_offset)
                 names = data.samples[0].dtype.names
+                times = self._get_times(data)
 
                 for i in range(len(data)):
                     kv: dict[str, Any] = {
-                        "timestamp": float(data.timestamps[i]) + self._start_timestamp,
+                        "timestamp": float(times[i]) + self._start_timestamp,
                         "is_error_frame": True,
                     }
 
                     if "CAN_ErrorFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_ErrorFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_ErrorFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_ErrorFrame.Dir" in names:
                         if data["CAN_ErrorFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_ErrorFrame.Dir"][i] == b"Rx"
@@ -400,6 +520,10 @@ class MF4Reader(BinaryIOMessageReader):
                         )
                     if "CAN_ErrorFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_ErrorFrame.IDE"][i])
+                    elif "CAN_ErrorFrame.ID" in names:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_ErrorFrame.ID"][i]) & CAN_MSG_EXT
+                        )
                     if "CAN_ErrorFrame.EDL" in names:
                         kv["is_fd"] = bool(data["CAN_ErrorFrame.EDL"][i])
                     if "CAN_ErrorFrame.BRS" in names:
@@ -415,18 +539,19 @@ class MF4Reader(BinaryIOMessageReader):
                         and "CAN_ErrorFrame.DataBytes" in names
                     ):
                         data_length = int(data["CAN_ErrorFrame.DataLength"][i])
-                        kv["data"] = data["CAN_ErrorFrame.DataBytes"][i][
-                            :data_length
-                        ].tobytes()
+                        # A one-record slice preserves packed scalar byte order.
+                        kv["data"] = data["CAN_ErrorFrame.DataBytes"][
+                            i : i + 1
+                        ].tobytes()[:data_length]
 
-                    yield Message(**kv)
+                    yield float(data.timestamps[i]), Message(**kv)
 
     class _CANRemoteFrameIterator(FrameIterator):
 
-        def __init__(self, mdf: MDF4, group_index: int, start_timestamp: float):
+        def __init__(self, mdf: "MDF4", group_index: int, start_timestamp: float):
             super().__init__(mdf, group_index, start_timestamp, "CAN_RemoteFrame")
 
-        def __iter__(self) -> Generator[Message, None, None]:
+        def __iter__(self) -> Generator[tuple[float, Message], None, None]:
             for current_offset in range(
                 0,
                 self._mdf.groups[self._group_index].channel_group.cycles_nr,
@@ -434,10 +559,11 @@ class MF4Reader(BinaryIOMessageReader):
             ):
                 data = self._get_data(current_offset)
                 names = data.samples[0].dtype.names
+                times = self._get_times(data)
 
                 for i in range(len(data)):
                     kv: dict[str, Any] = {
-                        "timestamp": float(data.timestamps[i]) + self._start_timestamp,
+                        "timestamp": float(times[i]) + self._start_timestamp,
                         "arbitration_id": int(data["CAN_RemoteFrame.ID"][i])
                         & 0x1FFFFFFF,
                         "dlc": int(data["CAN_RemoteFrame.DLC"][i]),
@@ -445,7 +571,9 @@ class MF4Reader(BinaryIOMessageReader):
                     }
 
                     if "CAN_RemoteFrame.BusChannel" in names:
-                        kv["channel"] = int(data["CAN_RemoteFrame.BusChannel"][i])
+                        bus_channel = int(data["CAN_RemoteFrame.BusChannel"][i])
+                        if bus_channel > 0:
+                            kv["channel"] = bus_channel - 1
                     if "CAN_RemoteFrame.Dir" in names:
                         if data["CAN_RemoteFrame.Dir"][i].dtype.kind == "S":
                             kv["is_rx"] = data["CAN_RemoteFrame.Dir"][i] == b"Rx"
@@ -453,12 +581,16 @@ class MF4Reader(BinaryIOMessageReader):
                             kv["is_rx"] = int(data["CAN_RemoteFrame.Dir"][i]) == 0
                     if "CAN_RemoteFrame.IDE" in names:
                         kv["is_extended_id"] = bool(data["CAN_RemoteFrame.IDE"][i])
+                    else:
+                        kv["is_extended_id"] = bool(
+                            int(data["CAN_RemoteFrame.ID"][i]) & CAN_MSG_EXT
+                        )
 
-                    yield Message(**kv)
+                    yield float(data.timestamps[i]), Message(**kv)
 
     def __init__(
         self,
-        file: Union[StringPathLike, BinaryIO],
+        file: StringPathLike | BinaryIO,
         **kwargs: Any,
     ) -> None:
         """
@@ -466,30 +598,28 @@ class MF4Reader(BinaryIOMessageReader):
                         If this is a file-like object, is has to be opened in
                         binary read mode, not text read mode.
         """
-        if asammdf is None:
-            raise NotImplementedError(
-                "The asammdf package was not found. Install python-can with "
-                "the optional dependency [mf4] to use the MF4Reader."
-            )
+        asammdf = _import_asammdf("MF4Reader")
 
         super().__init__(file, mode="rb")
 
         self._mdf: MDF4
         if isinstance(file, BufferedIOBase):
-            self._mdf = cast("MDF4", MDF(BytesIO(file.read())))
+            self._mdf = cast("MDF4", asammdf.MDF(BytesIO(file.read())))
         else:
-            self._mdf = cast("MDF4", MDF(file))
+            self._mdf = cast("MDF4", asammdf.MDF(file))
 
         self._start_timestamp = self._mdf.header.start_time.timestamp()
 
     def __iter__(self) -> Iterator[Message]:
         # To handle messages split over multiple channel groups, create a single iterator per
         # channel group and merge these iterators into a single iterator using heapq.
+        asammdf = _import_asammdf("MF4Reader")
+        bus_event = import_module("asammdf.blocks.v4_constants").FLAG_CG_BUS_EVENT
         iterators: list[FrameIterator] = []
         for group_index, group in enumerate(self._mdf.groups):
             channel_group: ChannelGroup = group.channel_group
 
-            if not channel_group.flags & FLAG_CG_BUS_EVENT:
+            if not channel_group.flags & bus_event:
                 # Not a bus event, skip
                 continue
 
@@ -497,18 +627,18 @@ class MF4Reader(BinaryIOMessageReader):
                 # No data, skip
                 continue
 
-            acquisition_source: Optional[Source] = channel_group.acq_source
+            acquisition_source: Source | None = channel_group.acq_source
 
             if acquisition_source is None:
                 # No source information, skip
                 continue
-            if not acquisition_source.source_type & Source.SOURCE_BUS:
+            if not acquisition_source.source_type & asammdf.Source.SOURCE_BUS:
                 # Not a bus type (likely already covered by the channel group flag), skip
                 continue
 
             channel_names = [channel.name for channel in group.channels]
 
-            if acquisition_source.bus_type == Source.BUS_TYPE_CAN:
+            if acquisition_source.bus_type == asammdf.Source.BUS_TYPE_CAN:
                 if "CAN_DataFrame" in channel_names:
                     iterators.append(
                         self._CANDataFrameIterator(
@@ -531,8 +661,9 @@ class MF4Reader(BinaryIOMessageReader):
                 # Unknown bus type, skip
                 continue
 
-        # Create merged iterator over all the groups, using the timestamps as comparison key
-        return iter(heapq.merge(*iterators, key=lambda x: x.timestamp))
+        # Create merged iterator over all the groups, using the time stamps of the
+        # master channels as comparison key
+        return (msg for _, msg in heapq.merge(*iterators, key=lambda x: x[0]))
 
     def stop(self) -> None:
         self._mdf.close()

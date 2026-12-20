@@ -693,9 +693,125 @@ fn render_check_still_rejects_eof_list_word_change() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), input);
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("render check failed") && err.contains("left lines"),
-        "stderr must name the unchanged lines, got: {err}"
+        err.contains("render check failed") && err.contains("left file unchanged"),
+        "stderr must say the file stayed, got: {err}"
     );
+    assert_eq!(
+        err.lines().filter(|l| l.contains("render check")).count(),
+        1,
+        "{err}"
+    );
+}
+
+/// The whole-file warning is one line that still names the lines.
+#[test]
+fn render_check_unchanged_file_warns_in_one_line() {
+    let input = "- A. a0.A.";
+    let out = pipe_stdin(input, &["--stdin-filepath", "x.md"]);
+    assert!(out.status.success(), "{:?}", out.stderr);
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), input);
+    let err = String::from_utf8(out.stderr).unwrap();
+    let lines: Vec<_> = err.lines().filter(|l| l.contains("render check")).collect();
+    assert_eq!(
+        lines,
+        ["snapper: render check failed; left file unchanged (lines 1-1)"]
+    );
+}
+
+/// One bad paragraph in an already formatted file leaves the file as it
+/// was. The warning must still say where that paragraph is.
+#[test]
+fn render_check_unchanged_file_names_the_bad_lines() {
+    let mut paragraphs: Vec<String> = (0..12)
+        .map(|i| format!("Paragraph {i} is fine.\nIt has two sentences.\n"))
+        .collect();
+    paragraphs[7] = "Bad paragraph here. A. a0.A.\n".to_string();
+    let input = paragraphs.join("\n");
+    for path in ["x.org", "x.md"] {
+        let out = pipe_stdin(&input, &["--stdin-filepath", path]);
+        assert!(out.status.success(), "{path}: {:?}", out.stderr);
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), input, "{path}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let lines: Vec<_> = err.lines().filter(|l| l.contains("render check")).collect();
+        assert_eq!(
+            lines,
+            ["snapper: render check failed; left file unchanged (lines 22-22)"],
+            "{path}"
+        );
+    }
+}
+
+/// `--quiet` drops the render-check line and nothing else.
+#[test]
+fn quiet_flag_silences_the_render_check_warning() {
+    for input in [
+        "- A. a0.A.",
+        "**Note.** Next sentence here. Third one.\n\nA. a0.A.\n",
+    ] {
+        let loud = pipe_stdin(input, &["--stdin-filepath", "x.md"]);
+        let quiet = pipe_stdin(input, &["--stdin-filepath", "x.md", "--quiet"]);
+        assert!(quiet.status.success(), "{:?}", quiet.stderr);
+        assert_eq!(quiet.status.code(), loud.status.code(), "{input:?}");
+        assert_eq!(quiet.stdout, loud.stdout, "{input:?}");
+        assert!(
+            String::from_utf8(loud.stderr)
+                .unwrap()
+                .contains("render check failed"),
+            "{input:?}"
+        );
+        let err = String::from_utf8(quiet.stderr).unwrap();
+        assert!(!err.contains("render check"), "{input:?}: {err}");
+        let short = pipe_stdin(input, &["--stdin-filepath", "x.md", "-q"]);
+        assert_eq!(short.stdout, loud.stdout, "{input:?}");
+        assert!(short.stderr.is_empty(), "{input:?}");
+    }
+}
+
+/// `--no-salvage-window` is accepted and keeps the same output.
+#[test]
+fn no_salvage_window_flag_keeps_the_output() {
+    let mut input = String::from("A. a0.A.\n\n");
+    for i in 0..6 {
+        input.push_str(&format!(
+            "Paragraph {i} opens with a claim. The second sentence adds a detail.\n\n"
+        ));
+    }
+    let window = pipe_stdin(&input, &["--format", "org"]);
+    let full = pipe_stdin(&input, &["--format", "org", "--no-salvage-window"]);
+    assert!(full.status.success(), "{:?}", full.stderr);
+    assert_eq!(full.stdout, window.stdout);
+    assert_eq!(full.stderr, window.stderr);
+    assert!(
+        String::from_utf8(full.stdout)
+            .unwrap()
+            .contains("Paragraph 3 opens with a claim.\nThe second sentence"),
+        "the good paragraphs must still be formatted"
+    );
+}
+
+/// `One sentence here. [[long link]]` used to fail the render check.
+#[test]
+fn trailing_org_bracket_link_does_not_fail_the_render_check() {
+    let link = "[[long link that is wider than the measure by a lot]]";
+    let input = format!("One sentence here. {link}\n");
+    let out = pipe_stdin(&input, &["--format", "org", "-w", "40"]);
+    assert!(out.status.success(), "{:?}", out.stderr);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !err.contains("render check failed"),
+        "stderr must stay quiet on this input, got: {err}"
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.contains("One sentence here.") && line.contains(link)),
+        "{stdout}"
+    );
+    assert!(!stdout.lines().any(|line| line.trim() == link), "{stdout}");
+    let again = pipe_stdin(&stdout, &["--format", "org", "-w", "40"]);
+    assert!(again.status.success(), "{:?}", again.stderr);
+    assert_eq!(String::from_utf8(again.stdout).unwrap(), stdout);
 }
 
 #[test]

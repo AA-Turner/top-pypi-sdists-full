@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.create_social_video_body_aspect import CreateSocialVideoBodyAspect
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="CreateSocialVideoBody")
@@ -23,6 +24,8 @@ class CreateSocialVideoBody:
         brand_name (str | Unset):
         accent (str | Unset):
         button (str | Unset):
+        aspect (CreateSocialVideoBodyAspect | Unset): The clip's shape (1080x1920, 1080x1080 or 1920x1080); the credit
+            price is the same. Default: CreateSocialVideoBodyAspect.VALUE_0.
     """
 
     org_id: UUID | Unset = UNSET
@@ -32,6 +35,7 @@ class CreateSocialVideoBody:
     brand_name: str | Unset = UNSET
     accent: str | Unset = UNSET
     button: str | Unset = UNSET
+    aspect: CreateSocialVideoBodyAspect | Unset = CreateSocialVideoBodyAspect.VALUE_0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +55,10 @@ class CreateSocialVideoBody:
 
         button = self.button
 
+        aspect: str | Unset = UNSET
+        if not isinstance(self.aspect, Unset):
+            aspect = self.aspect.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -68,6 +76,8 @@ class CreateSocialVideoBody:
             field_dict["accent"] = accent
         if button is not UNSET:
             field_dict["button"] = button
+        if aspect is not UNSET:
+            field_dict["aspect"] = aspect
 
         return field_dict
 
@@ -93,6 +103,13 @@ class CreateSocialVideoBody:
 
         button = d.pop("button", UNSET)
 
+        _aspect = d.pop("aspect", UNSET)
+        aspect: CreateSocialVideoBodyAspect | Unset
+        if isinstance(_aspect, Unset):
+            aspect = UNSET
+        else:
+            aspect = CreateSocialVideoBodyAspect(_aspect)
+
         create_social_video_body = cls(
             org_id=org_id,
             text=text,
@@ -101,6 +118,7 @@ class CreateSocialVideoBody:
             brand_name=brand_name,
             accent=accent,
             button=button,
+            aspect=aspect,
         )
 
         create_social_video_body.additional_properties = d

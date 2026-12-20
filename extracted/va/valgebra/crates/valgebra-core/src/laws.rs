@@ -3126,6 +3126,40 @@ proptest! {
         }
     }
 
+    // THEORY: lattice-theory
+    /// A schema with its complements read against each other is the set it was, has fewer
+    /// nodes, and is left with nothing to read: the first is what a relation asked in its
+    /// place stands on, and the other two end the rewriting. A set is never read beside
+    /// another where none is settled.
+    #[test]
+    fn complements_canceled_keep_the_set_in_fewer_nodes(drawn in scalar_or_set_schema()) {
+        let schema = built(&drawn);
+        let Some(read) = schema.complements_canceled(&|_| true) else {
+            return Ok(());
+        };
+        for value in &samples_v() {
+            prop_assert_eq!(member_v(&read, value), member_v(&schema, value), "{:?} as {:?}", schema, read);
+        }
+        prop_assert!(read.node_count() < schema.node_count(), "{schema:?} as {read:?}");
+        prop_assert_eq!(read.complements_canceled(&|_| true), None);
+    }
+
+    // THEORY: lattice-theory
+    /// A schema with its complements pushed to its atoms is the set it was, which a
+    /// relation asked in its place stands on, and is left with none to push, which ends
+    /// the rewriting.
+    #[test]
+    fn complements_pushed_to_atoms_keep_the_set(drawn in scalar_or_set_schema()) {
+        let schema = built(&drawn);
+        let Some(read) = schema.complements_pushed_to_atoms() else {
+            return Ok(());
+        };
+        for value in &samples_v() {
+            prop_assert_eq!(member_v(&read, value), member_v(&schema, value), "{:?} as {:?}", schema, read);
+        }
+        prop_assert_eq!(read.complements_pushed_to_atoms(), None);
+    }
+
     /// Construction preserves membership, not just structural shape. Over the
     /// scalar-and-set fragment the `member_v` oracle decides exactly, so a
     /// built schema must admit each sample value exactly when the term as
@@ -10727,4 +10761,82 @@ fn a_witness_length_stops_where_every_interpreter_builds() {
     );
     assert_eq!(at_least(reached).verdict(), Verdict::Inhabited);
     assert_eq!(at_least(reached + 1).verdict(), Verdict::Unknown);
+}
+
+/// Schemas built by the constructors, as every caller builds them, over a
+/// predicate, a pattern, a length and a reference.
+fn schema_with_rules() -> impl Strategy<Value = Schema> {
+    let constraint = prop_oneof![
+        (0usize..2).prop_map(|i| Constraint::Predicate(PredIx::new(i))),
+        Just(Constraint::Regex("a+".to_owned())),
+        Just(Constraint::MaxLen(3)),
+    ];
+    let leaf = prop_oneof![
+        Just(Schema::ANYTHING),
+        Just(Schema::Int),
+        Just(Schema::Str),
+        Just(Schema::Literal(ConstIx::new(0))),
+        Just(Schema::Instance(ClassIx::new(0))),
+        Just(Schema::Ref(DefIx::new(0))),
+    ];
+    leaf.prop_recursive(4, 24, 3, move |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 1..4).prop_map(Schema::union),
+            prop::collection::vec(inner.clone(), 1..4).prop_map(Schema::meet),
+            inner.clone().prop_map(Schema::complement),
+            inner
+                .clone()
+                .prop_map(|s| Schema::list(SeqShape::homogeneous(s))),
+            (inner, prop::collection::vec(constraint.clone(), 1..4))
+                .prop_map(|(base, constraints)| Schema::refine(base, constraints)),
+        ]
+    })
+}
+
+/// [`Schema::asks_a_predicate`] by every member and every constraint, where that
+/// reads the last of each.
+fn asks_by_every_member(schema: &Schema) -> bool {
+    match schema {
+        Schema::Refine { base, constraints } => {
+            constraints
+                .iter()
+                .any(|constraint| matches!(constraint, Constraint::Predicate(_)))
+                || asks_by_every_member(base)
+        }
+        Schema::Union(members) | Schema::Intersection(members) => {
+            members.iter().any(asks_by_every_member)
+        }
+        Schema::Complement(inner) => asks_by_every_member(inner),
+        _ => false,
+    }
+}
+
+proptest! {
+    /// The last member answers for a list the constructors built, and the order
+    /// that puts it there is total: one answer both ways round, equality where
+    /// the terms are equal, and no cycle among three.
+    #[test]
+    fn the_order_puts_what_asks_a_predicate_last(
+        mut drawn in prop::collection::vec(schema_with_rules(), 3)
+    ) {
+        for schema in &drawn {
+            prop_assert_eq!(schema.asks_a_predicate(), asks_by_every_member(schema));
+        }
+        for left in &drawn {
+            for right in &drawn {
+                prop_assert_eq!(left.cmp(right), right.cmp(left).reverse());
+                prop_assert_eq!(left.cmp(right).is_eq(), left == right);
+                let (asks, other_asks) = (left.asks_a_predicate(), right.asks_a_predicate());
+                if asks != other_asks {
+                    prop_assert_eq!(left.cmp(right), asks.cmp(&other_asks));
+                } else if left.variant_rank() != right.variant_rank() {
+                    prop_assert_eq!(left.cmp(right), left.variant_rank().cmp(&right.variant_rank()));
+                }
+            }
+        }
+        drawn.sort();
+        prop_assert!(drawn[0] <= drawn[2], "{drawn:?}");
+        let asks: Vec<bool> = drawn.iter().map(Schema::asks_a_predicate).collect();
+        prop_assert!(asks.is_sorted(), "{drawn:?}");
+    }
 }

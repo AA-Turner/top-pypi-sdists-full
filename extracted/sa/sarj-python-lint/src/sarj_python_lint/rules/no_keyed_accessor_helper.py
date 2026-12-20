@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from dataclasses import dataclass
+import sys
 from typing import TYPE_CHECKING, ClassVar, Final, final, override
 
 from sarj_python_lint._file_context import PythonFileContext
@@ -26,6 +27,7 @@ from sarj_python_lint.rules.require_pydantic_for_mapping_shape import MappingSha
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
 
+    from sarj_python_lint.rules._project_index import SourceUnit
     from sarj_python_lint.rules._test_composition import Function
 
 
@@ -39,6 +41,13 @@ _FIELD_TYPES: Final[Mapping[str, str]] = {
     "int": "StrictInt",
     "str": "StrictStr",
     "dict": "a nested model",
+}
+_PLAIN_TYPES: Final[Mapping[str, str]] = {
+    "NonEmptyStr": "str",
+    "StrictBool": "bool",
+    "StrictInt": "int",
+    "StrictStr": "str",
+    "a nested model": "a nested dataclass",
 }
 _BAD = """type JsonValue = str | list[JsonValue] | dict[str, JsonValue] | None
 
@@ -100,8 +109,8 @@ class NoKeyedAccessorHelper(ProjectRule):
         ),
         remediation=(
             "Declare a Pydantic model with the fields the call sites name, using checked scalar types, "
-            "defaults and aliases as needed. Validate the mapping once. A standalone script can declare "
-            "Pydantic with inline script dependencies and run it with uv run --script."
+            "defaults and aliases as needed. Validate the mapping once. A standalone script that imports only "
+            "the standard library can instead declare a frozen dataclass and parse the raw mapping into it once."
         ),
         category=RuleCategory.MAINTAINABILITY,
         autofix=AutofixPolicy.NONE,
@@ -336,16 +345,40 @@ def _field_message(function: Function, accessor: _Accessor, facts: MappingShapeF
         groups[group].setdefault(key.value, _field_description(accessor, arguments, function))
         if _in_returned_dictionary(call, caller_facts.context):
             returned_records.add(group)
-    if len(distinct) < _MIN_FIELDS:
+    if len(distinct) < _MIN_FIELDS or not groups:
         return None
     group, fields = max(groups.items(), key=lambda item: len(item[1]))
     label = _group_name(group, returned_record=group in returned_records)
-    rendered = ", ".join(f"{name}: {hint}" for name, hint in list(fields.items())[:_MAX_FIELDS])
+    script = _standard_library_script(facts.context)
+    rendered = ", ".join(
+        f"{name}: {_plain_hint(hint) if script else hint}" for name, hint in list(fields.items())[:_MAX_FIELDS]
+    )
     rest = f" (+{len(fields) - _MAX_FIELDS} more)" if len(fields) > _MAX_FIELDS else ""
+    advice = (
+        "Declare a frozen dataclass and parse the raw mapping into it once"
+        if script
+        else "Declare a Pydantic model and validate once"
+    )
     return (
         f"Accessor helper `{function.name}` validates one field at a time. Its call sites read {len(distinct)} fixed keys. "
-        f"Declare a Pydantic model and validate once, for example `{label}` with {rendered}{rest}."
+        f"{advice}, for example `{label}` with {rendered}{rest}."
     )
+
+
+def _standard_library_script(context: PythonFileContext) -> bool:
+    if context.tree is None or not (context.source.startswith("#!") or "scripts" in context.path.parts[:-1]):
+        return False
+    return all(
+        node.level == 0 and node.module is not None and node.module.partition(".")[0] in sys.stdlib_module_names
+        if isinstance(node, ast.ImportFrom)
+        else all(alias.name.partition(".")[0] in sys.stdlib_module_names for alias in node.names)
+        for node in context.nodes(ast.Import, ast.ImportFrom)
+    )
+
+
+def _plain_hint(hint: str) -> str:
+    kind, separator, default = hint.partition(" = ")
+    return f"{_PLAIN_TYPES.get(kind, kind)}{separator}{default}"
 
 
 def _calls(function: Function, facts: MappingShapeFacts) -> Iterator[tuple[ast.Call, MappingShapeFacts]]:
@@ -363,14 +396,9 @@ def _imported_calls(function: Function, facts: MappingShapeFacts) -> Iterator[tu
     if owner is None or owner.module is None or project.source_unit(owner.module) is not owner:
         return
     symbol = SymbolRef(owner.module, function.name)
+    module_tail = owner.module.rpartition(".")[2]
     for unit in project.source_units:
-        if (
-            unit is owner
-            or is_test_path(unit.path)
-            or not any(
-                reference == symbol or reference == SymbolRef(owner.module, "") for reference in unit.imports.values()
-            )
-        ):
+        if unit is owner or is_test_path(unit.path) or not _imports_symbol(unit, symbol, module_tail):
             continue
         caller = MappingShapeFacts(PythonFileContext(unit.path, unit.source, facts.context.session))
         if (
@@ -383,6 +411,13 @@ def _imported_calls(function: Function, facts: MappingShapeFacts) -> Iterator[tu
         for call in caller.context.nodes(ast.Call):
             if project.resolve(unit, call.func) == symbol and _stable_import(call.func, caller):
                 yield call, caller
+
+
+def _imports_symbol(unit: SourceUnit, symbol: SymbolRef, module_tail: str) -> bool:
+    text = unit.prefilter_text
+    if symbol.name not in text and module_tail not in text:
+        return False
+    return any(reference == symbol or reference == SymbolRef(symbol.module, "") for reference in unit.imports.values())
 
 
 def _stable_import(node: ast.expr, facts: MappingShapeFacts) -> bool:

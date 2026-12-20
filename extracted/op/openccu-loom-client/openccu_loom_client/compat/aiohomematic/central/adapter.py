@@ -71,6 +71,7 @@ from openccu_loom_client.compat.aiohomematic.central.configurable_devices import
     ConfigurableDevice,
     build_configurable_devices,
 )
+from openccu_loom_client.compat.aiohomematic.central.diagnoses import DiagnosisTracker
 from openccu_loom_client.compat.aiohomematic.central.events import SystemInformationChangedEvent
 from openccu_loom_client.compat.aiohomematic.central.feature_overview import FeatureOverview, build_feature_overview
 from openccu_loom_client.compat.aiohomematic.central.held_devices import HeldDeviceAnnouncer
@@ -110,14 +111,17 @@ from openccu_loom_client.events import (
     ConnectionStateChangedEvent as LoomConnectionStateChangedEvent,
     DeviceCreatedEvent as LoomDeviceCreatedEvent,
     DeviceRemovedEvent as LoomDeviceRemovedEvent,
+    DiagnosisChangedEvent as LoomDiagnosisChangedEvent,
     HubInboxChangedEvent as LoomHubInboxChangedEvent,
 )
 from openccu_loom_client.exceptions import BaseLoomException, LoomForbiddenError, LoomHttpError, LoomNotFoundError
 from openccu_loom_client.wire.enums import CentralState, DataPointCategory
-from openccu_loom_client.wire.rest import BackupEntry, FeatureCatalog, SystemCCUEntry
+from openccu_loom_client.wire.rest import BackupEntry, CCUReport, CCUReportVariant, FeatureCatalog, SystemCCUEntry
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
+
+    from openccu_data.diagnosis import DiagnosisObject
 
     from openccu_loom_client.client import LoomClient
     from openccu_loom_client.events import EventBus
@@ -632,6 +636,10 @@ def _to_aio_incident(*, payload: dict[str, Any]) -> dict[str, Any]:
     come from daemon API 16.4.0 on and stay ``None`` before it. The daemon
     folds its details and journal excerpt into one ``detail`` text, so it goes
     into ``context`` next to ``component`` rather than into ``journal_excerpt``.
+    From daemon API 21.14.0 on the journal records the opening and clearing
+    of diagnoses: ``code`` (the openccu-data catalogue code) and
+    ``report_id`` (the CCU diagnostic report that proves it) go into
+    ``context`` too, since aiohomematic's record has no key for either.
     """
     return {
         "incident_id": payload.get("id"),
@@ -640,7 +648,7 @@ def _to_aio_incident(*, payload: dict[str, Any]) -> dict[str, Any]:
         "severity": payload.get("severity"),
         "interface_id": payload.get("interface_id"),
         "message": payload.get("summary"),
-        "context": {key: payload[key] for key in ("component", "detail") if payload.get(key)},
+        "context": {key: payload[key] for key in ("component", "detail", "code", "report_id") if payload.get(key)},
         "journal_excerpt": [],
     }
 
@@ -1385,6 +1393,9 @@ class LoomCentralAdapter:
         # lifecycle events; the device coordinator reads the same held set to
         # accept and release them.
         self._held_devices: Final = HeldDeviceAnnouncer(client=client, ha_bus=self._ha_bus)
+        # The daemon's open diagnoses (ADR 0098), reconciled from its snapshot
+        # and the diagnosis.changed broadcasts.
+        self._diagnoses: Final = DiagnosisTracker(client=client, ha_bus=self._ha_bus, central_name=name)
         self.device_coordinator: Final = _DeviceCoordinator(client=client, held_devices=self._held_devices)
         self.hub_coordinator: Final = _HubCoordinator(
             client=client,
@@ -1415,6 +1426,30 @@ class LoomCentralAdapter:
     def name(self) -> str:
         """Return the central's display name."""
         return self._name
+
+    @property
+    def diagnoses(self) -> Mapping[str, DiagnosisObject]:
+        """
+        Return the central's open diagnoses keyed by ``key`` (openccu-loom ADR 0098).
+
+        The open set a consumer reconciles against; each change is published
+        as a ``DiagnosesChangedEvent``. aiohomematic has no such accessor yet.
+        """
+        return self._diagnoses.open
+
+    async def get_public_diagnostic_report(self, *, report_id: str) -> CCUReport:
+        """
+        Return one CCU diagnostic report in its public variant (openccu-loom ADR 0098).
+
+        ``report_id`` is the ``report_id`` of an open diagnosis in
+        :attr:`diagnoses`. The public variant replaces every identifier by a
+        salted token and carries no salt, so it may go into a diagnostics
+        download a user attaches to a public issue; the full variant is not
+        offered here for that reason. A report the daemon no longer holds
+        raises :class:`~openccu_loom_client.exceptions.LoomHttpError` with
+        status 404. aiohomematic has no reports.
+        """
+        return await self._client.diagnostics.get_ccu_report(report_id=report_id, variant=CCUReportVariant.public)
 
     @property
     def model(self) -> str:
@@ -1609,6 +1644,14 @@ class LoomCentralAdapter:
                 event_type=LoomConnectionStateChangedEvent, handler=self._on_connection_state_changed
             )
             self._refresh_group.subscribe(event_type=LoomAuthFailedEvent, handler=self._on_auth_failed)
+            # Diagnoses: subscribed before the first snapshot is read, so a
+            # change racing it waits for the snapshot and is applied on top.
+            # A reconnect re-reads the snapshot; broadcasts may have been lost.
+            self._refresh_group.subscribe(event_type=LoomDiagnosisChangedEvent, handler=self._diagnoses.on_changed)
+            self._refresh_group.subscribe(
+                event_type=LoomConnectionStateChangedEvent, handler=self._diagnoses.on_connection_state_changed
+            )
+            await self._diagnoses.sync()
             # What this central offers (backup, system update) changes when its
             # first bring-up resolves the system or the daemon's credential
             # gains or loses a scope. Keyed by central name, so another
@@ -1689,9 +1732,10 @@ class LoomCentralAdapter:
             await self._bootstrap_schedules()
             await self._bootstrap_combined_data_points()
             await self._emit_data_points_created()
-            # A re-bootstrap follows a lost replay, so an inbox push may have
-            # been lost with it.
+            # A re-bootstrap follows a lost replay, so an inbox push or a
+            # diagnosis change may have been lost with it.
             await self._held_devices.sync()
+            await self._diagnoses.sync()
         except Exception:
             _LOGGER.exception("central %s: rebuilding the compat model after a re-bootstrap failed", self._name)
 

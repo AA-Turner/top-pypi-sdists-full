@@ -1,9 +1,12 @@
 import ast
 import builtins
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from io import StringIO
+from pathlib import Path, PurePosixPath
 import re
 import tomllib
-from typing import TYPE_CHECKING, Final, final, override
+from typing import TYPE_CHECKING, Final, TypeGuard, final, override
 
 from sarj_python_lint._fixes import python_source_hash
 from sarj_python_lint.rule_base import (
@@ -26,7 +29,6 @@ from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-    from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
 
@@ -36,11 +38,20 @@ _MIN_DOCSTRING_PROMOTION_BODY: Final = 2
 _CODING_COOKIE_MAX_LINE: Final = 2
 _CODING_COOKIE_PROMOTED_INDEX: Final = 2
 _LOWER_BOUND_CLAUSE: Final = re.compile(r"^(>=|>|==|~=|===)\s*(\d+)\.(\d+)(?:\.(\d+|\*))?(\.\*)?$")
+_RUFF_TARGET: Final = re.compile(r"^py3(\d+)$")
 _CODING_COOKIE_RE: Final = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)")
 _BUILTIN_NAMES: Final = frozenset(dir(builtins))
 _ANNOTATION_INTROSPECTION_NAMES: Final = frozenset(
     {"__annotations__", "get_type_hints", "get_annotations", "annotationlib"}
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _Project:
+    root: Path
+    requires_py314: bool
+    older_targets: tuple[str, ...]
+
 
 _PYPROJECT_314 = '[project]\nname = "app"\nversion = "0.1.0"\nrequires-python = ">=3.14"\n'
 _BAD_EXAMPLE = """\
@@ -62,7 +73,7 @@ class NoFutureAnnotationsPy314(Rule):
     id = "no-future-annotations-py314"
     code = "SARJ714"
     documentation = RuleDocumentation(
-        default_level=Severity.WARNING,
+        default_level=Severity.ERROR,
         summary="Drop obsolete `from __future__ import annotations` in Python 3.14+ projects.",
         rationale=(
             "Python 3.14 implements PEP 649 deferred evaluation of annotations natively. Keeping "
@@ -85,14 +96,18 @@ class NoFutureAnnotationsPy314(Rule):
                 "Files without an enclosing `pyproject.toml`, or whose project supports Python <3.14 (such as "
                 "`>=3.10` through `>=3.13`), are not reported."
             ),
+            (
+                "Files that the project's `[tool.ruff] per-file-target-version` pins below `py314` are not reported; "
+                "patterns match paths relative to the `pyproject.toml` directory or the repository root."
+            ),
             "Tests, test-support modules, and generated files are excluded.",
             (
                 "Safe autofix removes only a standalone single-line `from __future__ import annotations` statement "
                 "without aliases, comments, or semicolon neighbors, and bails out when the module contains an "
                 "`if TYPE_CHECKING:` block, references `annotations`, `__annotations__`, `get_type_hints`, "
                 "`get_annotations`, or `annotationlib`, would promote a following string literal into `__doc__`, "
-                "or uses any annotation identifier that is not an unshadowed builtin or unconditionally bound at "
-                "module top-level on an earlier line."
+                "or uses any annotation identifier that is not an unshadowed builtin, an unshadowed enclosing PEP 695 "
+                "type parameter, or unconditionally bound at module top-level on an earlier line."
             ),
         ),
         examples={
@@ -118,7 +133,7 @@ class NoFutureAnnotationsPy314(Rule):
     description = documentation.summary
 
     def __init__(self) -> None:
-        self._dir_py314_cache: dict[Path, bool] = {}
+        self._projects: dict[Path, _Project | None] = {}
 
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
@@ -127,7 +142,7 @@ class NoFutureAnnotationsPy314(Rule):
             or context.tree is None
             or (future_node := _find_future_annotations(context.tree)) is None
             or context.suppressions.is_suppressed(future_node.lineno, self.code)
-            or not self._requires_py314(context.path.parent)
+            or not self._requires_py314(context.path)
         ):
             return []
         return [
@@ -140,18 +155,22 @@ class NoFutureAnnotationsPy314(Rule):
                     "Remove obsolete `from __future__ import annotations`: this project targets Python 3.14+ "
                     "(PEP 649 defers annotations natively)."
                 ),
-                severity=Severity.WARNING,
+                severity=Severity.ERROR,
                 fixes=_build_fix(future_node, context.tree, context),
             )
         ]
 
-    def _requires_py314(self, directory: Path) -> bool:
-        resolved = directory.resolve()
-        if (cached := self._dir_py314_cache.get(resolved)) is not None:
-            return cached
-        result = _directory_requires_py314(resolved)
-        self._dir_py314_cache[resolved] = result
-        return result
+    def _requires_py314(self, path: Path) -> bool:
+        resolved = path.resolve()
+        directory = resolved.parent
+        if directory not in self._projects:
+            self._projects[directory] = _nearest_project(directory)
+        project = self._projects[directory]
+        return (
+            project is not None
+            and project.requires_py314
+            and not any(_matches(resolved, pattern, project.root) for pattern in project.older_targets)
+        )
 
 
 def _should_skip_context(context: PythonFileContext) -> bool:
@@ -304,7 +323,11 @@ def _annotations_are_statically_bound(tree: ast.Module, context: PythonFileConte
     all_imported_names = _all_imported_names(context)
     for annotation in _iter_annotations(context):
         for node in walk_ast(annotation):
-            if not isinstance(node, ast.Name) or _is_unshadowed_builtin(node.id, context, all_imported_names):
+            if (
+                not isinstance(node, ast.Name)
+                or _is_unshadowed_builtin(node.id, context, all_imported_names)
+                or _is_bound_by_enclosing_type_param(node, context)
+            ):
                 continue
             bound_end_line = top_level_bindings.get(node.id)
             if (
@@ -379,6 +402,31 @@ def _all_imported_names(context: PythonFileContext) -> frozenset[str]:
             continue
         names.update(alias.asname or alias.name for alias in node.names if alias.name != "*")
     return frozenset(names)
+
+
+def _is_bound_by_enclosing_type_param(name_node: ast.Name, context: PythonFileContext) -> bool:
+    name = name_node.id
+    if name in _BUILTIN_NAMES:
+        return False
+    child: ast.AST = name_node
+    parent = context.parents.get(child)
+    while parent is not None:
+        match parent:
+            case ast.ClassDef():
+                if name in _direct_scope_bindings(parent.body):
+                    return False
+                if name in _type_param_names(parent):
+                    return True
+            case ast.FunctionDef() | ast.AsyncFunctionDef():
+                if child in parent.body and name in _function_local_bindings(parent):
+                    return False
+                if name in _type_param_names(parent):
+                    return True
+            case _:
+                pass
+        child = parent
+        parent = context.parents.get(child)
+    return False
 
 
 def _is_shadowed_in_enclosing_scope(name_node: ast.Name, context: PythonFileContext) -> bool:
@@ -459,26 +507,50 @@ def _delete_line_edit(lineno: int, physical_lines: Sequence[str]) -> TextEdit:
     return TextEdit(lineno, 1, lineno, len(line.encode("utf-8")) + 1, "")
 
 
-def _directory_requires_py314(directory: Path) -> bool:
+def _nearest_project(directory: Path) -> _Project | None:
     for candidate in (directory, *directory.parents):
         pyproject = candidate / "pyproject.toml"
         if pyproject.is_file():
-            return _pyproject_requires_py314(pyproject)
+            return _read_project(pyproject)
         if (candidate / ".git").exists():
-            return False
-    return False
+            return None
+    return None
 
 
-def _pyproject_requires_py314(pyproject: Path) -> bool:
+def _read_project(pyproject: Path) -> _Project | None:
     try:
-        parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        parsed: dict[str, object] = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
-        return False
+        return None
     match parsed:
         case {"project": {"requires-python": str() as spec}}:
-            return _specifier_requires_py314(spec)
+            requires_py314 = _specifier_requires_py314(spec)
         case _:
-            return False
+            requires_py314 = False
+    tool = parsed.get("tool")
+    ruff = tool.get("ruff") if _is_toml_table(tool) else None
+    targets = ruff.get("per-file-target-version") if _is_toml_table(ruff) else None
+    older = (
+        tuple(
+            pattern
+            for pattern, target in targets.items()
+            if isinstance(pattern, str)
+            and isinstance(target, str)
+            and (version := _RUFF_TARGET.match(target)) is not None
+            and int(version.group(1)) < _PY314_FLOOR[1]
+        )
+        if _is_toml_table(targets)
+        else ()
+    )
+    return _Project(root=pyproject.parent, requires_py314=requires_py314, older_targets=older)
+
+
+def _matches(path: Path, pattern: str, project_root: Path) -> bool:
+    bases = [project_root, *(parent for parent in project_root.parents if (parent / ".git").exists())]
+    relatives = [PurePosixPath(path.relative_to(base).as_posix()) for base in bases if path.is_relative_to(base)]
+    if "/" not in pattern:
+        return any(relative.name == pattern or relative.full_match(f"**/{pattern}") for relative in relatives)
+    return any(relative.full_match(pattern) or fnmatchcase(relative.as_posix(), pattern) for relative in relatives)
 
 
 def _specifier_requires_py314(spec: str) -> bool:
@@ -495,3 +567,7 @@ def _specifier_requires_py314(spec: str) -> bool:
         ):
             return True
     return False
+
+
+def _is_toml_table(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)

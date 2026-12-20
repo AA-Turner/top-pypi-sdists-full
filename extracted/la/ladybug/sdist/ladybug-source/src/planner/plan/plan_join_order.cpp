@@ -13,7 +13,9 @@
 #include "common/enums/table_type.h"
 #include "common/exception/runtime.h"
 #include "common/utils.h"
+#include "main/attached_database.h"
 #include "main/client_context.h"
+#include "main/database_manager.h"
 #include "planner/join_order/cost_model.h"
 #include "planner/join_order/join_plan_solver.h"
 #include "planner/join_order/join_tree_constructor.h"
@@ -23,8 +25,6 @@
 #include "planner/operator/scan/logical_query_primary_key_lookup.h"
 #include "planner/operator/scan/logical_scan_node_table.h"
 #include "planner/planner.h"
-#include "storage/storage_manager.h"
-#include "storage/table/node_table.h"
 #include "transaction/transaction.h"
 
 using namespace lbug::binder;
@@ -77,8 +77,11 @@ LogicalPlan Planner::planQueryGraphCollectionInNewContext(
 }
 
 static int32_t getConnectedQueryGraphIdx(const QueryGraphCollection& queryGraphCollection,
-    const QueryGraphPlanningInfo& info) {
+    const QueryGraphPlanningInfo& info, const std::vector<bool>& skipGraph) {
     for (auto i = 0u; i < queryGraphCollection.getNumQueryGraphs(); ++i) {
+        if (skipGraph[i]) {
+            continue;
+        }
         auto queryGraph = queryGraphCollection.getQueryGraph(i);
         for (auto& queryNode : queryGraph->getQueryNodes()) {
             if (info.containsCorrExpr(*queryNode->getInternalID())) {
@@ -93,21 +96,18 @@ LogicalPlan Planner::planQueryGraphCollection(const QueryGraphCollection& queryG
     const QueryGraphPlanningInfo& info) {
     DASSERT(queryGraphCollection.getNumQueryGraphs() > 0);
     auto& corrExprs = info.corrExprs;
-    int32_t queryGraphIdxToPlanExpressionsScan = -1;
-    if (info.subqueryType == SubqueryPlanningType::CORRELATED) {
-        // Pick a query graph to plan ExpressionsScan. If -1 is returned, we fall back to cross
-        // product.
-        queryGraphIdxToPlanExpressionsScan = getConnectedQueryGraphIdx(queryGraphCollection, info);
-    }
-    // First pass: determine which disconnected graphs contain only correlated nodes.
-    // These patterns reference already-bound variables without adding new constraints
-    // (e.g. `(n3)` in OPTIONAL MATCH where n3 is from the outer plan). Skipping them
-    // avoids a full node-table scan that would artificially multiply cardinality (#697).
+    // CORRELATED planning plans every query graph but the one that carries the ExpressionsScan in
+    // isolation, so a graph of only correlated nodes and no rels (e.g. `(n3)` in OPTIONAL MATCH
+    // where n3 is from the outer plan) would be a full node-table scan that multiplies cardinality
+    // (#697). Such graphs are skipped; the ExpressionsScan provides their nodes, so it is planned
+    // with a graph that is not skipped, or on its own. UNNEST_CORRELATED planning joins the plan
+    // back on every correlated node ID, so it needs these graphs planned.
     std::vector<bool> skipGraph(queryGraphCollection.getNumQueryGraphs(), false);
     bool anyNonSkipped = false;
     for (auto i = 0u; i < queryGraphCollection.getNumQueryGraphs(); ++i) {
         auto queryGraph = queryGraphCollection.getQueryGraph(i);
-        if (queryGraph->getNumQueryRels() == 0 && info.subqueryType != SubqueryPlanningType::NONE) {
+        if (queryGraph->getNumQueryRels() == 0 &&
+            info.subqueryType == SubqueryPlanningType::CORRELATED) {
             bool allNodesCorrelated = true;
             for (auto& node : queryGraph->getQueryNodes()) {
                 if (!info.containsCorrExpr(*node->getInternalID())) {
@@ -121,9 +121,17 @@ LogicalPlan Planner::planQueryGraphCollection(const QueryGraphCollection& queryG
             anyNonSkipped = true;
         }
     }
+    auto bareGraph = skipGraph;
     // If every graph would be skipped, preserve the first one to keep the plan valid.
     if (!anyNonSkipped && queryGraphCollection.getNumQueryGraphs() > 0) {
         skipGraph[0] = false;
+    }
+    // Pick a query graph to plan ExpressionsScan. If -1 is returned, we fall back to cross
+    // product.
+    int32_t queryGraphIdxToPlanExpressionsScan = -1;
+    if (info.subqueryType == SubqueryPlanningType::CORRELATED) {
+        queryGraphIdxToPlanExpressionsScan =
+            getConnectedQueryGraphIdx(queryGraphCollection, info, skipGraph);
     }
 
     std::unordered_set<uint32_t> evaluatedPredicatesIndices;
@@ -199,6 +207,20 @@ LogicalPlan Planner::planQueryGraphCollection(const QueryGraphCollection& queryG
     auto plan = planPerQueryGraph[0].copy();
     for (auto i = 1u; i < planPerQueryGraph.size(); ++i) {
         appendCrossProduct(plan, planPerQueryGraph[i], plan);
+    }
+    // In correlated planning the ExpressionsScan replays NULL outer nodes too, and the join back
+    // matches NULL keys, but a NULL node matches no pattern. A pattern that is one bare graph needs
+    // no filter: in OPTIONAL MATCH it adds nothing to the row and a path over a NULL node is NULL,
+    // EXISTS and COUNT already filter their outer nodes, and the binder rejects such a MERGE.
+    if (queryGraphCollection.getNumQueryGraphs() > 1) {
+        for (auto i = 0u; i < queryGraphCollection.getNumQueryGraphs(); ++i) {
+            if (!bareGraph[i]) {
+                continue;
+            }
+            for (auto& node : queryGraphCollection.getQueryGraph(i)->getQueryNodes()) {
+                appendNotNullFilter(node->getInternalID(), plan);
+            }
+        }
     }
     // Apply remaining predicates
     expression_vector remainingPredicates;
@@ -426,6 +448,21 @@ static ExtendDirection getExtendDirection(const binder::RelExpression& relExpres
     }
 }
 
+static bool isExtensionAttachedRel(const main::ClientContext* context, const RelExpression& rel) {
+    auto* dbManager = main::DatabaseManager::Get(*context);
+    for (auto* entry : rel.getEntries()) {
+        auto dbName = rel.getDbName(entry);
+        if (!dbName.empty()) {
+            auto* attachedDB = dbManager->getAttachedDatabase(dbName);
+            if (attachedDB != nullptr && attachedDB->getDBType() != ATTACHED_LBUG_DB_TYPE &&
+                attachedDB->ownsCatalog()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void Planner::planRelScan(uint32_t relPos, const QueryGraphPlanningInfo& info) {
     const auto rel = context.queryGraph->getQueryRel(relPos);
     auto newSubgraph = context.getEmptySubqueryGraph();
@@ -452,6 +489,7 @@ void Planner::planRelScan(uint32_t relPos, const QueryGraphPlanningInfo& info) {
             // Use PackedExtend for eligible single-rel seeds so the bound node group stays unflat.
             // tryPlanPackedINLJoin depends on this when attaching a second rel as a sibling.
             if (clientContext->getClientConfig()->enablePackedPathExtend &&
+                !isExtensionAttachedRel(clientContext, *rel) &&
                 rel->getRelType() == QueryRelType::NON_RECURSIVE &&
                 extendDirection != ExtendDirection::BOTH && predicates.empty()) {
                 appendPackedExtend(boundNode, nbrNode, rel, extendDirection,
@@ -488,6 +526,7 @@ void Planner::planRelScan(uint32_t relPos, const QueryGraphPlanningInfo& info) {
         // Use PackedExtend for eligible single-rel seeds so the bound node group stays unflat.
         // tryPlanPackedINLJoin depends on this when attaching a second rel as a sibling.
         if (clientContext->getClientConfig()->enablePackedPathExtend &&
+            !isExtensionAttachedRel(clientContext, *rel) &&
             rel->getRelType() == QueryRelType::NON_RECURSIVE &&
             extendDirection != ExtendDirection::BOTH && predicates.empty()) {
             appendPackedExtend(boundNode, nbrNode, rel, extendDirection,
@@ -807,7 +846,8 @@ bool Planner::tryPlanPackedINLJoin(const SubqueryGraph& subgraph,
     }
     DASSERT(relPos != UINT32_MAX);
     auto rel = context.queryGraph->getQueryRel(relPos);
-    if (rel->getRelType() != QueryRelType::NON_RECURSIVE) {
+    if (rel->getRelType() != QueryRelType::NON_RECURSIVE ||
+        isExtensionAttachedRel(clientContext, *rel)) {
         return false;
     }
     const auto& boundNode = joinNodes[0];
@@ -1055,9 +1095,21 @@ static void analyzeLookupOuterPlan(const LogicalOperator* op, const CardinalityE
     // appears as EXTEND / PACKED_EXTEND, which is handled above.
     // A nested lookup preserves row count up to inner-join drops, so reusing its
     // cardinality as an upper bound is conservative (it can only make us fire less).
+    case T::FILTER: {
+        // Selectivity estimates on large inputs can undercount actual rows by an order of
+        // magnitude (e.g. fixed fallback selectivities on range/multi-label filters). Discount
+        // the outer cardinality by the filter's estimated reduction (capped at 10x per filter)
+        // so we do not choose a contended point-lookup join when a small hash join is safer.
+        const auto childCard = op->getChild(0)->getCardinality();
+        const auto opCard = std::max<cardinality_t>(op->getCardinality(), 1);
+        if (childCard > common::DEFAULT_VECTOR_CAPACITY && childCard > opCard) {
+            analysis.uncertainty *= std::min<double>(10.0,
+                static_cast<double>(childCard) / static_cast<double>(opCard));
+        }
+        break;
+    }
     case T::QUERY_PRIMARY_KEY_LOOKUP:
     case T::SCAN_NODE_TABLE:
-    case T::FILTER:
     case T::PROJECTION:
     case T::FLATTEN:
     case T::ORDER_BY:
@@ -1114,9 +1166,7 @@ bool Planner::tryPlanLookupJoin(const SubqueryGraph& innerSubgraph, const Logica
     if (outerCard > PlannerKnobs::LOOKUP_JOIN_MAX_OUTER_CARDINALITY) {
         return false;
     }
-    auto* table =
-        storage::StorageManager::tryGetNativeNodeTable(*clientContext, *joinNode->getEntry(0));
-    if (table == nullptr || table->tryGetPrimaryKeyIndex() == nullptr) {
+    if (!hasUsablePrimaryKeyIndex(*joinNode)) {
         return false;
     }
     auto key = joinNode->getInternalID();
@@ -1162,6 +1212,9 @@ bool Planner::tryPlanLookupJoin(const SubqueryGraph& innerSubgraph, const Logica
     // All fetched properties must exist in the inner table; otherwise fall back to
     // the hash join (the mapper would assert on a missing column).
     {
+        if (joinNode->getNumEntries() != 1 || !joinNode->getDbName(joinNode->getEntry(0)).empty()) {
+            return false;
+        }
         auto* catalog = catalog::Catalog::Get(*clientContext);
         auto* tx = transaction::Transaction::Get(*clientContext);
         auto* tableEntry = catalog->getTableCatalogEntry(tx, tableID);

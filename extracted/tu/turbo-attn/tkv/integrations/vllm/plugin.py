@@ -13,7 +13,7 @@ from tkv.integrations.calibration_bootstrap import (
 )
 from tkv.integrations.vllm._adapter import boot_plan
 from tkv.integrations.vllm._impl_refusals import warn_ignored_flags
-from tkv.integrations.vllm.constants import BYPASS_CACHE_DTYPE, CODEC_CACHE_DTYPE
+from tkv.integrations.vllm.constants import BYPASS_CACHE_DTYPES, CODEC_CACHE_DTYPE
 
 try:
     from vllm.logger import init_logger as _init_logger
@@ -24,13 +24,15 @@ except Exception:
 
 
 def _adopt_bypass_cache_dtype(slot) -> None:
-    "Bind the bypass cache dtype to the declared native slot's cache dtype."
-    boot_plan().adapter.bind_cache_dtype(BYPASS_CACHE_DTYPE, slot.cache_dtype)
+    "Bind the bypass cache dtypes to the declared native slot's cache dtype."
+    adapter = boot_plan().adapter
+    for dtype_name in BYPASS_CACHE_DTYPES:
+        adapter.bind_cache_dtype(dtype_name, slot.cache_dtype)
 
 
 def _register_cache_dtype() -> None:
-    """Register ``"tkv"`` (packed codec bytes) and ``"tkv-bypass"`` (the
-    model's own KV) as valid ``--kv-cache-dtype`` values.
+    """Register ``"tkv"`` (packed codec bytes) and ``"tkv-bf16"`` /
+    ``"tkv-bypass"`` (the model's own KV) as valid ``--kv-cache-dtype`` values.
     """
     import torch
 
@@ -75,10 +77,55 @@ def _patch_hf_validate_local_paths() -> None:
 
 def _patch_attention_spec_per_layer() -> None:
     "Adopt layer identity for per-layer TKV KV-cache spec construction."
+    import dataclasses
+
     try:
         from vllm.model_executor.layers.attention.attention import Attention
     except Exception as e:  # pragma: no cover - engine without this module
-        logger.warning("TKV: cannot patch Attention.get_kv_cache_spec (%s)", e)
+        logger.warning("TKV: cannot patch Attention KV-cache spec hook (%s)", e)
+        return
+
+    def _adopt(self, spec):
+        from tkv.integrations.vllm.specs import adopt_layer_identity, to_tkv_spec
+
+        # An engine without the backend-declared spec class hands back the
+        # stock spec; the TKV backend's customize_spec is what packs it.
+        if (
+            getattr(self, "attn_backend", None) is not None
+            and getattr(self.attn_backend, "get_name", lambda: None)() == "TURBO_ATTN"
+        ):
+            spec = to_tkv_spec(spec)
+        return adopt_layer_identity(spec, getattr(self, "layer_name", None))
+
+    if hasattr(Attention, "get_kv_cache_config"):
+        orig = Attention.get_kv_cache_config
+        if getattr(orig, "_tkv_per_layer_spec", False):
+            return
+
+        def get_kv_cache_config(self, vllm_config):
+            cfg = orig(self, vllm_config)
+            if cfg is None:
+                return None
+            try:
+                spec = _adopt(self, cfg.spec)
+                return cfg if spec is cfg.spec else dataclasses.replace(cfg, spec=spec)
+            except Exception:
+                logger.exception(
+                    "TKV: per-layer spec adoption failed for %s; keeping max-bits spec",
+                    getattr(self, "layer_name", "?"),
+                )
+                return cfg
+
+        get_kv_cache_config._tkv_per_layer_spec = True
+        get_kv_cache_config.__wrapped__ = orig
+        Attention.get_kv_cache_config = get_kv_cache_config
+        logger.info(
+            "TKV: patched Attention.get_kv_cache_config for per-layer smart-mix slot sizing"
+        )
+        return
+
+    if not hasattr(Attention, "get_kv_cache_spec"):
+        logger.warning("TKV: Attention has neither get_kv_cache_config nor get_kv_cache_spec")
         return
 
     orig = Attention.get_kv_cache_spec
@@ -88,16 +135,7 @@ def _patch_attention_spec_per_layer() -> None:
     def get_kv_cache_spec(self, vllm_config):
         spec = orig(self, vllm_config)
         try:
-            from tkv.integrations.vllm.specs import adopt_layer_identity, to_tkv_spec
-
-            # An engine without the backend-declared spec class hands back the
-            # stock spec; the TKV backend's customize_spec is what packs it.
-            if (
-                getattr(self, "attn_backend", None) is not None
-                and getattr(self.attn_backend, "get_name", lambda: None)() == "TURBO_ATTN"
-            ):
-                spec = to_tkv_spec(spec)
-            return adopt_layer_identity(spec, getattr(self, "layer_name", None))
+            return _adopt(self, spec)
         except Exception:
             logger.exception(
                 "TKV: per-layer spec adoption failed for %s; keeping max-bits spec",

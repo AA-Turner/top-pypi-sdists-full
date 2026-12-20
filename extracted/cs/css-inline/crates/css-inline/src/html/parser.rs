@@ -1,7 +1,8 @@
 use super::{
     attributes::{should_ignore, Class},
     document::Document,
-    node::{ElementData, Node, NodeData, NodeId},
+    node::{ElementData, Node, NodeData, NodeId, Text},
+    templates::{self, TemplateDelimiters, Templates},
 };
 use html5ever::{
     expanded_name, local_name, ns,
@@ -23,38 +24,44 @@ pub(crate) enum InliningMode {
 }
 
 /// Parse input HTML into a document.
-pub(crate) fn parse_with_options(
-    html: &str,
+pub(crate) fn parse_with_options<'i>(
+    html: &'i str,
     preallocate_node_capacity: usize,
     mode: InliningMode,
-) -> Document {
+    delimiters: Option<&TemplateDelimiters>,
+) -> Document<'i> {
+    // Template code is parsed as placeholders, so the parser cannot move or escape it
+    let (input, templates) =
+        match delimiters.and_then(|delimiters| templates::mask(html, delimiters)) {
+            Some(masked) => (StrTendril::from(masked.html), Some(masked.templates)),
+            None => (StrTendril::from_slice(html), None),
+        };
     let sink = Sink {
-        document: RefCell::new(Document::with_capacity(
-            preallocate_node_capacity,
-            html.len(),
-        )),
+        document: RefCell::new(Document::with_capacity(html, preallocate_node_capacity)),
+        input: input.clone(),
+        templates,
     };
     let options = html5ever::ParseOpts::default();
     // The input is already a `str`, so it skips html5ever's UTF-8 decoder
     match mode {
-        InliningMode::Document => {
-            html5ever::parse_document(sink, options).one(StrTendril::from_slice(html))
-        }
+        InliningMode::Document => html5ever::parse_document(sink, options).one(input),
         InliningMode::Fragment => {
+            // A `<template>` context accepts every element a fragment may start with, such as
+            // `<tr>` or `<td>`, which other contexts drop.
             let mut document = html5ever::parse_fragment(
                 sink,
                 options,
-                QualName::new(None, ns!(html), local_name!("")),
+                QualName::new(None, ns!(html), local_name!("template")),
                 vec![],
                 false,
             )
-            .one(StrTendril::from_slice(html));
+            .one(input);
             let document_id = NodeId::document_id();
             let context_element_id = NodeId::new(
                 document_id
                     .get()
-                    // The first one is a node representing the "" element passed above, then the
-                    // second one is the "html" element.
+                    // The first one is a node representing the context element passed above, then
+                    // the second one is the "html" element.
                     .checked_add(2)
                     .expect("Document id is too small to overflow"),
             );
@@ -64,14 +71,88 @@ pub(crate) fn parse_with_options(
     }
 }
 
+/// Longest copied text that is still compared with the input to join it with the next chunk.
+/// The bound keeps the comparison cheap for text the parser rewrote, such as `\r\n` line breaks.
+const MAX_COPIED_PREFIX: usize = 64;
+
 /// Intermediary structure for parsing an HTML document.
 /// It takes care of creating and appending nodes to the document as the parsing progresses.
-struct Sink {
+struct Sink<'i> {
     /// An HTML document that is being parsed.
-    document: RefCell<Document>,
+    document: RefCell<Document<'i>>,
+    /// The parser's input. Text chunks are slices of it unless the parser rewrote them.
+    input: StrTendril,
+    /// Template blocks the input holds as placeholders.
+    templates: Option<Templates>,
 }
 
-impl Sink {
+impl<'i> Sink<'i> {
+    /// The input range holding `existing` followed by `text`, if both are written there in a row.
+    ///
+    /// The parser splits text at every line break, so joining ranges avoids copying the text.
+    fn input_range_after(&self, existing: &str, text: &str) -> Option<Text> {
+        let input = self.input.as_bytes();
+        // A slice of the input is already in place, so only the other side is compared
+        let start = if let Some(start) = self.offset_in_input(existing) {
+            let end = start.checked_add(existing.len())?;
+            if !input.get(end..)?.starts_with(text.as_bytes()) {
+                return None;
+            }
+            start
+        } else if existing.len() <= MAX_COPIED_PREFIX {
+            // Chunks of up to 8 bytes, such as a single line break, are stored outside the input,
+            // so a text node starting with short lines is a copy and is compared byte by byte
+            let start = self.offset_in_input(text)?.checked_sub(existing.len())?;
+            if !input[start..].starts_with(existing.as_bytes()) {
+                return None;
+            }
+            start
+        } else {
+            return None;
+        };
+        Some(Text::Input {
+            start: u32::try_from(start).ok()?,
+            len: u32::try_from(existing.len().checked_add(text.len())?).ok()?,
+        })
+    }
+
+    /// The text of a chunk, as an input range if the parser kept it as written.
+    fn text(&self, chunk: StrTendril) -> Text {
+        match self
+            .offset_in_input(&chunk)
+            .and_then(|start| u32::try_from(start).ok())
+        {
+            Some(start) => Text::Input {
+                start,
+                len: chunk.len32(),
+            },
+            None => Text::Owned(chunk),
+        }
+    }
+
+    /// Append a chunk to the text of an existing text node.
+    fn append_text(&self, existing: &mut Text, chunk: &StrTendril) {
+        let current = existing.as_str(&self.input);
+        if let Some(joined) = self.input_range_after(current, chunk) {
+            *existing = joined;
+            return;
+        }
+        match existing {
+            Text::Owned(text) => text.push_tendril(chunk),
+            Text::Input { .. } => {
+                let mut text = StrTendril::from_slice(current);
+                text.push_tendril(chunk);
+                *existing = Text::Owned(text);
+            }
+        }
+    }
+
+    /// Where `text` starts in the input, if it is a slice of it.
+    fn offset_in_input(&self, text: &str) -> Option<usize> {
+        let offset = (text.as_ptr() as usize).checked_sub(self.input.as_ptr() as usize)?;
+        (offset < self.input.len()).then_some(offset)
+    }
+
     /// Push a new node into the document.
     fn push_node(&self, data: NodeData) -> NodeId {
         self.document.borrow_mut().push_node(data)
@@ -95,7 +176,7 @@ impl Sink {
             }
         }
         let pushed = document.push_node(NodeData::Element {
-            element: ElementData::new(name, attributes),
+            element: Box::new(ElementData::new(name, attributes)),
             inlining_ignored,
         });
         debug_assert_eq!(pushed, node_id);
@@ -104,16 +185,13 @@ impl Sink {
         node_id
     }
 
-    fn push_text(&self, text: StrTendril) -> NodeId {
+    fn push_text(&self, chunk: StrTendril) -> NodeId {
+        let text = self.text(chunk);
         self.push_node(NodeData::Text { text })
     }
 
     fn push_comment(&self, text: StrTendril) -> NodeId {
         self.push_node(NodeData::Comment { text })
-    }
-
-    fn push_processing_instruction(&self, target: StrTendril, data: StrTendril) -> NodeId {
-        self.push_node(NodeData::ProcessingInstruction { target, data })
     }
 
     fn push_doctype(&self, name: StrTendril) -> NodeId {
@@ -123,8 +201,8 @@ impl Sink {
     /// Append a new node or text to the document.
     fn append_impl<P, A>(&self, child: NodeOrText<NodeId>, previous: P, append: A)
     where
-        P: FnOnce(&mut Document) -> Option<NodeId>,
-        A: FnOnce(&mut Document, NodeId),
+        P: FnOnce(&mut Document<'i>) -> Option<NodeId>,
+        A: FnOnce(&mut Document<'i>, NodeId),
     {
         let new_node = match child {
             NodeOrText::AppendText(text) => {
@@ -140,7 +218,7 @@ impl Sink {
                     ..
                 } = &mut self.document.borrow_mut()[id]
                 {
-                    existing.push_tendril(&text);
+                    self.append_text(existing, &text);
                     return;
                 }
                 self.push_text(text)
@@ -152,16 +230,24 @@ impl Sink {
     }
 }
 
-impl TreeSink for Sink {
+impl<'i> TreeSink for Sink<'i> {
     type Handle = NodeId;
-    type Output = Document;
+    type Output = Document<'i>;
     type ElemName<'a>
         = Ref<'a, QualName>
     where
         Self: 'a;
 
-    fn finish(self) -> Document {
-        self.document.into_inner()
+    fn finish(self) -> Document<'i> {
+        let mut document = self.document.into_inner();
+        // The node list outlives parsing, and its growth can leave half of it unused
+        document.nodes.shrink_to_fit();
+        // With template code masked, text ranges point into the masked input
+        if self.templates.is_some() {
+            document.masked_input = Some(self.input);
+        }
+        document.templates = self.templates;
+        document
     }
 
     fn parse_error(&self, _msg: Cow<'static, str>) {}
@@ -228,11 +314,20 @@ impl TreeSink for Sink {
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
+        if let Some(block) = self
+            .templates
+            .as_ref()
+            .and_then(|templates| templates.block(&text))
+        {
+            return self.push_node(NodeData::Template {
+                text: StrTendril::from_slice(block),
+            });
+        }
         self.push_comment(text)
     }
 
-    fn create_pi(&self, target: StrTendril, data: StrTendril) -> NodeId {
-        self.push_processing_instruction(target, data)
+    fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> NodeId {
+        unreachable!("HTML parsing never creates processing instructions")
     }
 
     /// Append a node as the last child of the given node.

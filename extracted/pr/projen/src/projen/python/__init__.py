@@ -1932,9 +1932,11 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "black": "black",
         "cibuildwheel": "cibuildwheel",
         "complexipy": "complexipy",
+        "coverage": "coverage",
         "dfc": "dfc",
         "docstring_format_checker": "docstringFormatChecker",
         "fastapi": "fastapi",
+        "flit": "flit",
         "hatch": "hatch",
         "inwards": "inwards",
         "maturin": "maturin",
@@ -1968,9 +1970,11 @@ class PyprojectTomlTool:
         black: typing.Any = None,
         cibuildwheel: typing.Any = None,
         complexipy: typing.Any = None,
+        coverage: typing.Any = None,
         dfc: typing.Any = None,
         docstring_format_checker: typing.Any = None,
         fastapi: typing.Any = None,
+        flit: typing.Any = None,
         hatch: typing.Any = None,
         inwards: typing.Any = None,
         maturin: typing.Any = None,
@@ -2003,9 +2007,11 @@ class PyprojectTomlTool:
         :param black: (experimental) The uncompromising Python code formatter.
         :param cibuildwheel: (experimental) Build Python wheels for all platforms.
         :param complexipy: (experimental) Measures how hard Python code is for humans to understand.
+        :param coverage: 
         :param dfc: (experimental) A CLI tool to check and validate Python docstring formatting and completeness.
         :param docstring_format_checker: (experimental) A CLI tool to check and validate Python docstring formatting and completeness.
         :param fastapi: (experimental) FastAPI web framework configuration.
+        :param flit: (experimental) Simple packaging tool for pure Python modules and packages.
         :param hatch: (experimental) Modern, extensible Python project management.
         :param inwards: (experimental) Architecture linter for Python: layers, bounded contexts and package shapes. https://sircypkowskyy.github.io/inwards/guides/configuration/
         :param maturin: (experimental) Build and publish crates with pyo3, cffi and uniffi bindings as well as rust binaries as python packages.
@@ -2039,9 +2045,11 @@ class PyprojectTomlTool:
             check_type(argname="argument black", value=black, expected_type=type_hints["black"])
             check_type(argname="argument cibuildwheel", value=cibuildwheel, expected_type=type_hints["cibuildwheel"])
             check_type(argname="argument complexipy", value=complexipy, expected_type=type_hints["complexipy"])
+            check_type(argname="argument coverage", value=coverage, expected_type=type_hints["coverage"])
             check_type(argname="argument dfc", value=dfc, expected_type=type_hints["dfc"])
             check_type(argname="argument docstring_format_checker", value=docstring_format_checker, expected_type=type_hints["docstring_format_checker"])
             check_type(argname="argument fastapi", value=fastapi, expected_type=type_hints["fastapi"])
+            check_type(argname="argument flit", value=flit, expected_type=type_hints["flit"])
             check_type(argname="argument hatch", value=hatch, expected_type=type_hints["hatch"])
             check_type(argname="argument inwards", value=inwards, expected_type=type_hints["inwards"])
             check_type(argname="argument maturin", value=maturin, expected_type=type_hints["maturin"])
@@ -2073,12 +2081,16 @@ class PyprojectTomlTool:
             self._values["cibuildwheel"] = cibuildwheel
         if complexipy is not None:
             self._values["complexipy"] = complexipy
+        if coverage is not None:
+            self._values["coverage"] = coverage
         if dfc is not None:
             self._values["dfc"] = dfc
         if docstring_format_checker is not None:
             self._values["docstring_format_checker"] = docstring_format_checker
         if fastapi is not None:
             self._values["fastapi"] = fastapi
+        if flit is not None:
+            self._values["flit"] = flit
         if hatch is not None:
             self._values["hatch"] = hatch
         if inwards is not None:
@@ -2159,6 +2171,15 @@ class PyprojectTomlTool:
         return typing.cast(typing.Any, result)
 
     @builtins.property
+    def coverage(self) -> typing.Any:
+        '''
+        :stability: experimental
+        :schema: PyprojectTomlTool#coverage
+        '''
+        result = self._values.get("coverage")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
     def dfc(self) -> typing.Any:
         '''(experimental) A CLI tool to check and validate Python docstring formatting and completeness.
 
@@ -2186,6 +2207,16 @@ class PyprojectTomlTool:
         :schema: PyprojectTomlTool#fastapi
         '''
         result = self._values.get("fastapi")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
+    def flit(self) -> typing.Any:
+        '''(experimental) Simple packaging tool for pure Python modules and packages.
+
+        :stability: experimental
+        :schema: PyprojectTomlTool#flit
+        '''
+        result = self._values.get("flit")
         return typing.cast(typing.Any, result)
 
     @builtins.property
@@ -6372,9 +6403,11 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     black: typing.Any = None,
     cibuildwheel: typing.Any = None,
     complexipy: typing.Any = None,
+    coverage: typing.Any = None,
     dfc: typing.Any = None,
     docstring_format_checker: typing.Any = None,
     fastapi: typing.Any = None,
+    flit: typing.Any = None,
     hatch: typing.Any = None,
     inwards: typing.Any = None,
     maturin: typing.Any = None,

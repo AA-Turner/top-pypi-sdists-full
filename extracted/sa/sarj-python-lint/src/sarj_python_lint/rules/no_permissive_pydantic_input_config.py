@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import ast
 from typing import TYPE_CHECKING, Final, final, override
 
@@ -20,7 +18,11 @@ from sarj_python_lint.rules._model_scope import (
     field_default,
     field_statements,
     has_default_factory,
+    module_config_constants,
+    parent_model_nodes,
+    parse_annotation,
     pydantic_models,
+    union_members,
 )
 from sarj_python_lint.rules._paths import is_test_path
 
@@ -33,6 +35,9 @@ if TYPE_CHECKING:
 
 
 _BODY_METHODS: Final = frozenset({"post", "put", "patch"})
+_FASTAPI_SOURCES: Final = frozenset({"fastapi", "fastapi.params"})
+_NON_BODY_MARKERS: Final = frozenset({"Cookie", "Depends", "File", "Form", "Header", "Path", "Query", "Security"})
+_BATCH_CONTAINERS: Final = frozenset({"list", "List", "Sequence", "tuple", "Tuple"})
 _PATH = "app/routes.py"
 _BAD = (
     "from fastapi import APIRouter\nfrom pydantic import BaseModel\n\nrouter = APIRouter()\n\n\n"
@@ -104,9 +109,10 @@ class NoPermissivePydanticInputConfig(Rule):
         if context.tree is None or context.generated or is_test_path(context.path) or "pydantic" not in context.source:
             return []
         models = pydantic_models(context)
+        module_configs = module_config_constants(context.tree)
         inputs = _input_models(context, models)
         findings = [
-            *_config_findings(context.tree, models),
+            *_config_findings(context.tree, models, module_configs),
             *(
                 (
                     model.node,
@@ -116,7 +122,7 @@ class NoPermissivePydanticInputConfig(Rule):
                     ),
                 )
                 for name, model in models.items()
-                if name in inputs and _ignores_extra(model, models)
+                if name in inputs and _ignores_extra(model, models, module_configs)
             ),
         ]
         return [
@@ -126,16 +132,20 @@ class NoPermissivePydanticInputConfig(Rule):
         ]
 
 
-def _config_findings(tree: ast.Module, models: Mapping[str, ModelClass]) -> Iterator[tuple[ast.expr | ast.stmt, str]]:
+def _config_findings(
+    tree: ast.Module,
+    models: Mapping[str, ModelClass],
+    module_configs: Mapping[str, ast.expr],
+) -> Iterator[tuple[ast.expr | ast.stmt, str]]:
     for declaration in tree.body:
         if not isinstance(declaration, ast.ClassDef):
             continue
         model = models.get(declaration.name)
-        config = config_entries(declaration, {})
+        config = config_entries(declaration, {}, module_configs=module_configs)
         enum_values = config.get("use_enum_values")
         if model is not None and _true(enum_values):
             yield (
-                config["use_enum_values"],
+                _config_finding_node(declaration, config["use_enum_values"]),
                 (
                     f"`{declaration.name}` sets `use_enum_values=True`, which stores enum fields as plain strings; keep "
                     "the members and dump with `mode='json'` at the wire."
@@ -144,12 +154,17 @@ def _config_findings(tree: ast.Module, models: Mapping[str, ModelClass]) -> Iter
         settings = (model is not None and model.settings) or _settings_config(declaration)
         if settings and _text(config.get("extra")) == "allow":
             yield (
-                config["extra"],
+                _config_finding_node(declaration, config["extra"]),
                 (
                     f"`{declaration.name}` is settings with `extra='allow'`, so every unrelated environment or dotenv "
                     "key is kept on it; use `extra='ignore'`."
                 ),
             )
+
+
+def _config_finding_node(declaration: ast.ClassDef, value: ast.expr) -> ast.expr | ast.stmt:
+    end_line = declaration.end_lineno or declaration.lineno
+    return value if declaration.lineno <= value.lineno <= end_line else declaration
 
 
 def _settings_config(declaration: ast.ClassDef) -> bool:
@@ -161,18 +176,26 @@ def _settings_config(declaration: ast.ClassDef) -> bool:
     )
 
 
-def _ignores_extra(model: ModelClass, models: Mapping[str, ModelClass]) -> bool:
-    entries = config_entries(model.node, models)
+def _ignores_extra(
+    model: ModelClass,
+    models: Mapping[str, ModelClass],
+    module_configs: Mapping[str, ast.expr],
+) -> bool:
+    entries = config_entries(model.node, models, module_configs=module_configs)
     if model.settings or SPREAD in entries or not _resolved(model.node, models):
         return False
     return ("extra" not in entries or _text(entries["extra"]) == "ignore") and _defaulted(model.node, models)
 
 
 def _resolved(model: ast.ClassDef, models: Mapping[str, ModelClass]) -> bool:
-    return all(
-        (isinstance(base, ast.Name) and base.id in models) or terminal_name(base) in {"BaseModel", "BaseSettings"}
-        for base in model.bases
-    )
+    for written_base in model.bases:
+        base = written_base.value if isinstance(written_base, ast.Subscript) else written_base
+        if not (
+            (isinstance(base, ast.Name) and base.id in models)
+            or terminal_name(base) in {"BaseModel", "BaseSettings", "Generic"}
+        ):
+            return False
+    return True
 
 
 def _defaulted(model: ast.ClassDef, models: Mapping[str, ModelClass]) -> bool:
@@ -187,9 +210,7 @@ def _defaulted(model: ast.ClassDef, models: Mapping[str, ModelClass]) -> bool:
             for field in field_statements(current)
         ):
             return True
-        pending.extend(
-            models[base.id].node for base in current.bases if isinstance(base, ast.Name) and base.id in models
-        )
+        pending.extend(reversed(tuple(parent_model_nodes(current, models))))
     return False
 
 
@@ -201,39 +222,96 @@ def _route_bodies(context: PythonFileContext) -> Iterator[str]:
     for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
         if not any(route.method in _BODY_METHODS for route in context.fastapi.routes(function)):
             continue
-        for argument in (*function.args.args, *function.args.kwonlyargs):
-            body = _body_annotation(argument.annotation)
-            if body is not None:
-                yield body
-
-
-def _body_annotation(annotation: ast.expr | None) -> str | None:
-    match annotation:
-        case ast.Name(id=name):
-            return name
-        case ast.Subscript(value=wrapper, slice=ast.Tuple(elts=[ast.Name(id=name), ast.Call(func=marker)])) if (
-            terminal_name(wrapper) == "Annotated" and terminal_name(marker) == "Body"
+        positional = [*function.args.posonlyargs, *function.args.args]
+        defaults = (None,) * (len(positional) - len(function.args.defaults)) + tuple(function.args.defaults)
+        for argument, default in (
+            *zip(positional, defaults, strict=True),
+            *zip(function.args.kwonlyargs, function.args.kw_defaults, strict=True),
         ):
-            return name
-        case _:
-            return None
+            if default is not None and _is_non_body_marker(default, context):
+                continue
+            if argument.annotation is not None:
+                yield from _body_annotations(argument.annotation, context)
+
+
+def _body_annotations(annotation: ast.expr, context: PythonFileContext) -> Iterator[str]:
+    pending: list[ast.expr] = [annotation]
+    while pending:
+        current = parse_annotation(pending.pop())
+        match current:
+            case ast.Name(id=name):
+                yield name
+            case ast.BinOp(op=ast.BitOr()):
+                pending.extend(union_members(current))
+            case ast.Subscript(value=wrapper, slice=inner):
+                pending.extend(_unwrap_body_subscript(current, wrapper, inner, context))
+            case _:
+                continue
+
+
+def _unwrap_body_subscript(
+    node: ast.Subscript, wrapper: ast.expr, inner: ast.expr, context: PythonFileContext
+) -> tuple[ast.expr, ...]:
+    name = terminal_name(wrapper)
+    if name in {"Optional", "Union"}:
+        return tuple(union_members(node))
+    if name == "Annotated":
+        match inner:
+            case ast.Tuple(elts=[target, *metadata]) if not any(
+                _is_non_body_marker(item, context) for item in metadata
+            ):
+                return (target,)
+            case _:
+                return ()
+    if name in _BATCH_CONTAINERS:
+        match inner:
+            case ast.Tuple(elts=[element, ast.Constant(value=tail)]) if tail is Ellipsis:
+                return (element,)
+            case ast.Tuple():
+                return ()
+            case _:
+                return (inner,)
+    return ()
+
+
+def _is_non_body_marker(node: ast.expr, context: PythonFileContext) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    return (
+        terminal_name(node.func) in _NON_BODY_MARKERS
+        or context.imports.resolved_symbol(node.func, sources=_FASTAPI_SOURCES) in _NON_BODY_MARKERS
+    )
 
 
 def _tool_schemas(context: PythonFileContext) -> Iterator[str]:
     for call in context.nodes(ast.Call):
-        match call:
-            case ast.Call(func=func, args=[ast.Name(id=name), *_]) if terminal_name(func) == "pydantic_function_tool":
+        if terminal_name(call.func) == "pydantic_function_tool":
+            yield from _pydantic_function_tool_models(call)
+            continue
+        for keyword in call.keywords:
+            match keyword:
+                case ast.keyword(
+                    arg="parameters",
+                    value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr="model_json_schema")),
+                ):
+                    yield name
+                case _:
+                    continue
+
+
+def _pydantic_function_tool_models(call: ast.Call) -> Iterator[str]:
+    match call.args:
+        case [ast.Name(id=name), *_]:
+            yield name
+            return
+        case _:
+            pass
+    for keyword in call.keywords:
+        match keyword:
+            case ast.keyword(arg="model", value=ast.Name(id=name)):
                 yield name
-            case ast.Call(keywords=keywords):
-                for keyword in keywords:
-                    match keyword:
-                        case ast.keyword(
-                            arg="parameters",
-                            value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr="model_json_schema")),
-                        ):
-                            yield name
-                        case _:
-                            continue
+            case _:
+                continue
 
 
 def _text(node: ast.expr | None) -> str | None:

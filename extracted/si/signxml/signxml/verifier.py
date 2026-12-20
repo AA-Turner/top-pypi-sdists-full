@@ -9,18 +9,19 @@ from warnings import warn
 
 import cryptography.exceptions
 from cryptography import x509
-from cryptography.hazmat.primitives.asymmetric import dsa, ec, rsa, utils
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa, utils
 from cryptography.hazmat.primitives.asymmetric.padding import MGF1, PSS, AsymmetricPadding, PKCS1v15
 from cryptography.hazmat.primitives.hmac import HMAC
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_der_public_key
 from lxml import etree
 
-from ._mldsa import _MLDSAPublicKey, _public_key_types, _validate_signature_context
+from ._signature_keys import _MessagePublicKey, _public_key_types, _validate_signature_context
 from .algorithms import (
     CanonicalizationMethod,
     DigestAlgorithm,
     SignatureConstructionMethod,
     SignatureMethod,
+    _sha1_algorithms,
     digest_algorithm_implementations,
 )
 from .exceptions import InvalidCertificate, InvalidDigest, InvalidInput, InvalidSignature, SignXMLException
@@ -68,14 +69,14 @@ class SignatureConfiguration:
     If set to a non-integer, any number of references is accepted (otherwise a mismatch raises an error).
     """
 
-    signature_methods: frozenset[SignatureMethod] = frozenset(sm for sm in SignatureMethod if "SHA1" not in sm.name)
+    signature_methods: frozenset[SignatureMethod] = frozenset(SignatureMethod).difference(_sha1_algorithms)
     """
     Set of acceptable signature methods (signature algorithms). Any signature generated using an algorithm not listed
     here will fail verification. It is recommended that you restrict this set to only methods expected to be used in
     signatures handled by your application.
     """
 
-    digest_algorithms: frozenset[DigestAlgorithm] = frozenset(da for da in DigestAlgorithm if "SHA1" not in da.name)
+    digest_algorithms: frozenset[DigestAlgorithm] = frozenset(DigestAlgorithm).difference(_sha1_algorithms)
     """
     Set of acceptable digest algorithms. Any signature or reference transform generated using an algorithm not listed
     here will cause verification to fail. It is recommended that you restrict this set to only methods expected to be
@@ -162,7 +163,7 @@ class XMLVerifier(XMLSignatureProcessor):
         key_value: etree._Element | None = None,
         der_encoded_key_value: etree._Element | None = None,
         signing_certificate: x509.Certificate | None = None,
-    ) -> tuple[bytes, bytes | dsa.DSAPublicKey | rsa.RSAPublicKey | ec.EllipticCurvePublicKey | _MLDSAPublicKey]:
+    ) -> tuple[bytes, bytes | dsa.DSAPublicKey | rsa.RSAPublicKey | ec.EllipticCurvePublicKey | _MessagePublicKey]:
         if der_encoded_key_value is not None:
             assert der_encoded_key_value.text is not None
             key = load_der_public_key(b64decode(der_encoded_key_value.text))
@@ -174,11 +175,14 @@ class XMLVerifier(XMLSignatureProcessor):
         expected_key_type = _public_key_types.get(signature_alg)
         if expected_key_type is not None:
             if key_value is not None or not isinstance(key, expected_key_type):
-                raise InvalidInput(f"Signature method {signature_alg.name} requires a matching ML-DSA public key")
+                raise InvalidInput(f"Signature method {signature_alg.name} requires a matching public key")
             try:
-                key.verify(raw_signature, signed_info_c14n, signature_context)
+                if isinstance(key, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+                    key.verify(raw_signature, signed_info_c14n)
+                else:
+                    key.verify(raw_signature, signed_info_c14n, signature_context)
             except cryptography.exceptions.InvalidSignature as exc:
-                raise InvalidSignature("ML-DSA signature mismatch") from exc
+                raise InvalidSignature(f"{signature_alg.name} signature mismatch") from exc
             return signed_info_c14n, key
 
         digest_alg_impl = digest_algorithm_implementations[signature_alg]()
@@ -565,7 +569,8 @@ class XMLVerifier(XMLSignatureProcessor):
         signature_ref = self._get_signature(root)
 
         # We could do a deep copy here, but it wouldn't preserve root level namespaces
-        signature = self._fromstring(self._tostring(signature_ref))
+        # A signature's tail belongs to the signed document, outside the signature.
+        signature = self._fromstring(self._tostring(signature_ref, with_tail=False))
 
         if validate_schema:
             self.validate_schema(signature)
@@ -576,7 +581,8 @@ class XMLVerifier(XMLSignatureProcessor):
         inclusive_ns_prefixes = self._get_inclusive_ns_prefixes(c14n_method)
         signature_method = self._find(signed_info, "SignatureMethod")
         signature_value = self._find(signature, "SignatureValue")
-        signature_alg = SignatureMethod(signature_method.get("Algorithm"))
+        method_uri = signature_method.get("Algorithm")
+        signature_alg = self._signature_method_aliases.get(method_uri) or SignatureMethod(method_uri)
         self.check_signature_alg_expected(signature_alg)
         signature_context = self._get_signature_context(signature_method, signature_alg)
         hmac_output_lengths = self._findall(signature_method, "HMACOutputLength")
@@ -780,7 +786,7 @@ class XMLVerifier(XMLSignatureProcessor):
 
     def _check_key_value_matches_cert_public_key(self, key_value, public_key, signature_alg: SignatureMethod):
         if signature_alg in _public_key_types:
-            # ML-DSA public keys use dsig11:DEREncodedKeyValue.
+            # EdDSA and ML-DSA public keys use dsig11:DEREncodedKeyValue.
             return False
         if signature_alg.name.startswith("ECDSA_") and isinstance(public_key, ec.EllipticCurvePublicKey):
             ec_key_value = self._find(key_value, "dsig11:ECKeyValue")

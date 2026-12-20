@@ -4396,10 +4396,8 @@ async def lifespan(app: FastAPI):
             ledger=finance_ledger,
             merchants=merchant_resolver,
             activity_logger=activity_logger,
-            # Cleanup phase (2026-08-14): settled leftovers removed, no-row
-            # content-hash duplicates archived to rejected/ then removed —
-            # pending/ holds only true drafts. Strays beyond max_drafts
-            # clear over successive boots.
+            # Only settled working copies can be cleaned. A no-row duplicate
+            # remains in pending/ until the owner approves that exact draft.
             writer=writer,
             paths=vault_paths,
         )

@@ -11,6 +11,7 @@ import torch
 from tkv.config import (
     refuse_unknown_tkv_envs,
     resolve_engine,
+    should_use_triton_engine,
     tkv_flags,
 )
 from tkv.runtime.attention import TKVCore
@@ -41,8 +42,6 @@ def build_tkv_core(
     ``rel_bias_form`` is the relative-bias form the layer's verify and decode launches carry
     (:func:`tkv.rel_bias.rel_bias_form`); ``verify_width``, an object whose ``mtp_block_m`` is the
     step's verify width, when the engine publishes it per step."""
-    from tkv.runtime.attend.decode_attend import DecodeAttend
-
     # ONE rule for TKV_* env: a name that is not a flag in the registry
     # (tkv/config.py) is refused, by name. Self-maintaining -- deleting a
     # flag refuses it from then on -- and it catches the misspelling an
@@ -52,6 +51,38 @@ def build_tkv_core(
     # ── Engine selection (env, resolved once per layer) ──────────────
     engine = resolve_engine()
     bypass_enabled = tkv_flags().first_chunk_raw
+
+    if should_use_triton_engine(device):
+        from tkv.runtime.attend.triton_attend import TritonDecodeAttend, TritonPrefillAttend
+
+        decode_attend = TritonDecodeAttend(impl_or_adapter)
+        prefill_attend = TritonPrefillAttend(impl_or_adapter)
+        return TKVCore(
+            ops=ops,
+            head_size=head_size,
+            num_kv_heads=num_kv_heads,
+            num_heads=num_heads,
+            k_bits=k_bits,
+            v_bits=v_bits,
+            layout_offsets=layout_offsets,
+            decode_attend=decode_attend,
+            prefill_attend=prefill_attend,
+            mtp_attend=None,
+            device=device,
+            scale=scale,
+            d_pad=d_pad,
+            sliding_window=sliding_window,
+            bypass_enabled=bypass_enabled,
+            kv_sharing_owner=kv_sharing_owner,
+            mtp_enabled=mtp_enabled,
+            mtp_block_m=mtp_block_m,
+            engine_name="triton",
+            engine=engine or "triton",
+            rel_bias_form=rel_bias_form,
+            verify_width=verify_width,
+        )
+
+    from tkv.runtime.attend.decode_attend import DecodeAttend
 
     # ── Attend kernels ───────────────────────────────────────────────
     # Decode kernel: the inline-dequant split-K codec kernel

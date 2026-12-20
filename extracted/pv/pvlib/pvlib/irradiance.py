@@ -295,7 +295,7 @@ def get_total_irradiance(surface_tilt, surface_azimuth,
         * klucher
         * haydavies
         * reindl
-        * king
+        * king (deprecated)
         * perez
         * perez-driesse
 
@@ -328,7 +328,7 @@ def get_total_irradiance(surface_tilt, surface_azimuth,
         the list of accepted values.
     model : str, default 'isotropic'
         Irradiance model. Can be one of ``'isotropic'``, ``'klucher'``,
-        ``'haydavies'``, ``'reindl'``, ``'king'``, ``'perez'``,
+        ``'haydavies'``, ``'reindl'``, ``'king'`` (deprecated), ``'perez'``,
         ``'perez-driesse'``.
     model_perez : str, default 'allsitescomposite1990'
         Used only if ``model='perez'``. See :py:func:`~pvlib.irradiance.perez`.
@@ -387,7 +387,7 @@ def get_sky_diffuse(surface_tilt, surface_azimuth,
         * klucher
         * haydavies
         * reindl
-        * king
+        * king (deprecated)
         * perez
         * perez-driesse
 
@@ -415,7 +415,7 @@ def get_sky_diffuse(surface_tilt, surface_azimuth,
         See :term:`airmass_relative`. [unitless]
     model : str, default 'isotropic'
         Irradiance model. Can be one of ``'isotropic'``, ``'klucher'``,
-        ``'haydavies'``, ``'reindl'``, ``'king'``, ``'perez'``,
+        ``'haydavies'``, ``'reindl'``, ``'king'`` (deprecated), ``'perez'``,
         ``'perez-driesse'``.
     model_perez : str, default 'allsitescomposite1990'
         Used only if ``model='perez'``. See :py:func:`~pvlib.irradiance.perez`.
@@ -796,9 +796,9 @@ def klucher(surface_tilt, surface_azimuth, dhi, ghi, solar_zenith,
                             solar_zenith, solar_azimuth)
     cos_tt = np.maximum(cos_tt, 0)  # GH 526
 
-    # silence warning from 0 / 0
+    # np.divide: a Python-scalar 0 / 0 would raise ZeroDivisionError
     with np.errstate(invalid='ignore'):
-        F = 1 - ((dhi / ghi) ** 2)
+        F = 1 - (np.divide(dhi, ghi) ** 2)
 
     try:
         # fails with single point input
@@ -1937,7 +1937,7 @@ def disc(ghi, solar_zenith, datetime_or_doy, pressure=101325,
 
     datetime_or_doy : int, float, array, pd.DatetimeIndex
         Day of year or array of days of year e.g.
-        pd.DatetimeIndex.dayofyear, or pd.DatetimeIndex.
+        pd.DatetimeIndex.day_of_year, or pd.DatetimeIndex.
 
     pressure : numeric or None, default 101325
         Site pressure. See :term:`pressure`. [Pa]
@@ -2147,6 +2147,11 @@ def dirint(ghi, solar_zenith, times, pressure=101325., use_delta_kt_prime=True,
     # Perez eqn 5
     dni = disc_out['dni'] * dirint_coeffs
 
+    # dirint_coeffs is NaN where kt_prime is undefined (e.g. at night), so
+    # reapply the max_zenith cutoff from disc. Missing ghi stays NaN.
+    night = np.asarray(solar_zenith) > max_zenith
+    dni[night & np.asarray(pd.notna(ghi))] = 0
+
     return dni
 
 
@@ -2196,6 +2201,8 @@ def _temp_dew_dirint(temp_dew, times):
     if temp_dew is not None:
         # Perez eqn 4
         w = pd.Series(np.exp(0.07 * temp_dew - 0.075), index=times)
+        # missing temp_dew values use the dew point unavailable bin
+        w = w.fillna(-1)
     else:
         # do not change unless also modifying _dirint_bins
         w = pd.Series(-1, index=times)
@@ -2393,7 +2400,10 @@ def dirindex(ghi, ghi_clear, dni_clear, zenith, times, pressure=101325.,
                                  min_cos_zenith=min_cos_zenith,
                                  max_zenith=max_zenith)
 
-    dni_dirindex = dni_clear * dni_dirint / dni_dirint_clearsky
+    ratio = dni_dirint / dni_dirint_clearsky
+    # dni_dirint <= dni_dirint_clearsky, so 0/0 is 0 (e.g. at night)
+    ratio[(dni_dirint == 0) & (dni_dirint_clearsky == 0)] = 0.
+    dni_dirindex = dni_clear * ratio
 
     dni_dirindex[dni_dirindex < 0] = 0.
 
@@ -2765,7 +2775,7 @@ def erbs(ghi, zenith, datetime_or_doy, min_cos_zenith=0.065, max_zenith=87):
         :term:`solar_zenith`. [°]
     datetime_or_doy : int, float, array, pd.DatetimeIndex
         Day of year or array of days of year e.g.
-        pd.DatetimeIndex.dayofyear, or pd.DatetimeIndex.
+        pd.DatetimeIndex.day_of_year, or pd.DatetimeIndex.
     min_cos_zenith : numeric, default 0.065
         Minimum value of cos(zenith) to allow when calculating global
         clearness index `kt`. Equivalent to zenith = 86.273°.
@@ -2865,7 +2875,7 @@ def erbs_driesse(ghi, zenith, datetime_or_doy=None, dni_extra=None,
 
     datetime_or_doy : int, float, array or pd.DatetimeIndex, optional
         Day of year or array of days of year e.g.
-        pd.DatetimeIndex.dayofyear, or pd.DatetimeIndex.
+        pd.DatetimeIndex.day_of_year, or pd.DatetimeIndex.
         Either ``datetime_or_doy`` or ``dni_extra`` must be provided.
 
     dni_extra : numeric, optional
@@ -2992,7 +3002,7 @@ def orgill_hollands(ghi, zenith, datetime_or_doy, dni_extra=None,
 
     datetime_or_doy : int, float, array or pd.DatetimeIndex, optional
         Day of year or array of days of year e.g.
-        pd.DatetimeIndex.dayofyear, or pd.DatetimeIndex.
+        pd.DatetimeIndex.day_of_year, or pd.DatetimeIndex.
         Either ``datetime_or_doy`` or ``dni_extra`` must be provided.
 
     dni_extra : numeric, optional
@@ -3093,7 +3103,7 @@ def boland(ghi, solar_zenith, datetime_or_doy, a_coeff=8.645, b_coeff=0.613,
         :term:`solar_zenith`. [°]
 
     datetime_or_doy : numeric or pd.DatetimeIndex.
-        Day of year or array of days of year e.g. pd.DatetimeIndex.dayofyear,
+        Day of year or array of days of year e.g. pd.DatetimeIndex.day_of_year,
         or pd.DatetimeIndex.
 
     a_coeff : float, default 8.645
@@ -3897,7 +3907,7 @@ def louche(ghi, solar_zenith, datetime_or_doy, max_zenith=90):
 
     datetime_or_doy : numeric, pandas.DatetimeIndex
         Day of year or array of days of year e.g.
-        pd.DatetimeIndex.dayofyear, or pd.DatetimeIndex.
+        pd.DatetimeIndex.day_of_year, or pd.DatetimeIndex.
 
     Returns
     -------

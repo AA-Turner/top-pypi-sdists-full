@@ -1,14 +1,16 @@
 """WebVTT module."""
 
+__all__ = ['WebVTT']
+
 import codecs
 import copy
 import datetime
+import fractions
 import os
 import io
 import typing
-import warnings
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 
 from . import _vtt, _utils
 from . import _srt
@@ -21,8 +23,6 @@ from .models import (
     Timestamp,
     ValidationIssue,
     _ASCII_WHITESPACE,
-    _FrameRate,
-    _Position,
     _offset_in_milliseconds,
     _optional_timestamp,
     _retime_captions,
@@ -31,7 +31,7 @@ from .models import (
     )
 from .errors import MissingFilenameError
 
-DEFAULT_ENCODING = 'utf-8'
+_DEFAULT_ENCODING = 'utf-8'
 
 _T = typing.TypeVar('_T')
 
@@ -61,7 +61,6 @@ class WebVTT:
             self,
             # NoReturn, so type checkers report positional arguments too
             *args: typing.NoReturn,
-            file: str | None = None,
             captions: list[Caption] | None = None,
             styles: list[Style] | None = None,
             header_comments: list[str] | None = None,
@@ -84,7 +83,6 @@ class WebVTT:
         The lists are kept as the attributes, not copied, so changes to a
         list after creating the instance show in it.
 
-        :param file: DEPRECATED, set the ``file`` attribute instead
         :param captions: the list of captions
         :param styles: the list of styles
         :param header_comments: list of comments for the start of the file
@@ -106,17 +104,7 @@ class WebVTT:
                 'captions from a file'
                 )
 
-        if file is not None:
-            warnings.warn(
-                f'The file argument of {self.__class__.__name__}() is '
-                'deprecated, use webvtt.read() to read captions from a file '
-                'and set the file attribute, or pass the output to save(), '
-                'to choose where they are saved',
-                DeprecationWarning,
-                stacklevel=2
-                )
-
-        self.file = file
+        self.file: str | None = None
         self.captions = _list_or_new(captions)
         self.styles = _list_or_new(styles)
         self.header_comments = _list_or_new(header_comments)
@@ -126,7 +114,7 @@ class WebVTT:
         self.regions = _list_or_new(regions)
         self.parse_issues: list[ParseIssue] = []
         self._has_bom = False
-        self.encoding = DEFAULT_ENCODING
+        self.encoding = _DEFAULT_ENCODING
         # the encoding given to read SRT, which save_as_srt keeps
         self._srt_encoding: str | None = None
 
@@ -177,7 +165,7 @@ class WebVTT:
     @classmethod
     def read(
             cls,
-            file: _utils._Path,
+            file: str | os.PathLike[str],
             encoding: str | None = None,
             strict: bool = False,
             errors: str | None = 'strict'
@@ -205,29 +193,6 @@ class WebVTT:
         :raises LookupError: if the errors handler is not known
         """
         return cls._from_file(file, 'vtt', encoding, errors, strict)
-
-    @classmethod
-    def read_buffer(
-            cls,
-            buffer: Iterator[str]
-            ) -> 'WebVTT':
-        """
-        Read WebVTT captions from a file-like object.
-
-        This method is DEPRECATED. Use from_buffer instead.
-
-        Such file-like object may be the return of an io.open call,
-        io.StringIO object, tempfile.TemporaryFile object, etc.
-
-        :param buffer: the file-like object to read captions from
-        :returns: a `WebVTT` instance
-        """
-        warnings.warn(
-            'Deprecated: use from_buffer instead.',
-            DeprecationWarning,
-            stacklevel=2
-            )
-        return cls.from_buffer(buffer)
 
     @classmethod
     def from_buffer(
@@ -375,7 +340,7 @@ class WebVTT:
     @classmethod
     def from_srt(
             cls,
-            file: _utils._Path,
+            file: str | os.PathLike[str],
             encoding: str | None = None,
             errors: str | None = 'strict'
             ) -> 'WebVTT':
@@ -403,7 +368,7 @@ class WebVTT:
     @classmethod
     def from_sbv(
             cls,
-            file: _utils._Path,
+            file: str | os.PathLike[str],
             encoding: str | None = None,
             errors: str | None = 'strict'
             ) -> 'WebVTT':
@@ -440,23 +405,23 @@ class WebVTT:
         """
         Read captions from a file, keeping its Byte Order Mark.
 
+        The file is read in binary, so `from_buffer` decodes it with the
+        encoding of its Byte Order Mark, if any, which saving keeps.
+
         :param file: the file path
         :param format: the format of the file (vtt, srt or sbv)
         :param encoding: encoding of a file without a Byte Order Mark
         :param errors: how decoding errors are handled
         :param strict: raise an error on blocks that are not valid WebVTT
         :returns: a `WebVTT` instance
+
+        :raises LookupError: if the errors handler is not known, before the
+            file is opened
         """
-        with _utils.FileWrapper.open(
-                file, encoding=encoding, errors=errors
-                ) as fw:
-            instance = cls.from_buffer(fw.file, format=format, strict=strict)
-            if fw.bom_encoding:
-                instance.encoding = fw.bom_encoding
-                instance._has_bom = True
-            elif format == 'srt':
-                instance._srt_encoding = encoding
-            return instance
+        _utils._check_errors(errors)
+        with open(file, 'rb') as f:
+            return cls.from_buffer(f, format=format, strict=strict,
+                                   encoding=encoding, errors=errors)
 
     @classmethod
     def from_string(
@@ -545,7 +510,7 @@ class WebVTT:
 
     def save(
             self,
-            output: _utils._Path | None = None,
+            output: str | os.PathLike[str] | None = None,
             encoding: str | None = None,
             add_bom: bool | None = None
             ) -> None:
@@ -580,7 +545,7 @@ class WebVTT:
 
     def save_as_srt(
             self,
-            output: _utils._Path | None = None,
+            output: str | os.PathLike[str] | None = None,
             encoding: str | None = None,
             keep_formatting: bool = False,
             add_bom: bool | None = None
@@ -621,7 +586,7 @@ class WebVTT:
 
     def save_as_sbv(
             self,
-            output: _utils._Path | None = None,
+            output: str | os.PathLike[str] | None = None,
             encoding: str | None = None,
             add_bom: bool | None = None
             ) -> None:
@@ -744,8 +709,8 @@ class WebVTT:
 
     def iter_slice(
             self,
-            start: _Position | None = None,
-            end: _Position | None = None,
+            start: str | Timestamp | float | datetime.timedelta | None = None,
+            end: str | Timestamp | float | datetime.timedelta | None = None,
             *,
             overlapping: bool = False,
             clip: bool = False
@@ -791,7 +756,7 @@ class WebVTT:
     def shift(
             self,
             offset: float | datetime.timedelta,
-            start: _Position | None = None,
+            start: str | Timestamp | float | datetime.timedelta | None = None,
             *,
             drop_before_zero: bool = False
             ) -> None:
@@ -840,7 +805,10 @@ class WebVTT:
                     if id(caption) not in dropped
                     ]
 
-    def sync(self, *points: Sequence[_Position]) -> None:
+    def sync(
+            self,
+            *points: Sequence[str | Timestamp | float | datetime.timedelta]
+            ) -> None:
         """
         Synchronize the captions to two or more points.
 
@@ -870,8 +838,8 @@ class WebVTT:
 
     def change_framerate(
             self,
-            from_fps: _FrameRate,
-            to_fps: _FrameRate
+            from_fps: float | fractions.Fraction,
+            to_fps: float | fractions.Fraction
             ) -> None:
         """
         Change the timing of the captions from one frame rate to another.

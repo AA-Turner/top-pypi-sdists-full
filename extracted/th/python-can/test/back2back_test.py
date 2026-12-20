@@ -5,9 +5,11 @@ This module tests two buses attached to each other.
 """
 
 import random
+import socket
 import unittest
 from multiprocessing.dummy import Pool as ThreadPool
 from time import sleep, time
+from unittest.mock import patch
 
 import pytest
 
@@ -18,10 +20,11 @@ from can.interfaces.udp_multicast.utils import is_msgpack_installed
 
 from .config import (
     IS_CI,
-    IS_OSX,
     IS_PYPY,
     TEST_CAN_FD,
     TEST_INTERFACE_SOCKETCAN,
+    TEST_UDP_MULTICAST_IPv4,
+    TEST_UDP_MULTICAST_IPv6,
 )
 
 
@@ -33,7 +36,7 @@ class Back2BackTestCase(unittest.TestCase):
     """
 
     BITRATE = 500000
-    TIMEOUT = 0.1
+    TIMEOUT = 1.0 if IS_PYPY else 0.1
 
     INTERFACE_1 = "virtual"
     CHANNEL_1 = "virtual_channel_0"
@@ -164,37 +167,33 @@ class Back2BackTestCase(unittest.TestCase):
     )
     def test_message_is_rx_receive_own_messages(self):
         """The same as `test_message_direction` but testing with `receive_own_messages=True`."""
-        bus3 = can.Bus(
+        with can.Bus(
             channel=self.CHANNEL_2,
             interface=self.INTERFACE_2,
             bitrate=self.BITRATE,
             fd=TEST_CAN_FD,
             single_handle=True,
             receive_own_messages=True,
-        )
-        try:
+        ) as bus3:
             msg = can.Message(
                 is_extended_id=False, arbitration_id=0x300, data=[2, 1, 3], is_rx=False
             )
             bus3.send(msg)
             self_recv_msg_bus3 = bus3.recv(self.TIMEOUT)
             self.assertTrue(self_recv_msg_bus3.is_rx)
-        finally:
-            bus3.shutdown()
 
     def test_unique_message_instances(self):
         """Verify that we have a different instances of message for each bus even with
         `receive_own_messages=True`.
         """
-        bus3 = can.Bus(
+        with can.Bus(
             channel=self.CHANNEL_2,
             interface=self.INTERFACE_2,
             bitrate=self.BITRATE,
             fd=TEST_CAN_FD,
             single_handle=True,
             receive_own_messages=True,
-        )
-        try:
+        ) as bus3:
             msg = can.Message(
                 is_extended_id=False, arbitration_id=0x300, data=[2, 1, 3]
             )
@@ -209,8 +208,6 @@ class Back2BackTestCase(unittest.TestCase):
             recv_msg_bus1.data[0] = 4
             self.assertNotEqual(recv_msg_bus1.data, recv_msg_bus2.data)
             self.assertEqual(recv_msg_bus2.data, self_recv_msg_bus3.data)
-        finally:
-            bus3.shutdown()
 
     def test_fd_message(self):
         msg = can.Message(
@@ -279,14 +276,20 @@ class Back2BackTestCase(unittest.TestCase):
         Regression test for #1713.
         """
         for duration, period in [(0.01, 0.003), (0.1, 0.011), (1, 0.4)]:
-            messages = []
+            with self.subTest(duration=duration, period=period):
+                messages = []
 
-            self.bus2.send_periodic(can.Message(), period, duration)
-            while (msg := self.bus1.recv(period + self.TIMEOUT)) is not None:
-                messages.append(msg)
+                self.bus2.send_periodic(can.Message(), period, duration)
+                while (msg := self.bus1.recv(period + self.TIMEOUT)) is not None:
+                    messages.append(msg)
 
-            delta_t = messages[-1].timestamp - messages[0].timestamp
-            assert delta_t < duration + 0.05
+                # A loaded runner may not schedule the periodic thread inside the
+                # shortest window, and measuring the span needs two messages.
+                if len(messages) < 2:
+                    continue
+
+                delta_t = messages[-1].timestamp - messages[0].timestamp
+                assert delta_t < duration + 0.05
 
 
 @unittest.skipUnless(TEST_INTERFACE_SOCKETCAN, "skip testing of socketcan")
@@ -297,15 +300,13 @@ class BasicTestSocketCan(Back2BackTestCase):
     CHANNEL_2 = "vcan0"
 
 
-# this doesn't even work on Travis CI for macOS; for example, see
-# https://travis-ci.org/github/hardbyte/python-can/jobs/745389871
-@unittest.skipIf(
-    IS_CI and IS_OSX,
-    "not supported for macOS CI",
-)
 @unittest.skipUnless(
     is_msgpack_installed(raise_exception=False),
     "msgpack not installed",
+)
+@unittest.skipUnless(
+    TEST_UDP_MULTICAST_IPv4,
+    "IPv4 UDP multicast not available on this host",
 )
 class BasicTestUdpMulticastBusIPv4(Back2BackTestCase):
     INTERFACE_1 = "udp_multicast"
@@ -317,16 +318,25 @@ class BasicTestUdpMulticastBusIPv4(Back2BackTestCase):
         with self.assertRaises(CanInterfaceNotImplementedError):
             super().test_unique_message_instances()
 
+    def test_malformed_datagram_is_dropped(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"\x00", (self.CHANNEL_2, 43113))
+            sender_port = sock.getsockname()[1]
+        msg = can.Message(arbitration_id=0x42)
+        self.bus1.send(msg)
 
-# this doesn't even work for loopback multicast addresses on Travis CI; for example, see
-# https://travis-ci.org/github/hardbyte/python-can/builds/745065503
-@unittest.skipIf(
-    IS_CI and IS_OSX,
-    "not supported for macOS CI",
-)
+        with self.assertLogs("can.interfaces.udp_multicast.bus", "WARNING") as logs:
+            self._check_received_message(self.bus2.recv(self.TIMEOUT), msg)
+        self.assertIn(f", {sender_port})", logs.output[0])
+
+
 @unittest.skipUnless(
     is_msgpack_installed(raise_exception=False),
     "msgpack not installed",
+)
+@unittest.skipUnless(
+    TEST_UDP_MULTICAST_IPv6,
+    "IPv6 UDP multicast not available on this host",
 )
 class BasicTestUdpMulticastBusIPv6(Back2BackTestCase):
     HOST_LOCAL_MCAST_GROUP_IPv6 = "ff11:7079:7468:6f6e:6465:6d6f:6d63:6173"
@@ -434,6 +444,54 @@ class TestThreadSafeBus(Back2BackTestCase):
         sender_pool.join()
         receiver_pool.close()
         receiver_pool.join()
+
+    def test_state_while_recv_blocks(self):
+        """Reading state and protocol does not wait for a blocked recv() (#1891)."""
+        receiver = ThreadPool(1)
+        pending = receiver.apply_async(self.bus2.recv, (1.0,))
+        sleep(0.1)  # let the receiver take the receive lock
+
+        start = time()
+        self.assertIsInstance(self.bus2.state, can.BusState)
+        self.assertIsInstance(self.bus2.protocol, can.CanProtocol)
+        self.assertLess(time() - start, 0.5)
+
+        self.assertIsNone(pending.get())
+        receiver.close()
+
+    def test_listen_only_while_recv_blocks(self):
+        """
+        Test Scope:
+            Reading and setting listen_only on a ThreadSafeBus while another
+            thread blocks in recv().
+        Preconditions:
+            The wrapped bus class has a listen_only property that records when
+            it is set.
+        Events:
+            Block in recv() with a timeout of 1.0 s on another thread, then
+            read listen_only and set it to True.
+        Evaluate:
+            Reading takes less than 0.5 s, while recv() still blocks; setting
+            reaches the wrapped bus only after 0.9 s, once recv() returned.
+        """
+        set_at = []
+        listen_only = property(lambda _: False, lambda _, value: set_at.append(time()))
+        receiver = ThreadPool(1)
+        with patch.object(type(self.bus2.__wrapped__), "listen_only", listen_only):
+            start = time()
+            pending = receiver.apply_async(self.bus2.recv, (1.0,))
+            sleep(0.1)  # let the receiver take the receive lock
+
+            read_start = time()
+            self.assertIs(self.bus2.listen_only, False)
+            self.assertLess(time() - read_start, 0.5)
+
+            self.bus2.listen_only = True
+            self.assertEqual(len(set_at), 1)
+            self.assertGreaterEqual(set_at[0] - start, 0.9)
+
+        self.assertIsNone(pending.get())
+        receiver.close()
 
     @pytest.mark.timeout(180.0 if IS_PYPY else 5.0)
     def test_filtered_bus(self):

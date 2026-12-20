@@ -3,9 +3,10 @@ series or by year, quarter, month, week or day of the year), ``zeit.standardize`
 ``zeit.interpolate`` (linear, moving average, RBF ensemble or robust harmonic fit, to a regular
 grid or to any dates), ``zeit.linear_trend`` and ``zeit.cat`` (the linear trend of a series and its
 greatest change, with the trend before and after it) and ``zeit.clear_observations`` (the clear
-observations in windows of months and the gaps between them) and ``zeit.polar_metrics`` (the 39
+observations in windows of months and the gaps between them), ``zeit.polar_metrics`` (the 39
 polar phenology metrics of FORCE: dates, lengths, values, amplitudes, integrals and rates of each
-year's season).
+year's season) and ``zeit.screen_noise`` (FORCE's noise filter of the quality masks, ABOVE_NOISE and
+BELOW_NOISE).
 
 The statistics and the interpolation are those of FORCE's higher-level TSA module (STM, fold and
 interpolation, Frantz 2019, Remote Sensing 11(9):1124), computed by the compiled core (``zeit._core.tsa``). Input and output follow
@@ -299,8 +300,9 @@ def _interp_block(block, t_in, t_out, kwargs, n_jobs, dtype):
 def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = None, end: Any = None,
                 times: Optional[Sequence[Any]] = None, sigma: Sequence[float] = (8, 16, 32), cutoff: float = 0.95,
                 window: float = 16, modes: int = 3, trend: bool = True, fit: Optional[Sequence[Any]] = None,
-                period: float = 365.25, dates: Optional[Sequence[Any]] = None, band: Union[str, int, None] = None,
-                nodata: Union[float, str, None] = "auto", chunks: Any = None, n_jobs: int = -1) -> Any:
+                period: Optional[float] = None, calendar: str = "standard", dates: Optional[Sequence[Any]] = None,
+                band: Union[str, int, None] = None, nodata: Union[float, str, None] = "auto", chunks: Any = None,
+                n_jobs: int = -1) -> Any:
     """Interpolates each pixel's series to a regular grid of dates, or to any dates (FORCE's TSI).
 
     Parameters
@@ -323,7 +325,8 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
     step, start, end
         The regular grid, as FORCE's: from ``start`` (default the first date, at midnight) every
         ``step`` days, ``floor((end - start + 1) / step)`` dates, ``end`` being the last date by
-        default. No date is made after ``end``.
+        default. No date is made after ``end``. With ``calendar="force"`` the steps are counted on FORCE's
+        calendar (see ``calendar``) and the dates are the ones FORCE writes.
     times
         Any dates for the result, instead of the grid (``step``, ``start`` and ``end`` are then
         not allowed).
@@ -335,9 +338,17 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
     modes, trend, fit, period
         ``harmonic``: the number of harmonics, an offset-and-slope term, the fit window ``(first,
         last)`` as dates (inclusive; default all the series), and the period in days (the default
-        365.25 is the real year; FORCE counts 365 days on a calendar without leap days). A pixel
-        with fewer valid observations in ``fit`` than coefficients is NaN. The time is centered
+        365.25, the real year, with the standard calendar and 365 with ``calendar="force"``, as FORCE). A
+        pixel with fewer valid observations in ``fit`` than coefficients is NaN. The time is centered
         and scaled inside, which does not change the fit.
+    calendar
+        ``"standard"`` (default): the days are real days. ``"force"``: FORCE's calendar of 365 days a year, where
+        ``ce = year * 365 + doy`` and 29 February shares day 60 with 1 March. The observations, ``start``, ``end``,
+        ``times`` and ``fit`` are put on it, the grid is ``ce_min + i * step`` for ``floor((ce_max - ce_min + 1) /
+        step)`` steps (``tsa-hl.c``) and each date is the ``ce`` converted back as FORCE does (``ce2date``, which
+        never gives a 29 February). Use it to reproduce FORCE's TSI: after a 29 February the real-day grid and
+        FORCE's differ by a day (and so do the values). The series is marked ``calendar="force"`` in ``attrs``,
+        which ``zeit.polar_metrics`` and ``zeit.polar_coordinates`` read.
     dates, band, nodata, chunks, n_jobs
         As for ``zeit.mann_kendall``.
 
@@ -361,11 +372,21 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
     method = str(method).lower()
     if method not in _METHODS:
         raise ValueError(f"method must be one of {_METHODS}, got {method!r}")
+    calendar = _check_calendar(calendar)
+    force = calendar == "force"
     cube, pixel = _series_cube(data, dates=dates, band=band, chunks=chunks, need_dates=True, nodata=nodata)
     index = pd.DatetimeIndex(cube.time.values)
     if len(index) == 0 or index.isna().any():
         raise ValueError("interpolate needs a date for every step")
-    if (np.diff(_ns(index)) < 0).any():
+
+    origin = int(_force_calendar(index[:1])[0]) if force else int(_ns(index)[0])
+
+    def day_of(idx):  # days from the series' first date: real days, or FORCE's ce
+        idx = pd.DatetimeIndex(idx)
+        return (_force_calendar(idx).astype(np.float64) - origin if force else (_ns(idx) - origin) / _DAY_NS)
+
+    t_all = day_of(index)
+    if (np.diff(t_all) < 0).any():
         raise ValueError("interpolate needs dates that do not decrease")
 
     if times is not None:
@@ -374,6 +395,7 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
         new = pd.DatetimeIndex(pd.to_datetime(np.asarray(times)))
         if new.isna().any():
             raise ValueError("times has a missing date")
+        t_new = day_of(new)
     else:
         step = int(step)
         if step < 1:
@@ -381,14 +403,21 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
         first = pd.Timestamp(start) if start is not None else index[0]
         last = pd.Timestamp(end) if end is not None else index[-1]
         first, last = first.tz_localize(None).normalize(), last.tz_localize(None).normalize()
-        n = (int((last - first).days) + 1) // step
+        if force:
+            ce_first, ce_last = (int(_force_calendar(pd.DatetimeIndex([x]))[0]) for x in (first, last))
+            n = (ce_last - ce_first + 1) // step
+        else:
+            n = (int((last - first).days) + 1) // step
         if n < 1:
             raise ValueError(f"no date in the grid: start {first.date()}, end {last.date()}, step {step}")
-        new = first + pd.to_timedelta(np.arange(n) * step, unit="D")
+        if force:
+            ce_new = ce_first + np.arange(n, dtype=np.int64) * step
+            new, t_new = _ce_dates(ce_new), ce_new - origin
+        else:
+            new = first + pd.to_timedelta(np.arange(n) * step, unit="D")
+            t_new = day_of(new)
 
-    origin = _ns(index)[0]
-    t_in = (_ns(index) - origin) / _DAY_NS
-    t_out = (_ns(new) - origin) / _DAY_NS
+    t_in, t_out = t_all, np.asarray(t_new, dtype=np.float64)
     params = {"method": method}
     if method == "rbf":
         sig = [float(x) for x in sigma]
@@ -404,18 +433,20 @@ def interpolate(data: Any, method: str = "rbf", *, step: int = 16, start: Any = 
     elif method == "harmonic":
         if modes not in (1, 2, 3):
             raise ValueError(f"modes must be 1, 2 or 3, got {modes}")
+        period = (365.0 if force else 365.25) if period is None else period
         if period <= 0:
             raise ValueError(f"period must be positive, got {period}")
         lo, hi = -np.inf, np.inf
         if fit is not None:
             if len(fit) != 2:
                 raise ValueError("fit must be (first date, last date)")
-            f0, f1 = (_ns(pd.DatetimeIndex([pd.Timestamp(x)]))[0] for x in fit)
-            lo, hi = (f0 - origin) / _DAY_NS, (f1 - origin) / _DAY_NS
+            f0, f1 = (day_of(pd.DatetimeIndex([pd.Timestamp(x)]))[0] for x in fit)
+            lo, hi = f0, f1
             if hi < lo:
                 raise ValueError("fit must be (first date, last date), in order")
         params.update(modes=int(modes), trend=bool(trend), fit_lo=float(lo), fit_hi=float(hi), period=float(period))
     attrs = {k: v for k, v in params.items() if k not in ("fit_lo", "fit_hi")}
+    attrs["calendar"] = calendar
     if method == "harmonic" and fit is not None:
         attrs["fit"] = [str(pd.Timestamp(x).date()) for x in fit]
     if times is None:
@@ -784,7 +815,7 @@ def _polar_block(block, ce, step, names, start, mid, end, adaptive, n_jobs, dtyp
 
 def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA", "RMR", "IGS"), *,
                   start: float = 0.2, mid: float = 0.5, end: float = 0.8, adaptive: bool = True,
-                  dates: Optional[Sequence[Any]] = None, band: Union[str, int, None] = None,
+                  calendar: Optional[str] = None, dates: Optional[Sequence[Any]] = None, band: Union[str, int, None] = None,
                   nodata: Union[float, str, None] = "auto", chunks: Any = None, n_jobs: int = -1) -> xr.DataArray:
     """The polar phenology metrics of each pixel and year (FORCE's POL: the polarmetrics of Brooks et al. 2020).
 
@@ -817,6 +848,14 @@ def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA
         POL_START_THRESHOLD, POL_MID_THRESHOLD, POL_END_THRESHOLD: 0.2, 0.5, 0.8), each in (0, 1).
     adaptive
         Fine-tune the start of each year's season from its own mean vector (FORCE's POL_ADAPTIVE).
+    calendar
+        ``"standard"``: the steps must be a constant number of real days apart. ``"force"``: they must be a
+        constant number of days of FORCE's calendar (365 days a year, 29 February sharing day 60 with 1 March) apart,
+        which is what the dates of ``zeit.interpolate(..., calendar="force")`` (FORCE's TSI) are: after a 29 February
+        their gap in real days is one more than before. The default (``None``) is the calendar recorded in the
+        ``attrs`` of the series by ``zeit.interpolate`` (``"standard"`` when there is none); the attribute is
+        lost when the series goes through numpy or a file, then pass ``calendar="force"``. The days of the year of
+        the metrics are FORCE's in both.
     dates, band, nodata, chunks, n_jobs
         As for ``zeit.mann_kendall``.
 
@@ -825,7 +864,8 @@ def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA
     xarray.DataArray
         ``(metric, year, y, x)``: one band per calendar year from the first date's to the last's,
         float32 for float32 input, else float64, with the metrics unrounded (FORCE writes them as
-        truncated 16-bit integers). A season belongs to the year it ends in when the long-term start of
+        truncated 16-bit integers). To truncate them as FORCE does, pass a float64 cube: float32 rounds
+        a value such as 4999.99999 to 5000 before the truncation, which then gives 5000, not 4999. A season belongs to the year it ends in when the long-term start of
         the year is before day 182, else to the year after it begins (as FORCE: ``y = s`` if the day of
         the start is before 182, else ``s + 1``), so with ``n`` years there are ``n - 1`` seasons and
         the first or the last year is NaN. ``zeit.linear_trend(out.sel(metric="DSS"))`` is FORCE's TRO
@@ -900,7 +940,7 @@ def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA
 
     Examples
     --------
-    >>> tsi = zeit.interpolate(ndvi * 10000, "rbf", step=16)          # FORCE's TSI
+    >>> tsi = zeit.interpolate(ndvi * 10000, "rbf", step=16, calendar="force")   # FORCE's TSI
     >>> pol = zeit.polar_metrics(tsi, ["DSS", "DES", "VPS", "IGS"])  # (metric, year, y, x)
     >>> sos_trend = zeit.linear_trend(pol.sel(metric="DSS"))         # days per year
     """
@@ -923,11 +963,20 @@ def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA
     index = pd.DatetimeIndex(cube.time.values)
     if len(index) < 3 or index.isna().any():
         raise ValueError("polar_metrics needs a date for every step and at least 3 steps")
-    gaps = np.diff(_ns(index))
-    if gaps[0] <= 0 or (gaps != gaps[0]).any() or gaps[0] % _DAY_NS:
+    calendar = _calendar_of(cube, calendar)
+    if calendar == "force":
+        gaps = np.diff(_force_calendar(index).astype(np.int64))
+        ok = gaps[0] > 0 and (gaps == gaps[0]).all()
+        step = int(gaps[0])
+    else:
+        gaps = np.diff(_ns(index))
+        ok = gaps[0] > 0 and (gaps == gaps[0]).all() and not gaps[0] % _DAY_NS
+        step = int(gaps[0] // _DAY_NS)
+    if not ok:
         raise ValueError("polar_metrics needs a regular series, a constant step of whole days (the dates are not "
-                         "evenly spaced): interpolate it first with zeit.interpolate(data, step=...)")
-    step = int(gaps[0] // _DAY_NS)
+                         "evenly spaced): interpolate it first with zeit.interpolate(data, step=...)"
+                         + ("; calendar='force' counts FORCE's days (29 February is 1 March)" if calendar == "force" else
+                            "; a TSI made with calendar='force' needs calendar='force' here"))
     years = index.year.values
     first = int(years[0])
     ny = int(years[-1]) - first + 1
@@ -956,9 +1005,466 @@ def polar_metrics(data: Any, metrics: Sequence[str] = ("VSS", "VPS", "VES", "VSA
                 coords[name] = cube.coords[name]
     result = xr.DataArray(out, dims=("metric", "year", "y", "x"), coords=coords, name="polar_metrics",
                           attrs={"algorithm": "polar_metrics", "start": float(start), "mid": float(mid),
-                                 "end": float(end), "adaptive": int(bool(adaptive)), "step": step})
+                                 "end": float(end), "adaptive": int(bool(adaptive)), "step": step,
+                                 "calendar": calendar})
     if pixel:
         return result.squeeze(("y", "x"), drop=True)
+    if cube.rio.crs is not None:
+        result = result.rio.write_crs(cube.rio.crs)
+    return result
+
+
+def _coordinates_block(block, ce, n_jobs):
+    from . import _core
+
+    t, h, w = block.shape
+    if block.size == 0:
+        return np.full((2, t, h, w), np.nan, dtype=np.float32)
+    out = _core.tsa.polar_coordinates_batch(_flat(block), ce, n_jobs)  # (pixels, 2, time)
+    return np.ascontiguousarray(out.transpose(1, 2, 0)).reshape(2, t, h, w)
+
+
+def polar_coordinates(tsi: Any, *, calendar: Optional[str] = None, dates: Optional[Sequence[Any]] = None,
+                      band: Union[str, int, None] = None, nodata: Union[float, str, None] = "auto", chunks: Any = None,
+                      n_jobs: int = -1) -> xr.DataArray:
+    """The polar coordinates of each pixel's series (FORCE's PCT: the products PCX and PCY).
+
+    Each step is put on the circle of ``zeit.polar_metrics``: the angle is the day of the year (a calendar of
+    365 days, 29 February sharing day 60 with 1 March) as ``r = doy / 365 * 2 pi``, the radius the value, and
+    the coordinates are ``x = value * cos(r)`` and ``y = value * sin(r)``. The steps without a value (NaN, or
+    the NoData value) are filled first by linear interpolation in time (constant beyond the first and last
+    valid step) and negative values count as 0, as in FORCE's ``polar-hl.c``; the series needs neither a
+    regular step nor several years. A pixel with no valid step is NaN (FORCE writes 0 there when the pixel is
+    not masked out).
+
+    Parameters
+    ----------
+    tsi
+        A ``(time, y, x)`` cube (in memory or dask), anything ``zeit.load_raster`` reads, a numpy
+        ``(time, y, x)`` with ``dates``, or one pixel's series; typically the output of ``zeit.interpolate``
+        (FORCE's TSI), but any series with dates works. A ``(time, band, y, x)`` cube needs ``band``.
+    calendar
+        ``"standard"`` or ``"force"``, as for ``zeit.polar_metrics`` (default: the one recorded by
+        ``zeit.interpolate``). The angle is the day of the year of FORCE's calendar in both, so the values do not
+        change; the argument is checked and recorded in ``attrs``.
+    dates, band, nodata, chunks, n_jobs
+        As for ``zeit.polar_metrics``.
+
+    Returns
+    -------
+    xarray.DataArray
+        ``(component, time, y, x)`` float32, with ``component = ["x", "y"]``, the ``time`` of the input and its
+        coordinates and CRS (the layout of ``zeit.polar_metrics``, ``(metric, year, y, x)``, the dimension that
+        names the product first). The values are not rounded: FORCE writes ``(short)`` (truncated), which is
+        ``np.trunc(pct).astype("int16")``. ``pct.sel(component="x")`` is PCX and ``"y"`` is PCY.
+
+    Examples
+    --------
+    >>> tsi = zeit.interpolate(ndvi * 10000, "rbf", step=16, calendar="force")   # FORCE's TSI
+    >>> pct = zeit.polar_coordinates(tsi)                             # (component, time, y, x)
+    >>> pcx, pcy = pct.sel(component="x"), pct.sel(component="y")
+    """
+    from ._embeddings import refuse
+    from ._series_api import _as_dask, _series_cube
+
+    refuse(tsi, "zeit.polar_coordinates")
+    cube, pixel = _series_cube(tsi, dates=dates, band=band, chunks=chunks, need_dates=True, nodata=nodata)
+    calendar = _calendar_of(cube, calendar)
+    index = pd.DatetimeIndex(cube.time.values)
+    if len(index) < 1 or index.isna().any():
+        raise ValueError("polar_coordinates needs a date for every step")
+    years = index.year.values
+    doy = _CUM[index.month.values - 1] + index.day.values
+    ce = ((years - int(years.min())) * 365 + doy).astype(np.int64)
+    if (np.diff(ce) < 0).any():
+        raise ValueError("polar_coordinates needs the dates in increasing order")
+
+    threads = resolve(n_jobs)
+    if cube.chunks is not None:
+        import dask.array as da
+
+        arr, _ = _as_dask(cube)
+        chunks_out = ((2,),) + arr.chunks
+        out = da.map_blocks(_coordinates_block, arr, ce, threads, dtype=np.float32, new_axis=[0], chunks=chunks_out,
+                            meta=np.empty((0,) * 4, np.float32))
+    else:
+        out = _coordinates_block(np.asarray(cube.values), ce, threads)
+
+    coords = {"component": ["x", "y"], "time": cube.time.values}
+    for name, c in cube.coords.items():  # other labels of the steps (e.g. the sensor of load_force_ard)
+        if name != "time" and c.dims == ("time",):
+            coords[name] = ("time", c.values)
+    if not pixel:
+        for name in ("y", "x", "spatial_ref"):
+            if name in cube.coords:
+                coords[name] = cube.coords[name]
+    result = xr.DataArray(out, dims=("component", "time", "y", "x"), coords=coords, name="polar_coordinates",
+                          attrs={"algorithm": "polar_coordinates", "calendar": calendar})
+    if pixel:
+        return result.squeeze(("y", "x"), drop=True)
+    if cube.rio.crs is not None:
+        result = result.rio.write_crs(cube.rio.crs)
+    return result
+
+
+_NOISE_ARITHMETIC = ("force", "float")
+_NODATA = -9999  # FORCE's no-data value of the ARD (int16)
+
+
+def _force_calendar(index: pd.DatetimeIndex) -> np.ndarray:
+    """FORCE's ``ce``: ``year * 365 + doy`` on a calendar without leap days (29 February shares day 60 with
+    1 March, 31 December of a leap year is day 365), as int32."""
+    doy = _CUM[index.month.values - 1] + index.day.values
+    return (index.year.values.astype(np.int64) * 365 + doy).astype(np.int32)
+
+
+def _ce_dates(ce: np.ndarray) -> pd.DatetimeIndex:
+    """The dates FORCE prints for its ``ce`` (``ce2date`` of ``date-cl.c``): year ``floor(ce / 365)`` and the day of
+    its non-leap table (a multiple of 365 is 31 December of the year before), so a 29 February never comes out."""
+    ce = np.asarray(ce, dtype=np.int64)
+    year = ce // 365
+    doy = ce - year * 365
+    year = np.where(doy == 0, year - 1, year)
+    doy = np.where(doy == 0, 365, doy)
+    month = np.searchsorted(_CUM, doy, side="left")  # _CUM[month - 1] < doy <= _CUM[month] (365 for December)
+    day = doy - _CUM[month - 1]
+    return pd.DatetimeIndex(pd.to_datetime({"year": year, "month": month, "day": day}))
+
+
+_CALENDARS = ("standard", "force")
+
+
+def _check_calendar(calendar: Any) -> str:
+    calendar = str(calendar).lower()
+    if calendar not in _CALENDARS:
+        raise ValueError(f"calendar must be one of {_CALENDARS}, got {calendar!r}")
+    return calendar
+
+
+def _calendar_of(cube: xr.DataArray, calendar: Optional[str]) -> str:
+    """The calendar asked for, else the one ``zeit.interpolate`` recorded in the series, else ``"standard"``."""
+    if calendar is None:
+        calendar = cube.attrs.get("calendar", "standard")
+    return _check_calendar(calendar)
+
+
+def _as_int16(block: np.ndarray, scale: Optional[float]) -> np.ndarray:
+    """The values the filter reads, FORCE's ``short``: times ``scale``, truncated towards zero, NaN as no-data
+    (-9999), clipped to the 16 bits."""
+    if block.dtype == np.int16 and scale is None:
+        return block
+    if scale is None and block.dtype.kind in "iu":
+        return np.clip(block, -32768, 32767).astype(np.int16)
+    x = np.asarray(block, dtype=np.float64)
+    if scale is not None:
+        x = x * float(scale)
+    x = np.where(np.isnan(x), float(_NODATA), x)
+    return np.clip(np.trunc(x), -32768, 32767).astype(np.int16)
+
+
+def _noise_block(dat, valid, ce, scale, above, below, arithmetic, n_jobs):
+    return _noise_block_counts(dat, valid, ce, scale, above, below, arithmetic, n_jobs)[0]
+
+
+def _noise_block_scaled_counts(
+    raw,
+    valid,
+    ce,
+    scale_per_date,
+    offset_per_date,
+    mult,
+    above,
+    below,
+    arithmetic,
+    n_jobs,
+    *,
+    raw_nodata=None,
+):
+    """Zero-copy noise screening directly on raw ``uint16``/``float32``/``float64`` cubes with per-date scaling.
+
+    Computes ``(raw * scale[t] + offset[t]) * mult`` in IEEE-754 float64 inside Rust's 64-pixel tile loop,
+    avoiding a full-cube float64 intermediate allocation.
+    """
+    from . import _core
+
+    t, ny, nx = raw.shape
+    valid = np.asarray(valid, dtype=bool)
+    if raw.size == 0:
+        return valid.copy(), 0, 0
+    s = np.ascontiguousarray(scale_per_date, dtype=np.float64)
+    o = np.ascontiguousarray(offset_per_date, dtype=np.float64)
+    r2 = np.ascontiguousarray(raw).reshape(t, -1)
+    v2 = np.ascontiguousarray(valid).reshape(t, -1)
+    ce_i32 = np.ascontiguousarray(ce, dtype=np.int32)
+    m = float(mult)
+    if raw.dtype == np.uint16:
+        rn = 0 if raw_nodata is None else int(raw_nodata)
+        mask, removed, restored = _core.tsa.screen_noise_cube_u16(
+            r2, v2, ce_i32, s, o, m, rn, above, below, _NODATA, arithmetic, n_jobs
+        )
+    elif raw.dtype == np.float32:
+        has_rn = raw_nodata is not None and np.isfinite(raw_nodata)
+        rn = float(raw_nodata) if has_rn else 0.0
+        mask, removed, restored = _core.tsa.screen_noise_cube_f32(
+            r2, v2, ce_i32, s, o, m, has_rn, rn, above, below, _NODATA, arithmetic, n_jobs
+        )
+    elif raw.dtype == np.float64:
+        has_rn = raw_nodata is not None and np.isfinite(raw_nodata)
+        rn = float(raw_nodata) if has_rn else 0.0
+        mask, removed, restored = _core.tsa.screen_noise_cube_f64(
+            r2, v2, ce_i32, s, o, m, has_rn, rn, above, below, _NODATA, arithmetic, n_jobs
+        )
+    else:
+        if raw.dtype.kind in "iu":
+            rn = 0 if raw_nodata is None else raw_nodata
+            x = np.where(raw != rn, raw.astype(np.float64) * s[:, None, None] + o[:, None, None], np.nan)
+        else:
+            bad = ~np.isfinite(raw)
+            if raw_nodata is not None and np.isfinite(raw_nodata):
+                bad |= raw == raw_nodata
+            x = np.where(bad, np.nan, raw.astype(np.float64) * s[:, None, None] + o[:, None, None])
+        d = _as_int16(x, m).reshape(t, -1)
+        mask, removed, restored = _core.tsa.screen_noise_cube(
+            d, v2, ce_i32, above, below, _NODATA, arithmetic, n_jobs
+        )
+    return mask.reshape(t, ny, nx), int(removed), int(restored)
+
+
+def _noise_block_counts(dat, valid, ce, scale, above, below, arithmetic, n_jobs):
+    """The new mask, and the numbers of observations removed and restored (counted by the core)."""
+    from . import _core
+
+    t, ny, nx = dat.shape
+    valid = np.asarray(valid, dtype=bool)
+    if dat.size == 0:
+        return valid.copy(), 0, 0
+    if scale is not None and dat.dtype in (np.float32, np.float64):
+        s = np.ones(t, dtype=np.float64)
+        o = np.zeros(t, dtype=np.float64)
+        r2 = np.ascontiguousarray(dat).reshape(t, -1)
+        v2 = np.ascontiguousarray(valid).reshape(t, -1)
+        ce_i32 = np.ascontiguousarray(ce, dtype=np.int32)
+        fn = _core.tsa.screen_noise_cube_f32 if dat.dtype == np.float32 else _core.tsa.screen_noise_cube_f64
+        mask, removed, restored = fn(
+            r2, v2, ce_i32, s, o, float(scale), False, 0.0, above, below, _NODATA, arithmetic, n_jobs
+        )
+        return mask.reshape(t, ny, nx), int(removed), int(restored)
+    d = _as_int16(dat, scale).reshape(t, -1)
+    v = valid.reshape(t, -1)
+    mask, removed, restored = _core.tsa.screen_noise_cube(d, v, ce, above, below, _NODATA, arithmetic, n_jobs)
+    return mask.reshape(t, ny, nx), int(removed), int(restored)
+
+
+def _noise_band(cube: xr.DataArray, band: Union[str, int]):
+    """The band of a ``(time, band, y, x)`` cube the filter reads, and its name: by position, by name (exact, then
+    ignoring case) or by role (``"blue"`` is ``B02`` or ``SR_B2``, as in ``zeit.compute_indices``)."""
+    from .indices import BAND_CANDIDATES, resolve_band
+
+    names = [str(b) for b in np.atleast_1d(cube.band.values)]
+    if isinstance(band, (int, np.integer)) and not isinstance(band, bool):
+        if not -len(names) <= band < len(names):
+            raise ValueError(f"band={band} is out of the {len(names)} bands {names}")
+        pos = int(band)
+    else:
+        key = str(band)
+        lower = {n.lower(): n for n in names}
+        if key in names:
+            pos = names.index(key)
+        elif key.lower() in lower:
+            pos = names.index(lower[key.lower()])
+        else:
+            try:
+                pos = names.index(resolve_band(key.lower(), names)) if key.lower() in BAND_CANDIDATES else None
+            except ValueError:
+                pos = None
+        if pos is None:
+            raise ValueError(f"band {band!r} not found among the bands {names}: give a band name, a role "
+                             f"({', '.join(BAND_CANDIDATES)}) or a position")
+    return cube.isel(band=pos, drop=True), names[pos]
+
+
+def screen_noise(data: Any, valid: Any, *, above: float = 3.0, below: float = 1.0, band: Union[str, int] = "blue",
+                 scale: Optional[float] = None, dates: Optional[Sequence[Any]] = None, arithmetic: str = "force",
+                 chunks: Any = None, n_jobs: int = -1) -> xr.DataArray:
+    """The noise filter of FORCE's quality screening (``ABOVE_NOISE`` and ``BELOW_NOISE``): removes the outliers
+    of a series and restores the observations the quality screening masked that fit it.
+
+    FORCE calls it right after the QAI screening, on the shortest wavelength band it loaded (reflectance times
+    10000), and the mask it makes holds for every band and index. FORCE loads only the bands its indices use
+    (``remove_unused_bands``, ``index-parse-hl.c``), so that band is the blue one only when an index needs blue
+    (``EVI``, the Tasseled Cap, ``BLUE``): with ``INDEX = NDVI`` it is red, with ``INDEX = NIR`` it is NIR. To
+    match a FORCE run, pass that band as ``band``. For each pixel, every valid
+    observation that has a valid one on each side gets a residual: the distance from the line through those two
+    (the first and the last observation are never in the middle). The noise is the root mean square of the
+    residuals; while the largest residual is more than ``above`` times the noise (and more than 2 residuals are
+    left) the observation behind it is dropped from the series and the noise is computed again. (At the ends
+    of the series, the dropped observation may be the first or the last one instead of the middle one: see
+    the source, ``quality-hl.c``.) Then every observation that is masked, is not no-data and was not
+    removed above is looked at: where its residual against the nearest valid ones is less than ``below``
+    times the last noise, it is valid again. So the filter **also returns observations the QAI masked** as
+    cloud, shadow, cirrus or snow: the value under the mask must reach it, and **the order is: the mask of the
+    QAI, the filter on the raw band, and only then NaN where the mask says so**. A cube already set to
+    NaN under the mask (``cube.where(valid)``) restores nothing, as NaN is no-data.
+
+    It is a port of ``screen_noise`` of FORCE 3.11.00 (Frantz, GPL-3.0-or-later); the thresholds 3 and 1 are
+    FORCE's, tuned on its reflectance (int16, times 10000), so they mean something on that scale (see
+    ``scale``). The filter has no paper of its own.
+
+    Parameters
+    ----------
+    data
+        A ``(time, band, y, x)`` cube (xarray, in memory or dask), or one band ``(time, y, x)``; or a numpy
+        array of either shape with ``dates``. Raw values, not yet masked: the filter reads the ones under the
+        mask.
+    valid
+        The mask of the quality screening, boolean ``(time, y, x)``, True where the observation is usable
+        (e.g. ``zeit.qa_mask(qai, "force")``).
+    above, below
+        FORCE's ``ABOVE_NOISE`` and ``BELOW_NOISE`` (3 and 1), not negative. ``above=0`` and ``below=0`` is
+        off (the mask is returned as it is). Note that, as FORCE does, ``above=0`` with ``below > 0``
+        removes the largest residual again and again, until 2 residuals are left.
+    band
+        The band the filter reads: a position, a name (``"B02"``, ``"SR_B2"``, ``"BLUE"``) or a role
+        (``"blue"``, as in ``zeit.compute_indices``). Ignored for a cube without a band dimension. FORCE reads
+        the shortest wavelength band among those its indices use (``"red"`` for ``INDEX = NDVI``).
+    scale
+        The factor that takes the values to FORCE's scale, reflectance times 10000: ``scale=10000`` for a
+        0-1 float cube. The value is then truncated towards zero to int16, as FORCE's ``(short)``, and NaN
+        becomes no-data (-9999, never restored). Without ``scale`` the values are read as they are, so
+        integers (or floats that already are the scale) pass unchanged.
+    dates
+        The date of each step if ``data`` has no ``time`` coordinate (or to replace it). They need not be
+        distinct, but must not decrease. FORCE counts days in a calendar of 365 days (``ce = year * 365 +
+        doy``, 29 February sharing day 60 with 1 March), which is the one used here; two observations on
+        the same day of that calendar (Sentinel-2A and 2B, or 29 February and 1 March) fall in the
+        special case below.
+    arithmetic
+        ``"force"`` (default) reproduces FORCE's arithmetic exactly: the values are int16 and the days int,
+        so the slope ``(D - E) / (day_D - day_E)`` between the previous (E) and the next (D) valid
+        observation is an integer division (truncated towards zero) and the residual of an observation M is
+        ``|M - slope * (day_M - day_E) - E|`` in integers; the squares are summed and the noise computed in
+        float32. When the two neighbours are on the same day, FORCE takes ``|M - (D - E) / 2|``, a slip
+        (it should be the mean ``(D + E) / 2``). ``"float"`` computes the slope in floating point
+        and uses ``(D + E) / 2`` for the same day, everything else is equal. The two differ
+        where the integer division drops a fraction of a digital number per day (over long gaps) and
+        for observations on the same day.
+    chunks
+        For a cube without dask: the chunks of the lazy result (``None``: in memory). For dask input, the
+        chunks it has, with ``time`` in one chunk (the filter reads a whole series).
+    n_jobs
+        Threads, as for ``zeit.mann_kendall``.
+
+    Returns
+    -------
+    xarray.DataArray
+        The new mask, boolean ``(time, y, x)`` with the coordinates and georeferencing of the input. In memory,
+        ``attrs`` has the ``removed`` and ``restored`` counts (totals; the observations the filter took out
+        of ``valid`` and put back) and the parameters (``above``, ``below``, ``arithmetic``, ``band``,
+        ``scale``); for dask input the result is lazy, without the counts. The first and last dates never
+        change; a series of fewer than 3 dates is returned as it is.
+
+    Examples
+    --------
+    >>> valid = zeit.qa_mask(qai, "force")               # the QAI screening: True = usable
+    >>> keep = zeit.screen_noise(ard, valid)             # on the raw blue band (int16, x 10000)
+    >>> keep = zeit.screen_noise(ard, valid, band="red")  # as FORCE with INDEX = NDVI (no blue loaded)
+    >>> ndvi = ndvi.where(keep)                          # only now NaN where the mask says
+    >>> keep = zeit.screen_noise(refl, valid, scale=10000)   # a 0-1 float cube
+    """
+    from ._embeddings import refuse
+    from ._load import load_raster
+    from ._time import to_datetime_index
+
+    refuse(data, "zeit.screen_noise")
+    arithmetic = str(arithmetic).lower()
+    if arithmetic not in _NOISE_ARITHMETIC:
+        raise ValueError(f"arithmetic must be one of {_NOISE_ARITHMETIC}, got {arithmetic!r}")
+    for label, value in (("above", above), ("below", below)):
+        if not np.isfinite(value) or value < 0:
+            raise ValueError(f"{label} must be a finite number, not negative, got {value}")
+    if scale is not None and (not np.isfinite(scale) or scale == 0):
+        raise ValueError(f"scale must be a non-zero number, got {scale}")
+    if isinstance(data, xr.Dataset):
+        raise ValueError("screen_noise needs a DataArray or a numpy array, not a Dataset: pick the variable")
+
+    if isinstance(data, np.ndarray) or (hasattr(data, "dask") and not isinstance(data, xr.DataArray)):
+        arr = data
+        if arr.ndim not in (3, 4):
+            raise ValueError(f"data must be (time, y, x) or (time, band, y, x), got {arr.ndim} dimensions")
+        if dates is None:
+            raise ValueError("a numpy array needs dates=")
+        dims = ("time", "y", "x") if arr.ndim == 3 else ("time", "band", "y", "x")
+        coords = {"band": np.arange(arr.shape[1])} if arr.ndim == 4 else {}
+        data = xr.DataArray(arr, dims=dims, coords=coords)
+    elif isinstance(data, xr.DataArray):
+        if "time" not in data.dims:
+            raise ValueError(f"data has no 'time' dimension (its dims are {data.dims})")
+    else:
+        data = load_raster(data, dates=dates)
+    if "band" in data.dims:
+        data, band_name = _noise_band(data, band)
+    else:
+        band_name = None
+    extra = [d for d in data.dims if d not in ("time", "y", "x")]
+    if extra:
+        raise ValueError(f"expected (time, y, x) once the band is chosen; the data also has {extra}")
+    cube = data.transpose("time", "y", "x")
+
+    if dates is not None:
+        index = to_datetime_index(dates)
+        if len(index) != cube.sizes["time"]:
+            raise ValueError(f"{len(index)} dates for {cube.sizes['time']} steps")
+        cube = cube.assign_coords(time=index)
+    elif "time" not in cube.coords:
+        raise ValueError("the time axis has no dates: pass dates=")
+    index = pd.DatetimeIndex(cube.time.values)
+    if index.isna().any():
+        raise ValueError("screen_noise needs a date for every step")
+    if (np.diff(_ns(index)) < 0).any():
+        raise ValueError("screen_noise needs dates that do not decrease")
+    ce = _force_calendar(index)
+
+    if isinstance(valid, xr.DataArray):
+        if set(valid.dims) == {"time", "y", "x"}:
+            valid = valid.transpose("time", "y", "x")
+        valid = valid.data
+    elif not hasattr(valid, "shape"):
+        valid = np.asarray(valid)
+    if tuple(valid.shape) != tuple(cube.shape):
+        raise ValueError(f"valid must have the shape of the data (time, y, x) = {tuple(cube.shape)}, "
+                         f"got {tuple(valid.shape)}")
+
+    threads = resolve(n_jobs)
+    args = (ce, None if scale is None else float(scale), float(above), float(below), arithmetic, threads)
+    d = cube.data
+    lazy = chunks is not None or hasattr(d, "dask") or hasattr(valid, "dask")
+    if lazy:
+        import dask.array as da
+
+        if hasattr(d, "dask"):
+            d = d.rechunk(chunks) if chunks is not None else d
+        else:
+            d = da.from_array(np.asarray(d), chunks=chunks if chunks is not None else (-1, "auto", "auto"))
+        d = d.rechunk({0: -1})
+        v = valid if hasattr(valid, "dask") else da.from_array(np.asarray(valid))
+        v = v.rechunk(d.chunks)
+        out = da.map_blocks(_noise_block, d, v, *args, dtype=bool, meta=np.empty((0, 0, 0), bool))
+    else:
+        out, n_removed, n_restored = _noise_block_counts(np.asarray(d), np.asarray(valid), *args)
+
+    attrs = {"algorithm": "screen_noise", "above": float(above), "below": float(below), "arithmetic": arithmetic}
+    if band_name is not None:
+        attrs["band"] = band_name
+    if scale is not None:
+        attrs["scale"] = float(scale)
+    if not lazy:
+        attrs["removed"] = n_removed
+        attrs["restored"] = n_restored
+    coords = {"time": cube.time.values}
+    for name in ("y", "x", "spatial_ref"):
+        if name in cube.coords:
+            coords[name] = cube.coords[name]
+    result = xr.DataArray(out, dims=("time", "y", "x"), coords=coords, name="valid", attrs=attrs)
     if cube.rio.crs is not None:
         result = result.rio.write_crs(cube.rio.crs)
     return result

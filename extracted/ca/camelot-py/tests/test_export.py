@@ -1,4 +1,6 @@
 import sqlite3
+import tempfile
+import zipfile
 from contextlib import closing
 
 import pandas as pd
@@ -49,6 +51,16 @@ def test_export_excel(tables, tmp_path):
     assert set(pd.ExcelFile(out).sheet_names) == {"page-1-table-1", "page-2-table-1"}
 
 
+def test_export_excel_omits_index_and_header(tables, tmp_path):
+    # Regression for #634: the multi-table excel export (used by the CLI)
+    # wrote pandas' positional index column and 0, 1, ... header row.
+    out = tmp_path / "out.xlsx"
+    tables.export(str(out), f="excel")
+    sheets = pd.read_excel(out, sheet_name=None, header=None)
+    assert sheets["page-1-table-1"].values.tolist() == [["a", "b"], ["c", "d"]]
+    assert sheets["page-2-table-1"].values.tolist() == [["e", "f"]]
+
+
 def test_export_sqlite(tables, tmp_path):
     out = tmp_path / "out.sqlite"
     tables.export(str(out), f="sqlite")
@@ -62,9 +74,30 @@ def test_export_sqlite(tables, tmp_path):
 @pytest.mark.parametrize(
     "fmt,ext", [("csv", ".csv"), ("excel", ".xlsx"), ("sqlite", ".sqlite")]
 )
-def test_export_compress_makes_zip(tables, tmp_path, fmt, ext):
+def test_export_compress_makes_zip(tables, tmp_path, monkeypatch, fmt, ext):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
     tables.export(str(tmp_path / f"out{ext}"), f=fmt, compress=True)
-    assert (tmp_path / "out.zip").exists()
+
+    archive = tmp_path / "out.zip"
+    assert list(tmp_path.iterdir()) == [archive]
+    with zipfile.ZipFile(archive) as z:
+        assert z.namelist()
+        assert z.testzip() is None
+
+
+def test_compressed_export_cleans_up_on_archive_error(tables, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def failing_zipfile(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(zipfile, "ZipFile", failing_zipfile)
+
+    with pytest.raises(OSError, match="disk full"):
+        tables.export(str(tmp_path / "out.csv"), compress=True)
+
+    assert not list(tmp_path.iterdir())
 
 
 def test_table_to_excel_roundtrip(tmp_path):
@@ -80,6 +113,31 @@ def test_table_to_excel_roundtrip(tmp_path):
     assert back.iloc[0, 1] == "y"
 
 
+def test_table_to_excel_custom_sheet_names(tmp_path):
+    # Two source PDFs can have the same page and table numbers.
+    out = tmp_path / "tables.xlsx"
+    _table([["first", "row"]]).to_excel(out, sheet_name="January")
+    _table([["second", "row"]]).to_excel(out, mode="a", sheet_name="February")
+
+    sheets = pd.read_excel(out, sheet_name=None, header=None)
+    assert list(sheets) == ["January", "February"]
+    assert sheets["January"].values.tolist() == [["first", "row"]]
+    assert sheets["February"].values.tolist() == [["second", "row"]]
+
+
+def test_table_to_excel_append_with_xlsxwriter_default(tmp_path):
+    out = tmp_path / "tables.xlsx"
+    _table([["first", "row"]], page=1).to_excel(str(out))
+
+    # Simulate pandas' default when XlsxWriter is installed.
+    with pd.option_context("io.excel.xlsx.writer", "xlsxwriter"):
+        _table([["second", "row"]], page=2).to_excel(str(out), mode="a")
+
+    sheets = pd.read_excel(out, sheet_name=None, header=None)
+    assert sheets["page-1-table-1"].values.tolist() == [["first", "row"]]
+    assert sheets["page-2-table-1"].values.tolist() == [["second", "row"]]
+
+
 def test_table_to_sqlite(tmp_path):
     t = _table([["x", "y"]], page=3, order=2)
     out = tmp_path / "t.sqlite"
@@ -87,3 +145,53 @@ def test_table_to_sqlite(tmp_path):
     with closing(sqlite3.connect(str(out))) as conn:
         rows = conn.execute('SELECT * FROM "page-3-table-2"').fetchall()
     assert rows == [("x", "y")]
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "CSV", "md", None])
+def test_export_unknown_format(tmp_path, fmt):
+    """An unknown format raises instead of writing nothing."""
+    tables = TableList([_table([["a", "b"]])])
+    with pytest.raises(ValueError, match="Unknown export format"):
+        tables.export(str(tmp_path / "out.xlsx"), f=fmt)
+    assert not list(tmp_path.iterdir())
+
+
+def test_to_json_writes_utf8(tmp_path, monkeypatch):
+    # With force_ascii=False the text is written as is, so the encoding must not
+    # depend on the locale, such as cp1252 on Windows.
+    def locale_open(file, mode="r", **kwargs):
+        kwargs.setdefault("encoding", "cp1252")
+        return open(file, mode, **kwargs)
+
+    monkeypatch.setattr("camelot.core.open", locale_open, raising=False)
+    out = tmp_path / "out.json"
+    _table([["नाम", "表"]]).to_json(str(out), force_ascii=False)
+    assert out.read_text(encoding="utf-8") == '[{"0":"नाम","1":"表"}]'
+
+
+@pytest.mark.parametrize("fmt", ["csv", "excel", "html", "json", "markdown", "sqlite"])
+@pytest.mark.parametrize("compress", [False, True])
+def test_export_no_tables(tmp_path, fmt, compress):
+    """Exporting an empty TableList writes no table file, whatever the format."""
+    TableList([]).export(str(tmp_path / "out.dat"), f=fmt, compress=compress)
+    names = sorted(p.name for p in tmp_path.iterdir())
+    if compress:
+        assert names == ["out.zip"]
+        with zipfile.ZipFile(tmp_path / "out.zip") as z:
+            assert z.namelist() == []
+    else:
+        assert names == []
+
+
+@pytest.mark.parametrize("fmt", ["csv", "excel", "html", "json", "markdown", "sqlite"])
+@pytest.mark.parametrize("compress", [False, True])
+def test_export_creates_missing_directory(tmp_path, fmt, compress):
+    """The directory of the output path is created when it does not exist."""
+    ext = {"excel": ".xlsx", "sqlite": ".db"}.get(fmt, f".{fmt}")
+    out = tmp_path / "new" / "dir" / f"out{ext}"
+    TableList([_table([["a", "b"]])]).export(str(out), f=fmt, compress=compress)
+    names = [p.name for p in out.parent.iterdir()]
+    if compress:
+        assert names == ["out.zip"]
+    else:
+        assert names

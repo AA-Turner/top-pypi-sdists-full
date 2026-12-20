@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <map>
+#include <vector>
 
 #include "common/enums/rel_direction.h"
 #include "storage/local_storage/local_table.h"
@@ -18,8 +20,21 @@ class RelTable;
 struct TableScanState;
 struct RelTableUpdateState;
 
+// A bound node's uncommitted rows in ascending order. A long list keeps deleted rows until they are
+// more than half of it, so removing a row from it is amortised O(1); size() counts live rows only.
+struct LocalRelRows {
+    row_idx_vec_t rows;
+    common::row_idx_t numDeleted = 0;
+
+    common::row_idx_t size() const {
+        DASSERT(rows.size() >= numDeleted);
+        return rows.size() - numDeleted;
+    }
+    bool empty() const { return size() == 0; }
+};
+
 struct DirectedCSRIndex {
-    using index_t = std::map<common::offset_t, row_idx_vec_t>;
+    using index_t = std::map<common::offset_t, LocalRelRows>;
 
     explicit DirectedCSRIndex(common::RelDataDirection direction) : direction(direction) {}
 
@@ -48,12 +63,20 @@ public:
 
     static void initializeScan(TableScanState& state);
     bool scan(const transaction::Transaction* transaction, TableScanState& state) const;
+    bool lookup(const common::ValueVector& srcNodeIDVector,
+        const common::ValueVector& dstNodeIDVector, const common::ValueVector& relIDVector,
+        const std::vector<common::column_id_t>& columnIDs,
+        const std::vector<common::ValueVector*>& outputVectors,
+        common::sel_t posInOutput = 0) const;
 
     void clear(MemoryManager&) override {
         localNodeGroup.reset();
         for (auto& index : directedIndices) {
             index.clear();
         }
+        deletedRows.clear();
+        liveColumnIDs.clear();
+        nullVectors.clear();
     }
     bool isEmpty() const {
         DASSERT(directedIndices.size() >= 1);
@@ -73,6 +96,13 @@ public:
         return directedIndices[directionIdx].index;
     }
     NodeGroup& getLocalNodeGroup() const { return *localNodeGroup; }
+    // Drops deleted rows from every list, so each list holds exactly its live rows.
+    void removeDeletedRows();
+    // Remaps any uncommitted node offsets (>= StorageConstants::MAX_NUM_ROWS_IN_TABLE) stored
+    // in localNodeGroup's endpoint columns and in directedIndices' bound-node keys to their
+    // newly assigned committed node offsets.
+    void remapNodeOffsets(const std::function<common::offset_t(common::offset_t)>& remapSrc,
+        const std::function<common::offset_t(common::offset_t)>& remapDst);
 
     static std::vector<common::column_id_t> rewriteLocalColumnIDs(
         common::RelDataDirection direction, const std::vector<common::column_id_t>& columnIDs);
@@ -80,6 +110,11 @@ public:
         common::column_id_t columnID);
 
 private:
+    bool isDeleted(common::row_idx_t row) const {
+        return row < deletedRows.size() && deletedRows[row];
+    }
+    void removeDeletedRows(LocalRelRows& list) const;
+
     // We don't duplicate local rel tuples. Tuples are stored same as node tuples.
     // Chunks stored in local rel table are organized as follows:
     // [srcNodeID, dstNodeID, relID, property1, property2, ...]
@@ -87,6 +122,16 @@ private:
     // NodeID.
     std::vector<DirectedCSRIndex> directedIndices;
     std::unique_ptr<NodeGroup> localNodeGroup;
+    // Marks, by local row, deleted rows that a list still holds. insert only appends rows and
+    // delete_ never frees one, so a mark stays valid.
+    std::vector<bool> deletedRows;
+    // Storage column IDs of live rel properties in insertState.propertyVectors order (starting
+    // with REL_ID_COLUMN_ID = 1). localNodeGroup's columns match RelTable's full storage layout
+    // shifted by +1 (col 0 = src, col 1 = dst, col c+1 = storage col c for c >= 1).
+    std::vector<common::column_id_t> liveColumnIDs;
+    // Single-element NULL ValueVectors used to pad dropped/inactive storage column slots on insert.
+    std::vector<std::unique_ptr<common::ValueVector>> nullVectors;
+    MemoryManager& memoryManager;
 };
 
 } // namespace storage

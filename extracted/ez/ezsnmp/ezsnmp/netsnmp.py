@@ -1,13 +1,17 @@
 from .netsnmpbase import (
     snmpbulkget as netsnmp_snmpbulkget,
     snmpbulkwalk as netsnmp_snmpbulkwalk,
+    snmpdf as netsnmp_snmpdf,
     snmpget as netsnmp_snmpget,
     snmpgetnext as netsnmp_snmpgetnext,
     snmpset as netsnmp_snmpset,
+    snmpstatus as netsnmp_snmpstatus,
+    snmptable as netsnmp_snmptable,
+    snmptranslate as netsnmp_snmptranslate,
     snmptrap as netsnmp_snmptrap,
+    snmpusm as netsnmp_snmpusm,
     snmpwalk as netsnmp_snmpwalk,
 )
-from .exceptions import _handle_error
 
 
 def snmpget(netsnmp_args=[], init_app_name="ezsnmp_snmpget"):
@@ -47,11 +51,7 @@ def snmpget(netsnmp_args=[], init_app_name="ezsnmp_snmpget"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpget(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpget(netsnmp_args, init_app_name)
 
 
 def snmpgetnext(netsnmp_args=[], init_app_name="ezsnmp_snmpgetnext"):
@@ -91,11 +91,7 @@ def snmpgetnext(netsnmp_args=[], init_app_name="ezsnmp_snmpgetnext"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpgetnext(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpgetnext(netsnmp_args, init_app_name)
 
 
 def snmpwalk(netsnmp_args=[], init_app_name="ezsnmp_snmpwalk"):
@@ -135,11 +131,7 @@ def snmpwalk(netsnmp_args=[], init_app_name="ezsnmp_snmpwalk"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpwalk(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpwalk(netsnmp_args, init_app_name)
 
 
 def snmpbulkget(netsnmp_args=[], init_app_name="ezsnmp_snmpbulkget"):
@@ -179,11 +171,7 @@ def snmpbulkget(netsnmp_args=[], init_app_name="ezsnmp_snmpbulkget"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpbulkget(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpbulkget(netsnmp_args, init_app_name)
 
 
 def snmpbulkwalk(netsnmp_args=[], init_app_name="ezsnmp_snmpbulkwalk"):
@@ -223,11 +211,7 @@ def snmpbulkwalk(netsnmp_args=[], init_app_name="ezsnmp_snmpbulkwalk"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpbulkwalk(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpbulkwalk(netsnmp_args, init_app_name)
 
 
 def snmpset(netsnmp_args=[], init_app_name="ezsnmp_snmpset"):
@@ -267,11 +251,7 @@ def snmpset(netsnmp_args=[], init_app_name="ezsnmp_snmpset"):
         >>> print("Value:", result[0].value)
         >>> print("Type:", result[0].type)
     """
-    try:
-        result = netsnmp_snmpset(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmpset(netsnmp_args, init_app_name)
 
 
 def snmptrap(netsnmp_args=[], init_app_name="ezsnmp_snmptrap"):
@@ -309,8 +289,178 @@ def snmptrap(netsnmp_args=[], init_app_name="ezsnmp_snmptrap"):
         >>> result = snmptrap(netsnmp_args)
         >>> print("Return code:", result)  # 0 on success
     """
-    try:
-        result = netsnmp_snmptrap(netsnmp_args, init_app_name)
-        return result
-    except Exception as e:
-        _handle_error(e)
+    return netsnmp_snmptrap(netsnmp_args, init_app_name)
+
+
+def snmpdf(netsnmp_args=[], init_app_name="ezsnmp_snmpdf"):
+    """
+    Display disk space usage on a network entity via SNMP.
+
+    This function uses the `netsnmp_snmpdf` function to query disk space usage
+    from HOST-RESOURCES-MIB::hrStorageTable or UCD-SNMP-MIB::dskTable (with ``-Cu``)
+    and returns a tuple of formatted table lines.
+
+    :param netsnmp_args: The arguments required for the snmpdf operation
+    :type netsnmp_args: list
+    :param init_app_name: The name of the application initializing the SNMP request
+    :type init_app_name: str
+    :return: A tuple of formatted disk usage table lines
+    :rtype: tuple[str, ...]
+
+    :raises ConnectionError: If the exception type is `ConnectionErrorBase`
+    :raises GenericError: If the exception type is `GenericErrorBase`
+    :raises NoSuchInstanceError: If the exception type is `NoSuchInstanceErrorBase`
+    :raises NoSuchNameError: If the exception type is `NoSuchNameErrorBase`
+    :raises NoSuchObjectError: If the exception type is `NoSuchObjectErrorBase`
+    :raises PacketError: If the exception type is `PacketErrorBase`
+    :raises ParseError: If the exception type is `ParseErrorBase`
+    :raises TimeoutError: If the exception type is `TimeoutErrorBase`
+    :raises UndeterminedTypeError: If the exception type is `UndeterminedTypeErrorBase`
+    :raises UnknownObjectIDError: If the exception type is `UnknownObjectIDErrorBase`
+    :raises Exception: If the exception type does not match any of the above
+
+    Example:
+        >>> from ezsnmp.netsnmp import snmpdf
+        >>> snmpdf(["-v", "2c", "-c", "public", "localhost:11161"])
+        ('Description              Size (kB)            Used       Available Used%', ...)
+    """
+    return netsnmp_snmpdf(netsnmp_args, init_app_name)
+
+
+def snmpstatus(netsnmp_args=[], init_app_name="ezsnmp_snmpstatus"):
+    """
+    Retrieve status information from an SNMP network entity using the provided
+    arguments.
+
+    This function uses the `netsnmp_snmpstatus` function to query system
+    description, uptime, IP packet statistics, and interface status/packet
+    counters.
+
+    :param netsnmp_args: The arguments required for the snmpstatus operation
+    :type netsnmp_args: list
+    :param init_app_name: The name of the application initializing the request
+    :type init_app_name: str
+    :return: A tuple of formatted status summary lines
+    :rtype: tuple[str]
+
+    :raises ConnectionError: If the exception type is `ConnectionErrorBase`
+    :raises GenericError: If the exception type is `GenericErrorBase`
+    :raises NoSuchInstanceError: If the exception type is `NoSuchInstanceErrorBase`
+    :raises NoSuchNameError: If the exception type is `NoSuchNameErrorBase`
+    :raises NoSuchObjectError: If the exception type is `NoSuchObjectErrorBase`
+    :raises PacketError: If the exception type is `PacketErrorBase`
+    :raises ParseError: If the exception type is `ParseErrorBase`
+    :raises TimeoutError: If the exception type is `TimeoutErrorBase`
+    :raises UndeterminedTypeError: If the exception type is `UndeterminedTypeErrorBase`
+    :raises UnknownObjectIDError: If the exception type is `UnknownObjectIDErrorBase`
+    :raises Exception: If the exception type does not match any of the above
+
+    Example:
+        >>> from ezsnmp.netsnmp import snmpstatus
+        >>> snmpstatus(["-v", "2c", "-c", "public", "localhost:11161"])
+    """
+    return netsnmp_snmpstatus(netsnmp_args, init_app_name)
+
+
+def snmptable(netsnmp_args=[], init_app_name="ezsnmp_snmptable"):
+    """
+    Query and format an SNMP table using the provided arguments.
+
+    This function uses the `netsnmp_snmptable` function to walk an SNMP table
+    using GETBULK or GETNEXT requests and return the formatted table output.
+
+    :param netsnmp_args: The arguments required for the snmptable operation
+    :type netsnmp_args: list
+    :param init_app_name: The name of the application initializing the request
+    :type init_app_name: str
+    :return: A tuple of formatted SNMP table output strings
+    :rtype: tuple[str]
+
+    :raises ConnectionError: If the exception type is `ConnectionErrorBase`
+    :raises GenericError: If the exception type is `GenericErrorBase`
+    :raises NoSuchInstanceError: If the exception type is `NoSuchInstanceErrorBase`
+    :raises NoSuchNameError: If the exception type is `NoSuchNameErrorBase`
+    :raises NoSuchObjectError: If the exception type is `NoSuchObjectErrorBase`
+    :raises PacketError: If the exception type is `PacketErrorBase`
+    :raises ParseError: If the exception type is `ParseErrorBase`
+    :raises TimeoutError: If the exception type is `TimeoutErrorBase`
+    :raises UndeterminedTypeError: If the exception type is `UndeterminedTypeErrorBase`
+    :raises UnknownObjectIDError: If the exception type is `UnknownObjectIDErrorBase`
+    :raises Exception: If the exception type does not match any of the above
+
+    Example:
+        >>> from ezsnmp.netsnmp import snmptable
+        >>> snmptable(["-v", "2c", "-c", "public", "localhost:11161", "IF-MIB::ifTable"])
+    """
+    return netsnmp_snmptable(netsnmp_args, init_app_name)
+
+
+def snmptranslate(netsnmp_args=[], init_app_name="ezsnmp_snmptranslate"):
+    """
+    Translate SNMP OIDs and query MIB definitions using the provided arguments.
+
+    This function uses the `netsnmp_snmptranslate` function to translate OIDs,
+    format output (-O, -I, -P), or query MIB descriptions and trees (-T).
+
+    :param netsnmp_args: The arguments required for the snmptranslate operation
+    :type netsnmp_args: list
+    :param init_app_name: The name of the application initializing the request
+    :type init_app_name: str
+    :return: A tuple of translated OID strings or MIB report strings
+    :rtype: tuple[str]
+
+    :raises ConnectionError: If the exception type is `ConnectionErrorBase`
+    :raises GenericError: If the exception type is `GenericErrorBase`
+    :raises NoSuchInstanceError: If the exception type is `NoSuchInstanceErrorBase`
+    :raises NoSuchNameError: If the exception type is `NoSuchNameErrorBase`
+    :raises NoSuchObjectError: If the exception type is `NoSuchObjectErrorBase`
+    :raises PacketError: If the exception type is `PacketErrorBase`
+    :raises ParseError: If the exception type is `ParseErrorBase`
+    :raises TimeoutError: If the exception type is `TimeoutErrorBase`
+    :raises UndeterminedTypeError: If the exception type is `UndeterminedTypeErrorBase`
+    :raises UnknownObjectIDError: If the exception type is `UnknownObjectIDErrorBase`
+    :raises Exception: If the exception type does not match any of the above
+
+    Example:
+        >>> from ezsnmp.netsnmp import snmptranslate
+        >>> snmptranslate(["-On", "SNMPv2-MIB::sysDescr.0"])
+        ('.1.3.6.1.2.1.1.1.0',)
+    """
+    return netsnmp_snmptranslate(netsnmp_args, init_app_name)
+
+
+def snmpusm(netsnmp_args=[], init_app_name="ezsnmp_snmpusm"):
+    """
+    Perform an SNMPv3 USM user management operation using the provided arguments.
+
+    This function uses the `netsnmp_snmpusm` function to create, delete,
+    activate, deactivate, clone, or change keys/passphrases for SNMPv3 USM
+    users.
+
+    :param netsnmp_args: The arguments required for the snmpusm operation
+    :type netsnmp_args: list
+    :param init_app_name: The name of the application initializing the request
+    :type init_app_name: str
+    :return: A tuple of status/output strings from the USM operation
+    :rtype: tuple[str]
+
+    :raises ConnectionError: If the exception type is `ConnectionErrorBase`
+    :raises GenericError: If the exception type is `GenericErrorBase`
+    :raises NoSuchInstanceError: If the exception type is `NoSuchInstanceErrorBase`
+    :raises NoSuchNameError: If the exception type is `NoSuchNameErrorBase`
+    :raises NoSuchObjectError: If the exception type is `NoSuchObjectErrorBase`
+    :raises PacketError: If the exception type is `PacketErrorBase`
+    :raises ParseError: If the exception type is `ParseErrorBase`
+    :raises TimeoutError: If the exception type is `TimeoutErrorBase`
+    :raises UndeterminedTypeError: If the exception type is `UndeterminedTypeErrorBase`
+    :raises UnknownObjectIDError: If the exception type is `UnknownObjectIDErrorBase`
+    :raises Exception: If the exception type does not match any of the above
+
+    Example:
+        >>> from ezsnmp.netsnmp import snmpusm
+        >>> snmpusm(["-v3", "-u", "admin", "-l", "authPriv", "-a", "SHA",
+        ...          "-A", "authpass1", "-x", "AES", "-X", "privpass1",
+        ...          "localhost", "create", "newuser", "admin"])
+        ('User successfully created.',)
+    """
+    return netsnmp_snmpusm(netsnmp_args, init_app_name)

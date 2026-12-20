@@ -2872,8 +2872,8 @@ TOOL_DEFINITIONS = [
     {
         "name": "delete_transaction",
         "description": (
-            "Soft-delete (archive) a transaction. Reversible via update_transaction with status=verified. "
-            "REQUIRES CONFIRMATION per contract."
+            "Archive one transaction. Requires the owner's explicit confirmation for this exact ID. "
+            "Never report an archive unless the tool returns success."
         ),
         "input_schema": {
             "type": "object",
@@ -5298,7 +5298,7 @@ class ToolExecutor:
             result = self._contract.check(contract_action, integration=tool_integration(tool_name))
             if not result.allowed:
                 return {"error": f"Contract blocked: {result.reason}"}
-            if result.requires_confirmation:
+            if result.requires_confirmation or contract_action == "delete_transaction":
                 gate_fn = getattr(self, "_confirmation_gate_fn", None)
                 if tool_name == "browser_submit" and isinstance(tool_input, dict) and "_preview" not in tool_input:
                     # B3: this path runs on a worker thread, so the sync bridge is

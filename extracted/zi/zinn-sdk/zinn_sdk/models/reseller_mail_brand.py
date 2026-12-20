@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.reseller_mail_brand_tls_hosts_item import ResellerMailBrandTlsHostsItem
+
 
 T = TypeVar("T", bound="ResellerMailBrand")
 
@@ -31,6 +35,14 @@ class ResellerMailBrand:
             the same time. Only a configured brand unlocks hosted mail on a white-label account.
         name (str | Unset): What the reseller calls this brand, for their own screens.
         verified_at (datetime.datetime | None | Unset): When these names were last confirmed to resolve to the relay.
+        tls_hosts (list[ResellerMailBrandTlsHostsItem] | Unset): Certificate state of each hostname a mail app connects
+            to (IMAP, SMTP, autodiscover) and of the webmail hostname, as the hourly certificate pass last found it, so a
+            reseller is never left guessing. `waiting_dns`: the name does not point at the mail platform yet (see the item's
+            `point_at`, else `tls_point_at`), nothing is ordered. `requested`: pointed, certificate being issued. `live`:
+            secured. `error`: the order failed and is retried next pass. `checking`: saved since the last pass. Empty for a
+            brand that is not configured.
+        tls_point_at (list[str] | Unset): The mail platform addresses a `waiting_dns` hostname's A record must point at.
+            Addresses only; empty when no hostname is waiting.
     """
 
     mx_hosts: list[str]
@@ -42,6 +54,8 @@ class ResellerMailBrand:
     configured: bool
     name: str | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
+    tls_hosts: list[ResellerMailBrandTlsHostsItem] | Unset = UNSET
+    tls_point_at: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +83,17 @@ class ResellerMailBrand:
         else:
             verified_at = self.verified_at
 
+        tls_hosts: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.tls_hosts, Unset):
+            tls_hosts = []
+            for tls_hosts_item_data in self.tls_hosts:
+                tls_hosts_item = tls_hosts_item_data.to_dict()
+                tls_hosts.append(tls_hosts_item)
+
+        tls_point_at: list[str] | Unset = UNSET
+        if not isinstance(self.tls_point_at, Unset):
+            tls_point_at = self.tls_point_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -86,11 +111,17 @@ class ResellerMailBrand:
             field_dict["name"] = name
         if verified_at is not UNSET:
             field_dict["verified_at"] = verified_at
+        if tls_hosts is not UNSET:
+            field_dict["tls_hosts"] = tls_hosts
+        if tls_point_at is not UNSET:
+            field_dict["tls_point_at"] = tls_point_at
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.reseller_mail_brand_tls_hosts_item import ResellerMailBrandTlsHostsItem  # noqa: PLC0415
+
         d = dict(src_dict)
         mx_hosts = cast(list[str], d.pop("mx_hosts"))
 
@@ -125,6 +156,17 @@ class ResellerMailBrand:
 
         verified_at = _parse_verified_at(d.pop("verified_at", UNSET))
 
+        _tls_hosts = d.pop("tls_hosts", UNSET)
+        tls_hosts: list[ResellerMailBrandTlsHostsItem] | Unset = UNSET
+        if _tls_hosts is not UNSET:
+            tls_hosts = []
+            for tls_hosts_item_data in _tls_hosts:
+                tls_hosts_item = ResellerMailBrandTlsHostsItem.from_dict(tls_hosts_item_data)
+
+                tls_hosts.append(tls_hosts_item)
+
+        tls_point_at = cast(list[str], d.pop("tls_point_at", UNSET))
+
         reseller_mail_brand = cls(
             mx_hosts=mx_hosts,
             spf_include=spf_include,
@@ -135,6 +177,8 @@ class ResellerMailBrand:
             configured=configured,
             name=name,
             verified_at=verified_at,
+            tls_hosts=tls_hosts,
+            tls_point_at=tls_point_at,
         )
 
         reseller_mail_brand.additional_properties = d

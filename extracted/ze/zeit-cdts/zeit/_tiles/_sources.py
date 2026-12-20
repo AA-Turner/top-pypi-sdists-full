@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 KINDS = ("raster", "stac_annual", "gee_annual")
 URL = re.compile(r"^(https?|s3|gs|az|abfs|oss)://", re.I)
 STAC_OPTIONS = {"source", "collection", "start_year", "end_year", "season", "bands", "cloud_cover_max", "method",
-                "apply_cloud_mask", "resolution", "epsg", "chunksize", "mask", "harmonize", "fit"}
+                "apply_cloud_mask", "resolution", "epsg", "chunksize", "mask", "buffer", "harmonize", "fit", "noise"}
 DTYPES = ("int16", "int32", "float32")
 
 
@@ -114,7 +114,7 @@ def stac_tiles(tiles, *, index: Optional[str] = None, scale: float = 10000.0, dt
     minimum); ``dtype="float32"`` writes them as they are.
     ``**options``: of ``build_annual_composites``: ``source``, ``collection``,
     ``start_year``, ``end_year``, ``season``, ``bands``, ``cloud_cover_max``, ``method``,
-    ``apply_cloud_mask``, ``resolution``, ``epsg``, ``chunksize``, ``mask``, ``harmonize``, ``fit``. Without ``epsg``, each tile
+    ``apply_cloud_mask``, ``resolution``, ``epsg``, ``chunksize``, ``mask``, ``buffer``, ``harmonize``, ``fit``, ``noise``. Without ``epsg``, each tile
     is built in its own UTM zone (so that ``resolution``, 30 by default, is in metres)."""
     from ..gee.roi import roi_bounds
 
@@ -140,26 +140,56 @@ def utm_epsg(lon: float, lat: float) -> int:
 
 def gee_tiles(tiles, *, start_year: int, end_year: int, index: Optional[str] = "NBR", project: Optional[str] = None,
               method: str = "auto", scale: float = 10000.0, dtype: Optional[str] = "int16",
-              mask=None, harmonize: Optional[str] = None, fit: str = "rma") -> TileSources:
+              mask=None, buffer=None, harmonize: Optional[str] = None, fit: str = "rma",
+              sensor: str = "landsat", cloud: Optional[str] = None,
+              cs_band: str = "cs_cdf", cs_threshold: float = 0.60, nir: Optional[str] = None) -> TileSources:
     """Annual medoid composites from Earth Engine, downloaded by each computer for the tiles
     it processes (``zeit.gee.download_gee_timeseries``, composite_type="annual"). Every
     computer needs Earth Engine credentials (``earthengine authenticate``).
 
     ``tiles``: Landsat WRS-2 ids (``"217/076"``), Sentinel-2 ids, boxes or a dict
     ``{name: tile}``. ``index``: one index (``"NBR"``), or None for the six SR bands.
-    ``scale``, ``dtype``: as in ``stac_tiles``. ``mask``, ``harmonize``, ``fit``: as in
-    ``download_gee_timeseries`` (left out of the recipe when not given)."""
-    from ..gee.harmonization import check_mask_harmonize
+    ``scale``, ``dtype``: as in ``stac_tiles``. ``mask``, ``buffer``, ``harmonize``, ``fit``,
+    ``sensor``, ``cloud``, ``cs_band``, ``cs_threshold``, ``nir``: as in
+    ``download_gee_timeseries`` (left out of the recipe when at default / not given)."""
+    from ..gee.harmonization import check_sensor_options
+    from ..gee.roi import check_roi_for_sensor
 
-    extra = {}
-    given = mask is not None
-    mask = check_mask_harmonize(mask, harmonize, fit)
-    if given:
-        extra["mask"] = list(mask)
-    if harmonize is not None:
-        extra.update(harmonize=harmonize, fit=fit)
+    indices = [index] if index is not None else None
+    cfg = check_sensor_options(
+        sensor,
+        mask=mask,
+        buffer=buffer,
+        harmonize=harmonize,
+        fit=fit,
+        cloud=cloud,
+        cs_band=cs_band,
+        cs_threshold=cs_threshold,
+        nir=nir,
+        indices=indices,
+    )
+    sensor_name = cfg["sensor"]
+    extra: Dict[str, Any] = {}
+    if mask is not None:
+        extra["mask"] = list(cfg["mask"])
+    if buffer is not None and cfg["buffer"]:
+        extra["buffer"] = _jsonable(cfg["buffer"])
+    if sensor_name == "landsat":
+        if harmonize is not None:
+            extra.update(harmonize=harmonize, fit=fit)
+    else:
+        extra["sensor"] = sensor_name
+        if cloud is not None:
+            extra["cloud"] = str(cloud).lower()
+        if cs_band != "cs_cdf":
+            extra["cs_band"] = cs_band
+        if float(cs_threshold) != 0.60:
+            extra["cs_threshold"] = float(cs_threshold)
+        if nir is not None:
+            extra["nir"] = cfg["nir"]
     recipes = {}
     for name, tile in _named(tiles).items():
+        check_roi_for_sensor(tile, sensor_name)
         roi = tile if isinstance(tile, str) else [float(v) for v in tile]
         recipes[name] = {"kind": "gee_annual", "roi": roi, "start_year": int(start_year), "end_year": int(end_year),
                          "project": project, "method": method, **_compact_args(index, scale, dtype), **extra}
@@ -193,14 +223,38 @@ def check_recipe(recipe: Any) -> None:
             raise ValueError("bad options in a tile recipe")
     else:
         base = {"kind", "roi", "start_year", "end_year", "project", "method", "index", "scale", "dtype"}
-        if not base <= set(recipe) <= base | {"mask", "harmonize", "fit"}:
+        optional = {"mask", "buffer", "harmonize", "fit", "sensor", "cloud", "cs_band", "cs_threshold", "nir"}
+        if not base <= set(recipe) <= base | optional:
             raise ValueError("bad gee_annual recipe")
         if "mask" in recipe and not (isinstance(recipe["mask"], list)
                                      and all(isinstance(m, str) for m in recipe["mask"])):
             raise ValueError("bad mask in a tile recipe")
+        if "buffer" in recipe:
+            from .._qa import normalize_buffer
+
+            normalize_buffer(recipe["buffer"], recipe.get("mask"))
         if ("harmonize" in recipe) != ("fit" in recipe) or recipe.get("harmonize", "oli_to_etm") not in (
                 "oli_to_etm", "etm_to_oli") or recipe.get("fit", "rma") not in ("rma", "ols"):
             raise ValueError("bad harmonize or fit in a tile recipe")
+        sensor = recipe.get("sensor", "landsat")
+        if sensor not in ("landsat", "sentinel2", "hls"):
+            raise ValueError("bad sensor in a tile recipe")
+        if sensor != "sentinel2" and (set(recipe) & {"cloud", "cs_band", "cs_threshold", "nir"}):
+            raise ValueError(f"bad Sentinel-2 options for {sensor} in a tile recipe")
+        if sensor != "landsat" and "harmonize" in recipe:
+            raise ValueError(f"bad harmonize option for {sensor} in a tile recipe")
+        if "cloud" in recipe and recipe["cloud"] not in ("cs_plus", "scl", "both"):
+            raise ValueError("bad cloud in a tile recipe")
+        if "cs_band" in recipe and recipe["cs_band"] not in ("cs_cdf", "cs"):
+            raise ValueError("bad cs_band in a tile recipe")
+        if "cs_threshold" in recipe and (
+            isinstance(recipe["cs_threshold"], bool)
+            or not isinstance(recipe["cs_threshold"], (int, float))
+            or not (0.0 <= float(recipe["cs_threshold"]) <= 1.0)
+        ):
+            raise ValueError("bad cs_threshold in a tile recipe")
+        if "nir" in recipe and recipe["nir"] not in ("B8A", "B8"):
+            raise ValueError("bad nir in a tile recipe")
         roi = recipe["roi"]
         if not (isinstance(roi, str) and re.fullmatch(r"[\w/ ]+", roi)
                 or isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi)):
@@ -279,13 +333,19 @@ def build(recipe: dict, out: Union[str, Path], cores: int = 0) -> None:
 
     with tempfile.TemporaryDirectory(prefix="zeit-gee-", dir=out.parent) as tmp:
         start, end = recipe["start_year"], recipe["end_year"]
+        sensor = recipe.get("sensor", "landsat")
         download_gee_timeseries(recipe["roi"], f"{start}-01-01", f"{end}-12-31", tmp, method=recipe["method"],
                                 composite_type="annual", indices=[recipe["index"]] if recipe["index"] else None,
                                 project=recipe["project"], mask=recipe.get("mask"),
-                                harmonize=recipe.get("harmonize"), fit=recipe.get("fit", "rma"))
+                                buffer=recipe.get("buffer"),
+                                harmonize=recipe.get("harmonize"), fit=recipe.get("fit", "rma"),
+                                sensor=sensor, cloud=recipe.get("cloud"),
+                                cs_band=recipe.get("cs_band", "cs_cdf"),
+                                cs_threshold=recipe.get("cs_threshold", 0.60),
+                                nir=recipe.get("nir"))
         layers, times = [], []
         for year in range(start, end + 1):
-            path = Path(tmp) / f"landsat_medoid_{year}.tif"
+            path = Path(tmp) / f"{sensor}_medoid_{year}.tif"
             if not path.exists():
                 continue
             da = rioxarray.open_rasterio(path, masked=True).load()

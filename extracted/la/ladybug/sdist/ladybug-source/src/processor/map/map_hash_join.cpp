@@ -80,8 +80,13 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapHashJoin(const LogicalOperator*
         buildKeys.push_back(buildKey);
     }
     auto buildKeyTypes = ExpressionUtil::getDataTypes(buildKeys);
+    // COUNT joins materialize only the single count aggregate from the build side; build keys
+    // (which may differ from probe keys in unnested correlated predicates like `x.id = a.id`)
+    // are join keys only and must not be read into vectorsToReadInto.
     auto payloads =
-        ExpressionUtil::excludeExpressions(hashJoin->getExpressionsToMaterialize(), probeKeys);
+        hashJoin->getJoinType() == JoinType::COUNT ?
+            ExpressionUtil::excludeExpressions(hashJoin->getExpressionsToMaterialize(), buildKeys) :
+            ExpressionUtil::excludeExpressions(hashJoin->getExpressionsToMaterialize(), probeKeys);
     // The logical output schema keeps the probe side's DataPos for expressions present on
     // both sides (LogicalHashJoin::computeFactorizedSchema dedups via
     // insertToGroupAndScopeMayRepeat), so re-reading a probe-side expression from the
@@ -94,9 +99,9 @@ std::unique_ptr<PhysicalOperator> PlanMapper::mapHashJoin(const LogicalOperator*
         hashJoin->getChild(0)->getSchema()->getExpressionsInScope());
     // Create build
     auto buildInfo = createHashBuildInfo(*buildSchema, buildKeys, payloads);
-    auto globalHashTable =
-        std::make_unique<JoinHashTable>(*storage::MemoryManager::Get(*clientContext),
-            LogicalType::copy(buildKeyTypes), buildInfo.tableSchema.copy());
+    auto globalHashTable = std::make_unique<JoinHashTable>(
+        *storage::MemoryManager::Get(*clientContext), LogicalType::copy(buildKeyTypes),
+        buildInfo.tableSchema.copy(), hashJoin->getMatchNullKeys());
     auto sharedState = std::make_shared<HashJoinSharedState>(std::move(globalHashTable));
     auto buildPrintInfo = std::make_unique<HashJoinBuildPrintInfo>(buildKeys, payloads);
     auto hashJoinBuild = std::make_unique<HashJoinBuild>(PhysicalOperatorType::HASH_JOIN_BUILD,

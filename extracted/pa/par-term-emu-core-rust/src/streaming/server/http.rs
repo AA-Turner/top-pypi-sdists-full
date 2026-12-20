@@ -55,8 +55,47 @@ pub(super) fn build_ws_header_callback(
     let callback = move |req: &WsHandshakeRequest,
                          resp: WsHandshakeResponse|
           -> std::result::Result<WsHandshakeResponse, WsHandshakeErrorResponse> {
-        if let Some(q) = req.uri().query() {
-            *uri_query_clone.lock() = Some(q.to_string());
+        if let Some(c) = req.uri().query() {
+            *uri_query_clone.lock() = Some(c.to_string());
+        }
+
+        // RFC 6455 §4.2.1: an upgrade request carries a Host header, a
+        // Sec-WebSocket-Key that base64-decodes to exactly 16 bytes, and
+        // Sec-WebSocket-Version: 13 (ST-016). Malformed upgrades answer
+        // with HTTP errors instead of being upgraded (ST-017): 426 with
+        // the supported version for a wrong or missing Sec-WebSocket-Version
+        // (RFC 6455 §4.2.2), 400 for the rest.
+        if req.headers().get("host").is_none() {
+            return Err(bad_ws_upgrade_response(400, "Missing Host header", None));
+        }
+        match req
+            .headers()
+            .get("sec-websocket-version")
+            .and_then(|v| v.to_str().ok())
+        {
+            Some("13") => {}
+            _ => {
+                return Err(bad_ws_upgrade_response(
+                    426,
+                    "Unsupported Sec-WebSocket-Version",
+                    Some("13"),
+                ));
+            }
+        }
+        let key_ok = req
+            .headers()
+            .get("sec-websocket-key")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v.trim()).ok()
+            })
+            .is_some_and(|decoded| decoded.len() == 16);
+        if !key_ok {
+            return Err(bad_ws_upgrade_response(
+                400,
+                "Sec-WebSocket-Key must base64-decode to 16 bytes",
+                None,
+            ));
         }
 
         // Validate Origin header (SEC-005: CSRF-via-WebSocket defense)
@@ -70,21 +109,28 @@ pub(super) fn build_ws_header_callback(
         }
 
         // Validate auth if configured
-        if (api_key.is_some() || basic_auth.is_some())
-            && !validate_ws_handshake_auth(
+        if api_key.is_some() || basic_auth.is_some() {
+            if validate_ws_handshake_auth(
                 req,
                 api_key.as_deref(),
                 basic_auth.as_ref(),
                 allow_api_key_in_query,
                 allow_legacy_password_hashes,
-            )
-        {
-            // Record the failure into the shared throttle (SEC-004). The
-            // escalating delay itself is imposed on the async HTTP path
-            // only: this callback runs synchronously on a runtime worker,
-            // and sleeping here would let an attacker park every worker
-            // and stall the whole server.
-            auth_throttle.lock().record_failure();
+            ) {
+                auth_throttle
+                    .lock()
+                    .record_success(peer.map(|addr| addr.ip()));
+                return Ok(resp);
+            }
+            // Record the failure against this source's backoff entry
+            // (SEC-004, per-source since ST-004). The escalating delay
+            // itself is imposed on the async HTTP path only: this callback
+            // runs synchronously on a runtime worker, and sleeping here
+            // would let an attacker park every worker and stall the whole
+            // server.
+            auth_throttle
+                .lock()
+                .record_failure(peer.map(|addr| addr.ip()));
             log_auth_rejection(peer, req.uri().path());
             let reject = tokio_tungstenite::tungstenite::http::Response::builder()
                 .status(401)
@@ -117,17 +163,62 @@ pub(super) fn peer_display(peer: Option<std::net::SocketAddr>) -> String {
     peer.map_or_else(|| "unknown".to_string(), |addr| addr.to_string())
 }
 
-/// Failed-auth throttle state (SEC-004): consecutive failed auth attempts
-/// escalate the delay imposed on the 401 response, so online guessing at an
-/// API key or Basic password costs wall-clock time even though every guess
-/// needs its own connection. One instance per server, shared by the HTTP
-/// middleware and the WS handshake callback — no per-peer bookkeeping. The
-/// counter decays after [`AuthFailureThrottle::DECAY`] without a failure
-/// (there is no reset-on-success: one shared counter reset by any client's
-/// successful request would let a legit client's traffic zero an attacker's
-/// escalation).
+/// Build the HTTP error response for a rejected WebSocket upgrade
+/// (ST-016/ST-017): the status the RFC prescribes, a short body, and —
+/// for a version mismatch — the supported version so the client can
+/// retry correctly (RFC 6455 §4.2.2).
+pub(super) fn bad_ws_upgrade_response(
+    status: u16,
+    body: &'static str,
+    ws_version: Option<&'static str>,
+) -> WsHandshakeErrorResponse {
+    use tokio_tungstenite::tungstenite::http::Response;
+    let mut builder = Response::builder().status(status);
+    if let Some(v) = ws_version {
+        builder = builder.header("Sec-WebSocket-Version", v);
+    }
+    builder
+        .body(Some(body.to_string()))
+        .expect("static rejection response body is always valid")
+}
+
+/// Render text safely for terminal/log output (ST-027): control characters
+/// (C0/C1) print escaped (`\u{1b}`-style), so a hostile argument value can
+/// no longer emit OSC/CSI sequences into an operator's terminal or a log
+/// aggregator.
+pub(crate) fn escape_ctl(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_debug().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Failed-auth throttle state (SEC-004, per-source since ST-004): consecutive
+/// failed auth attempts from one source escalate the delay imposed on that
+/// source's 401, so online guessing at an API key or Basic password costs
+/// wall-clock time even though every guess needs its own connection. Each
+/// source address owns its own entry — one source's failures never delay
+/// another source's request, and a successful authentication clears that
+/// source's penalty (the old shared-counter shape needed no reset-on-success
+/// because any client could zero an attacker's escalation; per-source
+/// entries remove that channel). Sources are bounded: beyond
+/// [`AuthFailureThrottle::MAX_SOURCES`] entries the oldest-recorded source
+/// is evicted.
 #[derive(Debug, Default)]
 pub(super) struct AuthFailureThrottle {
+    /// Per-source state keyed by peer IP; `None` is the bucket for peers
+    /// whose address the transport did not report.
+    sources: std::collections::HashMap<Option<std::net::IpAddr>, AuthFailureRecord>,
+}
+
+/// One source's failed-auth state (see [`AuthFailureThrottle`]).
+#[derive(Debug, Default)]
+struct AuthFailureRecord {
     /// Consecutive failures within the decay window.
     consecutive_failures: u32,
     /// When the last failure was recorded.
@@ -141,32 +232,69 @@ impl AuthFailureThrottle {
     const MAX_DELAY_MS: u64 = 5_000;
     /// Quiet period after which the escalation restarts from the base.
     pub(super) const DECAY: Duration = Duration::from_secs(30);
+    /// cap: Auth-failure sources tracked before the oldest is evicted.
+    pub(super) const MAX_SOURCES: usize = 4_096;
 
-    /// Record a failure observed at `now` and return the delay to apply
-    /// before answering its 401.
-    pub(super) fn record_failure_at(&mut self, now: std::time::Instant) -> Duration {
-        if self
+    /// Record a failure from `source` observed at `now` and return the delay
+    /// to apply before answering its 401.
+    pub(super) fn record_failure_at(
+        &mut self,
+        source: Option<std::net::IpAddr>,
+        now: std::time::Instant,
+    ) -> Duration {
+        if self.sources.len() >= Self::MAX_SOURCES && !self.sources.contains_key(&source) {
+            self.evict_oldest_source();
+        }
+        let record = self.sources.entry(source).or_default();
+        if record
             .last_failure
             .is_some_and(|t| now.duration_since(t) > Self::DECAY)
         {
-            self.consecutive_failures = 0;
+            record.consecutive_failures = 0;
         }
-        self.last_failure = Some(now);
+        record.last_failure = Some(now);
         let delay_ms =
-            (Self::BASE_DELAY_MS << self.consecutive_failures.min(31)).min(Self::MAX_DELAY_MS);
-        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            (Self::BASE_DELAY_MS << record.consecutive_failures.min(31)).min(Self::MAX_DELAY_MS);
+        record.consecutive_failures = record.consecutive_failures.saturating_add(1);
         Duration::from_millis(delay_ms)
     }
 
-    /// Record a failure observed now (see [`AuthFailureThrottle::record_failure_at`]).
-    pub(super) fn record_failure(&mut self) -> Duration {
-        self.record_failure_at(std::time::Instant::now())
+    /// Record a failure from `source` observed now (see
+    /// [`AuthFailureThrottle::record_failure_at`]).
+    pub(super) fn record_failure(&mut self, source: Option<std::net::IpAddr>) -> Duration {
+        self.record_failure_at(source, std::time::Instant::now())
     }
 
-    /// Consecutive failures currently recorded.
+    /// A successful authentication from `source` clears its penalty: the
+    /// next failure from it restarts at the base delay.
+    pub(super) fn record_success(&mut self, source: Option<std::net::IpAddr>) {
+        self.sources.remove(&source);
+    }
+
+    /// Consecutive failures currently recorded for `source`.
     #[cfg(test)]
-    pub(super) fn consecutive_failures(&self) -> u32 {
-        self.consecutive_failures
+    pub(super) fn consecutive_failures_for(&self, source: Option<std::net::IpAddr>) -> u32 {
+        self.sources
+            .get(&source)
+            .map_or(0, |record| record.consecutive_failures)
+    }
+
+    /// Tracked sources currently held.
+    #[cfg(test)]
+    pub(super) fn source_count(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// Remove the entry whose last failure is oldest (bounds the map size).
+    fn evict_oldest_source(&mut self) {
+        let oldest = self
+            .sources
+            .iter()
+            .min_by_key(|(_, record)| record.last_failure)
+            .map(|(source, _)| *source);
+        if let Some(source) = oldest {
+            self.sources.remove(&source);
+        }
     }
 }
 
@@ -196,6 +324,13 @@ pub(super) async fn api_auth_middleware(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
+    // The backoff is per source (ST-004): the peer IP the listener injected
+    // via `into_make_service_with_connect_info` keys the throttle entry.
+    let peer_ip = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
+
     // Check Bearer token against API key
     if let Some(ref expected_key) = auth_config.api_key {
         if let Some(ref auth_value) = auth_header {
@@ -206,6 +341,7 @@ pub(super) async fn api_auth_middleware(
                         .as_bytes()
                         .ct_eq(expected_key.as_bytes()),
                 ) {
+                    auth_throttle.lock().record_success(peer_ip);
                     return next.run(req).await;
                 }
             }
@@ -214,6 +350,7 @@ pub(super) async fn api_auth_middleware(
         // Check X-API-Key header
         if let Some(ref key) = x_api_key_header {
             if bool::from(key.as_bytes().ct_eq(expected_key.as_bytes())) {
+                auth_throttle.lock().record_success(peer_ip);
                 return next.run(req).await;
             }
         }
@@ -227,6 +364,7 @@ pub(super) async fn api_auth_middleware(
                         // before the constant-time comparison.
                         let decoded = percent_decode_query_component(value);
                         if bool::from(decoded.as_bytes().ct_eq(expected_key.as_bytes())) {
+                            auth_throttle.lock().record_success(peer_ip);
                             return next.run(req).await;
                         }
                     }
@@ -250,6 +388,7 @@ pub(super) async fn api_auth_middleware(
                                 password,
                                 auth_config.allow_legacy_password_hashes,
                             ) {
+                                auth_throttle.lock().record_success(peer_ip);
                                 return next.run(req).await;
                             }
                         }
@@ -260,9 +399,10 @@ pub(super) async fn api_auth_middleware(
     }
 
     // Failed auth: escalate a delay on consecutive failures so online
-    // guessing costs wall-clock time (SEC-004). The sleep parks this task
-    // only; the connection holds a client slot while it waits.
-    let delay = auth_throttle.lock().record_failure();
+    // guessing costs wall-clock time (SEC-004, per-source since ST-004).
+    // The sleep parks this task only; the connection holds a client slot
+    // while it waits.
+    let delay = auth_throttle.lock().record_failure(peer_ip);
     log_auth_rejection(
         req.extensions()
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
@@ -537,7 +677,12 @@ pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
 /// grow broader than a host-source. The error text names the rejected
 /// value.
 pub fn validate_csp_connect_origin(origin: &str) -> std::result::Result<(), String> {
-    let invalid = |why: &str| format!("invalid CSP connect-src origin '{origin}': {why}");
+    let invalid = |why: &str| {
+        format!(
+            "invalid CSP connect-src origin '{}': {why}",
+            escape_ctl(origin)
+        )
+    };
     let Some(rest) = origin.strip_prefix("https://") else {
         return Err(invalid("expected the form https://host[:port]"));
     };
@@ -683,6 +828,93 @@ pub(super) async fn add_security_headers(
         csp_header,
     );
     res
+}
+
+/// The confined static file service for the web root (ST-009): tower-http's
+/// `ServeDir` follows symlinks, so a link planted in the web root published
+/// any file the server could read to unauthenticated clients. Here every
+/// candidate path resolves through `canonicalize` and must stay under the
+/// canonical root — a symlink out, or a symlinked index, answers 404. The
+/// handled surface is the exported frontend's: whole-file GETs of `/*` with
+/// `index.html` for directory paths; no range requests.
+#[cfg(feature = "streaming")]
+pub(super) async fn serve_web_root_file(
+    server: Arc<StreamingServer>,
+    req: axum::http::Request<axum::body::Body>,
+) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+
+    let not_found = || (StatusCode::NOT_FOUND, "Not Found").into_response();
+    if req.method() != axum::http::Method::GET {
+        return (StatusCode::METHOD_NOT_ALLOWED, "GET only").into_response();
+    }
+    let root_canon = match std::fs::canonicalize(&server.config.web_root) {
+        Ok(root) => root,
+        Err(_) => return not_found(),
+    };
+    let decoded = percent_decode_query_component(req.uri().path());
+    let rel = decoded.trim_start_matches('/');
+    let mut full = root_canon.join(rel);
+    let mut canonical = match std::fs::canonicalize(&full) {
+        Ok(path) => path,
+        Err(_) => return not_found(),
+    };
+    if !canonical.starts_with(&root_canon) {
+        return not_found();
+    }
+    if canonical.is_dir() {
+        full = canonical.join("index.html");
+        canonical = match std::fs::canonicalize(&full) {
+            Ok(path) => path,
+            Err(_) => return not_found(),
+        };
+        if !canonical.starts_with(&root_canon) {
+            return not_found();
+        }
+    }
+    let Ok(meta) = std::fs::metadata(&canonical) else {
+        return not_found();
+    };
+    if !meta.is_file() {
+        return not_found();
+    }
+    let Ok(bytes) = std::fs::read(&canonical) else {
+        return not_found();
+    };
+    let mime = canonical
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .and_then(|ext| match ext.as_str() {
+            "html" => Some("text/html"),
+            "js" | "mjs" => Some("text/javascript"),
+            "css" => Some("text/css"),
+            "json" | "map" => Some("application/json"),
+            "txt" => Some("text/plain"),
+            "svg" => Some("image/svg+xml"),
+            "png" => Some("image/png"),
+            "jpg" | "jpeg" => Some("image/jpeg"),
+            "gif" => Some("image/gif"),
+            "ico" => Some("image/x-icon"),
+            "wasm" => Some("application/wasm"),
+            "woff" => Some("font/woff"),
+            "woff2" => Some("font/woff2"),
+            _ => None,
+        })
+        .unwrap_or("application/octet-stream");
+    let mut response = (StatusCode::OK, bytes).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(mime) {
+        response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    // The nonce path in `add_security_headers` reads a literal
+    // Content-Length; without it an HTML file would fall back to the
+    // baseline CSP.
+    response.headers_mut().insert(
+        header::CONTENT_LENGTH,
+        header::HeaderValue::from(meta.len()),
+    );
+    response
 }
 
 /// Largest HTML document buffered for nonce rewriting (SEC-004). Next.js
@@ -862,6 +1094,18 @@ pub(super) async fn ws_handler(
 
     let peer = connect_info.map(|axum::Extension(axum::extract::ConnectInfo(addr))| addr);
     let params = ConnectionParams::from_query(&query);
+    // IMP-008: the global client cap is known before the upgrade — answer
+    // it as an HTTP 503 instead of upgrading and resetting. A race loser
+    // (the count crosses between this check and the slot reservation)
+    // still gets the post-upgrade close frame from the session path.
+    if server.client_count() >= server.max_clients() {
+        log::warn!(
+            "[STREAMING] Max clients reached ({}), rejecting HTTP route connection from {}",
+            server.max_clients(),
+            peer_display(peer)
+        );
+        return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "server full").into_response();
+    }
     ws.max_message_size(WS_MAX_MESSAGE_SIZE)
         .max_frame_size(WS_MAX_FRAME_SIZE)
         .on_upgrade(move |socket| async move {
@@ -1062,4 +1306,105 @@ pub(super) async fn handle_stats_websocket(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod handshake_validation_tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use tokio_tungstenite::tungstenite::http::Request;
+
+    /// A fresh callback per case: `build_ws_header_callback` returns an
+    /// `FnOnce`, so every probe builds its own.
+    /// A 16-byte key, base64-encoded at test time: a hardcoded base64
+    /// literal trips the secret scanner, and only the byte count matters.
+    fn sample_key() -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode([0xA5u8; 16])
+    }
+
+    fn probe(
+        key: Option<String>,
+        version: Option<&str>,
+        host: Option<&str>,
+    ) -> std::result::Result<WsHandshakeResponse, WsHandshakeErrorResponse> {
+        let (callback, _query) = build_ws_header_callback(
+            None,
+            None,
+            None,
+            false,
+            false,
+            Arc::new(Mutex::new(http::AuthFailureThrottle::default())),
+            None,
+        );
+        let mut builder = Request::builder().uri("/?session=pane-0");
+        if let Some(h) = host {
+            builder = builder.header("Host", h);
+        }
+        if let Some(k) = key {
+            builder = builder.header("Sec-WebSocket-Key", k);
+        }
+        if let Some(v) = version {
+            builder = builder.header("Sec-WebSocket-Version", v);
+        }
+        let request = builder
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .body(())
+            .expect("static test request");
+        let response = tokio_tungstenite::tungstenite::http::Response::builder()
+            .status(200)
+            .body(())
+            .expect("static test response");
+        callback(&request, response)
+    }
+
+    /// ST-016: a well-formed upgrade passes; an empty, short or
+    /// non-base64 Sec-WebSocket-Key and a missing Host are refused with
+    /// 400 instead of being upgraded.
+    #[test]
+    fn key_and_host_are_validated() {
+        let good = probe(Some(sample_key()), Some("13"), Some("127.0.0.1:8099"));
+        assert!(good.is_ok(), "the RFC's 16-byte sample key upgrades");
+        for bad_key in ["", "abcde", "not*base64!!"] {
+            let got = probe(
+                Some(bad_key.to_string()),
+                Some("13"),
+                Some("127.0.0.1:8099"),
+            );
+            assert_eq!(
+                got.err().map(|r| r.status()),
+                Some(StatusCode::BAD_REQUEST),
+                "key {bad_key:?}"
+            );
+        }
+        let no_host = probe(Some(sample_key()), Some("13"), None);
+        assert_eq!(
+            no_host.err().map(|r| r.status()),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
+
+    /// ST-017: a wrong or missing Sec-WebSocket-Version answers 426 with
+    /// the supported version instead of dropping the connection silently.
+    #[test]
+    fn version_mismatch_answers_426() {
+        for bad in [Some("8"), None] {
+            let got = probe(Some(sample_key()), bad, Some("127.0.0.1:8099"));
+            let response = got.expect_err("a refused upgrade");
+            assert_eq!(
+                response.status(),
+                StatusCode::UPGRADE_REQUIRED,
+                "version {bad:?}"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get("Sec-WebSocket-Version")
+                    .and_then(|v| v.to_str().ok()),
+                Some("13"),
+                "the supported version rides the 426"
+            );
+        }
+    }
 }

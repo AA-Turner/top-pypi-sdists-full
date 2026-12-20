@@ -68,7 +68,16 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
             sys.exit(2)
         mode_arg = _opt_val("--mode", "dry_run")
         cfg_path, cfg = review_policy.ensure_repo_config(ws, mode=mode_arg)
-        print(f"\n\033[32m✔ Initialized Review Gatekeeper config at {cfg_path} (mode={cfg['mode']})\033[0m\n")
+        print(f"\n\033[32m✔ Initialized Review Gatekeeper config at {cfg_path} (mode={cfg['mode']})\033[0m")
+        try:
+            from tokensafe.paths import check_tokensafe_gitignore, format_tokensafe_gitignore_warning
+            gi = check_tokensafe_gitignore(ws)
+            blocked = [item for item in gi.get("blocked_committable") or [] if item.get("path") == ".tokensafe/review.json"]
+            if blocked:
+                print(format_tokensafe_gitignore_warning({**gi, "blocked_committable": blocked, "exposed_local": []}))
+        except Exception:
+            pass
+        print()
         return
 
     if sub == "mode":
@@ -152,7 +161,12 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
         access = review_policy.check_access()
         cfg = review_policy.load_config(ws)
         roi = review_policy.summarize_roi(ws)
-        payload = {"access": access, "config": cfg, "roi": roi}
+        try:
+            from tokensafe.paths import check_tokensafe_gitignore, format_tokensafe_gitignore_warning
+            gi = check_tokensafe_gitignore(ws)
+        except Exception:
+            gi = {"checked": False, "ok": True, "blocked_committable": [], "exposed_local": []}
+        payload = {"access": access, "config": cfg, "roi": roi, "gitignore": gi}
         if "--json" in args:
             print(_json.dumps(payload, indent=2, ensure_ascii=False))
         else:
@@ -163,9 +177,11 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
             print(f"  Runs:    {roi['total_runs']} | Tier0={roi['tiers']['tier_0']} ({roi['tier0_pct']}%) | Est. saved={roi['estimated_hours_saved']}h")
             loop_state = review_policy.load_loop_state(ws)
             if loop_state:
-                print(f"  Loop:    diff={loop_state.get('diff_hash')} loops={loop_state.get('loop_count')} gate_passed={loop_state.get('gate_passed')}\n")
-            else:
-                print()
+                print(f"  Loop:    diff={loop_state.get('diff_hash')} loops={loop_state.get('loop_count')} gate_passed={loop_state.get('gate_passed')}")
+            blocked = [item for item in gi.get("blocked_committable") or [] if item.get("path") == ".tokensafe/review.json"]
+            if blocked:
+                print(format_tokensafe_gitignore_warning({**gi, "blocked_committable": blocked, "exposed_local": []}))
+            print()
         return
 
     if sub == "github-app-serve":
@@ -325,12 +341,18 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
         store = review_store.ReviewStore(
             os.environ.get("TOKENSAFE_REVIEW_REPO") or os.path.basename(os.path.abspath(ws))
         )
-        limit = int(_opt_val("--limit", "2000") or 2000)
-        min_sample = int(
-            _opt_val("--min-sample", "")
-            or (cfg.get("roi") or {}).get("min_sample")
-            or 30
-        )
+        def _parse_int_flag(flag: str, raw: Optional[str], default: int, minimum: int = 0) -> int:
+            if raw is None or raw == "":
+                return default
+            try:
+                return max(minimum, int(raw))
+            except ValueError:
+                print(f"\n  review calibrate: invalid integer for {flag}: {raw!r}\n", file=sys.stderr)
+                sys.exit(2)
+
+        limit = _parse_int_flag("--limit", _opt_val("--limit", "2000"), 2000, 1)
+        default_min_sample = int((cfg.get("roi") or {}).get("min_sample") or 30)
+        min_sample = _parse_int_flag("--min-sample", _opt_val("--min-sample", ""), default_min_sample, 1)
         decisions = store.decisions(limit)
         outcomes = store.outcomes(limit)
         payload = {
@@ -341,15 +363,16 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
         }
         sweep_raw = _opt_val("--sweep")
         if sweep_raw is not None:
-            step = max(1, int(sweep_raw or 5))
+            step = _parse_int_flag("--sweep", sweep_raw, 5, 1)
             rows = review_calibrate.simulate_sweep(
                 decisions, outcomes, step=step, min_sample=min_sample
             )
             payload.update({"mode": "sweep", "step": step, "rows": rows})
         else:
-            current = int(cfg.get("tier0_max_score") or 20)
+            t0_raw = cfg.get("tier0_max_score")
+            current = int(t0_raw) if t0_raw is not None else 20
             thresh_raw = _opt_val("--threshold")
-            threshold = int(thresh_raw) if thresh_raw is not None else current
+            threshold = _parse_int_flag("--threshold", thresh_raw, current, 0) if thresh_raw is not None else current
             payload.update({
                 "mode": "single",
                 "current_threshold": current,
@@ -422,7 +445,12 @@ def handle_review(command: str, args: List[str], cli: Any) -> None:
         from tokensafe import review_fix
         from tokensafe.review_router import collect_git_diff
 
-        raw_diff, base_ref, _head_ref = collect_git_diff(ws, staged="--staged" in args)
+        raw_diff, base_ref, _head_ref = collect_git_diff(
+            ws,
+            base=_opt_val("--base"),
+            head=_opt_val("--head"),
+            staged="--staged" in args,
+        )
         report = review_gate.evaluate_review(
             ws,
             raw_diff=raw_diff,

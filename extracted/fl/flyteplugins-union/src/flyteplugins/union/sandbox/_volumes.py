@@ -1,5 +1,4 @@
-"""What a session's disk is: a SandboxVolume (the default, a new one) or a scratch disk; and
-the block volumes it mounts (``volumes=``)."""
+"""Sandbox disks (``disk=``) and mounted block volumes (``mounts=``)."""
 
 from __future__ import annotations
 
@@ -20,21 +19,30 @@ from flyteplugins.union.io._sandbox_volume import SandboxSnapshot, SandboxVolume
 
 @dataclass(frozen=True)
 class ScratchVolume:
-    """A session's disk that stays on the node and ends with the session:
-    ``env.session(name, volume=ScratchVolume())``. Its session can't be committed
-    or forked. Sessions get a new SandboxVolume by default."""
+    """Internal marker for ``disk="scratch"``."""
 
 
-#: What ``env.session(name, volume=...)`` takes; None is a new SandboxVolume.
+#: A session's disk inside this package: None is a new one.
 SessionVolume = Optional[Union[SandboxVolume, ScratchVolume]]
+
+#: What ``env.session(name, disk=...)`` takes: None for a new, empty disk (or
+#: the environment's ``base_disk``), a committed :class:`SandboxVolume` to start
+#: on a copy of, or ``"scratch"`` for a disk that stays on the node and can't be
+#: committed.
+SessionDisk = Optional[Union[SandboxVolume, Literal["scratch"]]]
+
+
+def disk_of(disk: SessionDisk) -> SessionVolume:
+    """``disk=`` as this package carries it."""
+    if isinstance(disk, str):
+        if disk != "scratch":
+            raise SandboxUsageError(f"disk= is a SandboxVolume or 'scratch', not {disk!r}")
+        return ScratchVolume()
+    return disk
 
 
 def disk_fields(volume: SessionVolume) -> dict[str, str]:
-    """``volume`` as the session template's ``custom`` carries it, for the
-    worker: ``disk`` is ``new``, ``fork`` (with ``disk_volume``, ``disk_base``
-    and ``disk_signature``) or ``scratch``. A SandboxSnapshot forks its disk
-    alone. Anything but a SandboxVolume or a ScratchVolume is refused here,
-    before a session is started."""
+    """Validate and encode a sandbox disk specification."""
     if volume is None:
         return {"disk": "new"}
     if isinstance(volume, ScratchVolume):
@@ -56,10 +64,10 @@ def disk_fields(volume: SessionVolume) -> dict[str, str]:
             "disk_signature": volume.signature,
         }
     raise SandboxUsageError(
-        f"a session's volume is a SandboxVolume (from sb.commit() or sb.close(commit=True)) or ScratchVolume(), "
+        f"a session's disk= is a SandboxVolume (from sb.commit() or sb.close(commit=True)) or 'scratch', "
         f"not a {type(volume).__name__}: a session's disk is an ext4 image laid out for its base, which a "
-        f"plain Volume or BlockVolume isn't. To mount block volumes in the session, pass them as volumes= "
-        f"(with an 's'): volumes={{'/data': volume}}"
+        f"plain Volume or BlockVolume isn't. To mount block volumes in the session, pass them as mounts=: "
+        f"mounts={{'/data': volume}}"
     )
 
 
@@ -71,7 +79,7 @@ MountMode = Literal["ro", "rw"]
 _MOUNT_WARNINGS = """
     Each mounted volume is a private copy of the version named, which is never
     changed. What the session writes to a read-write one is kept only by
-    ``sb.volumes[path].commit()``: a session that closes, is cancelled or fails
+    ``sb.mounts[path].commit()``: a session that closes, is cancelled or fails
     drops what it wrote since. A volume committed from a sandbox holds an ext4
     filesystem its code wrote, which the kernel of whatever mounts it next reads:
     for code you don't trust, mount volumes read-only, or none."""
@@ -79,33 +87,34 @@ _MOUNT_WARNINGS = """
 
 @dataclass(frozen=True)
 class Mount:
-    """A block volume a session mounts: ``volumes={"/data": Mount(v, mode="rw")}``.
+    """A block volume mounted in a sandbox: ``mounts={"/data": Mount(vol, mode="rw")}``.
 
-    ``mode="ro"`` (the default) mounts it read-only. ``mode="rw"`` mounts it
-    read-write: what the session writes stays in its own copy until
-    ``sb.volumes[path].commit()`` makes a new version of it. A bare
-    :class:`ROBlockVolume` in ``volumes=`` is ``Mount(it)``.
+    ``mode="ro"`` (the default) mounts the volume read-only. ``mode="rw"``
+    mounts it read-write so changes stay in the sandbox's private copy until
+    committed with ``await sb.mounts[path].commit()``. Passing a bare
+    :class:`ROBlockVolume` in ``mounts=`` is equivalent to ``Mount(vol)``.
     """
 
+    #: Committed block volume to mount.
     volume: ROBlockVolume
+    #: Access mode: ``"ro"`` (read-only, default) or ``"rw"`` (read-write).
     mode: MountMode = "ro"
 
 
 Mount.__doc__ = (Mount.__doc__ or "") + _MOUNT_WARNINGS
 
-#: What ``env.session(name, volumes=...)`` takes: the path each volume is
+#: What ``env.session(name, mounts=...)`` takes: the path each volume is
 #: mounted at in the session, and the volume (a :class:`Mount`, or an
 #: :class:`ROBlockVolume`, mounted read-only).
-SessionMounts = Optional[Mapping[str, Union[ROBlockVolume, Volume, Mount]]]
+SessionMounts = Optional[Mapping[str, Union[ROBlockVolume, Mount]]]
 
-#: The most volumes a session mounts (the node's drive slots).
+#: Maximum number of block volumes mounted in one sandbox.
 MAX_MOUNTS = 6
-#: The longest mount path, in bytes.
+#: Maximum mount path length, in UTF-8 bytes.
 MAX_MOUNT_PATH = 256
-#: What a volume can't be mounted at or under: the sandbox's own.
+#: Paths reserved by the sandbox where volumes cannot be mounted.
 _RESERVED = ("/proc", "/sys", "/dev", "/tmp", "/work", "/.union", "/sbx")
-#: The backend of a session that mounts volumes: a node older than mounts
-#: refuses it, rather than start the session without them.
+#: Internal backend identifier for sandboxes with mounted volumes.
 MOUNTS_BACKEND = "agent+mounts"
 
 
@@ -125,7 +134,7 @@ def _check_mount_path(path: Any) -> str:
     if not path.startswith("/"):
         raise SandboxUsageError(f"a mount path is absolute: {path!r}")
     if path == "/":
-        raise SandboxUsageError("a volume can't be mounted at /: the session's root is its disk (volume=)")
+        raise SandboxUsageError("a volume can't be mounted at /: the session's root is its disk (disk=)")
     if path.endswith("/") or "//" in path:
         raise SandboxUsageError(f"a mount path is normalized (no trailing or doubled '/'): {path!r}")
     if any(c in (".", "..") for c in path.split("/")):
@@ -151,7 +160,7 @@ def not_a_block_volume(name: str, path: str) -> str:
         f"    @env.task  # env has pod_template=allow_volumes()\n"
         f"    async def to_block(vol: ROVolume) -> ROBlockVolume:\n"
         f"        return await (await BlockVolume.from_volume(vol)).finalize()\n\n"
-        f"and mount what it returns (from the CLI: --with-volume {path}=<its .locator>)."
+        f"and mount what it returns (from the CLI: --mount {path}=<its .locator>)."
     )
 
 
@@ -166,12 +175,12 @@ def _mount_of(path: str, value: Any) -> tuple[ROBlockVolume, MountMode]:
         volume, mode = value, "ro"
     if isinstance(volume, (SandboxVolume, ScratchVolume)):
         raise SandboxUsageError(
-            f"the volume at {path!r} is a session's disk ({type(volume).__name__}): that goes in volume= (the "
-            f"session's own disk), not volumes= (the block volumes it mounts)"
+            f"the volume at {path!r} is a session's disk ({type(volume).__name__}): that goes in disk= (the "
+            f"session's own disk), not mounts= (the block volumes it mounts)"
         )
     if not isinstance(volume, Volume):
         raise SandboxUsageError(
-            f"volumes= maps a path to a block volume (an ROBlockVolume, or Mount(volume, mode=...)); the value at "
+            f"mounts= maps a path to a block volume (an ROBlockVolume, or Mount(volume, mode=...)); the value at "
             f"{path!r} is a {type(volume).__name__}"
         )
     if volume.block_size is None:
@@ -203,11 +212,11 @@ def mounts_of(volumes: SessionMounts) -> dict[str, tuple[ROBlockVolume, MountMod
         return {}
     if isinstance(volumes, (Volume, ScratchVolume)) or not isinstance(volumes, Mapping):
         raise SandboxUsageError(
-            f"volumes= is a mapping of path to volume ({{'/data': ro_volume}}), not a {type(volumes).__name__}: "
-            f"a session's own disk is volume="
+            f"mounts= is a mapping of path to volume ({{'/data': ro_volume}}), not a {type(volumes).__name__}: "
+            f"a session's own disk is disk="
         )
     if len(volumes) > MAX_MOUNTS:
-        raise SandboxUsageError(f"a session mounts at most {MAX_MOUNTS} volumes, and volumes= names {len(volumes)}")
+        raise SandboxUsageError(f"a session mounts at most {MAX_MOUNTS} volumes, and mounts= names {len(volumes)}")
     checked = {_check_mount_path(p): v for p, v in volumes.items()}
     paths = sorted(checked)
     # Every pair, not neighbours alone: "/a-b" sorts between "/a" and "/a/b".
@@ -219,11 +228,7 @@ def mounts_of(volumes: SessionMounts) -> dict[str, tuple[ROBlockVolume, MountMod
 
 
 def mounts_fields(mounts: Mapping[str, tuple[ROBlockVolume, MountMode]]) -> dict[str, Any]:
-    """Mounts checked by :func:`mounts_of` as the session template's
-    ``custom`` carries them, for the worker: ``mounts``, a list of
-    ``{"path", "mode", "volume"}`` in path order, ``volume`` the volume's
-    JSON as a string (so its integers stay integers), and ``backend`` set to
-    one a node older than mounts refuses. Nothing for no mounts."""
+    """Encode validated mounts for sandbox creation."""
     if not mounts:
         return {}
     return {
@@ -236,15 +241,12 @@ def mounts_fields(mounts: Mapping[str, tuple[ROBlockVolume, MountMode]]) -> dict
 
 
 def mount_fields(volumes: SessionMounts) -> dict[str, Any]:
-    """``volumes``, checked, as the session template's ``custom`` carries
-    them (:func:`mounts_of`, then :func:`mounts_fields`)."""
+    """Validate and encode ``volumes`` for sandbox creation."""
     return mounts_fields(mounts_of(volumes))
 
 
 def snapshot_fields(snapshot: SandboxSnapshot) -> dict[str, str]:
-    """``snapshot`` as the session template's ``custom`` carries it, for the
-    worker to restore the session's VM from: ``disk`` is ``snapshot``, with
-    the fields of a fork of its volume and ``disk_compat_key``."""
+    """Validate and encode a :class:`SandboxSnapshot` for restore."""
     if not snapshot.compat_key:
         raise SandboxUsageError(
             f"SandboxSnapshot {snapshot.name} names no compat key: make one with sb.snapshot() or sb.suspend()"
@@ -264,25 +266,18 @@ def keep_fields(
     *,
     session: str,
     publish: Union[bool, str] = False,
-    snapshot_interval: Optional[float] = None,
+    disk_flush_interval: Optional[float] = None,
 ) -> dict[str, Any]:
-    """What a session keeps of its disk, added to ``disk`` (its
-    ``disk_fields`` or ``snapshot_fields``) for the worker.
+    """Add disk publishing and flush settings to ``disk`` options.
 
-    ``publish`` has the disk committed when the session ends and published as
-    an artifact: ``artifact_name`` (``publish`` itself, or ``session``, the
-    session's name, for True) and ``artifact_type``, the literal type of a
-    SandboxVolume, which the worker can't derive. ``snapshot_interval``
-    (seconds) has the node flush the disk that often while the session runs,
-    committing nothing: ``disk_flush_s``. Both need a disk that can be
-    committed, so neither goes with a ScratchVolume.
+    Rejects ``disk="scratch"`` when ``publish`` or ``disk_flush_interval`` is set.
     """
-    if not publish and snapshot_interval is None:
+    if not publish and disk_flush_interval is None:
         return disk
     if disk.get("disk") == "scratch":
         raise SandboxUsageError(
-            "a ScratchVolume stays on its node and can't be committed: publish_on_exit= and snapshot_interval= need a "
-            "session on a SandboxVolume (the default)"
+            "a scratch disk stays on its node and can't be committed: publish_on_exit= and disk_flush_interval= need "
+            "a session on a committable disk (leave disk= out, or pass a SandboxVolume)"
         )
     fields = dict(disk)
     if publish:
@@ -294,10 +289,10 @@ def keep_fields(
             )
         fields["artifact_name"] = name
         fields["artifact_type"] = _sandbox_volume_type()
-    if snapshot_interval is not None:
-        if snapshot_interval <= 0:
-            raise SandboxUsageError(f"snapshot_interval must be positive, got {snapshot_interval}")
-        fields["disk_flush_s"] = float(snapshot_interval)
+    if disk_flush_interval is not None:
+        if disk_flush_interval <= 0:
+            raise SandboxUsageError(f"disk_flush_interval must be positive, got {disk_flush_interval}")
+        fields["disk_flush_s"] = float(disk_flush_interval)
     return fields
 
 

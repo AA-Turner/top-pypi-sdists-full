@@ -1,4 +1,4 @@
-"""A sandbox session's disk, committed: the volume a session starts on a copy of."""
+"""Committed sandbox disks (:class:`SandboxVolume`) and memory snapshots (:class:`SandboxSnapshot`)."""
 
 from __future__ import annotations
 
@@ -9,23 +9,22 @@ from flyteplugins.union.io._ro_volume import ROVolume
 
 
 class SandboxVolume(ROVolume):
-    """A sandbox session's disk at a commit (``sb.commit()``, ``sb.close(commit=True)``).
+    """An immutable sandbox disk committed with ``sb.commit()`` or ``sb.close(commit=True)``.
 
-    It is immutable: every session started on it (``env.session(name, volume=v)``)
-    gets a copy of its own, and ``v`` is unchanged. Pass it between tasks as an
-    input or output like any volume, typed as ``SandboxVolume``: through a
-    ``ROVolume``-typed input, its base and signature are dropped, and no
-    session starts on it. It holds one file, ``volume.img``: the session's
-    changes over its base image, as an ext4 overlay upper.
+    Pass a ``SandboxVolume`` as ``disk=`` to ``env.session(name, disk=vol)`` or
+    ``env.connect(name, disk=vol)``, or as ``SandboxEnvironment(base_disk=vol)``.
+    Each new sandbox starts on its own private copy; the source volume is
+    unchanged. A committed disk can only start sandboxes on the cluster that
+    committed it.
+
+    Pass it between tasks typed as ``SandboxVolume`` (not ``ROVolume``) so it
+    can be used to start new sandboxes in downstream tasks.
     """
 
-    #: The base image id the disk was made on. A session starts only on a disk
-    #: of its node's base.
+    # Internal metadata populated when the disk is committed.
     base: str = ""
-    #: The committing node's signature over the disk and its base: a node starts a session only on a
-    #: disk signed by its cluster, so a SandboxVolume's fields can't be changed by hand.
     signature: str = ""
-    #: Reserved: when it may be deleted. Nothing sets or enforces it today.
+    #: Unused.
     expires_at: Optional[datetime] = None
 
     @classmethod
@@ -37,14 +36,16 @@ class SandboxVolume(ROVolume):
         project: Optional[str] = None,
         domain: Optional[str] = None,
     ) -> "SandboxVolume":
-        """The disk a session published as artifact ``name``
-        (``SandboxEnvironment(publish_on_exit=...)``): its latest version, or
-        ``version``. ``env.session(name, volume=...)`` starts a session on a copy of
-        it, on the cluster that committed it. ``project`` and ``domain``
-        default to the ones flyte is initialised with.
+        """Load a sandbox disk published as artifact ``name`` (via ``publish_on_exit`` or ``env.connect``).
 
-        Fails with ``SandboxUsageError`` if the artifact is not a session's
-        disk."""
+        Defaults to the latest version and the project and domain Flyte was
+        initialized with. Pass the returned volume to
+        ``env.session(name, disk=...)``, ``env.connect(name, disk=...)``, or
+        ``SandboxEnvironment(base_disk=...)`` on the cluster that committed it.
+
+        Raises :class:`~flyteplugins.union.errors.SandboxUsageError` if the
+        artifact is not a committed sandbox disk.
+        """
         from flyte.remote import Artifact
 
         from flyteplugins.union.errors import SandboxUsageError
@@ -59,31 +60,35 @@ class SandboxVolume(ROVolume):
         return value
 
     async def clone(self, destination: str, name: Optional[str] = None, **kwargs: Any) -> "SandboxVolume":
-        """A copy of it in ``destination`` (see ``Volume.clone``), with its
-        base. No node signed the copy, which is stored elsewhere, so no session
-        starts on it: a session's disk is one its cluster committed."""
-        copy = await super().clone(destination, name, **kwargs)
-        update: dict[str, Any] = {"base": self.base, "signature": "", "expires_at": None}
-        return copy.model_copy(update=update) if isinstance(copy, SandboxVolume) else copy
+        """Not supported; always raises :class:`~flyteplugins.union.errors.SandboxUsageError`.
+
+        A sandbox can only start on a disk committed by its cluster. To create
+        a new copy, start a sandbox with ``disk=vol`` and commit it instead.
+        """
+        from flyteplugins.union.errors import SandboxUsageError
+
+        raise SandboxUsageError(
+            f"SandboxVolume {self.name} can't be cloned: a sandbox starts only on a disk its cluster committed. "
+            f"Start a sandbox on it (disk=...) and commit that instead"
+        )
 
 
 class SandboxSnapshot(SandboxVolume):
-    """A sandbox session's disk, memory and processes at one instant
-    (``sb.snapshot()``, ``sb.suspend()``).
+    """A sandbox's disk, memory, running processes, and mounts captured with ``sb.snapshot()`` or ``sb.suspend()``.
 
-    It is a :class:`SandboxVolume` whose volume also holds the VM's memory and
-    device state beside its disk image, so ``env.session(name, volume=s)`` starts a
-    session on a copy of its disk alone, as any SandboxVolume. A session
-    suspended with ``sb.suspend()`` resumes where it was paused with
-    ``env.session(name, snapshot=s)``.
+    Pass it to ``env.session(name, snapshot=snap)`` or
+    ``env.connect(name, snapshot=snap)`` to restore disk, memory, and processes.
+    Because ``SandboxSnapshot`` subclasses :class:`SandboxVolume`, passing it as
+    ``disk=snap`` starts a new sandbox from its disk alone.
     """
 
-    #: What a VM restored from it must match: the node's Firecracker, kernel,
-    #: drives, boot arguments, CPU, and the VM's size.
+    # Internal compatibility identifier required when restoring memory state.
     compat_key: str = ""
+    #: Number of vCPUs the snapshot was captured with.
     vcpus: int = 0
+    #: Memory size in MiB the snapshot was captured with.
     mem_mib: int = 0
-    #: Counts the snapshots of its volume's lineage.
+    #: Snapshot generation number.
     generation: int = 0
-    #: The session it was taken of.
+    #: Name of the sandbox this snapshot was taken from.
     origin_session: str = ""

@@ -10,14 +10,11 @@ import logging
 import os
 import time
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from types import ModuleType
 from typing import (
     Any,
-    Callable,
     NamedTuple,
-    Optional,
-    Union,
     cast,
 )
 
@@ -27,10 +24,11 @@ from can import (
     BusABC,
     CanInitializationError,
     CanInterfaceNotImplementedError,
+    CanOperationError,
     CanProtocol,
     Message,
 )
-from can.typechecking import AutoDetectedConfig, CanFilters
+from can.typechecking import AutoDetectedConfig, CanFilter, CanFilters
 from can.util import (
     check_or_adjust_timing_clock,
     deprecated_args_alias,
@@ -45,14 +43,14 @@ from .exceptions import VectorError, VectorInitializationError, VectorOperationE
 LOG = logging.getLogger(__name__)
 
 # Import safely Vector API module for Travis tests
-xldriver: Optional[ModuleType] = None
+xldriver: ModuleType | None = None
 try:
     from . import xldriver
 except FileNotFoundError as exc:
     LOG.warning("Could not import vxlapi: %s", exc)
 
-WaitForSingleObject: Optional[Callable[[int, int], int]]
-INFINITE: Optional[int]
+WaitForSingleObject: Callable[[int, int], int] | None
+INFINITE: int | None
 try:
     # Try builtin Python 3 Windows API
     from _winapi import (  # type: ignore[attr-defined,no-redef,unused-ignore]
@@ -72,35 +70,33 @@ class VectorBus(BusABC):
     @deprecated_args_alias(
         deprecation_start="4.0.0",
         deprecation_end="5.0.0",
-        **{
-            "sjwAbr": "sjw_abr",
-            "tseg1Abr": "tseg1_abr",
-            "tseg2Abr": "tseg2_abr",
-            "sjwDbr": "sjw_dbr",
-            "tseg1Dbr": "tseg1_dbr",
-            "tseg2Dbr": "tseg2_dbr",
-        },
+        sjwAbr="sjw_abr",
+        tseg1Abr="tseg1_abr",
+        tseg2Abr="tseg2_abr",
+        sjwDbr="sjw_dbr",
+        tseg1Dbr="tseg1_dbr",
+        tseg2Dbr="tseg2_dbr",
     )
     def __init__(
         self,
-        channel: Union[int, Sequence[int], str],
-        can_filters: Optional[CanFilters] = None,
+        channel: int | Sequence[int] | str,
+        can_filters: CanFilters | None = None,
         poll_interval: float = 0.01,
         receive_own_messages: bool = False,
-        timing: Optional[Union[BitTiming, BitTimingFd]] = None,
-        bitrate: Optional[int] = None,
+        timing: BitTiming | BitTimingFd | None = None,
+        bitrate: int | None = None,
         rx_queue_size: int = 2**14,
-        app_name: Optional[str] = "CANalyzer",
-        serial: Optional[int] = None,
+        app_name: str | None = "CANalyzer",
+        serial: int | None = None,
         fd: bool = False,
-        data_bitrate: Optional[int] = None,
+        data_bitrate: int | None = None,
         sjw_abr: int = 2,
         tseg1_abr: int = 6,
         tseg2_abr: int = 3,
         sjw_dbr: int = 2,
         tseg1_dbr: int = 6,
         tseg2_dbr: int = 3,
-        listen_only: Optional[bool] = False,
+        listen_only: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -155,7 +151,17 @@ class VectorBus(BusABC):
         :param tseg2_dbr:
             Bus timing value tseg2 (data)
         :param listen_only:
-            if the bus should be set to listen only mode.
+            if the bus should be set to listen-only (silent) mode. In listen-only
+            mode, :meth:`send` raises :class:`~can.exceptions.CanOperationError`,
+            unless ``receive_own_messages`` is set: then a sent frame is
+            received back as the bus's own message and is not put on the bus.
+            If False, init access is requested and the channels are set to
+            normal mode, so other applications cannot change the channel
+            settings while the bus is open. If None (the default), the output
+            mode of the channels is left unchanged. A channel without init
+            access is accepted only if it already is in the requested mode;
+            otherwise :class:`~can.exceptions.CanInitializationError` is
+            raised, for ``listen_only=False`` as well.
 
         :raise ~can.exceptions.CanInterfaceNotImplementedError:
             If the current operating system is not supported or the driver could not be loaded.
@@ -204,7 +210,10 @@ class VectorBus(BusABC):
         self.index_to_channel: dict[int, int] = {}
         self._can_protocol = CanProtocol.CAN_FD if is_fd else CanProtocol.CAN_20
 
-        self._listen_only = listen_only
+        self._listen_only = bool(listen_only)
+        # with receive_own_messages, frames are still passed to the driver
+        # in listen-only mode, as before 4.7.0
+        self._send_blocked = self._listen_only and not receive_own_messages
 
         for channel in self.channels:
             if (
@@ -233,7 +242,7 @@ class VectorBus(BusABC):
 
         permission_mask = xlclass.XLaccess()
         # Set mask to request channel init permission if needed
-        if bitrate or fd or timing or self._listen_only:
+        if bitrate or fd or timing or listen_only is not None:
             permission_mask.value = self.mask
 
         interface_version = (
@@ -312,8 +321,8 @@ class VectorBus(BusABC):
             if assert_timing:
                 self._check_can_settings(channel_mask=self.mask, bitrate=bitrate)
 
-        if self._listen_only:
-            self._set_output_mode(channel_mask=self.mask, listen_only=True)
+        if listen_only is not None:
+            self._set_output_mode(channel_mask=self.mask, listen_only=self._listen_only)
 
         # Enable/disable TX receipts
         tx_receipts = 1 if receive_own_messages else 0
@@ -322,8 +331,6 @@ class VectorBus(BusABC):
         if HAS_EVENTS:
             self.event_handle = xlclass.XLhandle()
             self.xldriver.xlSetNotification(self.port_handle, self.event_handle, 1)
-        else:
-            LOG.info("Install pywin32 to avoid polling")
 
         # Calculate time offset for absolute timestamps
         offset = xlclass.XLuint64()
@@ -377,8 +384,8 @@ class VectorBus(BusABC):
     def _find_global_channel_idx(
         self,
         channel: int,
-        serial: Optional[int],
-        app_name: Optional[str],
+        serial: int | None,
+        app_name: str | None,
         channel_configs: list["VectorChannelConfig"],
     ) -> int:
         if serial is not None:
@@ -451,26 +458,28 @@ class VectorBus(BusABC):
         )
 
     def _set_output_mode(self, channel_mask: int, listen_only: bool) -> None:
+        mode = (
+            xldefine.XL_OutputMode.XL_OUTPUT_MODE_SILENT
+            if listen_only
+            else xldefine.XL_OutputMode.XL_OUTPUT_MODE_NORMAL
+        )
+        # without init access, accept only channels already in the requested mode
+        if no_init_access := channel_mask & ~self.permission_mask:
+            vcc_list = get_channel_configs()
+            for channel_index in _iterate_channel_index(no_init_access):
+                bus_params = self._read_bus_params(channel_index, vcc_list)
+                if bus_params.can.output_mode != mode:
+                    channel = self.index_to_channel[channel_index]
+                    raise CanInitializationError(
+                        f"Cannot set {mode.name} on channel {channel} without "
+                        f"init access, the channel is in "
+                        f"{bus_params.can.output_mode.name}"
+                    )
+
         # set parameters for channels with init access
-        channel_mask = channel_mask & self.permission_mask
-
-        if channel_mask:
-            if listen_only:
-                self.xldriver.xlCanSetChannelOutput(
-                    self.port_handle,
-                    channel_mask,
-                    xldefine.XL_OutputMode.XL_OUTPUT_MODE_SILENT,
-                )
-            else:
-                self.xldriver.xlCanSetChannelOutput(
-                    self.port_handle,
-                    channel_mask,
-                    xldefine.XL_OutputMode.XL_OUTPUT_MODE_NORMAL,
-                )
-
+        if channel_mask := channel_mask & self.permission_mask:
+            self.xldriver.xlCanSetChannelOutput(self.port_handle, channel_mask, mode)
             LOG.info("xlCanSetChannelOutput: listen_only=%u", listen_only)
-        else:
-            LOG.warning("No channels with init access to set listen only mode")
 
     def _set_bitrate(self, channel_mask: int, bitrate: int) -> None:
         # set parameters for channels with init access
@@ -565,10 +574,10 @@ class VectorBus(BusABC):
         self,
         channel_mask: int,
         bitrate: int,
-        sample_point: Optional[float] = None,
+        sample_point: float | None = None,
         fd: bool = False,
-        data_bitrate: Optional[int] = None,
-        data_sample_point: Optional[float] = None,
+        data_bitrate: int | None = None,
+        data_sample_point: float | None = None,
     ) -> None:
         """Compare requested CAN settings to active settings in driver."""
         vcc_list = get_channel_configs()
@@ -656,38 +665,53 @@ class VectorBus(BusABC):
                     f"These are the currently active settings: {settings_string}."
                 )
 
-    def _apply_filters(self, filters: Optional[CanFilters]) -> None:
-        if filters:
-            # Only up to one filter per ID type allowed
-            if len(filters) == 1 or (
-                len(filters) == 2
-                and filters[0].get("extended") != filters[1].get("extended")
-            ):
-                try:
-                    for can_filter in filters:
-                        self.xldriver.xlCanSetChannelAcceptance(
-                            self.port_handle,
-                            self.mask,
-                            can_filter["can_id"],
-                            can_filter["can_mask"],
-                            (
-                                xldefine.XL_AcceptanceFilter.XL_CAN_EXT
-                                if can_filter.get("extended")
-                                else xldefine.XL_AcceptanceFilter.XL_CAN_STD
-                            ),
-                        )
-                except VectorOperationError as exception:
-                    LOG.warning("Could not set filters: %s", exception)
-                    # go to fallback
+    def _apply_filters(self, filters: CanFilters | None) -> None:
+        # The XL driver keeps one acceptance filter for 11-bit and one for
+        # 29-bit identifiers. Each one gets the filter that applies to its
+        # identifier type, is closed when filters are set but none applies to
+        # it, and is left open when several apply; BusABC.recv() then checks
+        # messages in Python.
+        filters_by_range: dict[xldefine.XL_AcceptanceFilter, list[CanFilter]] = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: [],
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: [],
+        }
+        for can_filter in filters or ():
+            extended = can_filter.get("extended")
+            if extended is None or not extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_STD].append(
+                    can_filter
+                )
+            if extended is None or extended:
+                filters_by_range[xldefine.XL_AcceptanceFilter.XL_CAN_EXT].append(
+                    can_filter
+                )
+        closed = {
+            xldefine.XL_AcceptanceFilter.XL_CAN_STD: (0xFFF, 0xFFF),
+            xldefine.XL_AcceptanceFilter.XL_CAN_EXT: (0xFFFFFFFF, 0xFFFFFFFF),
+        }
+
+        self._is_filtered = False
+        try:
+            for id_range, range_filters in filters_by_range.items():
+                if filters and not range_filters:
+                    code, mask = closed[id_range]
+                elif len(range_filters) == 1:
+                    code = range_filters[0]["can_id"]
+                    mask = range_filters[0]["can_mask"]
                 else:
-                    self._is_filtered = True
-                    return
-            else:
-                LOG.warning("Only up to one filter per extended or standard ID allowed")
-                # go to fallback
+                    code, mask = 0x0, 0x0
+                self.xldriver.xlCanSetChannelAcceptance(
+                    self.port_handle, self.mask, code, mask, id_range
+                )
+        except VectorOperationError as exception:
+            LOG.warning("Could not set filters: %s", exception)
+        else:
+            self._is_filtered = all(
+                len(range_filters) <= 1 for range_filters in filters_by_range.values()
+            )
+            return
 
         # fallback: reset filters
-        self._is_filtered = False
         try:
             self.xldriver.xlCanSetChannelAcceptance(
                 self.port_handle,
@@ -706,9 +730,7 @@ class VectorBus(BusABC):
         except VectorOperationError as exc:
             LOG.warning("Could not reset filters: %s", exc)
 
-    def _recv_internal(
-        self, timeout: Optional[float]
-    ) -> tuple[Optional[Message], bool]:
+    def _recv_internal(self, timeout: float | None) -> tuple[Message | None, bool]:
         end_time = time.time() + timeout if timeout is not None else None
 
         while True:
@@ -741,7 +763,7 @@ class VectorBus(BusABC):
                 # Wait a short time until we try again
                 time.sleep(self.poll_interval)
 
-    def _recv_canfd(self) -> Optional[Message]:
+    def _recv_canfd(self) -> Message | None:
         xl_can_rx_event = xlclass.XLcanRxEvent()
         self.xldriver.xlCanReceive(self.port_handle, xl_can_rx_event)
 
@@ -786,7 +808,7 @@ class VectorBus(BusABC):
             data=data_struct.data[:dlc],
         )
 
-    def _recv_can(self) -> Optional[Message]:
+    def _recv_can(self) -> Message | None:
         xl_event = xlclass.XLevent()
         event_count = ctypes.c_uint(1)
         self.xldriver.xlReceive(self.port_handle, event_count, xl_event)
@@ -842,7 +864,9 @@ class VectorBus(BusABC):
             `XL_CAN_EV_TAG_TX_ERROR`, `XL_TIMER` or `XL_CAN_EV_TAG_CHIP_STATE` tag.
         """
 
-    def send(self, msg: Message, timeout: Optional[float] = None) -> None:
+    def send(self, msg: Message, timeout: float | None = None) -> None:
+        if self._send_blocked:
+            raise CanOperationError("Cannot send in listen-only mode")
         self._send_sequence([msg])
 
     def _send_sequence(self, msgs: Sequence[Message]) -> int:
@@ -1030,7 +1054,7 @@ class VectorBus(BusABC):
     @staticmethod
     def get_application_config(
         app_name: str, app_channel: int
-    ) -> tuple[Union[int, xldefine.XL_HardwareType], int, int]:
+    ) -> tuple[int | xldefine.XL_HardwareType, int, int]:
         """Retrieve information for an application in Vector Hardware Configuration.
 
         :param app_name:
@@ -1076,7 +1100,7 @@ class VectorBus(BusABC):
     def set_application_config(
         app_name: str,
         app_channel: int,
-        hw_type: Union[int, xldefine.XL_HardwareType],
+        hw_type: int | xldefine.XL_HardwareType,
         hw_index: int,
         hw_channel: int,
         **kwargs: Any,
@@ -1170,7 +1194,7 @@ class VectorChannelConfig(NamedTuple):
     """NamedTuple which contains the channel properties from Vector XL API."""
 
     name: str
-    hw_type: Union[int, xldefine.XL_HardwareType]
+    hw_type: int | xldefine.XL_HardwareType
     hw_index: int
     hw_channel: int
     channel_index: int
@@ -1179,7 +1203,7 @@ class VectorChannelConfig(NamedTuple):
     channel_bus_capabilities: xldefine.XL_BusCapabilities
     is_on_bus: bool
     connected_bus_type: xldefine.XL_BusTypes
-    bus_params: Optional[VectorBusParams]
+    bus_params: VectorBusParams | None
     serial_number: int
     article_number: int
     transceiver_name: str
@@ -1214,7 +1238,7 @@ def _get_xl_driver_config() -> xlclass.XLdriverConfig:
 
 def _read_bus_params_from_c_struct(
     bus_params: xlclass.XLbusParams,
-) -> Optional[VectorBusParams]:
+) -> VectorBusParams | None:
     bus_type = xldefine.XL_BusTypes(bus_params.busType)
     if bus_type is not xldefine.XL_BusTypes.XL_BUS_TYPE_CAN:
         return None
@@ -1283,7 +1307,7 @@ def get_channel_configs() -> list[VectorChannelConfig]:
     return channel_list
 
 
-def _hw_type(hw_type: int) -> Union[int, xldefine.XL_HardwareType]:
+def _hw_type(hw_type: int) -> int | xldefine.XL_HardwareType:
     try:
         return xldefine.XL_HardwareType(hw_type)
     except ValueError:

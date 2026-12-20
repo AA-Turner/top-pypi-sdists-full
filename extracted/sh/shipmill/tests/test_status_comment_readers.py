@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from shipmill import agent_marker
+from shipmill import agent_marker, item_rules
 
 from . import questions, threads, verdicts
 from .test_pr_gate import (
@@ -294,15 +294,15 @@ def test_s090_6_a_parents_check_reads_the_same_with_a_status_comment(
 ) -> None:
     ends = [day(20)]
     if bot_login is None and comments:  # without --bot-login the App's marker is no trusted author's
-        expected = ts.parent_check(comments, None, ends, "children 1/1 closed")
-    assert ts.parent_check(comments, bot_login, ends, "children 1/1 closed") == expected
+        expected = item_rules.parent_check(comments, None, ends, "children 1/1 closed")
+    assert item_rules.parent_check(comments, bot_login, ends, "children 1/1 closed") == expected
     status = by_bot(STATUS.removesuffix(f"\n\n{AGENT}"), day(1))
     for nodes in placed(comments, status):
-        assert ts.parent_check(nodes, bot_login, ends, "children 1/1 closed") == expected
+        assert item_rules.parent_check(nodes, bot_login, ends, "children 1/1 closed") == expected
     # a status comment written after the newest close, where a check marker would count
-    assert ts.parent_check([*comments, {**status, "createdAt": day(23)}], bot_login, ends, "children 1/1 closed") == (
-        expected
-    )
+    assert item_rules.parent_check(
+        [*comments, {**status, "createdAt": day(23)}], bot_login, ends, "children 1/1 closed"
+    ) == (expected)
 
 
 # -- upstream_state.py
@@ -566,6 +566,8 @@ def test_s090_7_no_reader_asks_github_for_a_comments_edit_time(name: str) -> Non
     # triage_state.py's logic is the package's since S-148-5, the script a guard and a shim
     source = ROOT / "src" / "shipmill" / "state" / "triage.py" if name == "triage_state.py" else READERS[name]
     text = source.read_text(encoding="utf-8")
+    if name == "triage_state.py":  # #3113: the triage read's item codec (issue_fields, edited_at) moved there
+        text += (ROOT / "src" / "shipmill" / "item_facts.py").read_text(encoding="utf-8")
     if name == "pr_gate.py":
         # save S-085-13 (D-106): edited_since reads lastEditedAt once, and only an allowance's
         # comments call it; the spec an issue builds is its pair or bound reading since #3039

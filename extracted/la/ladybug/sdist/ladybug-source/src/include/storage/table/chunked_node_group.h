@@ -236,14 +236,30 @@ public:
     bool lookup(const transaction::Transaction* transaction, const TableScanState& state,
         const NodeGroupScanState& nodeGroupScanState, common::offset_t rowIdxInChunk,
         common::sel_t posInOutput) const;
+    common::sel_t lookupRange(const transaction::Transaction* transaction,
+        const TableScanState& state, const NodeGroupScanState& nodeGroupScanState,
+        common::sel_t startInSel, common::sel_t endInSel) const;
 
     void update(const transaction::Transaction* transaction, common::row_idx_t rowIdxInChunk,
-        common::column_id_t columnID, const common::ValueVector& propertyVector);
+        common::column_id_t columnID, const common::ValueVector& propertyVector,
+        const VersionRecordHandler* versionRecordHandler);
+    bool hasUpdateConflict(const transaction::Transaction* transaction,
+        common::row_idx_t rowIdxInChunk, common::column_id_t columnID) const {
+        std::shared_lock lck{chunksMtx};
+        return columnID < chunks.size() &&
+               chunks[columnID]->hasUpdateConflict(transaction, rowIdxInChunk);
+    }
 
     bool delete_(const transaction::Transaction* transaction, common::row_idx_t rowIdxInChunk);
 
     void addColumn(MemoryManager& mm, const TableAddColumnState& addColumnState,
         bool enableCompression, PageAllocator* pageAllocator, ColumnStats* newColumnStats);
+
+    void swapColumns(common::column_id_t lhs, common::column_id_t rhs) {
+        std::unique_lock lck{chunksMtx};
+        DASSERT(lhs < chunks.size() && rhs < chunks.size());
+        std::swap(chunks[lhs], chunks[rhs]);
+    }
 
     bool isDeleted(const transaction::Transaction* transaction, common::row_idx_t rowInChunk) const;
     bool isInserted(const transaction::Transaction* transaction,

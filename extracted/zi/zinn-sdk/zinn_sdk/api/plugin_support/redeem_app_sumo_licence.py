@@ -72,7 +72,11 @@ def sync_detailed(
     with the product key and activation steps. Unauthenticated by design: the one-time code is the proof
     of purchase. `409` when the AppSumo licence is not active, `503` when AppSumo or the licence store
     cannot be reached. With no `code` it answers `200` with a page telling the buyer to reopen it from
-    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200.
+    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200. A spent code (a
+    reload, the back button) is AppSumo's 400: a browser that already redeemed carries a signed,
+    HttpOnly cookie naming its licence row and sees its licence page again (200); any other browser gets
+    `400` with a page saying to reopen the link from AppSumo. The page links the free base plugins
+    (Zinn® Cache, Zinn® Backups) that Cache Pro and Backups Pro require.
 
     Args:
         code (str | Unset):
@@ -108,7 +112,11 @@ def sync(
     with the product key and activation steps. Unauthenticated by design: the one-time code is the proof
     of purchase. `409` when the AppSumo licence is not active, `503` when AppSumo or the licence store
     cannot be reached. With no `code` it answers `200` with a page telling the buyer to reopen it from
-    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200.
+    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200. A spent code (a
+    reload, the back button) is AppSumo's 400: a browser that already redeemed carries a signed,
+    HttpOnly cookie naming its licence row and sees its licence page again (200); any other browser gets
+    `400` with a page saying to reopen the link from AppSumo. The page links the free base plugins
+    (Zinn® Cache, Zinn® Backups) that Cache Pro and Backups Pro require.
 
     Args:
         code (str | Unset):
@@ -139,7 +147,11 @@ async def asyncio_detailed(
     with the product key and activation steps. Unauthenticated by design: the one-time code is the proof
     of purchase. `409` when the AppSumo licence is not active, `503` when AppSumo or the licence store
     cannot be reached. With no `code` it answers `200` with a page telling the buyer to reopen it from
-    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200.
+    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200. A spent code (a
+    reload, the back button) is AppSumo's 400: a browser that already redeemed carries a signed,
+    HttpOnly cookie naming its licence row and sees its licence page again (200); any other browser gets
+    `400` with a page saying to reopen the link from AppSumo. The page links the free base plugins
+    (Zinn® Cache, Zinn® Backups) that Cache Pro and Backups Pro require.
 
     Args:
         code (str | Unset):
@@ -173,7 +185,11 @@ async def asyncio(
     with the product key and activation steps. Unauthenticated by design: the one-time code is the proof
     of purchase. `409` when the AppSumo licence is not active, `503` when AppSumo or the licence store
     cannot be reached. With no `code` it answers `200` with a page telling the buyer to reopen it from
-    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200.
+    their AppSumo account: AppSumo's URL check GETs the bare URL and requires a 200. A spent code (a
+    reload, the back button) is AppSumo's 400: a browser that already redeemed carries a signed,
+    HttpOnly cookie naming its licence row and sees its licence page again (200); any other browser gets
+    `400` with a page saying to reopen the link from AppSumo. The page links the free base plugins
+    (Zinn® Cache, Zinn® Backups) that Cache Pro and Backups Pro require.
 
     Args:
         code (str | Unset):

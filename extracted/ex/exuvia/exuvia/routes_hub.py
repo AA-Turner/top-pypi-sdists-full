@@ -122,6 +122,12 @@ def _hub_routes(
                 "presets": len(hub.mcp.presets()),
                 "can_edit": is_admin() and not (ident is not None and ident.method == "token"),
             }
+        if hub.integrations is not None:
+            ident = auth.current()
+            if ident is None or ident.method != "link":
+                catalog = hub.integrations.catalog_summary()
+                if catalog:
+                    out["integrations"] = catalog
         if hub.sharing is not None:
             from .sharing import new_project_general
 
@@ -132,12 +138,18 @@ def _hub_routes(
 
     def visible_projects() -> list[dict[str, Any]]:
         ident = auth.current()
-        show_instance = ident is None or ident.method != "link"
+        show_meta = ident is None or ident.method != "link"
+        has_integs, conns_by_project = (
+            hub.integrations.connected_by_project()
+            if show_meta and hub.integrations is not None
+            else (False, {})
+        )
         listed = [
             {
                 **p,
                 "group": hub.groups.group_of(p["id"]),
-                **({"project_instance": pi} if show_instance and (pi := hub.project_instance(p["id"])) is not None else {}),
+                **({"project_instance": pi} if show_meta and (pi := hub.project_instance(p["id"])) is not None else {}),
+                **({"integrations": conns_by_project.get(p["id"], [])} if has_integs else {}),
             }
             for p in hub.list()
         ]

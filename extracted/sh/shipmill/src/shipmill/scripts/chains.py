@@ -276,7 +276,7 @@ from types import ModuleType
 from typing import Any, NoReturn
 from urllib.parse import quote
 
-from shipmill import cli_command, command_marks, item_marks, plan_marks, readings
+from shipmill import cli_command, command_marks, item_marks, item_rules, plan_marks, readings
 from shipmill.agent_marker import marked
 from shipmill.errors import ReleaseError
 from shipmill.model import ItemRef, Kind, Labels
@@ -284,20 +284,21 @@ from shipmill.scripts import gh_call
 from shipmill.state import triage as _triage
 
 # What an item depends on beyond its relations (S-160-23), and the holds GitHub records, as
-# triage_state.py reads them: its logic is shipmill.state.triage since spec 148 (S-148-5)
-DECISION_LABEL = _triage.DECISION_LABEL
+# triage_state.py reads them: its logic is shipmill.state.triage since spec 148 (S-148-5), its
+# rules shipmill.item_rules since #3114
+DECISION_LABEL = item_rules.DECISION_LABEL
 MAINTAINER = _triage.MAINTAINER
-PROJECT_HELD_LABEL = _triage.PROJECT_HELD_LABEL
-PROJECT_LABEL = _triage.PROJECT_LABEL
+PROJECT_HELD_LABEL = item_rules.PROJECT_HELD_LABEL
+PROJECT_LABEL = item_rules.PROJECT_LABEL
 TRUSTED = _triage.TRUSTED
-UPSTREAM_LABEL = _triage.UPSTREAM_LABEL
-is_check = _triage.is_check
-item_roles = _triage.item_roles
+UPSTREAM_LABEL = item_rules.UPSTREAM_LABEL
+is_check = item_rules.is_check
+item_roles = item_rules.item_roles
 login = _triage.login
-native_holds = _triage.native_holds
-ref_state = _triage.ref_state
+native_holds = item_rules.native_holds
+ref_state = item_rules.ref_state
 same_login = _triage.same_login
-shortest_loop = _triage.shortest_loop
+shortest_loop = item_rules.shortest_loop
 timestamp = _triage.timestamp
 pull_depends = _triage.pull_depends
 own_waits = _triage.own_waits
@@ -967,8 +968,12 @@ def resolve(
     node = ((response.get("data") or {}).get("repository") or {}).get("issueOrPullRequest")
     if node is None:
         fail(f"no issue {ref}")
-    # #2960: its older comments, so unlink finds every waits-on comment and link every record
-    _triage.complete_thread(node, (owner, name), lambda query, names: run(query, dict(names)))
+    # #2960: its older comments, so unlink finds every waits-on comment and link every record;
+    # a page that can't be read fails as any read does, --json's FAILED object included (#3110)
+    try:
+        _triage.complete_thread(node, (owner, name), lambda query, names: run(query, dict(names)))
+    except ReleaseError as exc:
+        fail(str(exc))
     kind = node.get("__typename")
     if kind != "Issue" and not (pull and kind == "PullRequest"):
         fail(f"{ref} is a pull request, not an issue", pull_code)
@@ -1681,8 +1686,12 @@ def read_items(reader: Reader, refs: list[ItemRef]) -> dict[ItemRef, Item]:
             elif node is None:
                 fail(f"gh: no item {ref} in the response and no error naming it")
             else:
-                # #2960: its older comments, its readings comment and waits-on pairs among them
-                _triage.complete_thread(node, owner_name(ref), lambda query, names: reader.run(query, dict(names)))
+                # #2960: its older comments, its readings comment and waits-on pairs among them; a
+                # page that can't be read fails as resolve's does, link's cycle walk included (#3110)
+                try:
+                    _triage.complete_thread(node, owner_name(ref), lambda query, names: reader.run(query, dict(names)))
+                except ReleaseError as exc:
+                    fail(str(exc))
                 found[ref] = parse_item(node, reader)
     return found
 

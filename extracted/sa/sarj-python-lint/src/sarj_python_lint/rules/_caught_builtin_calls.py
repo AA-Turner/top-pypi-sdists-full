@@ -49,6 +49,12 @@ _VALIDATOR_DECORATORS = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class _TargetScope:
+    path: Path
+    module: str | None
+
+
 @dataclass
 class CaughtBuiltinCalls:
     caught: dict[Function, set[str]] = field(default_factory=dict)
@@ -68,25 +74,41 @@ class CaughtBuiltinCalls:
             [
                 PythonFileContext(unit.path, unit.source, self._session)
                 for unit in self._project.source_units
-                if unit.tree is not None
-                and not is_test_path(unit.path)
+                if not is_test_path(unit.path)
                 and not is_test_support_path(unit.path)
-                and _has_validator_evidence(unit.source)
+                and self._project.unit_may_contain_any(unit, _VALIDATOR_TOKENS)
+                and unit.tree is not None
             ]
         )
 
-    def scan_catches(self, *, target: SourceUnit | None, targets: AbstractSet[str] | None) -> None:
+    def scan_catches(
+        self,
+        *,
+        scope: _TargetScope | None,
+        targets: AbstractSet[str] | None,
+    ) -> None:
         if self._project is None or self._session is None or self._indexer is None:
             return
         pattern = _name_pattern(targets)
+        bytes_pattern = _name_bytes_pattern(targets)
         contexts: list[PythonFileContext] = []
         for unit in self._project.source_units:
-            if unit.path in self._scanned_catches or not _is_candidate_caller(unit, target=target, pattern=pattern):
+            if unit.path in self._scanned_catches or not _is_candidate_caller(
+                self._project,
+                unit,
+                scope=scope,
+                bytes_pattern=bytes_pattern,
+                pattern=pattern,
+            ):
                 continue
             self._scanned_catches.add(unit.path)
             contexts.append(PythonFileContext(unit.path, unit.source, self._session))
         if contexts:
             self._indexer.collect_catches(contexts, self.caught)
+
+
+_VALIDATOR_TOKENS = ("validator", "Validator")
+_BUILTIN_ERROR_TOKENS = tuple(sorted(BUILTIN_ERRORS))
 
 
 def _name_pattern(targets: AbstractSet[str] | None) -> re.Pattern[str] | None:
@@ -95,22 +117,51 @@ def _name_pattern(targets: AbstractSet[str] | None) -> re.Pattern[str] | None:
     return re.compile("|".join(re.escape(name) for name in sorted(targets)))
 
 
-def _is_candidate_caller(unit: SourceUnit, *, target: SourceUnit | None, pattern: re.Pattern[str] | None) -> bool:
+def _name_bytes_pattern(targets: AbstractSet[str] | None) -> re.Pattern[bytes] | None:
+    if not targets or not all(name.isascii() for name in targets):
+        return None
+    return re.compile("|".join(re.escape(name) for name in sorted(targets)).encode("ascii"))
+
+
+def _is_candidate_caller(
+    project: ProjectIndexSet,
+    unit: SourceUnit,
+    *,
+    scope: _TargetScope | None,
+    bytes_pattern: re.Pattern[bytes] | None,
+    pattern: re.Pattern[str] | None,
+) -> bool:
     if (
-        unit.tree is None
-        or is_test_path(unit.path)
-        or is_test_support_path(unit.path)
-        or not _has_catch_evidence(unit.source)
-        or not _imports_target(unit, target)
+        not _is_production_catch_unit(project, unit)
+        or (
+            bytes_pattern is not None
+            and pattern is not None
+            and not project.unit_may_match_regex(unit, bytes_pattern, pattern)
+        )
+        or not _imports_target(project, unit, scope)
     ):
         return False
-    return pattern is None or pattern.search(unit.source) is not None
+    return unit.tree is not None
 
 
-def _imports_target(unit: SourceUnit, target: SourceUnit | None) -> bool:
-    if target is None or unit.path == target.path:
+def _is_production_catch_unit(project: ProjectIndexSet, unit: SourceUnit) -> bool:
+    return (
+        not is_test_path(unit.path)
+        and not is_test_support_path(unit.path)
+        and project.unit_may_contain_all(unit, ("except",))
+        and project.unit_may_contain_any(unit, _BUILTIN_ERROR_TOKENS)
+    )
+
+
+def _imports_target(project: ProjectIndexSet, unit: SourceUnit, scope: _TargetScope | None) -> bool:
+    if scope is None or unit.path == scope.path:
         return True
-    return target.module is not None and any(imported.module == target.module for imported in unit.imports.values())
+    if scope.module is None:
+        return False
+    leaf = scope.module.rpartition(".")[2]
+    if leaf and not project.unit_may_contain_all(unit, ("import", leaf)):
+        return False
+    return any(imported.module == scope.module for imported in unit.imports.values())
 
 
 _CACHE: WeakKeyDictionary[ProjectIndexSet, CaughtBuiltinCalls] = WeakKeyDictionary()
@@ -127,7 +178,9 @@ def caught_builtin_calls(context: PythonFileContext, *, targets: AbstractSet[str
             _indexer=_CallerIndex(context.session),
         )
         _CACHE[project] = cached
-    cached.scan_catches(target=project.unit(context.path), targets=targets)
+    target = project.unit(context.path)
+    scope = _TargetScope(target.path, target.module) if target is not None else None
+    cached.scan_catches(scope=scope, targets=targets)
     return cached
 
 
@@ -317,11 +370,13 @@ def _discharged_membership_error(
     if not arguments or not isinstance(guard, ast.If) or guard.orelse:
         return None
     collection = _rejected_collection(guard.test, arguments[0].arg)
-    if collection is None or not _caller_checks_membership(caller_guard.test, call.args[0], collection, facts):
-        return None
-    if not isinstance(raised := guard.body[-1], ast.Raise) or raised.exc is None:
-        return None
-    if sum(isinstance(node, ast.Raise) for node in own_nodes(function)) != 1:
+    if (
+        collection is None
+        or not _caller_checks_membership(caller_guard.test, call.args[0], collection, facts)
+        or not isinstance(raised := guard.body[-1], ast.Raise)
+        or raised.exc is None
+        or sum(isinstance(node, ast.Raise) for node in own_nodes(function)) != 1
+    ):
         return None
     return builtin_error_name(raised.exc.func if isinstance(raised.exc, ast.Call) else raised.exc, facts)
 

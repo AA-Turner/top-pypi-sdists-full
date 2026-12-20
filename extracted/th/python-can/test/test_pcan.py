@@ -3,8 +3,11 @@ Test for PCAN Interface
 """
 
 import ctypes
+import importlib.util
 import struct
+import sys
 import unittest
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 from unittest.mock import Mock, patch
 
@@ -14,7 +17,8 @@ from parameterized import parameterized
 import can
 from can import BusState, CanProtocol
 from can.exceptions import CanInitializationError
-from can.interfaces.pcan import PcanBus, PcanError
+from can.interfaces.pcan import PcanBus, PcanError, basic
+from can.interfaces.pcan import pcan as pcan_module
 from can.interfaces.pcan.basic import *
 
 
@@ -63,7 +67,17 @@ class TestPCANBus(unittest.TestCase):
         self.mock_pcan.InitializeFD.assert_not_called()
 
     def test_bus_creation_state_error(self) -> None:
-        with self.assertRaises(ValueError):
+        """
+        Test Scope:
+            An invalid value for the deprecated state argument.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with state ERROR.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
             can.Bus(interface="pcan", state=BusState.ERROR)
 
     @parameterized.expand([("f_clock", 80_000_000), ("f_clock_mhz", 80)])
@@ -223,9 +237,9 @@ class TestPCANBus(unittest.TestCase):
 
         timestamp = TPCANTimestamp()
         self.mock_pcan.Read = Mock(return_value=(PCAN_ERROR_OK, msg, timestamp))
-        self.bus = can.Bus(interface="pcan")
-
-        recv_msg = self.bus.recv()
+        with patch.object(pcan_module, "boottimeEpoch", 0):
+            self.bus = can.Bus(interface="pcan")
+            recv_msg = self.bus.recv()
         self.assertEqual(recv_msg.arbitration_id, msg.ID)
         self.assertEqual(recv_msg.dlc, msg.LEN)
         self.assertEqual(recv_msg.is_extended_id, True)
@@ -247,9 +261,9 @@ class TestPCANBus(unittest.TestCase):
 
         self.mock_pcan.ReadFD = Mock(return_value=(PCAN_ERROR_OK, msg, timestamp))
 
-        self.bus = can.Bus(interface="pcan", fd=True)
-
-        recv_msg = self.bus.recv()
+        with patch.object(pcan_module, "boottimeEpoch", 0):
+            self.bus = can.Bus(interface="pcan", fd=True)
+            recv_msg = self.bus.recv()
         self.assertEqual(recv_msg.arbitration_id, msg.ID)
         self.assertEqual(recv_msg.dlc, msg.DLC)
         self.assertEqual(recv_msg.is_extended_id, True)
@@ -257,6 +271,104 @@ class TestPCANBus(unittest.TestCase):
         self.assertSequenceEqual(recv_msg.data, msg.DATA)
         self.assertEqual(recv_msg.timestamp, 0)
         self.assertEqual(recv_msg.channel, "PCAN_USBBUS1")
+
+    @parameterized.expand([("classic", False), ("fd", True)])
+    def test_recv_skips_status_frames(self, name, fd):
+        if fd:
+            status = TPCANMsgFD(ID=1, DLC=4, MSGTYPE=PCAN_MESSAGE_STATUS.value)
+            data = TPCANMsgFD(ID=1, DLC=1, MSGTYPE=PCAN_MESSAGE_FD.value)
+            timestamp = TPCANTimestampFD()
+            read = self.mock_pcan.ReadFD
+        else:
+            status = TPCANMsg(ID=1, LEN=4, MSGTYPE=PCAN_MESSAGE_STATUS.value)
+            data = TPCANMsg(ID=1, LEN=1, MSGTYPE=PCAN_MESSAGE_STANDARD.value)
+            timestamp = TPCANTimestamp()
+            read = self.mock_pcan.Read
+        data.DATA[0] = 0xAB
+        read.side_effect = [
+            (PCAN_ERROR_OK, status, timestamp),
+            (PCAN_ERROR_OK, data, timestamp),
+            (PCAN_ERROR_OK, status, timestamp),
+            (PCAN_ERROR_QRCVEMPTY, type(status)(), timestamp),
+        ]
+        self.bus = can.Bus(interface="pcan", fd=fd)
+
+        recv_msg = self.bus.recv(timeout=0)
+        self.assertIsNotNone(recv_msg)
+        self.assertEqual(recv_msg.arbitration_id, 1)
+        self.assertEqual(recv_msg.is_fd, fd)
+        self.assertSequenceEqual(recv_msg.data, [0xAB])
+        self.assertIsNone(self.bus.recv(timeout=0))
+
+    def _load_timestamp_backend(self, linux: bool, windows: bool) -> ModuleType:
+        # The platform choice is made at import time; use a separate namespace.
+        spec = importlib.util.spec_from_file_location(
+            "can.interfaces.pcan._timestamp_test", pcan_module.__file__
+        )
+        assert spec is not None and spec.loader is not None
+        backend = importlib.util.module_from_spec(spec)
+        get_tick_count = Mock(return_value=100_000_000)
+        get_tick_count.restype = ctypes.c_ulonglong
+        fake_windll = SimpleNamespace(
+            kernel32=SimpleNamespace(GetTickCount64=get_tick_count)
+        )
+
+        with patch.dict(sys.modules):
+            sys.modules.pop("uptime", None)
+            with (
+                patch("can.interfaces.pcan.basic.IS_LINUX", linux),
+                patch("can.interfaces.pcan.basic.IS_WINDOWS", windows),
+                patch.object(ctypes, "windll", fake_windll, create=True),
+                patch("time.time", return_value=1_700_100_000),
+            ):
+                spec.loader.exec_module(backend)
+        return backend
+
+    @parameterized.expand(
+        [
+            ("linux_classic", True, False),
+            ("linux_fd", True, True),
+            ("windows_classic", False, False),
+        ]
+    )
+    def test_timestamp_clock(self, name: str, linux: bool, fd: bool) -> None:
+        backend = self._load_timestamp_backend(linux, windows=not linux)
+        backend.HAS_EVENTS = False
+        with patch.object(backend, "PCANBasic", return_value=self.mock_pcan):
+            self.bus = backend.PcanBus(fd=fd)
+
+        # Linux timestamps are epoch microseconds, not boot-relative.
+        raw_us = 1_790_000_000_123_456 if linux else 123_456
+        if fd:
+            self.mock_pcan.ReadFD.return_value = (
+                PCAN_ERROR_OK,
+                TPCANMsgFD(
+                    ID=0x123,
+                    DLC=9,
+                    MSGTYPE=PCAN_MESSAGE_FD.value,
+                    DATA=(ctypes.c_ubyte * 64)(),
+                ),
+                TPCANTimestampFD(raw_us),
+            )
+        else:
+            millis, micros = divmod(raw_us, 1000)
+            overflow, millis = divmod(millis, 1 << 32)
+            self.mock_pcan.Read.return_value = (
+                PCAN_ERROR_OK,
+                TPCANMsg(
+                    ID=0x123,
+                    LEN=1,
+                    MSGTYPE=PCAN_MESSAGE_STANDARD,
+                    DATA=(ctypes.c_ubyte * 8)(),
+                ),
+                TPCANTimestamp(millis=millis, millis_overflow=overflow, micros=micros),
+            )
+        msg = self.bus.recv(timeout=0)
+        self.assertIsNotNone(msg)
+        expected_offset = 0 if linux else 1_700_000_000
+        self.assertAlmostEqual(
+            msg.timestamp, expected_offset + raw_us / 1_000_000, places=6
+        )
 
     @pytest.mark.timeout(3.0)
     @patch("select.select", return_value=([], [], []))
@@ -374,21 +486,142 @@ class TestPCANBus(unittest.TestCase):
         ]
     )
     def test_state(self, name, bus_state: BusState, expected_parameter) -> None:
+        """
+        Test Scope:
+            The deprecated way to switch listen-only mode by setting the state.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Set the state to BusState.ACTIVE or BusState.PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and PCAN_LISTEN_ONLY is switched off
+            or on.
+        """
         with self.subTest(name):
             self.bus = can.Bus(interface="pcan")
 
-            self.bus.state = bus_state
-            call_list = self.mock_pcan.SetValue.call_args_list
-            last_call_args_list = call_list[-1][0]
+            with self.assertWarns(DeprecationWarning):
+                self.bus.state = bus_state
             self.assertEqual(
-                last_call_args_list,
+                self.mock_pcan.SetValue.call_args[0],
                 (PCAN_USBBUS1, PCAN_LISTEN_ONLY, expected_parameter),
             )
 
-    def test_state_constructor(self):
-        for state in [BusState.ACTIVE, BusState.PASSIVE]:
-            bus = can.Bus(interface="pcan", state=state)
-            assert bus.state == state
+    def test_state_constructor(self) -> None:
+        """
+        Test Scope:
+            The deprecated state argument of the PCAN bus constructor.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with state ACTIVE, then one with state PASSIVE passed
+            positionally.
+        Evaluate:
+            Both emit a DeprecationWarning and report the requested state and
+            listen_only value.
+        """
+        with self.assertWarns(DeprecationWarning):
+            bus = can.Bus(interface="pcan", state=BusState.ACTIVE)
+        assert bus.state == BusState.ACTIVE
+        assert not bus.listen_only
+
+        with self.assertWarns(DeprecationWarning):
+            bus = PcanBus("PCAN_USBBUS1", None, BusState.PASSIVE)
+        assert bus.state == BusState.PASSIVE
+        assert bus.listen_only
+
+    def test_listen_only(self) -> None:
+        """
+        Test Scope:
+            Listen-only mode of the PCAN interface.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a listen-only bus, try to send a message, then switch
+            listen_only off.
+        Evaluate:
+            Listen-only mode is switched on, the state is PASSIVE, send raises
+            CanOperationError and no frame is written. Switching listen_only off
+            turns the driver's listen-only mode off and the state becomes ACTIVE.
+        """
+        self.mock_pcan.Write = Mock(return_value=PCAN_ERROR_OK)
+        self.bus = can.Bus(interface="pcan", listen_only=True)
+
+        self.mock_pcan.SetValue.assert_any_call(
+            PCAN_USBBUS1, PCAN_LISTEN_ONLY, PCAN_PARAMETER_ON
+        )
+        assert self.bus.state == BusState.PASSIVE
+        with pytest.raises(can.CanOperationError):
+            self.bus.send(can.Message(arbitration_id=0x123))
+        self.mock_pcan.Write.assert_not_called()
+
+        self.bus.listen_only = False
+        self.assertEqual(
+            self.mock_pcan.SetValue.call_args[0],
+            (PCAN_USBBUS1, PCAN_LISTEN_ONLY, PCAN_PARAMETER_OFF),
+        )
+        assert self.bus.state == BusState.ACTIVE
+
+    def test_listen_only_not_requested(self) -> None:
+        """
+        Test Scope:
+            A PCAN bus created without listen_only.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus without listen_only and state.
+        Evaluate:
+            PCAN_LISTEN_ONLY is not written and listen_only reports False.
+        """
+        self.bus = can.Bus(interface="pcan")
+
+        for call in self.mock_pcan.SetValue.call_args_list:
+            assert call.args[1] != PCAN_LISTEN_ONLY
+        assert not self.bus.listen_only
+
+    def test_listen_only_set_value_fails(self) -> None:
+        """
+        Test Scope:
+            Failure to set PCAN_LISTEN_ONLY.
+        Preconditions:
+            A mocked PCAN-Basic API that rejects PCAN_LISTEN_ONLY.
+        Events:
+            Create a bus with listen_only=True, then create a bus with
+            listen_only=False and set listen_only to True.
+        Evaluate:
+            The constructor raises CanInitializationError for listen_only=True
+            and succeeds for listen_only=False, the setter raises
+            CanOperationError and listen_only stays False.
+        """
+        self.mock_pcan.SetValue = Mock(
+            side_effect=lambda _channel, parameter, _value: (
+                PCAN_ERROR_ILLOPERATION
+                if parameter == PCAN_LISTEN_ONLY
+                else PCAN_ERROR_OK
+            )
+        )
+        with pytest.raises(CanInitializationError):
+            can.Bus(interface="pcan", listen_only=True)
+
+        self.bus = can.Bus(interface="pcan", listen_only=False)
+        with pytest.raises(can.CanOperationError):
+            self.bus.listen_only = True
+        assert not self.bus.listen_only
+
+    def test_listen_only_contradicts_state(self) -> None:
+        """
+        Test Scope:
+            An explicit listen_only that contradicts the deprecated state
+            argument.
+        Preconditions:
+            A mocked PCAN-Basic API.
+        Events:
+            Create a bus with listen_only=False and state=BusState.PASSIVE.
+        Evaluate:
+            A DeprecationWarning is emitted and ValueError is raised.
+        """
+        with self.assertWarns(DeprecationWarning), self.assertRaises(ValueError):
+            can.Bus(interface="pcan", listen_only=False, state=BusState.PASSIVE)
 
     def test_detect_available_configs(self) -> None:
         if platform.system() == "Darwin":
@@ -506,6 +739,46 @@ class TestPCANBus(unittest.TestCase):
         self.assertTrue(b"data_tseg1=9" in bitrate_arg)
         self.assertTrue(b"data_tseg2=6" in bitrate_arg)
         self.assertTrue(b"data_sjw=1" in bitrate_arg)
+
+
+@pytest.mark.parametrize(
+    "parameter,ctype,value",
+    [
+        (basic.PCAN_CHANNEL_CONDITION, ctypes.c_int, 3),
+        (basic.PCAN_DEVICE_ID, ctypes.c_int, 42),
+        (basic.PCAN_BUSOFF_AUTORESET, ctypes.c_int, 1),
+        (basic.PCAN_ACCEPTANCE_FILTER_11BIT, ctypes.c_int64, 0x123456789ABCDEF),
+        (basic.PCAN_ACCEPTANCE_FILTER_29BIT, ctypes.c_int64, 0x123456789ABCDEF),
+        (basic.PCAN_TRACE_LOCATION, ctypes.c_char * 256, b"/tmp/can-traces"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["get", "set"])
+def test_parameter_buffer_type(parameter, ctype, value, operation):
+    api = basic.PCANBasic.__new__(basic.PCANBasic)
+    driver = Mock()
+    api._PCANBasic__m_dllBasic = driver
+
+    def transfer(channel, requested_parameter, buffer, size):
+        assert channel is basic.PCAN_USBBUS1
+        assert requested_parameter is parameter
+        assert size == ctypes.sizeof(ctype)
+        typed = ctypes.cast(buffer, ctypes.POINTER(ctype)).contents
+        if operation == "get":
+            typed.value = value
+        else:
+            assert typed.value == value
+        return basic.PCAN_ERROR_OK
+
+    if operation == "get":
+        driver.CAN_GetValue.side_effect = transfer
+        status, result = api.GetValue(basic.PCAN_USBBUS1, parameter)
+        assert result == value
+        driver.CAN_GetValue.assert_called_once()
+    else:
+        driver.CAN_SetValue.side_effect = transfer
+        status = api.SetValue(basic.PCAN_USBBUS1, parameter, value)
+        driver.CAN_SetValue.assert_called_once()
+    assert status == basic.PCAN_ERROR_OK
 
 
 if __name__ == "__main__":

@@ -4,8 +4,9 @@ what they read in full to the item cache (the facts extraction), and the gate's 
 import datetime as dt
 import io
 import re
+import sqlite3
 import subprocess
-import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from shipmill.scripts import pr_gate
 from shipmill.state import triage, watch
 
 from . import items, threads
+from .in_process import script_run
 
 READ_AT = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.UTC)
 HEAD = "a" * 40
@@ -96,6 +98,17 @@ def test_item_cache_pr_gates_read_of_a_pull_request_writes_its_facts_in_full(tmp
     assert facts.comments[0].at == dt.datetime(2026, 12, 1, 10, 0, tzinfo=dt.UTC)
 
 
+def test_s158_31_pr_gates_read_records_the_login_it_extracted_with(tmp_path: Path) -> None:
+    """#3098: pr_gate.py's row records the --bot-login its facts were extracted with, folded"""
+    clone = checkout(tmp_path)
+    pr_gate.record_pull(thread(), str(clone), READ_AT, io.StringIO(), "Shipmill-Acme[bot]")
+    folder = item_cache.state_folder(clone)
+    assert folder is not None
+    with closing(sqlite3.connect(folder / item_cache.NAME)) as db:
+        rows = db.execute("SELECT key, login, extraction FROM items").fetchall()
+    assert rows == [("acme/widget#9", "shipmill-acme[bot]", item_cache.EXTRACTION)]
+
+
 def test_2960_a_thread_read_holding_only_its_newest_comments_writes_nothing(tmp_path: Path) -> None:
     clone = checkout(tmp_path)
     err = io.StringIO()
@@ -152,9 +165,8 @@ def test_s158_8_the_tick_passes_no_cache_to_the_triage_read_and_pr_gate(tmp_path
 
 
 def test_s158_8_pr_gate_takes_no_cache() -> None:
-    proc = subprocess.run(
-        [sys.executable, "-P", "-m", "shipmill.scripts.pr_gate", "--help"], capture_output=True, text=True, check=True
-    )
+    proc = script_run("pr_gate.py", pr_gate.main, "--help")  # main in this process (#3141)
+    assert proc.returncode == 0, proc.stderr
     assert "--no-cache" in proc.stdout
 
 

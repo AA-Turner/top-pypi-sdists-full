@@ -848,11 +848,10 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
     },
  {'name': 'edit_file',
   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
-  'description': 'Single-file editor: the flat apply_edits form (path + hunks). Dense code as ONE '
-                 'hunk per call; on a JSON parse failure retry a line range with no target.',
+  'description': 'Edit one file with hunks (target/replacement or start_line/end_line).',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
-                                 'hunks': {'type': 'array', 'items': {'type': 'object'}},
+                                 'hunks': {'type': 'array', 'items': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'replacement': {'type': 'string'}, 'start_line': {'type': 'integer'}, 'end_line': {'type': 'integer'}}}},
                                  'root': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'verify': {'type': ['string', 'boolean']},
@@ -1030,16 +1029,14 @@ def _tool_profile() -> str:
 
 TOOLS = [{'name': 'smart_read_file',
   'annotations': {'readOnlyHint': True},
-  'description': 'AST-skeleton reader. endpoint="POST /api/x" resolves route→handler body + path + lines + version in one call; '
-                 'path+symbol for one file; targets=[{path,symbol}] for 2-8 at once; package_name+symbol for .d.ts.',
+  'description': 'AST-skeleton reader (skip for tiny files you read whole). endpoint="POST /api/x" resolves route→handler; '
+                 'path+symbol; targets=[{path,symbol}] (2-8); package_name+symbol (.d.ts).',
   'inputSchema': {'type': 'object',
                   'properties': {'endpoint': {'type': 'string',
-                                              'description': "'METHOD /path' repo route target"},
-                                 'path': {'type': 'string', 'description': 'File path'},
+                                              'description': "'METHOD /path'"},
+                                 'path': {'type': 'string'},
                                  'symbol': {'type': 'string',
-                                            'description': "Identifier, 'Type.Method', endpoint or schema "
-                                                           'model; a non-declaration returns the enclosing '
-                                                           'body'},
+                                            'description': "id, 'Type.Method', or model"},
                                  'start_line': {'type': 'integer'},
                                  'end_line': {'type': 'integer'},
                                  'dep_mode': {'type': 'string', 'enum': ['signature', 'full', 'none']},
@@ -1047,69 +1044,60 @@ TOOLS = [{'name': 'smart_read_file',
                                  'force_full': {'type': 'boolean'},
                                  'keys': {'type': 'array',
                                           'items': {'type': 'string'},
-                                          'description': 'String catalogs (i18n): exact values for these keys or prefixes instead of the digest'},
+                                          'description': 'i18n keys'},
                                  'if_modified_since': {'type': 'string',
-                                                       'description': 'ISO timestamp, nanosecond mtime or version from a '
-                                                                      'previous response; an unchanged file returns a one-line stub'},
+                                                       'description': 'unchanged→stub'},
                                  'diff_since': {'type': 'string',
-                                                'description': 'ISO timestamp, ns mtime, or sha256 version from a '
-                                                               'previous read; a changed file returns only the hunks'},
+                                                'description': 'version/mtime→hunks'},
                                  'include_image': {'type': 'boolean',
-                                                   'description': 'For image paths: attach a downscaled preview'},
+                                                   'description': 'attach preview'},
                                  'page': {'type': 'integer',
-                                          'description': 'PDF page (1-based) with include_image'},
+                                          'description': 'PDF page'},
                                  'pages': {'type': 'string',
-                                           'description': "PDF pages, e.g. '1-3' or '1,4-6' (default all)"},
+                                           'description': "e.g. '1-3'"},
                                  'region': {'type': 'string',
-                                            'description': 'Image crop x,y,w,h before downscale'},
+                                            'description': 'x,y,w,h'},
                                  'max_edge': {'type': 'integer',
-                                              'description': 'Image preview max edge (256-1024, default 1024)'},
+                                              'description': '256-1024'},
                                  'targets': {'type': 'array',
                                              'maxItems': 8,
                                              'items': {'type': 'object',
                                                        'properties': {'path': {'type': 'string'},
                                                                       'symbol': {'type': 'string'}},
                                                        'required': ['path']}},
-                                 'package_name': {'type': 'string', 'description': '.d.ts npm package'},
-                                 'root': {'type': 'string',
-                                          'description': 'Workspace root for relative paths (default: session root)'}},
+                                 'package_name': {'type': 'string'},
+                                 'root': {'type': 'string'}},
                   'anyOf': [{'required': ['path']}, {'required': ['endpoint']}, {'required': ['package_name']},
                             {'required': ['targets']}]}},
  {'name': 'scoped_search',
   'annotations': {'readOnlyHint': True},
-  'description': 'Search replacing grep/find: query+scope, or queries=[{query|pattern,type,path,glob}] batch (max 20). '
-                 'include="skeleton" only when you will read that hit file next: otherwise it duplicates the payload you are about to fetch.',
+  'description': 'Scoped repo search (skip when path is already known): query+scope, or queries=[...] batch (max 20). '
+                 'Use include="skeleton" only if you will not re-read the file.',
   'inputSchema': {'type': 'object',
                   'properties': {'query': {'type': 'string'},
-                                 'pattern': {'type': 'string', 'description': 'Alias for query'},
-                                 'file_path': {'type': 'string', 'description': 'Alias for path'},
-                                 'regex': {'type': 'string', 'description': 'Alias for query'},
+                                 'pattern': {'type': 'string'},
+                                 'file_path': {'type': 'string'},
+                                 'regex': {'type': 'string'},
                                  'mode': {'type': 'string',
-                                          'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git', 'symbol'],
-                                          'description': 'symbol: AST symbols table'},
-                                 'kind': {'type': 'string', 'description': 'symbol mode kind filter'},
-                                 'graph_boost': {'type': 'boolean',
-                                                 'description': 're-rank hits by graph hub score (default true)'},
+                                          'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git', 'symbol']},
+                                 'kind': {'type': 'string'},
+                                 'graph_boost': {'type': 'boolean'},
                                  'scope': {'type': 'string',
-                                           'enum': ['code', 'config', 'all'],
-                                           'description': 'code|config|all; subdir in path'},
-                                 'file_type': {'type': 'string',
-                                               'description': 'extension (py) or language (python)'},
-                                 'glob': {'type': 'string', 'description': 'files matching glob (*.tsx)'},
+                                           'enum': ['code', 'config', 'all']},
+                                 'file_type': {'type': 'string'},
+                                 'glob': {'type': 'string'},
                                  'path': {'type': 'string'},
                                  'cwd': {'type': 'string'},
-                                 'root': {'type': 'string', 'description': 'Workspace root'},
-                                 'max_results': {'type': 'integer', 'description': 'default 25'},
+                                 'root': {'type': 'string'},
+                                 'max_results': {'type': 'integer'},
                                  'per_file': {'type': 'integer'},
                                  'include': {'type': 'string',
-                                             'enum': ['skeleton'],
-                                             'description': 'skeleton: append top-hit skeletons'},
+                                             'enum': ['skeleton']},
                                  'skeleton_top': {'type': 'integer',
                                                   'minimum': 1,
                                                   'maximum': 5},
                                  'queries': {'type': 'array',
                                              'maxItems': 20,
-                                             'description': 'batch: {pattern, glob?}',
                                              'items': {'type': 'object',
                                                        'properties': {
                                                            'pattern': {'type': 'string'},
@@ -1173,13 +1161,11 @@ TOOLS = [{'name': 'smart_read_file',
                   'required': ['edits']}},
  {'name': 'edit_file',
   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
-  'description': 'Single-file editor: the flat apply_edits form (path + hunks). Send dense code '
-                 '(quotes/tabs/backslashes) as ONE hunk per call; if the host reports "could not be '
-                 'parsed as JSON", retry with start_line/end_line + replacement and no target. verify '
-                 'defaults to the project test command.',
+  'description': 'Edit one file with hunks (target/replacement or start_line/end_line). '
+                 'One hunk for dense code; verify defaults to auto.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
-                                 'hunks': {'type': 'array', 'items': {'type': 'object'}},
+                                 'hunks': {'type': 'array', 'items': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'replacement': {'type': 'string'}, 'start_line': {'type': 'integer'}, 'end_line': {'type': 'integer'}}}},
                                  'root': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'verify': {'type': ['string', 'boolean']},
@@ -1189,9 +1175,7 @@ TOOLS = [{'name': 'smart_read_file',
                   'required': ['path', 'hunks']}},
  {'name': 'delete_range',
   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
-  'description': 'Delete whole lines start..end (1-based, inclusive) without sending source text. '
-                 'end clamps to EOF; refuses to delete every line of the file. verify defaults to '
-                 'the project test command.',
+  'description': 'Delete lines start..end (1-based, inclusive). verify defaults to auto.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
                                  'start': {'type': 'integer'},
@@ -1203,10 +1187,7 @@ TOOLS = [{'name': 'smart_read_file',
                   'required': ['path', 'start', 'end']}},
  {'name': 'move_range',
   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
-  'description': 'Move whole lines from..to (1-based, inclusive) to sit before line dest in the '
-                 'same file, without sending source text. dest is a line in the ORIGINAL file; '
-                 'dest = line_count + 1 appends at EOF; dest inside the block is rejected. verify '
-                 'defaults to the project test command.',
+  'description': 'Move lines from..to (1-based, inclusive) before original line dest (line_count+1 appends). verify defaults to auto.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
                                  'from': {'type': 'integer'},
@@ -1219,17 +1200,11 @@ TOOLS = [{'name': 'smart_read_file',
                   'required': ['path', 'from', 'to', 'dest']}},
  {'name': 'rename_symbol',
   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
-  'description': 'Rename a NAME in ONE file: a Python/JS identifier matching [A-Za-z_$][A-Za-z0-9_$]* '
-                 '(foo, _bar, $x, Type.Method is NOT one). Not for version strings, prose or paths — '
-                 'use apply_edits with replace_all for those. Boundary-aware (?<![\\w$])old(?![\\w$]), no '
-                 'source text in the payload. Textual, not AST: it also rewrites strings/comments; '
-                 'verify defaults to the project test command.',
+  'description': 'Boundary-aware textual rename of one identifier ([A-Za-z_$][\\w$]*) in ONE file (also edits strings/comments; not version strings — use apply_edits replace_all for paths/versions). verify defaults to auto.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
-                                 'old': {'type': 'string',
-                                          'description': 'Identifier to replace: [A-Za-z_$][A-Za-z0-9_$]* (letters, digits, _ or $); a version like 5.15.0 is refused'},
-                                 'new': {'type': 'string',
-                                          'description': 'New identifier with the same shape ([A-Za-z_$][A-Za-z0-9_$]*); must differ from old'},
+                                 'old': {'type': 'string', 'description': 'Identifier matching [A-Za-z_$][A-Za-z0-9_$]*'},
+                                 'new': {'type': 'string', 'description': 'New identifier matching [A-Za-z_$][A-Za-z0-9_$]*'},
                                  'root': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'verify': {'type': ['string', 'boolean']},
@@ -2506,6 +2481,7 @@ class _ToolCall:
         self.locks_released = False
         self.timeout = fget("MCP_TOOL_TIMEOUT", MCP_TOOL_TIMEOUT)
         self.started_at: Optional[float] = None  # time.monotonic() when the handler started
+        self.thread_id: Optional[int] = None
         self.ctx = fget("_call_context", _call_context).CallContext(tool_name)
 
     def release_slot(self) -> None:
@@ -2580,6 +2556,7 @@ def _run_call(call: _ToolCall, roots: List[str]) -> None:
             else:
                 call.started = start = True
                 call.started_at = fget("time", time).monotonic()
+                call.thread_id = fget("threading", threading).get_ident()
                 call.ctx.deadline = call.started_at + call.timeout
         if not start:
             call.release_slot()
@@ -3170,9 +3147,45 @@ def _watchdog_tick(now: Optional[float] = None) -> bool:
             f"stuck handler past timeout + {fget('_hard_kill_seconds', _hard_kill_seconds)():.0f}s: {', '.join(names)}"
         )
     try:
+        import json as _json
+        import traceback as _tb
+        from datetime import datetime as _dt, timezone as _tz
+        _now_mono = float(now if now is not None else fget("time", time).monotonic())
+        _frames = fget("sys", sys)._current_frames()
+        _details = []
+        for _call in stuck:
+            _started = getattr(_call, "started_at", None)
+            _elapsed_s = round(max(0.0, _now_mono - float(_started)), 1) if _started is not None else None
+            _raw_args = getattr(_call, "args", None)
+            _arg_hint = {}
+            if isinstance(_raw_args, dict):
+                for _k in ("action", "root", "cwd", "path", "scope", "project_path"):
+                    if _k in _raw_args and _raw_args[_k] is not None:
+                        _arg_hint[_k] = str(_raw_args[_k])[:120]
+            _tid = getattr(_call, "thread_id", None)
+            _stack_tail = ""
+            if _tid is not None and _tid in _frames:
+                _stack_tail = " | ".join(
+                    ln.strip() for ln in _tb.format_stack(_frames[_tid], limit=4) if ln.strip()
+                )[:400]
+            _details.append({
+                "tool": _call.tool_name or "?",
+                "elapsed_s": _elapsed_s,
+                "args": _arg_hint,
+                "stack": _stack_tail,
+            })
+        _record = {
+            "ts": _dt.now(_tz.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "pid": fget("os", os).getpid(),
+            "event": "stuck_handler_abandoned",
+            "hard_kill_s": round(fget("_hard_kill_seconds", _hard_kill_seconds)(), 1),
+            "tools": names,
+            "handlers": _details,
+        }
         fget("sys", sys).stderr.write(
             f"tokensafe-mcp: abandoning stuck handler(s) past timeout + "
-            f"{fget('_hard_kill_seconds', _hard_kill_seconds)():.0f}s: {', '.join(names)}\n"
+            f"{fget('_hard_kill_seconds', _hard_kill_seconds)():.0f}s: {', '.join(names)} "
+            f"{_json.dumps(_record, ensure_ascii=False)}\n"
         )
         fget("sys", sys).stderr.flush()
     except Exception:
@@ -3387,7 +3400,11 @@ def run_mcp_server():
     try:
         from tokensafe.mcp_status import register
         from tokensafe.version_checker import CURRENT_VERSION as _server_version
-        register(_server_version, fget("os", os).path.dirname(fget("os", os).path.dirname(fget("os", os).path.realpath(__file__))))
+        # protocol.py lives at <install_root>/tokensafe/mcp/protocol.py (3 levels deep).
+        _pkg_root = fget("os", os).path.dirname(
+            fget("os", os).path.dirname(fget("os", os).path.dirname(fget("os", os).path.realpath(__file__)))
+        )
+        register(_server_version, _pkg_root)
     except Exception:
         pass
     # Cross-process liveness for strict hook enforcement: the PreToolUse hook

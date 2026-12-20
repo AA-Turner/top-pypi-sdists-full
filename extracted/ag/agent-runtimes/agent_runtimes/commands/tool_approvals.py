@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 import typer
@@ -37,6 +37,9 @@ app = typer.Typer(
 console = Console()
 
 API_PATH = "/api/ai-agents/v1/tool-approvals"
+
+#: The calls the MCP gateway holds (step-ups and deferrals), as ai-agents lists and settles them.
+HOLDS_PATH = "/api/ai-agents/v1/server/approvals"
 
 
 class ApprovalsError(Exception):
@@ -85,9 +88,11 @@ class ApprovalsClient:
             transport=transport,
         )
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    def _request(
+        self, method: str, path: str, *, base: str = API_PATH, **kwargs: Any
+    ) -> dict[str, Any]:
         try:
-            response = self._client.request(method, f"{API_PATH}{path}", **kwargs)
+            response = self._client.request(method, f"{base}{path}", **kwargs)
         except httpx.HTTPError as exc:
             raise ApprovalsError(f"ai-agents did not answer: {exc}") from exc
         if response.status_code >= 400:
@@ -149,6 +154,28 @@ class ApprovalsClient:
         return dict(
             self._request("POST", f"/{approval_id}/{verb}", json=body).get("approval")
             or {}
+        )
+
+    def holds(
+        self, *, level: str, status: Optional[str] = "pending", limit: int = 50
+    ) -> List[Dict[str, Any]]:
+        """The calls the gateway holds that this token reads at a level (``personal``, ``organization``, ...)."""
+        params: dict[str, Any] = {"level": level, "limit": limit}
+        if status:
+            params["status"] = status
+        return list(
+            self._request("GET", "", base=HOLDS_PATH, params=params).get("items") or []
+        )
+
+    def resolve_hold(
+        self, hold_id: str, *, approve: bool, note: Optional[str]
+    ) -> dict[str, Any]:
+        """Settle a call the gateway holds: ai-agents says whether this token may."""
+        return self._request(
+            "POST",
+            f"/{hold_id}/resolve",
+            base=HOLDS_PATH,
+            json={"outcome": "allow" if approve else "deny", "note": note or ""},
         )
 
 

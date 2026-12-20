@@ -39,7 +39,7 @@ UPSTREAM_KEEPALIVE = 256
 MAX_TEE_BYTES = 8 * 1024 * 1024
 #: A canceled rollout's calls answer `403` with this code: the OpenAI and Anthropic SDKs never retry a 403.
 CANCELED_CODE = "probe_canceled"
-CANCELED_MESSAGE = "Probe canceled this sample (`probe samples cancel`): its model calls are refused"
+CANCELED_MESSAGE = "Probe canceled this sample (`probe episodes cancel`): its model calls are refused"
 UPSTREAM_ERROR_CODE = "probe_upstream_error"
 UNKNOWN_ROUTE_CODE = "probe_unknown_route"
 #: Both SDKs read this header before their own retry rules.

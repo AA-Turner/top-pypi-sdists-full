@@ -12,8 +12,12 @@ namespace storage {
 using storage_version_t = uint64_t;
 
 struct StorageVersionInfo {
-    // Storage version 40 spans the releases after 0.11.0 where the on-disk catalog/data format did
-    // not change.
+    // Storage version 40 spans 0.12.0 to 0.16.1. The layout changed once inside it: 0.15.0 added
+    // the `graphs` catalog set and the header format byte without a version bump, so readers tell
+    // the two apart by that byte (see DatabaseHeader::hasGraphCatalogSet). The byte describes the
+    // header, not the catalog: 0.15.x and 0.16.x rewrite the header at every checkpoint but the
+    // catalog only when it changed, so a file from an older release that they checkpointed
+    // without a catalog change has the byte and still no `graphs` set.
     static constexpr storage_version_t STORAGE_VERSION_40 = 40;
     // Storage version 41 adds the table storage FORMAT field to catalog entries (enum encoding).
     static constexpr storage_version_t STORAGE_VERSION_41 = 41;
@@ -54,6 +58,14 @@ struct StorageVersionInfo {
     // Storage version 53 adds the daily RANGE partition method. It uses the existing
     // encoded-key directory to persist each materialized day and its child table ID.
     static constexpr storage_version_t STORAGE_VERSION_53 = 53;
+    // Storage version 54 adds ART indexes backing UNIQUE constraints to StorageManager metadata.
+    // Older files have no constraint index entries; readers rebuild missing constraint indexes on
+    // open.
+    static constexpr storage_version_t STORAGE_VERSION_54 = 54;
+    // Storage version 55 adds a byte-length-prefixed trailer to IndexHolder (starting with owned
+    // raw PageRanges) so unloaded extension indexes that own raw pages can reclaim storage cleanly
+    // when dropped, and future IndexHolder metadata can be appended without another version bump.
+    static constexpr storage_version_t STORAGE_VERSION_55 = 55;
 
     static std::unordered_map<std::string, storage_version_t> getStorageVersionInfo() {
         return {{"0.12.0", STORAGE_VERSION_40}, {"0.12.2", STORAGE_VERSION_40},
@@ -70,7 +82,7 @@ struct StorageVersionInfo {
             {"0.21.0", STORAGE_VERSION_47}, {"0.21.1", STORAGE_VERSION_47},
             {"0.21.2", STORAGE_VERSION_47}, {"0.22.0", STORAGE_VERSION_49},
             {"0.22.1", STORAGE_VERSION_49}, {"0.23.0", STORAGE_VERSION_53},
-            {"0.23.1", STORAGE_VERSION_53}};
+            {"0.23.1", STORAGE_VERSION_53}, {"0.24.0", STORAGE_VERSION_55}};
     }
 
     static LBUG_API storage_version_t getStorageVersion();
@@ -81,7 +93,8 @@ struct StorageVersionInfo {
                storageVersion == STORAGE_VERSION_46 || storageVersion == STORAGE_VERSION_47 ||
                storageVersion == STORAGE_VERSION_48 || storageVersion == STORAGE_VERSION_49 ||
                storageVersion == STORAGE_VERSION_50 || storageVersion == STORAGE_VERSION_51 ||
-               storageVersion == STORAGE_VERSION_52 || storageVersion == getStorageVersion();
+               storageVersion == STORAGE_VERSION_52 || storageVersion == STORAGE_VERSION_53 ||
+               storageVersion == STORAGE_VERSION_54 || storageVersion == getStorageVersion();
     }
 
     static constexpr const char* MAGIC_BYTES = "LBUG";

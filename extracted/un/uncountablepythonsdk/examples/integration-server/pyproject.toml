@@ -16,7 +16,7 @@ dependencies = [
   "types-simplejson ==4.*",
   "pandas-stubs",
   "xlrd == 2.*",
-  "msgspec ==0.22.*",
+  "msgspec ==0.23.*",
   "websockets==17.4",
 ]
 

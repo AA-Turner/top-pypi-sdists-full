@@ -6,8 +6,12 @@ This module tests the functions inside of logger.py
 
 import gzip
 import os
+import runpy
+import signal
 import sys
 import unittest
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 from unittest.mock import Mock
 
@@ -66,22 +70,100 @@ class TestLoggerScriptModule(unittest.TestCase):
         self.mock_logger.assert_called_once()
 
     def test_log_virtual_active(self):
+        """
+        Test Scope:
+            The deprecated --active argument of the logger script.
+        Preconditions:
+            A mocked can.Bus returning a mocked bus, and a mocked logger.
+        Events:
+            Run the logger with --active.
+        Evaluate:
+            A DeprecationWarning is emitted, can.Bus is called with
+            listen_only=False, and the bus and the logger are stopped.
+        """
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
 
         sys.argv = self.baseargs + ["--active"]
-        can.logger.main()
-        self.assertSuccessfullCleanup()
-        self.mock_logger.assert_called_once()
-        self.assertEqual(self.mock_virtual_bus.state, can.BusState.ACTIVE)
+        with (
+            mock.patch("can.Bus", return_value=self.mock_virtual_bus) as bus_factory,
+            self.assertWarns(DeprecationWarning),
+        ):
+            can.logger.main()
+        self.assertIs(bus_factory.call_args.kwargs["listen_only"], False)
+        self.mock_virtual_bus.shutdown.assert_called_once()
+        self.loggerToUse.stop.assert_called_once()
 
     def test_log_virtual_passive(self):
+        """
+        Test Scope:
+            The deprecated --passive argument of the logger script.
+        Preconditions:
+            A mocked virtual bus and logger.
+        Events:
+            Run the logger with --passive.
+        Evaluate:
+            A DeprecationWarning is emitted and the bus is created in
+            listen-only mode.
+        """
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
 
         sys.argv = self.baseargs + ["--passive"]
-        can.logger.main()
+        with self.assertWarns(DeprecationWarning):
+            can.logger.main()
         self.assertSuccessfullCleanup()
         self.mock_logger.assert_called_once()
-        self.assertEqual(self.mock_virtual_bus.state, can.BusState.PASSIVE)
+        self.assertIs(self.MockVirtualBus.call_args.kwargs["listen_only"], True)
+
+    def test_passive_deprecation_points_at_script(self):
+        """
+        Test Scope:
+            Source location of the DeprecationWarning for --passive when the
+            logger script runs as __main__.
+        Preconditions:
+            A mocked virtual bus whose recv raises KeyboardInterrupt, and a
+            mocked logger.
+        Events:
+            Run the can.logger module as __main__ with --passive.
+        Evaluate:
+            The DeprecationWarning is attributed to can/logger.py.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=KeyboardInterrupt)
+
+        sys.argv = [*self.baseargs, "--passive"]
+        with (
+            mock.patch("can.Logger", self.MockLogger),
+            warnings.catch_warnings(),
+            self.assertWarns(DeprecationWarning) as warning,
+        ):
+            # runpy warns that can.logger is already imported
+            warnings.simplefilter("ignore", RuntimeWarning)
+            runpy.run_module("can.logger", run_name="__main__", alter_sys=True)
+        self.assertEqual(warning.filename, can.logger.__file__)
+
+    def test_state_not_allowed_with_contradicting_listen_only(self):
+        """
+        Test Scope:
+            Combining the deprecated --active and --passive arguments with a
+            contradicting --listen-only or --no-listen-only.
+        Preconditions:
+            A mocked virtual bus whose recv raises KeyboardInterrupt.
+        Events:
+            Run the logger with --active and --listen-only, then with
+            --passive and --no-listen-only.
+        Evaluate:
+            The logger exits with a usage error and no bus is created.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=KeyboardInterrupt)
+        for args in (["--active", "--listen-only"], ["--passive", "--no-listen-only"]):
+            with self.subTest(args=args):
+                sys.argv = self.baseargs + args
+                with (
+                    self.assertRaises(SystemExit) as exit_info,
+                    mock.patch("sys.stderr"),
+                ):
+                    can.logger.main()
+                self.assertEqual(exit_info.exception.code, 2)
+                self.MockVirtualBus.assert_not_called()
 
     def test_log_virtual_with_config(self):
         self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
@@ -106,6 +188,95 @@ class TestLoggerScriptModule(unittest.TestCase):
         can.logger.main()
         self.assertSuccessfullCleanup()
         self.mock_logger_sized.assert_called_once()
+
+    def test_sigterm_stops_logger(self):
+        """
+        Test Scope:
+            Stopping the logger script with SIGTERM, as systemd does.
+        Preconditions:
+            The default SIGTERM disposition, a mocked virtual bus whose recv
+            returns a message and then raises SIGTERM in the process, and a
+            mocked logger.
+        Events:
+            Run the logger script.
+        Evaluate:
+            main() returns, the bus is shut down, the logger is stopped, and
+            the default SIGTERM disposition is restored.
+        """
+
+        def recv(timeout):
+            if self.mock_logger.call_count:
+                # raising SIGTERM with the default disposition would kill pytest
+                self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+                signal.raise_signal(signal.SIGTERM)
+            return self.testmsg
+
+        self.mock_virtual_bus.recv = Mock(side_effect=recv)
+        self.addCleanup(
+            signal.signal,
+            signal.SIGTERM,
+            signal.signal(signal.SIGTERM, signal.SIG_DFL),
+        )
+
+        sys.argv = self.baseargs
+        can.logger.main()
+        self.assertSuccessfullCleanup()
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_sigterm_keeps_installed_handler(self):
+        """
+        Test Scope:
+            Running the logger script while a SIGTERM handler is installed.
+        Preconditions:
+            A SIGTERM handler that records its calls, a mocked virtual bus
+            whose recv raises SIGTERM in the process on the first call and
+            KeyboardInterrupt on the second, and a mocked logger.
+        Events:
+            Run the logger script.
+        Evaluate:
+            The installed handler is called once, the bus is shut down, the
+            logger is stopped, and the installed handler is still set.
+        """
+        handled = []
+
+        def handler(signum, frame):
+            handled.append(signum)
+
+        def recv(timeout):
+            if self.mock_virtual_bus.recv.call_count > 1:
+                raise KeyboardInterrupt
+            signal.raise_signal(signal.SIGTERM)
+
+        self.mock_virtual_bus.recv = Mock(side_effect=recv)
+        self.addCleanup(
+            signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, handler)
+        )
+
+        sys.argv = self.baseargs
+        can.logger.main()
+        self.assertEqual(handled, [signal.SIGTERM])
+        self.assertSuccessfullCleanup()
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+    def test_log_virtual_in_thread(self):
+        """
+        Test Scope:
+            Running the logger script in a thread other than the main thread.
+        Preconditions:
+            A mocked virtual bus whose recv returns a message and then raises
+            KeyboardInterrupt, and a mocked logger.
+        Events:
+            Run the logger script in a new thread.
+        Evaluate:
+            main() raises no exception, the bus is shut down, and the logger
+            is stopped.
+        """
+        self.mock_virtual_bus.recv = Mock(side_effect=[self.testmsg, KeyboardInterrupt])
+
+        sys.argv = self.baseargs
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(can.logger.main).result()
+        self.assertSuccessfullCleanup()
 
     def test_parse_logger_args(self):
         args = self.baseargs + [

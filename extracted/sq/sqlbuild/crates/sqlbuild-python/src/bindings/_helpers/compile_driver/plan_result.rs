@@ -19,6 +19,7 @@ use sqlbuild_python_compile::compile_driver::main::jobs::with_unbuilt_functions:
 use sqlbuild_python_compile::compile_driver::main::setup::build_python_run_plan_outputs::build_python_run_plan_outputs;
 use sqlbuild_python_compile::compile_driver::main::setup::project_graph::project_graph;
 use sqlbuild_python_compile::compile_driver::main::setup::python_read_source_names_for::python_read_source_names_for;
+use sqlbuild_python_compile::compile_driver::main::setup::with_planned_sinks::with_planned_sinks;
 use sqlbuild_python_compile::compile_driver::main::stages::build_deferred_locations::build_deferred_locations;
 use sqlbuild_python_compile::compile_driver::main::stages::gather_deferred_relations::gather_deferred_relations;
 use sqlbuild_python_compile::compile_driver::main::stages::resolve_deferred_target_config::resolve_deferred_target_config;
@@ -138,7 +139,7 @@ pub(crate) fn pipeline_result<'py>(
     let select: Bound<'py, PyAny> = native_field(options, "select")?;
     let exclude: Bound<'py, PyAny> = native_field(options, "exclude")?;
     let (deferred_locations, deferred_relations): Deferral<'py> =
-        deferral(inputs, project, &native_field(options, "defer_to")?)?;
+        deferral(inputs, project, options)?;
     let empty = || -> PyResult<Bound<'py, PyAny>> { Ok(PyFrozenSet::empty(py)?.into_any()) };
     let mut selected_sql_keys: Bound<'py, PyAny> = py.None().into_bound(py);
     let mut selected_python_node_names: Bound<'py, PyAny> = empty()?;
@@ -259,6 +260,14 @@ pub(crate) fn pipeline_result<'py>(
     let custom_materializations: Bound<'py, PyAny> =
         host_entry(py, UserCodeHost::LoadCustomMaterializations)?
             .call1((native_field(discovered, "materialization_files")?,))?;
+    let plan_output: Bound<'py, PyAny> = with_planned_sinks(
+        discovered,
+        project,
+        (
+            &plan_output,
+            &native_field(options, "select")?.extract::<Vec<String>>()?,
+        ),
+    )?;
     let python_outputs: Bound<'py, PyAny> = build_python_run_plan_outputs(
         (discovered, &plan_output),
         (&run_selection, &selected_python_node_names),
@@ -293,13 +302,14 @@ fn option_fields<'a, 'py>(
         .collect()
 }
 
-/// The deferred locations and relations of `defer_to`, or two `None`s when not deferring.
+/// The deferred locations and relations of `defer_to`, or two `None`s when not deferring; with `defer_only`, only those models and seeds are deferred.
 fn deferral<'py>(
     inputs: &PlanningInputs<'_, 'py>,
     project: &Bound<'py, PyAny>,
-    defer_to: &Bound<'py, PyAny>,
+    options: &Bound<'py, PyAny>,
 ) -> PyResult<Deferral<'py>> {
     let py: Python<'py> = project.py();
+    let defer_to: &Bound<'py, PyAny> = &native_field(options, "defer_to")?;
     if defer_to.is_none() {
         return Ok((py.None().into_bound(py), py.None().into_bound(py)));
     }
@@ -309,7 +319,7 @@ fn deferral<'py>(
         defer_to,
         &native_field(project, "effective_target_name")?,
     )?;
-    let locations: Bound<'py, PyAny> = object(
+    let mut locations: Bound<'py, PyAny> = object(
         py,
         build_deferred_locations(
             project,
@@ -321,6 +331,16 @@ fn deferral<'py>(
             &native_field(adapter, "render_qualified_name")?,
         )?,
     )?;
+    let only: Bound<'py, PyAny> = native_field(options, "defer_only")?;
+    if !only.is_none() {
+        let kept: Bound<'py, PyDict> = PyDict::new(py);
+        for (name, location) in locations.cast::<PyDict>()? {
+            if only.contains(&name)? {
+                kept.set_item(name, location)?;
+            }
+        }
+        locations = kept.into_any();
+    }
     let relations: Bound<'py, PyAny> = object(
         py,
         gather_deferred_relations(adapter, inputs.connection, &locations)?,

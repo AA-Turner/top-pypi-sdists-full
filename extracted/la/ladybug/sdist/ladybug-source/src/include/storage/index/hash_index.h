@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -43,6 +45,8 @@ class OnDiskHashIndex {
 public:
     virtual ~OnDiskHashIndex() = default;
     virtual bool checkpoint(PageAllocator& pageAllocator) = 0;
+    virtual bool checkpoint(PageAllocator& pageAllocator,
+        const std::function<bool(common::offset_t)>& isDeadOffset) = 0;
     virtual bool checkpointInMemory() = 0;
     virtual bool rollbackInMemory() = 0;
     virtual void rollbackCheckpoint() = 0;
@@ -179,7 +183,11 @@ public:
     bool tryLock() override { return localStorage->tryLock(); }
     std::unique_lock<std::shared_mutex> adoptLock() override { return localStorage->adoptLock(); }
 
-    bool checkpoint(PageAllocator& pageAllocator) override;
+    bool checkpoint(PageAllocator& pageAllocator) override {
+        return checkpoint(pageAllocator, nullptr);
+    }
+    bool checkpoint(PageAllocator& pageAllocator,
+        const std::function<bool(common::offset_t)>& isDeadOffset) override;
     bool checkpointInMemory() override;
     bool rollbackInMemory() override;
     void rollbackCheckpoint() override;
@@ -239,6 +247,8 @@ private:
     }
     void deleteFromPersistentIndex(const transaction::Transaction* transaction, Key key,
         visible_func isVisible);
+    bool vacuumDeadEntries(const transaction::Transaction* transaction,
+        const std::function<bool(common::offset_t)>& isDeadOffset);
 
     entry_pos_t findMatchedEntryInSlot(const transaction::Transaction* transaction,
         const OnDiskSlotType& slot, Key key, uint8_t fingerprint,
@@ -295,7 +305,7 @@ private:
 
     inline bool equals(const transaction::Transaction* /*transaction*/, Key keyToLookup,
         const T& keyInEntry) const {
-        return keyToLookup == keyInEntry;
+        return HashIndexUtils::keysEqual(keyToLookup, keyInEntry);
     }
 
     inline common::hash_t hashStored(const transaction::Transaction* /*transaction*/,
@@ -343,6 +353,7 @@ private:
     const HashIndexHeader& indexHeaderForReadTrx;
     HashIndexHeader& indexHeaderForWriteTrx;
     MemoryManager& memoryManager;
+    bool hasVacuumChanges = false;
 };
 
 template<>
@@ -422,7 +433,7 @@ public:
         DASSERT(indexInfo.keyDataTypes[0] == common::TypeUtils::getPhysicalTypeIDForType<T>());
         // Hold off a concurrent shadow-page apply for the whole lookup so the read headers and
         // the slot pages they address come from the same checkpoint (#1052). A batch caller may
-        // already hold the scope (see NodeTable::getPairedReadShadowFile); it is re-entrant.
+        // already hold the scope (see NodeTable::PKLookupTarget); it is re-entrant.
         // CHECKPOINT transactions run on the checkpointing thread, which applies shadow pages
         // itself and never concurrently with its own lookups; publication must not look up
         // keys at all, which checkNotPublishingOnThisThread enforces.
@@ -576,6 +587,15 @@ public:
     void checkpointInMemory() override;
     void checkpoint(main::ClientContext*, storage::PageAllocator& pageAllocator,
         ShadowFile&) override;
+    void checkpointWithVacuum(main::ClientContext* context, storage::PageAllocator& pageAllocator,
+        ShadowFile& shadowFile_, const std::function<bool(common::offset_t)>& isDeadOffset,
+        bool clearDeadFlagOnFinalize);
+    void markMayHaveDeadEntries() { mayHaveDeadEntries.store(true, std::memory_order_release); }
+    bool hasPotentialDeadEntries() const {
+        return mayHaveDeadEntries.load(std::memory_order_acquire);
+    }
+    void clearMayHaveDeadEntries() { mayHaveDeadEntries.store(false, std::memory_order_release); }
+    uint64_t getTotalPersistentEntries() const;
     OverflowFile* getOverflowFile() const { return overflowFile.get(); }
     const ShadowFile& getShadowFile() const { return shadowFile; }
 
@@ -595,8 +615,10 @@ public:
     static LBUG_API std::unique_ptr<Index> load(main::ClientContext* context,
         StorageManager* storageManager, IndexInfo indexInfo, std::span<uint8_t> storageInfoBuffer);
 
-    static IndexType getIndexType() {
-        static const IndexType HASH_INDEX_TYPE{"HASH", IndexConstraintType::PRIMARY,
+    static constexpr const char* TYPE_NAME = "HASH";
+
+    static const IndexType& getIndexType() {
+        static const IndexType HASH_INDEX_TYPE{TYPE_NAME, IndexConstraintType::PRIMARY,
             IndexDefinitionType::BUILTIN, load};
         return HASH_INDEX_TYPE;
     }
@@ -631,6 +653,8 @@ private:
     // cannot leave dangling page IDs behind.
     common::page_idx_t stagedFirstHeaderPage = common::INVALID_PAGE_IDX;
     common::page_idx_t stagedOverflowHeaderPage = common::INVALID_PAGE_IDX;
+    std::atomic<bool> mayHaveDeadEntries{false};
+    bool stagedClearDeadEntries = false;
 };
 
 } // namespace storage

@@ -21,12 +21,13 @@ from sarj_python_lint.rules._ast_names import terminal_name
 from sarj_python_lint.rules._enum_declarations import class_enum_members
 from sarj_python_lint.rules._enum_resolver import MAX_DEPTH, ClassResolver, ResolvedClass
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._project_index import ProjectIndexSet
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
 
-    from sarj_python_lint.rules._project_index import ProjectIndexSet, SourceUnit, SymbolRef
+    from sarj_python_lint.rules._project_index import SourceUnit, SymbolRef
 
 
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -42,7 +43,15 @@ _RECORD_BASES: Final = frozenset(
     }
 )
 _MIN_MEMBERS: Final = 2
-_SIGNATURE_DECORATORS: Final = frozenset({"abc.abstractmethod", "typing.override", "typing_extensions.override"})
+_SIGNATURE_DECORATORS: Final = frozenset(
+    {
+        "abc.abstractmethod",
+        "typing.final",
+        "typing.override",
+        "typing_extensions.final",
+        "typing_extensions.override",
+    }
+)
 _CLASS_LEVEL: Final = ("staticmethod", "classmethod")
 _DATACLASS: Final = frozenset({"dataclasses.dataclass", "pydantic.dataclasses.dataclass"})
 _OPEN_PARAMETER: Final = re.compile(
@@ -173,19 +182,22 @@ class _Caller:
     renamed: Mapping[str, str]
 
 
+_FULL_CALLER_SCAN_THRESHOLD: Final = 32
+
+
 @final
 class _ProjectCalls:
     def __init__(self, project: ProjectIndexSet) -> None:
         self.project = project
         self._callers: Mapping[str, tuple[SourceUnit, ...]] | None = None
+        self._callers_by_name: dict[str, tuple[SourceUnit, ...]] = {}
         self._scripts: Mapping[Path, SourceUnit] | None = None
         self._callers_by_path: dict[Path, _Caller | None] = {}
 
     def sites(self, context: PythonFileContext, name: str) -> Iterator[_CallSite]:
-        if self._callers is None:
-            self._callers = _units_calling(self.project.source_units)
+        units = self._caller_units(name)
         local = self.project.unit(context.path)
-        for unit in self._callers.get(name, ()):
+        for unit in units:
             if unit is local or (caller := self.caller(unit, context)) is None:
                 continue
             yield from (
@@ -193,6 +205,25 @@ class _ProjectCalls:
                 for call in caller.resolver.local.context.nodes(ast.Call)
                 if caller.renamed.get(callee := terminal_name(call.func) or "", callee) == name
             )
+
+    def slot_sites(self, context: PythonFileContext, slot: _Slot) -> Iterator[_CallSite]:
+        names = {slot.owner}
+        if isinstance(slot.declaration, ast.ClassDef) and (unit := self.project.unit(slot.facts.context.path)):
+            names.update(name for _, name in self.project.direct_subclasses(unit, slot.owner))
+        for name in sorted(names):
+            yield from self.sites(context, name)
+
+    def _caller_units(self, name: str) -> tuple[SourceUnit, ...]:
+        if self._callers is not None:
+            return self._callers.get(name, ())
+        if (cached := self._callers_by_name.get(name)) is not None:
+            return cached
+        if len(self._callers_by_name) >= _FULL_CALLER_SCAN_THRESHOLD:
+            self._callers = _units_calling(self.project.source_units)
+            return self._callers.get(name, ())
+        found = _units_calling_name(self.project.source_units, name)
+        self._callers_by_name[name] = found
+        return found
 
     def caller(self, unit: SourceUnit, context: PythonFileContext) -> _Caller | None:
         if unit.path not in self._callers_by_path:
@@ -242,8 +273,9 @@ class NoErasedEnumArgument(ProjectRule):
                 "A receiver stays silent when any call in the project outside tests passes it a value outside the "
                 "enum: a string literal that is not a member value, an f-string, a concatenation, an open-text "
                 "attribute such as `error.message`, a `str`-annotated parameter, local, `self` attribute or model "
-                "field, or a member of a different enum. Typing a receiver shared with such callers with the enum "
-                "would be wrong. Callers in a script directory without `__init__.py` may import the receiver from "
+                "field, a local assigned one of these, or a member of a different enum. Calls of a direct subclass "
+                "of the declaring record count for its fields. Typing a receiver shared with such callers with "
+                "the enum would be wrong. Callers in a script directory without `__init__.py` may import the receiver from "
                 "a sibling script (`from bundle import read_sources`)."
             ),
             (
@@ -332,7 +364,7 @@ class NoErasedEnumArgument(ProjectRule):
     ) -> bool:
         receiver = _receiver(slot)
         local = (_CallSite(resolver, call) for call in context.nodes(ast.Call))
-        project = () if self.project_indexes is None or self._calls is None else self._calls.sites(context, slot.owner)
+        project = () if self.project_indexes is None or self._calls is None else self._calls.slot_sites(context, slot)
         return any(
             found.slot.name == slot.name
             and _receiver(found.slot) == receiver
@@ -376,7 +408,18 @@ class _ArgumentResolver(ClassResolver):
                 pass
         if (found := self.erased_enum(argument)) is not None:
             return self.qualified_name(found) != self.qualified_name(enum)
+        if (value := self._assigned(argument)) is not None:
+            return self.outside(value, enum, depth + 1)
         return self._str_typed(argument)
+
+    def _assigned(self, argument: ast.expr) -> ast.expr | None:
+        if not isinstance(argument, ast.Name):
+            return None
+        provenance = self.local.provenance
+        binding = provenance.runtime_binding(argument.id, argument)
+        if not isinstance(binding, ast.Name) or isinstance(self.local.context.parents.get(binding), ast.AnnAssign):
+            return None
+        return provenance.assignment_value(binding, argument)
 
     def _str_typed(self, argument: ast.expr) -> bool:
         return (declared := self.declared(argument)) is not None and _str_annotation(*declared)
@@ -399,11 +442,17 @@ class _ArgumentResolver(ClassResolver):
                 owner := self._receiver_class(name, receiver, decorated=True)
             ) is not None:
                 annotation = _init_attribute(owner.node, field) or _class_field(owner.node, field)
-            case ast.Attribute(value=receiver, attr=field) if (model := self.value_type(receiver)) is not None:
+            case ast.Attribute(value=receiver, attr=field) if (model := self._declared_model(receiver)) is not None:
                 annotation, facts = _class_field(model.node, field), model.facts
             case _:
                 pass
         return None if annotation is None else (annotation, facts)
+
+    def _declared_model(self, receiver: ast.expr) -> ResolvedClass | None:
+        if (model := self.value_type(receiver)) is not None or not isinstance(receiver, ast.Name):
+            return model
+        declared = self.declared(receiver)
+        return None if declared is None else self._annotation_type(*declared)
 
     def _own_method(self, call: ast.Call) -> _Function | None:
         match call.func:
@@ -411,7 +460,15 @@ class _ArgumentResolver(ClassResolver):
                 owner := self._receiver_class("self", receiver)
             ) is not None and _enclosing_class(owner.node, call, self.local):
                 method = _method(owner.node, name)
-                return method if method is not None and not method.decorator_list else None
+                return (
+                    method
+                    if method is not None
+                    and all(
+                        self.local.qualified(decorator, decorator) in _SIGNATURE_DECORATORS
+                        for decorator in method.decorator_list
+                    )
+                    else None
+                )
             case _:
                 return None
 
@@ -687,7 +744,10 @@ def _module_level(function: _Function, facts: AnnotationOrigins) -> bool:
 def _init_attribute(declaration: ast.ClassDef, field: str) -> ast.expr | None:
     if (init := _method(declaration, "__init__")) is None:
         return None
-    parameters = {parameter.arg: parameter.annotation for parameter in [*init.args.args, *init.args.kwonlyargs]}
+    parameters = {
+        parameter.arg: parameter.annotation
+        for parameter in [*init.args.posonlyargs, *init.args.args, *init.args.kwonlyargs]
+    }
     found: list[ast.expr | None] = []
     for statement in ast.walk(init):
         match statement:
@@ -734,7 +794,7 @@ def _receiver(slot: _Slot) -> _Receiver:
 def _units_calling(units: Iterable[SourceUnit]) -> Mapping[str, tuple[SourceUnit, ...]]:
     found: dict[str, list[SourceUnit]] = {}
     for unit in units:
-        if unit.tree is None or is_test_path(unit.path):
+        if is_test_path(unit.path) or not ProjectIndexSet.unit_may_contain_all(unit, ("(",)) or unit.tree is None:
             continue
         renamed = _renamed(unit.tree)
         names = {
@@ -745,6 +805,31 @@ def _units_calling(units: Iterable[SourceUnit]) -> Mapping[str, tuple[SourceUnit
         for name in names:
             found.setdefault(name, []).append(unit)
     return {name: tuple(callers) for name, callers in found.items()}
+
+
+def _units_calling_name(units: Iterable[SourceUnit], target: str) -> tuple[SourceUnit, ...]:
+    pattern = re.compile(rf"\b{re.escape(target)}\b") if target.isascii() else None
+    bytes_pattern = re.compile(rf"\b{re.escape(target)}\b".encode("ascii")) if target.isascii() else None
+    found: list[SourceUnit] = []
+    tokens = (target, "(")
+    for unit in units:
+        if is_test_path(unit.path) or not ProjectIndexSet.unit_may_contain_all(unit, tokens):
+            continue
+        matches_target = (
+            bytes_pattern is None
+            or pattern is None
+            or ProjectIndexSet.unit_may_match_regex(unit, bytes_pattern, pattern)
+        )
+        if not matches_target or unit.tree is None:
+            continue
+        renamed = _renamed(unit.tree)
+        if any(
+            renamed.get(callee, callee) == target
+            for node in ast.walk(unit.tree)
+            if isinstance(node, ast.Call) and (callee := terminal_name(node.func)) is not None
+        ):
+            found.append(unit)
+    return tuple(found)
 
 
 def _renamed(tree: ast.Module) -> Mapping[str, str]:

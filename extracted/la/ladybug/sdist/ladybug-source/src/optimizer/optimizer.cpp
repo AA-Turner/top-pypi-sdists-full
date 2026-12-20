@@ -17,7 +17,6 @@
 #include "optimizer/factorization_rewriter.h"
 #include "optimizer/filter_push_down_optimizer.h"
 #include "optimizer/foreign_join_push_down_optimizer.h"
-#include "optimizer/group_key_predicate_push_down_optimizer.h"
 #include "optimizer/limit_push_down_optimizer.h"
 #include "optimizer/order_by_push_down_optimizer.h"
 #include "optimizer/projection_push_down_optimizer.h"
@@ -195,7 +194,9 @@ void dumpLogicalTree(const planner::LogicalOperator* op, int depth,
             info += " PK_SCAN";
             if (scan.getExtraInfo() != nullptr) {
                 auto& pkInfo = scan.getExtraInfo()->constCast<planner::PrimaryKeyScanInfo>();
-                info += pkInfo.isRange ? " range" : (" key=" + pkInfo.key->toString());
+                info += pkInfo.isRange       ? " range" :
+                        pkInfo.isSingleKey() ? " key=" + pkInfo.key->toString() :
+                                               " keys=" + pkInfo.keyList->toString();
             }
         } else if (scan.getScanType() == planner::LogicalScanNodeTableType::SECONDARY_INDEX_SCAN) {
             info += " IDX_SCAN";
@@ -332,12 +333,9 @@ void Optimizer::optimize(planner::LogicalPlan* plan, main::ClientContext* contex
         auto boolFoldingOptimizer = BoolFoldingOptimizer();
         boolFoldingOptimizer.rewrite(plan);
 
-        // A WITH ... WHERE predicate that depends only on aggregate grouping keys can be
-        // evaluated before aggregation. Moving it first allows regular filter push-down to turn
-        // otherwise quadratic cross products into joins.
-        auto groupKeyPredicatePushDownOptimizer = GroupKeyPredicatePushDownOptimizer();
-        groupKeyPredicatePushDownOptimizer.rewrite(plan);
-
+        // Unified trait-driven filter push-down (handles filters across projections,
+        // aggregates/distinct group keys, regular accumulates, joins, cross products,
+        // extends, and table/node scans in one pass).
         auto filterPushDownOptimizer = FilterPushDownOptimizer(context, &cardinalityEstimator);
         filterPushDownOptimizer.rewrite(plan);
 
@@ -354,7 +352,11 @@ void Optimizer::optimize(planner::LogicalPlan* plan, main::ClientContext* contex
         if (context->getClientConfig()->enableSemiMask) {
             // HashJoinSIPOptimizer should be applied after optimizers that manipulate hash join.
             auto hashJoinSIPOptimizer = HashJoinSIPOptimizer();
-            hashJoinSIPOptimizer.rewrite(plan);
+            if (hashJoinSIPOptimizer.rewrite(plan)) {
+                // Build-to-probe semi-masks on RECURSIVE_EXTEND make filtered start/end joins
+                // guaranteed 1:1; re-run limit push-down so LIMIT caps the masked extend.
+                limitPushDownOptimizer.rewrite(plan);
+            }
         }
 
         auto topKOptimizer = TopKOptimizer();

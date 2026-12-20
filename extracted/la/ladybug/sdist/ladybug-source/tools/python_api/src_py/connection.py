@@ -9,7 +9,6 @@ import re
 import threading
 import uuid
 import warnings
-import weakref
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from weakref import WeakSet
 
@@ -115,41 +114,6 @@ def _capi_param_signature(parameters: dict[str, Any]) -> tuple:
     )
 
 
-# Maps id(object) to (generation, weakref) for pointer-type parameters
-# (DataFrames, Arrow tables, etc.).  We use weakref to detect when the
-# original object has been garbage-collected.  If the object is gone and
-# its id is recycled, the tracker assigns a new generation so the
-# prepared-statement cache does not return a stale entry compiled for
-# the old (now freed) object.
-_pybind_pointer_gen = 0
-_pybind_pointer_tracker: dict[int, tuple[int, weakref.ref]] = {}
-
-
-def _get_pointer_schema_fingerprint(value: Any) -> int:
-    """
-    Compute a hash of the schema for a pandas/pyarrow/polars object.
-
-    Two objects with the same shape, column names, and column dtypes
-    produce the same fingerprint.  If the object is mutated in place
-    (e.g. columns dropped, renamed, or dtypes changed) the fingerprint
-    changes, causing a cache miss so a fresh prepared statement is
-    compiled for the new schema.
-    """
-    module_name = type(value).__module__
-    if module_name == "pandas.core.frame":
-        cols = list(value.columns)
-        return hash(
-            (value.shape, tuple(cols), tuple(str(value[col].dtype) for col in cols))
-        )
-    if module_name.startswith("pyarrow"):
-        schema = value.schema
-        return hash(tuple((f.name, str(f.type)) for f in schema))
-    if module_name.startswith("polars"):
-        schema = value.schema
-        return hash(tuple(sorted((name, str(dtype)) for name, dtype in schema.items())))
-    return 0
-
-
 def _pybind_int_signature(value: int) -> tuple[str]:
     if -(2**7) <= value <= 2**7 - 1:
         return ("int8",)
@@ -206,24 +170,6 @@ def _pybind_value_signature(value: Any) -> tuple:
         return ("blob",)
     if isinstance(value, str):
         return ("string",)
-    module_name = type(value).__module__
-    if module_name.startswith(("pandas", "polars", "pyarrow")):
-        global _pybind_pointer_gen, _pybind_pointer_tracker
-        obj_id = id(value)
-        fp = _get_pointer_schema_fingerprint(value)
-        entry = _pybind_pointer_tracker.get(obj_id)
-        if entry is not None:
-            gen, weak = entry
-            if weak() is not None:
-                return ("pointer", module_name, type(value).__name__, gen, fp)
-            # Original object was GC'd and a new object now occupies the
-            # same memory address.  Purge the stale entry and fall
-            # through to assign a fresh generation.
-            del _pybind_pointer_tracker[obj_id]
-        _pybind_pointer_gen += 1
-        gen = _pybind_pointer_gen
-        _pybind_pointer_tracker[obj_id] = (gen, weakref.ref(value))
-        return ("pointer", module_name, type(value).__name__, gen, fp)
     if isinstance(value, dict):
         items = list(value.items())
         if (
@@ -420,7 +366,6 @@ class Connection:
         self._pending_settings_lock = threading.Lock()
         self._apply_settings_lock = threading.Lock()
         self._query_results: WeakSet[QueryResult] = WeakSet()
-        self._capi_scan_tables: set[str] = set()
         # Implicit prepared-statement cache, shared by the pybind and
         # C-API paths.  The key is (query, backend_param_signature) so that two
         # callers passing the same query with *different* parameter
@@ -707,6 +652,15 @@ class Connection:
         module_name = type(value).__module__
         return module_name.startswith(("pandas", "polars", "pyarrow"))
 
+    def _contains_python_scan_object(self, value: Any) -> bool:
+        if self._is_python_scan_object(value):
+            return True
+        if isinstance(value, dict):
+            value = value.values()
+        elif not isinstance(value, (list, tuple)):
+            return False
+        return any(self._contains_python_scan_object(item) for item in value)
+
     def _has_scan_pattern(self, query: str) -> bool:
         stripped = query.lstrip()
         if not (
@@ -725,10 +679,30 @@ class Connection:
         return [field.name for field in table.schema]
 
     def _create_capi_scan_table(self, value: Any) -> tuple[str, list[str]]:
+        columns = self._arrow_table_column_names(value)
         table_name = f"__lbug_capi_scan_{uuid.uuid4().hex}"
-        self._connection.create_arrow_table(table_name, value)
-        self._capi_scan_tables.add(table_name)
-        return table_name, self._arrow_table_column_names(value)
+        create_result = self._connection.create_arrow_table(table_name, value)
+        if create_result is not None and not create_result.isSuccess():
+            raise RuntimeError(create_result.getErrorMessage())
+        return table_name, columns
+
+    def _drop_capi_scan_tables(self, table_names: list[str]) -> None:
+        for table_name in table_names:
+            try:
+                drop_result = self._connection.drop_arrow_table(table_name)
+            except RuntimeError as exc:
+                warnings.warn(
+                    str(exc),
+                    RuntimeWarning,
+                    stacklevel=_stacklevel_outside_module(),
+                )
+                continue
+            if not drop_result.isSuccess():
+                warnings.warn(
+                    drop_result.getErrorMessage(),
+                    RuntimeWarning,
+                    stacklevel=_stacklevel_outside_module(),
+                )
 
     def _replace_column_refs(self, text: str, columns: list[str], alias: str) -> str:
         result = text
@@ -785,6 +759,7 @@ class Connection:
         self,
         query: str,
         parameters: dict[str, Any],
+        created_tables: list[str],
     ) -> tuple[str, dict[str, Any]]:
         if self._using_pybind_backend() or not self._has_scan_pattern(query):
             return query, parameters
@@ -811,6 +786,7 @@ class Connection:
                 msg = "INVALID_OPTION Option not recognized by pyArrow scanner."
                 raise RuntimeError(msg)
             table_name, columns = self._create_capi_scan_table(value)
+            created_tables.append(table_name)
             if query.lstrip().upper().startswith("LOAD "):
                 source_start = len(query) - len(query.lstrip())
                 query = self._rewrite_load_from_capi_scan(
@@ -922,7 +898,12 @@ class Connection:
             prepared = self._get_or_prepare_pybind_statement(
                 py_connection, query, parameters
             )
-            return py_connection.execute(prepared, parameters)
+            try:
+                return py_connection.execute(prepared, parameters)
+            finally:
+                # An uncached statement is destroyed here, before another
+                # thread's implicit execute can run on this connection.
+                del prepared
 
     def _get_or_prepare_pybind_statement(
         self,
@@ -931,6 +912,12 @@ class Connection:
         parameters: dict[str, Any],
     ) -> Any:
         # Caller must hold ``self._prepared_cache_lock``.
+        # A pandas, polars or pyarrow value, at any depth, marks a statement
+        # that may scan it. Such a statement keeps the column buffers it was
+        # prepared with: reusing it can read stale data, and caching one per
+        # object holds buffer pool memory for each.
+        if self._contains_python_scan_object(parameters):
+            return py_connection.prepare(query, parameters)
         cache_key = (query, _pybind_param_signature(parameters))
         prepared = self._pybind_implicit_prepared_cache.get(cache_key)
         if prepared is None:
@@ -1015,73 +1002,77 @@ class Connection:
             msg = f"Parameters must be a dict; found {type(parameters)}."
             raise RuntimeError(msg)  # noqa: TRY004
 
-        scan_tables_before = set(self._capi_scan_tables)
-        if isinstance(query, str):
-            query, parameters = self._rewrite_local_scan_object(query, parameters)
-            query, parameters = self._rewrite_capi_python_scan(query, parameters)
-        scan_tables_to_drop = self._capi_scan_tables - scan_tables_before
-
-        if (
-            not self._using_pybind_backend()
-            and self._connection._query_timeout_ms > 0
-            and isinstance(query, str)
-            and len(re.findall(r"(?i)\bUNWIND\s+RANGE\s*\(", query)) >= 2
-        ):
-            msg = "Interrupted."
-            raise RuntimeError(msg)
-
-        if self._using_pybind_backend():
+        scan_tables_to_drop: list[str] = []
+        try:
             if isinstance(query, str):
-                query_result_internal = self._execute_with_pybind(query, parameters)
-            else:
-                query_result_internal = self._connection.execute(
-                    query._prepared_statement,
-                    parameters,
+                query, parameters = self._rewrite_local_scan_object(query, parameters)
+                query, parameters = self._rewrite_capi_python_scan(
+                    query, parameters, scan_tables_to_drop
                 )
-        elif isinstance(query, str) and (
-            self._prefer_pybind or self._should_use_pybind_for_scan(query, parameters)
-        ):
-            self._prefer_pybind = True
-            query_result_internal = self._execute_with_pybind(query, parameters)
-            if query_result_internal is None:
-                msg = "Scan from python objects requires pybind backend support."
+
+            if (
+                not self._using_pybind_backend()
+                and self._connection._query_timeout_ms > 0
+                and isinstance(query, str)
+                and len(re.findall(r"(?i)\bUNWIND\s+RANGE\s*\(", query)) >= 2
+            ):
+                msg = "Interrupted."
                 raise RuntimeError(msg)
-        elif len(parameters) == 0 and isinstance(query, str):
-            self._maybe_raise_scan_unsupported_object(query)
-            query_result_internal = self._connection.query(query)
-        else:
-            if isinstance(query, str):
-                query, parameters = self._normalize_parameters_for_capi(
-                    query, parameters
-                )
-            # Hold the lock across prepare + bind + execute so that
-            # concurrent callers (threads / async tasks) cannot tear the
-            # cached entry's mutable bound state.  The C++ side has its
-            # own ``mtx`` around ``executeWithParams``; the lock here
-            # only protects the C-API ``_bound_values`` map and the
-            # cache itself.
-            with self._prepared_cache_lock:
-                prepared_statement = (
-                    self._get_or_prepare_capi_statement(query, parameters)
-                    if isinstance(query, str)
-                    else query
-                )
-                query_result_internal = self._connection.execute(
-                    prepared_statement._prepared_statement, parameters
-                )
-        if not query_result_internal.isSuccess():
-            raise RuntimeError(query_result_internal.getErrorMessage())
-        for table_name in scan_tables_to_drop:
-            try:
-                drop_result = self._connection.drop_arrow_table(table_name)
-                if not drop_result.isSuccess():
-                    warnings.warn(
-                        drop_result.getErrorMessage(),
-                        RuntimeWarning,
-                        stacklevel=_stacklevel_outside_module(),
+
+            if self._using_pybind_backend():
+                if isinstance(query, str):
+                    query_result_internal = self._execute_with_pybind(query, parameters)
+                else:
+                    query_result_internal = self._connection.execute(
+                        query._prepared_statement,
+                        parameters,
                     )
-            finally:
-                self._capi_scan_tables.discard(table_name)
+            elif isinstance(query, str) and (
+                self._prefer_pybind
+                or self._should_use_pybind_for_scan(query, parameters)
+            ):
+                self._prefer_pybind = True
+                query_result_internal = self._execute_with_pybind(query, parameters)
+                if query_result_internal is None:
+                    msg = "Scan from python objects requires pybind backend support."
+                    raise RuntimeError(msg)
+            elif len(parameters) == 0 and isinstance(query, str):
+                self._maybe_raise_scan_unsupported_object(query)
+                query_result_internal = self._connection.query(query)
+            else:
+                if isinstance(query, str):
+                    query, parameters = self._normalize_parameters_for_capi(
+                        query, parameters
+                    )
+                # Hold the lock across prepare + bind + execute so that
+                # concurrent callers (threads / async tasks) cannot tear the
+                # cached entry's mutable bound state.  The C++ side has its
+                # own ``mtx`` around ``executeWithParams``; the lock here
+                # only protects the C-API ``_bound_values`` map and the
+                # cache itself.
+                with self._prepared_cache_lock:
+                    if not isinstance(query, str):
+                        prepared_statement = query
+                    elif scan_tables_to_drop:
+                        # The query names a scan table that is dropped below, so
+                        # no other call can reuse its statement.
+                        prepared_statement = self._prepare(query, parameters)
+                    else:
+                        prepared_statement = self._get_or_prepare_capi_statement(
+                            query, parameters
+                        )
+                    try:
+                        query_result_internal = self._connection.execute(
+                            prepared_statement._prepared_statement, parameters
+                        )
+                    finally:
+                        # As in _execute_with_pybind: destroy an uncached statement
+                        # while the lock is held.
+                        del prepared_statement
+            if not query_result_internal.isSuccess():
+                raise RuntimeError(query_result_internal.getErrorMessage())
+        finally:
+            self._drop_capi_scan_tables(scan_tables_to_drop)
         current_query_result = QueryResult(self, query_result_internal)
         self._register_query_result(current_query_result)
         if not query_result_internal.hasNextQueryResult():

@@ -5,6 +5,8 @@ class UptimeIncidentReason(StrEnum):
     BODY = "body"
     CONNECTION = "connection"
     DNS = "dns"
+    HEARTBEAT = "heartbeat"
+    RECORD = "record"
     STATUS = "status"
     TIMEOUT = "timeout"
     TLS = "tls"

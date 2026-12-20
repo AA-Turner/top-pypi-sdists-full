@@ -29,7 +29,7 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -89,11 +89,19 @@ impl MuxSessionFactory {
         match self.selector {
             MuxPaneSelector::Pane(n) => Ok(n),
             MuxPaneSelector::FromSessionId => {
-                if let Some(n) = session_id
-                    .strip_prefix("pane-")
-                    .and_then(|n| n.parse::<u32>().ok())
-                {
-                    return Ok(n);
+                // A `pane-N` id resolves strictly: a number that fits u32
+                // names that pane; a number that does not fit (or carries a
+                // sign) is refused — falling through would mirror the
+                // daemon's first pane under the requested label (ST-005).
+                match pane_number_from_session_id(session_id) {
+                    Ok(Some(n)) => return Ok(n),
+                    Err(()) => {
+                        return Err(io::Error::other(format!(
+                            "session id '{session_id}' is out of range: \
+                             pane numbers are 0..=4294967295"
+                        )));
+                    }
+                    Ok(None) => {}
                 }
                 if session_id == ACTIVE_WORKSPACE_SESSION_ID {
                     let (session, pane) = query_active_workspace_pane(writer, reader, timeout)?;
@@ -107,6 +115,23 @@ impl MuxSessionFactory {
             }
         }
     }
+}
+
+/// The pane number of a `pane-N` session id, `Ok(None)` when the id is not
+/// a numeric pane request (an arbitrary id or the workspace-active id — the
+/// caller falls through to those paths), `Err(())` when the id is
+/// syntactically numeric but does not fit `u32`: a signed or overflowing
+/// number is a refused request, never a silent fall-through to the
+/// daemon's first pane.
+pub(super) fn pane_number_from_session_id(session_id: &str) -> Result<Option<u32>, ()> {
+    let Some(rest) = session_id.strip_prefix("pane-") else {
+        return Ok(None);
+    };
+    let digits = rest.strip_prefix(['-', '+']).unwrap_or(rest);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(None);
+    }
+    rest.parse::<u32>().map(Some).map_err(|_| ())
 }
 
 /// Issue `switch-client` bare (the daemon answers the active workspace's
@@ -354,6 +379,7 @@ impl SessionFactory for MuxSessionFactory {
             graphics_panes: Arc::clone(&graphics_panes),
             session: RwLock::new(None),
             output_fence: Mutex::new(seed.1),
+            output_applied: Arc::new(AtomicU64::new(0)),
         });
         spawn_drain(
             Arc::clone(&link),
@@ -400,6 +426,7 @@ impl SessionFactory for MuxSessionFactory {
             // retarget.
             let target = link.target.lock();
             *link.session.write() = Some(Arc::downgrade(session));
+            *session.output_applied.write() = Some(Arc::clone(&link.output_applied));
             *session.graphics_panes.write() = Some(Arc::clone(&link.graphics_panes));
             if link.follows_active {
                 *session.connected_pane.write() = Some(link.shared_pane());
@@ -473,8 +500,11 @@ impl SessionFactory for MuxSessionFactory {
         if let Some(link) = self.sessions.write().remove(session_id) {
             link.closed.store(true, Ordering::Relaxed);
             *link.sink.lock() = Sink::Closed;
-            // The drain wakes at its next poll and drops the connection.
-            // Last-viewer teardown can run on a WebSocket runtime worker.
+            // The drain drops the connection (and the mirror's whole
+            // terminal) as soon as the daemon answers this query.
+            // Last-viewer teardown can run on a WebSocket runtime worker,
+            // so the wake never blocks.
+            link.wake_drain();
         }
     }
 

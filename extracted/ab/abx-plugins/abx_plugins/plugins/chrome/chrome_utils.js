@@ -156,11 +156,20 @@ async function captureOriginalResponseBodies(page, {
     stream.cacheStorageCacheName = event.response.cacheStorageCacheName;
     stream.serviceWorkerResponseSource = event.response.serviceWorkerResponseSource;
     const responseHeaders = headerIdentity(event.response.headers);
+    const headers = new Map(responseHeaders);
+    // Chrome can deliver fetch().blob() straight to the blob store without
+    // sending any Network.dataReceived events. Only an unencoded response
+    // has a Content-Length that measures the bytes we archive.
+    if (event.response.status === 200 && stream.method === "GET" &&
+        (stream.resourceType === "Fetch" || stream.resourceType === "XHR") &&
+        !headers.has("content-encoding") && !headers.has("transfer-encoding")) {
+      stream.contentLength = Number(headers.get("content-length"));
+    }
     const requestHeaders = new Map(headerIdentity(stream.requestHeaders));
     // CDP omits transport-added Accept-Encoding, including on the original
     // request. These bodies are decoded; the selected Content-Encoding still
     // must match as part of the complete response-header identity below.
-    const vary = (new Map(responseHeaders).get("vary") || "").toLowerCase().split(",").map((name) => name.trim()).filter((name) => name && name !== "accept-encoding");
+    const vary = (headers.get("vary") || "").toLowerCase().split(",").map((name) => name.trim()).filter((name) => name && name !== "accept-encoding");
     if (vary.includes("*")) return;
     const observableVary = vary.every((name) => requestHeaders.has(name));
     // MHTML serialization's EmulateLoadStartedForInspector creates a URL-only
@@ -258,6 +267,11 @@ async function captureOriginalResponseBodies(page, {
       stream.ready.catch((error) => { stream.error = error; stream.finish(); });
       stream.saved = Promise.all([stream.ready, stream.done]).then(async () => {
         if (stream.error) throw stream.error;
+        // Use the existing raw body reader and its length check when Chrome
+        // reported no chunks for a known nonempty response.
+        if (!stream.receivedBytes && Number.isSafeInteger(stream.contentLength) && stream.contentLength > 0) {
+          stream.receivedBytes = stream.contentLength;
+        }
         if (fs.statSync(filename).size === stream.receivedBytes) return;
         // Chrome drops raw bytes for resources reused from its memory cache. Reuse
         // only this page's identical earlier response, never refetch it.
@@ -1404,6 +1418,11 @@ async function launchChromium(options = {}) {
     `--remote-debugging-port=${debugPort}`,
     "--remote-debugging-address=127.0.0.1",
 
+    // The navigation hook owns retries. Chrome otherwise reloads a failed
+    // document in a visible tab after the hook has already reported failure,
+    // blocking later hooks that attach to the same tab until it times out again.
+    "--disable-auto-reload",
+
     // Sandbox settings
     ...(CHROME_SANDBOX ? [] : ["--no-sandbox", "--disable-setuid-sandbox"]),
 
@@ -1645,7 +1664,10 @@ async function launchChromium(options = {}) {
             const processDir = `/proc/${chromePid}`;
             const threads = fs.readdirSync(`${processDir}/task`).map((tid) => {
               const fields = {};
-              for (const name of ["comm", "wchan", "syscall", "stat"]) {
+              const names = ["comm", "wchan", "syscall", "stat"];
+              // Some kernels omit schedstat. Keep the other evidence even then.
+              if (Number(tid) === chromePid) names.push("schedstat");
+              for (const name of names) {
                 try {
                   fields[name] = fs.readFileSync(`${processDir}/task/${tid}/${name}`, "utf8").trim();
                 } catch (error) {
@@ -1660,6 +1682,20 @@ async function launchChromium(options = {}) {
               status: fs.readFileSync(`${processDir}/status`, "utf8"),
               threads,
             }));
+            // The runner keeps only the last 4096 bytes on startup failure.
+            // A dump of idle pool threads can otherwise hide the browser's
+            // main thread, including whether it was blocked on disk or CPU.
+            const main = threads.find(({ tid }) => Number(tid) === chromePid);
+            if (main?.stat?.includes(")")) {
+              // Linux stat fields start at 3 after the parenthesized comm,
+              // which itself may contain spaces or closing parentheses.
+              const fields = main.stat.slice(main.stat.lastIndexOf(")") + 2).split(" ");
+              const [cpuNs, waitNs] = main.schedstat?.split(" ").map(Number) || [];
+              console.error("Chrome startup main thread: " + JSON.stringify({
+                pid: chromePid, state: fields[0], wchan: main.wchan,
+                majorFaults: Number(fields[9]), cpuNs, waitNs,
+              }));
+            }
           } catch (error) {
             console.error(`Could not read Chrome startup process state: ${error.message}`);
           }
@@ -6314,7 +6350,14 @@ async function waitForNavigationComplete(
       }
 
       if (postLoadDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, postLoadDelayMs));
+        // Navigation publishes one completion time for every hook on this tab.
+        // Count time spent in earlier hooks toward the same settling period.
+        // Older markers without a usable timestamp still get the full delay.
+        const loaded = typeof navigationState?.timestamp === "string" ? Date.parse(navigationState.timestamp) : NaN;
+        const elapsed = Number.isFinite(loaded) ? Math.max(0, Date.now() - loaded) : 0;
+        if (elapsed < postLoadDelayMs) {
+          await new Promise((resolve) => setTimeout(resolve, postLoadDelayMs - elapsed));
+        }
       }
 
       return navigationState;

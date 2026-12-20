@@ -15,14 +15,16 @@ class NodeOffsetMaskMap;
 class SemiMask;
 } // namespace common
 namespace main {
+class AttachedDatabase;
 class ClientContext;
-}
+} // namespace main
 namespace extension {
 class MapperExtension;
 }
 
 namespace binder {
 class NodeExpression;
+class NodeOrRelExpression;
 struct BoundCopyFromInfo;
 struct BoundDeleteInfo;
 struct BoundSetPropertyInfo;
@@ -48,6 +50,9 @@ class NodeInsertExecutor;
 class RelInsertExecutor;
 class NodeSetExecutor;
 class RelSetExecutor;
+class DirtyColumnTracker;
+struct StoragePropertyRefreshInfo;
+struct PathPropertyRefreshInfo;
 class NodeDeleteExecutor;
 class RelDeleteExecutor;
 struct NodeTableDeleteInfo;
@@ -67,6 +72,13 @@ public:
         common::ArrowResultConfig arrowConfig);
 
     uint32_t getOperatorID() { return physicalOperatorID++; }
+    main::ClientContext* getClientContext() const { return clientContext; }
+    ExecutionContext* getExecutionContext() const { return executionContext; }
+
+    // Returns the extension-owned AttachedDatabase (ownsCatalog() && non-LBUG) for `pattern`,
+    // or nullptr if the pattern targets native or LBUG storage.
+    main::AttachedDatabase* tryGetExtensionAttachedDB(
+        const binder::NodeOrRelExpression& pattern) const;
 
     static DataPos getDataPos(const binder::Expression& expression, const planner::Schema& schema) {
         return DataPos(schema.getExpressionPos(expression));
@@ -275,6 +287,12 @@ public:
         logicalOpToPhysicalOpMap.erase(logicalOp);
     }
 
+    std::shared_ptr<DirtyColumnTracker> getOrCreateDirtyColumnTracker();
+    std::vector<StoragePropertyRefreshInfo> getStoragePropertyRefreshInfos(
+        const planner::LogicalOperator* childOp, const planner::Schema& schema) const;
+    std::vector<PathPropertyRefreshInfo> getPathPropertyRefreshInfos(
+        const planner::Schema& schema) const;
+
 public:
     ExecutionContext* executionContext;
     main::ClientContext* clientContext;
@@ -283,6 +301,7 @@ private:
     std::unordered_map<const planner::LogicalOperator*, PhysicalOperator*> logicalOpToPhysicalOpMap;
     physical_op_id physicalOperatorID;
     std::vector<extension::MapperExtension*> mapperExtensions;
+    std::shared_ptr<DirtyColumnTracker> dirtyColumnTracker;
 };
 
 } // namespace processor

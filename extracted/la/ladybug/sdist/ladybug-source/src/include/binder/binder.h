@@ -118,7 +118,7 @@ public:
     std::unique_ptr<BoundStatement> bindCreateType(const parser::Statement& statement) const;
     std::unique_ptr<BoundStatement> bindCreateSequence(const parser::Statement& statement) const;
 
-    static std::unique_ptr<BoundStatement> bindDrop(const parser::Statement& statement);
+    std::unique_ptr<BoundStatement> bindDrop(const parser::Statement& statement) const;
     std::unique_ptr<BoundStatement> bindAlter(const parser::Statement& statement);
     std::unique_ptr<BoundStatement> bindRenameTable(const parser::Statement& statement) const;
     std::unique_ptr<BoundStatement> bindAddProperty(const parser::Statement& statement);
@@ -206,7 +206,8 @@ public:
     /*** bind query ***/
     std::unique_ptr<BoundRegularQuery> bindQuery(const parser::Statement& statement);
     NormalizedSingleQuery bindSingleQuery(const parser::SingleQuery& singleQuery);
-    NormalizedQueryPart bindQueryPart(const parser::QueryPart& queryPart);
+    NormalizedQueryPart bindQueryPart(const parser::QueryPart& queryPart,
+        bool hasSubsequentUpdate = false);
 
     /*** bind standalone call ***/
     std::unique_ptr<BoundStatement> bindStandaloneCall(const parser::Statement& statement);
@@ -234,6 +235,9 @@ public:
     std::unique_ptr<BoundReadingClause> bindReadingClause(
         const parser::ReadingClause& readingClause);
     std::unique_ptr<BoundReadingClause> bindMatchClause(const parser::ReadingClause& readingClause);
+    std::shared_ptr<Expression> bindMatchedFlag(
+        const std::vector<parser::PatternElement>& patternElements,
+        const BinderScope& scopeBeforeClause);
     std::shared_ptr<BoundJoinHintNode> bindJoinHint(
         const QueryGraphCollection& queryGraphCollection, const parser::JoinHintNode& joinHintNode);
     std::shared_ptr<BoundJoinHintNode> bindJoinNode(const parser::JoinHintNode& joinHintNode);
@@ -269,7 +273,8 @@ public:
         const parser::ParsedExpression* columnData);
 
     /*** bind projection clause ***/
-    BoundWithClause bindWithClause(const parser::WithClause& withClause);
+    BoundWithClause bindWithClause(const parser::WithClause& withClause,
+        bool hasSubsequentUpdate = false);
     BoundReturnClause bindReturnClause(const parser::ReturnClause& returnClause);
 
     BoundProjectionList bindProjectionList(const parser::ProjectionBody& projectionBody);

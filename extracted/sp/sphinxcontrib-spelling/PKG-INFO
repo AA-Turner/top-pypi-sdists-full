@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: sphinxcontrib-spelling
-Version: 8.0.2
+Version: 8.1.0
 Summary: Sphinx spelling extension
 Project-URL: homepage, https://sphinxcontrib-spelling.readthedocs.io/en/latest/
 Project-URL: repository, https://github.com/sphinx-contrib/spelling

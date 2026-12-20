@@ -1,5 +1,5 @@
-"""The view vocabulary both agent surfaces (MCP, page generation) speak, and the MCP's renamed tools; generated
-into agent/. Imports only the standard library. Coverage may differ per surface, spelling may not. Why: DESIGN.md.
+"""The view vocabulary both agent surfaces (MCP, page generation) speak, and the MCP's renamed tools and moved
+views; generated into agent/. Imports only the standard library. Coverage may differ per surface, spelling may not. Why: DESIGN.md.
 """
 
 from __future__ import annotations
@@ -434,13 +434,65 @@ class ToolRename:
         return f"{self.tool}({'; '.join(parts)})" if parts else self.tool
 
 
-#: Old MCP tool name -> its rename, the one table. 2026-12-18 (Samples tab B4): `episodes` is `samples`, in the
-#: Samples tab's words. Its 11-30 entry (`samples` -> `episodes`) left: `samples` is a tool again, and its old views
-#: (`list`, `show`, `task_samples`, argument `sample`) read the same under it.
-RENAMED_TOOLS: dict[str, ToolRename] = {
-    "episodes": ToolRename(
-        tool="samples",
-        views={"list": "episodes", "branches": "list", "branch": "show", "task_branches": "task_samples"},
-        arguments={"": {"branch": "sample"}},
-    ),
+#: Old MCP tool name -> its rename, the one table. Empty since 2026-12-18 (Episodes vs Samples): `episodes` is a tool
+#: again, so its 11-30..12-18 calls are replayed per view by `MOVED_VIEWS`, never as a whole-tool rename.
+RENAMED_TOOLS: dict[str, ToolRename] = {}
+
+
+@dataclass(frozen=True)
+class ViewMove:
+    """Where one MCP tool view lives now: another tool, another view name, or both. The MCP refuses the old call with
+    `get_call_hint`; the assistant replays a stored one in the new words (`move_input`), never running it again."""
+
+    tool: str
+    view: str
+    #: Old argument -> new argument.
+    arguments: Mapping[str, str] = field(default_factory=dict)
+
+    def move_input(self, tool_input: Mapping[str, Any]) -> dict[str, Any]:
+        """A stored call's input in the new tool's words."""
+        moved = {self.arguments.get(key, key): value for key, value in tool_input.items()}
+        moved["view"] = self.view
+        return moved
+
+    def get_call_hint(self) -> str:
+        """The call to make instead, as the MCP's refusal names it."""
+        renamed = "".join(f"; {new}=... for old {old}=..." for old, new in self.arguments.items())
+        return f'{self.tool}(view="{self.view}"{renamed})'
+
+
+#: `samples` views the `episodes` tool holds since 2026-12-18 (what only RL training has), old -> new view.
+_TO_EPISODES = {
+    "episodes": "list",
+    "episode": "show",
+    **{view: view for view in ("step_tasks", "live", "live_turns", "weights")},
+}
+#: Views of the 11-30..12-18 `episodes` tool that `samples` holds now, old -> new view (its `list`, `step_tasks`,
+#: `live`, `live_turns` and `weights` read the same on today's `episodes`; its `episode` is `episodes` `show`).
+_OLD_EPISODES_TO_SAMPLES = {
+    "branches": "list",
+    "branch": "show",
+    "task_branches": "task_samples",
+    **{
+        view: view
+        for view in (
+            "task_list", "task_history", "tokens", "hardware", "failures", "verdict", "logs", "stats", "capture",
+            "tasks", "task", "curve", "compare", "best_checkpoint", "points", "points_capture",
+        )
+    },
+}  # fmt: skip
+#: The old tool's `branch` argument is `sample` on both tools today.
+_OLD_BRANCH = {"branch": "sample"}
+
+#: Old MCP tool -> old view -> where it lives now: the one table of moved views (2026-12-18, Episodes vs Samples).
+#: The MCP refuses each with its hint (`server/retired.py`); the assistant's history replays each stored call.
+MOVED_VIEWS: dict[str, dict[str, ViewMove]] = {
+    "samples": {old: ViewMove(tool="episodes", view=new) for old, new in _TO_EPISODES.items()},
+    "episodes": {
+        "episode": ViewMove(tool="episodes", view="show", arguments=_OLD_BRANCH),
+        **{
+            old: ViewMove(tool="samples", view=new, arguments=_OLD_BRANCH)
+            for old, new in _OLD_EPISODES_TO_SAMPLES.items()
+        },
+    },
 }

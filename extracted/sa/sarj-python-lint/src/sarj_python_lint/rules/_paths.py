@@ -38,6 +38,7 @@ _AI_ATTRIBUTION_RE = re.compile(
 )
 
 _GENERATED_HEADER_LINES = 5
+_HEADER_SCAN_BYTES = 2_048
 
 _GENERATED_DIR_NAMES = frozenset({".venv", "generated", "site-packages", "vendor", "vendored", "venv"})
 
@@ -60,7 +61,15 @@ _REPO_ROOT_MARKERS = (".git",)
 _MAX_ANCESTOR_DEPTH = 40
 
 
+_HEADER_PREFIXES = ("#", '"', "'", 'r"', "r'", 'R"', "R'", 'u"', "u'", 'U"', "U'", 'b"', "b'", 'B"', "B'")
+_HEADER_BYTES_PREFIXES = tuple(prefix.encode("ascii") for prefix in _HEADER_PREFIXES)
+_STRING_HEADER_PREFIXES = tuple(prefix for prefix in _HEADER_PREFIXES if prefix != "#")
+_STRING_HEADER_BYTES_PREFIXES = tuple(prefix.encode("ascii") for prefix in _STRING_HEADER_PREFIXES)
+
+
 def is_generated_source(source: str) -> bool:
+    if not _may_have_generated_header(source):
+        return False
     bodies = _leading_header_bodies(source)
     non_ai = [body for body in bodies if _AI_ATTRIBUTION_RE.search(body) is None]
     for body in non_ai:
@@ -69,6 +78,52 @@ def is_generated_source(source: str) -> bool:
     return not any(_AI_ATTRIBUTION_RE.search(body) for body in bodies) and any(
         _DO_NOT_EDIT_RE.fullmatch(body) for body in bodies
     )
+
+
+def _may_have_generated_header(source: str) -> bool:
+    starts_with_string = False
+    has_header = False
+    for line_no, raw_line in enumerate(source.splitlines(), start=1):
+        if line_no > _GENERATED_HEADER_LINES:
+            break
+        stripped = raw_line.lstrip()
+        if not stripped:
+            continue
+        if stripped.startswith(_HEADER_PREFIXES):
+            has_header = True
+            starts_with_string = stripped.startswith(_STRING_HEADER_PREFIXES)
+            break
+        return False
+    if not has_header:
+        return False
+    if not starts_with_string or "\\" not in source[:_HEADER_SCAN_BYTES]:
+        lower = source.lower()
+        if "generated" not in lower and "do not edit" not in lower:
+            return False
+    return True
+
+
+def _may_have_generated_header_bytes(raw: bytes) -> bool:
+    starts_with_string = False
+    has_header = False
+    for line_no, raw_line in enumerate(raw.splitlines(), start=1):
+        if line_no > _GENERATED_HEADER_LINES:
+            break
+        stripped = raw_line.lstrip()
+        if not stripped:
+            continue
+        if stripped.startswith(_HEADER_BYTES_PREFIXES):
+            has_header = True
+            starts_with_string = stripped.startswith(_STRING_HEADER_BYTES_PREFIXES)
+            break
+        return False
+    if not has_header:
+        return False
+    if not starts_with_string or b"\\" not in raw[:_HEADER_SCAN_BYTES]:
+        lower = raw.lower()
+        if b"generated" not in lower and b"do not edit" not in lower:
+            return False
+    return True
 
 
 def _leading_header_bodies(source: str) -> list[str]:
@@ -108,6 +163,13 @@ class GeneratedPathFacts:
 
     def is_generated(self, path: Path, source: str) -> bool:
         return is_generated_source(source) or _generated_path_name(path) or self._has_codegen_parent(path.parent)
+
+    def is_generated_from_raw(self, path: Path, raw: bytes) -> bool | None:
+        if _generated_path_name(path) or self._has_codegen_parent(path.parent):
+            return True
+        if not _may_have_generated_header_bytes(raw):
+            return False
+        return None
 
     def _has_codegen_parent(self, directory: Path) -> bool:
         if directory not in self._generated_parents:
@@ -165,7 +227,19 @@ def is_test_support_path(path: Path) -> bool:
     return bool(parts & _TEST_SUPPORT_DIR_NAMES or (not stem.endswith("_prod") and _TEST_SUPPORT_STEM_RE.search(stem)))
 
 
+_TRIPLE_QUOTE_LEN = 3
+_MIN_TRIPLE_QUOTED_LEN = 2 * _TRIPLE_QUOTE_LEN
+
+
 def _header_docstring_lines(source: str) -> list[str]:
+    if (
+        len(source) >= _MIN_TRIPLE_QUOTED_LEN
+        and source[:_TRIPLE_QUOTE_LEN] in {'"""', "'''"}
+        and source[-_TRIPLE_QUOTE_LEN:] == source[:_TRIPLE_QUOTE_LEN]
+        and "\\" not in source
+    ):
+        body = source[_TRIPLE_QUOTE_LEN:-_TRIPLE_QUOTE_LEN]
+        return [line for raw_line in body.splitlines() if (line := raw_line.strip())]
     try:
         expression = ast.parse(source, mode="eval").body
     except SyntaxError, ValueError:

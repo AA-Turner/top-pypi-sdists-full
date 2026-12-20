@@ -1,7 +1,5 @@
-from _typeshed import Incomplete
-
 __all__ = ["CMYK_SPACES", "RGB_SPACES", "WHITE_POINTS"]
 
-WHITE_POINTS: Incomplete
-RGB_SPACES: Incomplete
-CMYK_SPACES: Incomplete
+WHITE_POINTS: dict[int, dict[str, dict]]
+RGB_SPACES: dict[str, dict]
+CMYK_SPACES: dict[str, dict]

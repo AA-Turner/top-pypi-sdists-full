@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 from dataclasses import dataclass, field as dataclass_field
 from enum import StrEnum
 from functools import cache
-from importlib.metadata import PackageNotFoundError, version
 from itertools import starmap
 import json
 from pathlib import Path, PurePosixPath
@@ -14,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, assert_ne
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from sarj_standards._meta import CONFIGS_DIR, TYPESCRIPT_PEERS, __version__
+from sarj_standards._meta import CONFIGS_DIR, TYPESCRIPT_PEERS, __version__, distribution_version
 from sarj_standards.libs.json_boundary import parse_json
 from sarj_standards.libs.result import Failure, Result, Success
 from sarj_standards.libs.typed_containers import is_object_list, is_object_mapping
@@ -25,6 +22,7 @@ if TYPE_CHECKING:
 
     from pydantic import JsonValue
     from sarj_python_lint.feature_flag_options import FeatureFlagOptions
+    from sarj_python_lint.vendor_boundary_options import VendorBoundaryOptions
     from sarj_sql_lint.clickhouse_options import ClickHouseMigrationOptions
 
 
@@ -268,6 +266,7 @@ class Manifest:
     terraform_output_contracts: tuple[TerraformOutputContract, ...] = ()
     terraform_internal_modules: tuple[str, ...] = ()
     retained_feature_flags: FeatureFlagOptions | None = None
+    vendor_sdk_boundaries: VendorBoundaryOptions | None = None
     clickhouse_single_statement_migration: ClickHouseMigrationOptions | None = None
     ci_bootstrap: tuple[str, ...] = ()
     prepared_targets: tuple[PreparedTarget, ...] = ()
@@ -326,6 +325,8 @@ class Manifest:
         if self.retained_feature_flags is not None:
             fields = self.retained_feature_flags.manifest_fields()
             sections.append("\n[python.no-retained-feature-flag]\n" + "".join(starmap(_array_field, fields.items())))
+        if self.vendor_sdk_boundaries is not None:
+            sections.append(_vendor_sdk_boundaries_section(self.vendor_sdk_boundaries))
         if self.clickhouse_single_statement_migration is not None:
             ch_fields = self.clickhouse_single_statement_migration.manifest_fields()
             sections.append(
@@ -534,6 +535,7 @@ def _load_schema(  # ruff: ignore[too-many-locals] - one validation boundary kee
         terraform_output_contracts=terraform_output_contracts(data),
         terraform_internal_modules=terraform_internal_modules(data),
         retained_feature_flags=_retained_feature_flags(data),
+        vendor_sdk_boundaries=_vendor_sdk_boundaries(data),
         clickhouse_single_statement_migration=_clickhouse_single_statement_migration(data),
         ci_bootstrap=_ci_bootstrap(ci_table),
         prepared_targets=_prepared_targets(root, _manifest_table(data, "devops")),
@@ -911,25 +913,46 @@ def _removed_rule_selector(selector: str) -> bool:
     if not separator or engine not in {*_SARJ_RULE_ENGINES, ledger.OXLINT}:
         return False
     kind = ledger.CODE if engine in _SARJ_RULE_ENGINES and re.fullmatch(r"SARJ[0-9]{3}", rule) else engine
-    return any(
-        entry.kind == kind and entry.id == rule and entry.status is ledger.Status.REMOVED
-        for entry in ledger.load().retired
+    return (kind, rule) in _removed_rule_keys(ledger.load().retired)
+
+
+@cache
+def _removed_rule_keys(retired: tuple[object, ...]) -> frozenset[tuple[str, str]]:
+    from sarj_standards.libs.repository import (  # ruff: ignore[import-outside-top-level] -- avoid a manifest/ledger import cycle.
+        ledger,
     )
+
+    return frozenset(
+        (entry.kind, entry.id)
+        for entry in retired
+        if isinstance(entry, ledger.Retired) and entry.status is ledger.Status.REMOVED
+    )
+
+
+@cache
+def _known_engine_rules(engine: str, rules: tuple[str, ...], codes: tuple[str, ...]) -> frozenset[str]:
+    if engine == "python":
+        from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- avoid a manifest/policy import cycle.
+            library_policy,
+        )
+
+        return frozenset((*rules, *codes, *(item.id for item in library_policy.CATALOG)))
+    return frozenset((*rules, *codes))
+
+
+@cache
+def _known_sarj_oxlint_rules(rules: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(f"@sarj/{name}" for name in rules)
 
 
 def _validate_known_rule(engine: str, rule: str, selector: str) -> None:
-    from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- avoid a manifest/policy import cycle.
-        library_policy,
-    )
     from sarj_standards.libs.repository import (  # ruff: ignore[import-outside-top-level] -- avoid a manifest/ledger import cycle.
         ledger,
     )
 
     shipped = ledger.load()
     if engine in _SARJ_RULE_ENGINES:
-        known = frozenset((*shipped.rules.get(engine, ()), *shipped.codes.get(engine, ())))
-        if engine == "python":
-            known |= frozenset(item.id for item in library_policy.CATALOG)
+        known = _known_engine_rules(engine, shipped.rules.get(engine, ()), shipped.codes.get(engine, ()))
         if rule not in known:
             msg = f"unknown Standards rule exclusion: {selector}"
             raise ValueError(msg)
@@ -942,7 +965,7 @@ def _validate_known_rule(engine: str, rule: str, selector: str) -> None:
         _validate_source_tool_rule(upstream, rule, selector)
         return
     if rule.startswith("@sarj/"):
-        known = frozenset(f"@sarj/{name}" for name in shipped.rules.get(ledger.OXLINT, ()))
+        known = _known_sarj_oxlint_rules(shipped.rules.get(ledger.OXLINT, ()))
     else:
         known = managed_oxlint_rules()
     if rule not in known:
@@ -1074,10 +1097,9 @@ def _relative_file(root: Path, table: Mapping[str, object], key: str) -> str | N
 def installed_versions() -> dict[str, str]:
     found = {LINT_CONFIGS: adopted_version()}
     for name in (*SIBLING_PACKAGES, "repo-standards"):
-        try:
-            found[name] = version(name)
-        except PackageNotFoundError:
-            continue
+        installed = distribution_version(name)
+        if installed is not None:
+            found[name] = installed
     return found
 
 
@@ -1114,6 +1136,13 @@ def typescript_installed_versions() -> tuple[str, ...]:
 def typescript_overrides() -> dict[str, JsonValue]:
     overrides = _peers_document().get("npmOverrides")
     return dict(overrides) if isinstance(overrides, dict) else {}
+
+
+def _vendor_sdk_boundaries_section(boundaries: VendorBoundaryOptions) -> str:
+    vendor_lines = "".join(
+        _array_field(_toml_string(vendor), paths) for vendor, paths in sorted(boundaries.vendors.items())
+    )
+    return f"\n[python.no-vendor-sdk-import-outside-adapter.vendors]\n{vendor_lines}"
 
 
 def _exclusion_sections(manifest: Manifest) -> list[str]:
@@ -1172,6 +1201,15 @@ def _retained_feature_flags(data: Mapping[str, object]) -> FeatureFlagOptions | 
     from sarj_python_lint.feature_flag_options import parse_feature_flag_options  # ruff: ignore[import-outside-top-level] -- manifests without these options do not load the Python engine.
 
     return parse_feature_flag_options(table)
+
+
+def _vendor_sdk_boundaries(data: Mapping[str, object]) -> VendorBoundaryOptions | None:
+    table = _manifest_table(_manifest_table(data, "python"), "no-vendor-sdk-import-outside-adapter")
+    if not table:
+        return None
+    from sarj_python_lint.vendor_boundary_options import parse_vendor_boundary_options  # ruff: ignore[import-outside-top-level] -- manifests without these options do not load the Python engine.
+
+    return parse_vendor_boundary_options(table)
 
 
 def _clickhouse_single_statement_migration(data: Mapping[str, object]) -> ClickHouseMigrationOptions | None:

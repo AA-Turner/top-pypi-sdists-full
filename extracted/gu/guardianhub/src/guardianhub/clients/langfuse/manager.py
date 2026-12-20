@@ -62,6 +62,16 @@ class LangfuseManager:
             # keep the HTTP plumbing (it goes to the collector / Tempo) out of Langfuse.
             from guardianhub.observability.trace_routing import INFRASTRUCTURE_SCOPES
             kwargs.setdefault("blocked_instrumentation_scopes", list(INFRASTRUCTURE_SCOPES))
+            # Its own tracer provider: the client exports the spans it writes (phases, steps, generations), not every
+            # span of the process to every tenant's project. The process's OTel spans reach Langfuse through the
+            # SDK's exporter, mission spans only (trace_routing.for_langfuse). LANGFUSE_PRIVATE_PROVIDER=false: before.
+            import os as _os
+            if _os.getenv("LANGFUSE_PRIVATE_PROVIDER", "true").strip().lower() not in ("false", "0", "no", "off"):
+                try:
+                    from opentelemetry.sdk.trace import TracerProvider
+                    kwargs.setdefault("tracer_provider", TracerProvider())
+                except ImportError:
+                    pass
             client = Langfuse(public_key=pk, secret_key=sk, host=host, **kwargs)
             if not cls._authenticated(client):
                 return None                      # not cached: the next call tries again

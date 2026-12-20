@@ -14,8 +14,13 @@ from tkv.runtime.codec_tables import (
     require_stageable_codec_tables,
     stage_codec_table,
 )
-from tkv.runtime.memory_plan import device_cast, host_master, persistent_cast
-from tkv.runtime.rotation import _oscar_matmul, _rotation_accum_dtype, oscar_matmul_captured
+from tkv.runtime.memory_plan import device_cast_into, host_master, persistent_cast
+from tkv.runtime.rotation import (
+    _invariant_rotation,
+    _oscar_matmul,
+    _rotation_accum_dtype,
+    oscar_matmul_captured,
+)
 
 # Lazy import of the kernel so this module loads cleanly on hosts without
 # CUDA (e.g., docs builds, CI lint stage 1). Kernel is fetched on first
@@ -60,9 +65,17 @@ class CompressStoreState:
         self._vq_mode_v = bool(getattr(ops, "vq_mode_v", False))
         self._vq_mode = self._vq_mode_k or self._vq_mode_v
 
-        from tkv.kernels.cuda_compress_store import fused_compress_store
+        from tkv.config import should_use_triton_engine
 
-        self._fn = fused_compress_store
+        self._use_triton = should_use_triton_engine(device)
+        if self._use_triton:
+            from tkv.kernels.triton_compress_store import triton_compress_store
+
+            self._fn = triton_compress_store
+        else:
+            from tkv.kernels.cuda_compress_store import fused_compress_store
+
+            self._fn = fused_compress_store
         # Arrival counters of the one-launch rotate+compress (_rotate_compress_ok).
         self._rc_counters: torch.Tensor | None = None
         dev = torch.device(device)
@@ -161,7 +174,8 @@ class CompressStoreState:
 
         dtype = key.dtype
         if (
-            dtype == torch.bfloat16
+            not self._use_triton
+            and dtype == torch.bfloat16
             and _rotation_accum_dtype(dtype) == dtype
             and key.shape[0] <= OSCAR_ROTATE_MAX_ROWS
         ):
@@ -219,16 +233,105 @@ class CompressStoreState:
             self._rc_counters = oscar_rotate_counters(self._num_kv_heads, key.device)
         return True
 
-    def _rotate_compress(self, key, value, kv_cache, slot_mapping, ring, ring_dst, q_oscar):
+    def _prefill_ok(self, n: int, dtype: torch.dtype) -> bool:
+        """Whether a chunk of ``n`` rows takes the unified prefill rotate+compress.
+
+        Rows a decode or verify step writes (at most OSCAR_ROTATE_MAX_ROWS) keep
+        the decode kernels (in-order OSCAR rotation or split-sides Hadamard).
+        Above that, both OSCAR (tensor-core pre-transform + WHT) and Hadamard
+        (in-register WHT with amortized codebook staging and overlapped query
+        prologue) share ``tkv_prefill_rotate_compress_kernel``. An invariant
+        OSCAR rotation keeps its rows kernel for every chunk."""
+        from tkv.kernels.cuda_compress_store import OSCAR_ROTATE_MAX_ROWS, fused_compress_store
+
+        oscar = self._oscar_pre_k is not None or self._oscar_pre_v is not None
+        return (
+            n > OSCAR_ROTATE_MAX_ROWS
+            and self._fn is fused_compress_store
+            and dtype == torch.bfloat16
+            and (not oscar or (_rotation_accum_dtype(dtype) == dtype and not _invariant_rotation()))
+            and 64 <= self._head_size <= 256
+            and self._head_size == padded_dim(self._head_size)
+            and (not self._vq_mode_k or self._k_bits <= 4)
+            and (not self._vq_mode_v or self._v_bits <= 4)
+        )
+
+    def _oscar_packed(self, side: str) -> torch.Tensor:
+        """The side's bf16 pre-transform in the prefill kernel's fragment order."""
+        from tkv.kernels.cuda_compress_store import oscar_prefill_pack
+
+        key = (f"{side}_prefill", torch.bfloat16)
+        cached = self._oscar_mats_by_dtype.get(key)
+        if cached is not None:
+            return cached
+        pre = self._oscar_pre_k if side == "k" else self._oscar_pre_v
+        mats = self._oscar_mats(side, torch.bfloat16, pre)
+        return persistent_cast(self._oscar_mats_by_dtype, key, lambda: oscar_prefill_pack(mats))
+
+    def _prefill_rotate_compress(
+        self, key, value, kv_cache, slot_mapping, k_rot_out, v_rot_out, ring, ring_dst, pre
+    ) -> None:
+        "Rotate and compress a prefill chunk (and run its prologue) in one launch."
+        from tkv.kernels.cuda_compress_store import oscar_prefill_compress
+
+        oscar_prefill_compress(
+            key,
+            value,
+            None if self._oscar_pre_k is None else self._oscar_packed("k"),
+            None if self._oscar_pre_v is None else self._oscar_packed("v"),
+            kv_cache,
+            slot_mapping,
+            self._k_bounds,
+            self._v_bounds,
+            self._head_size,
+            self._k_bits,
+            self._v_bits,
+            self._num_kv_heads,
+            k_centroids=self._k_cents,
+            v_centroids=self._v_cents,
+            k_norm_correction=self._k_nc,
+            k_scale_inv=self._k_scale_inv,
+            v_scale_inv=self._v_scale_inv,
+            vq_mode_k=self._vq_mode_k,
+            vq_mode_v=self._vq_mode_v,
+            vq_k_centroids=self._vq_k_cents,
+            vq_v_centroids=self._vq_v_cents,
+            k_rot_out=k_rot_out,
+            v_rot_out=v_rot_out,
+            ring_q=None if ring is None else ring.q,
+            ring_s=None if ring is None else ring.s,
+            ring_dst=None if ring is None else ring_dst,
+            pre=pre,
+        )
+
+    def _q_rides(self, q_oscar, dtype: torch.dtype):
+        "The query rows that ride a rotate+compress launch, or None."
+        if q_oscar is None or q_oscar[0].dtype != dtype:
+            return None
+        return q_oscar if self._head_size == lane_dim(self._head_size) else None
+
+    def _prologue_rides(self, key, slot_mapping, k_rot_out, v_rot_out, pre, q_oscar) -> bool:
+        """Whether a decode step's prologue runs in its rotate+compress launch:
+        every row it writes is compressed and its query, if any, rides."""
+        return (
+            k_rot_out is None
+            and v_rot_out is None
+            and pre.q_rot_scale is None
+            and key.shape[0] == slot_mapping.shape[0]
+            and (pre.q_raw is None) == (self._q_rides(q_oscar, key.dtype) is None)
+            and self._rotate_compress_ok(key)
+        )
+
+    def _rotate_compress(
+        self, key, value, kv_cache, slot_mapping, ring, ring_dst, q_oscar, pre=None
+    ):
         """The OSCAR K/V pre-transform and the compress-store in one launch;
-        the step's query rides it as in :meth:`_oscar_pretransform_q`."""
+        the step's query rides it as in :meth:`_oscar_pretransform_q`, and a
+        prologue ``pre`` runs in it too."""
         from tkv.kernels.cuda_compress_store import oscar_rotate_compress
 
         dtype = key.dtype
-        if q_oscar is not None and (
-            q_oscar[0].dtype != dtype or self._head_size != lane_dim(self._head_size)
-        ):
-            q_oscar = None
+        q_oscar = self._q_rides(q_oscar, dtype)
         return oscar_rotate_compress(
             key,
             value,
@@ -256,6 +359,7 @@ class CompressStoreState:
             ring_q=None if ring is None else ring.q,
             ring_s=None if ring is None else ring.s,
             ring_dst=None if ring is None else ring_dst,
+            pre=pre,
         )
 
     def _oscar_mats(self, side: str, dtype: torch.dtype, pre: torch.Tensor) -> torch.Tensor:
@@ -265,7 +369,12 @@ class CompressStoreState:
         if cached is not None:
             return cached
         return persistent_cast(
-            self._oscar_mats_by_dtype, key, lambda: device_cast(pre, self._dev, dtype).contiguous()
+            self._oscar_mats_by_dtype,
+            key,
+            shape=tuple(pre.shape),
+            dtype=dtype,
+            device=self._dev,
+            fill=lambda out: device_cast_into(pre, out),
         )
 
     @classmethod
@@ -331,7 +440,30 @@ class CompressStoreState:
         "Compress a batch of key and value vectors into the paged cache."
         if self._vq_mode:
             self._ensure_vq_tables()
-        if pre is not None and (self._oscar_pre_k is not None or self._oscar_pre_v is not None):
+        oscar = self._oscar_pre_k is not None or self._oscar_pre_v is not None
+        n_rows = slot_mapping.shape[0] if pre is not None else key.shape[0]
+        if self._prefill_ok(n_rows, key.dtype):
+            self._prefill_rotate_compress(
+                key,
+                value,
+                kv_cache,
+                slot_mapping[:n_rows],
+                k_rot_out,
+                v_rot_out,
+                ring,
+                ring_dst,
+                pre,
+            )
+            return None
+        if (
+            pre is not None
+            and oscar
+            and self._prologue_rides(key, slot_mapping, k_rot_out, v_rot_out, pre, q_oscar)
+        ):
+            return self._rotate_compress(
+                key, value, kv_cache, slot_mapping, ring, ring_dst, q_oscar, pre=pre
+            )
+        if pre is not None and oscar:
             # OSCAR's pre-rotation sits between the rows the bypass attends
             # over and the codec, and it is a per-head D x D product: inside
             # the one-warp-per-row compress it would walk each head's whole

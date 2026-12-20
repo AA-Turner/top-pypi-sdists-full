@@ -1,5 +1,8 @@
 """SRT format module."""
 
+# an internal module, see the package reference
+__all__ = []
+
 import html
 import operator
 import typing
@@ -51,7 +54,9 @@ _CSS_ESCAPE = re.compile(
     r'\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))', re.DOTALL
     )
 
-# the selectors of a rule, split on the commas that are not escaped
+# Split rules and selectors only at unescaped delimiters. Match the
+# contents without requiring a delimiter, so a missing one takes linear time.
+_CSS_RULES = re.compile(r'(?:\\.|[^}\\])+', re.DOTALL)
 _CSS_SELECTORS = re.compile(r'(?:\\.|[^,\\])+', re.DOTALL)
 
 
@@ -201,19 +206,14 @@ def is_valid_content(lines: Sequence[str]) -> bool:
     """
     Validate lines of text for valid SRT content.
 
-    The content is valid when it starts with a cue index and the cue
-    timings, after any blank lines. The first cue can have no text.
+    The first two non-blank lines must be a cue index and the cue
+    timings. The first cue can have no text.
 
     :param lines: lines of text
     :returns: true for a valid SRT content
     """
-    start = next((i for i, line in enumerate(lines)
-                  if line.strip(_ASCII_WHITESPACE)), len(lines))
-    return bool(
-        len(lines) >= start + 2 and
-        _is_index(lines[start]) and
-        _TIMINGS_START.match(lines[start + 1])
-    )
+    non_blank = (line for line in lines if line.strip(_ASCII_WHITESPACE))
+    return _is_index_and_timings(next(non_blank, ''), next(non_blank, ''))
 
 
 def _is_cue_start(lines: Sequence[str]) -> bool:
@@ -290,7 +290,7 @@ def _iter_split_blocks(
     :param lines: lines of text
     :returns: the line number where each block starts, from 1, and its lines
     """
-    for number, block_lines in _utils._iter_numbered_blocks(
+    for number, block_lines in _utils._iter_blocks_between_blank_lines(
             lines, whitespace=_ASCII_WHITESPACE):
         start = 0
         for i in range(1, len(block_lines) - 1):
@@ -627,9 +627,7 @@ def _cue_colours(styles: Iterable[Style]) -> list[_ColourRule]:
     rules = []
     position = 0
     for style in styles:
-        # split the rules on braces, as a regex for them is quadratic on
-        # text without braces
-        for rule in _strip_css_comments(style.text).split('}'):
+        for rule in _CSS_RULES.findall(_strip_css_comments(style.text)):
             selectors, _, declarations = rule.rpartition('{')
             colour = _css_colour(declarations)
             if colour is None:
@@ -659,12 +657,12 @@ def _colour_rule(
     if match is None or not any(match.groups()):
         return None
     name, classes = match.group(1), match.group(2)
+    class_selectors = _CSS_CLASS.findall(classes)
     class_names = frozenset(
-        _css_unescape(class_name)
-        for class_name in _CSS_CLASS.findall(classes)
+        _css_unescape(class_name) for class_name in class_selectors
         )
-    # the specificity of CSS: the classes, then the tag name
-    priority = (len(class_names), int(name is not None), position)
+    # repeated classes count for specificity, even if they match only once
+    priority = (len(class_selectors), int(name is not None), position)
     return _ColourRule(name and name.lower(), class_names, priority, colour)
 
 

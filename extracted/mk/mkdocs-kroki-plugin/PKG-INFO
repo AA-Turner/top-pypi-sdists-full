@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mkdocs-kroki-plugin
-Version: 1.8.0
+Version: 1.9.0
 Summary: MkDocs plugin for Kroki-Diagrams
 Project-URL: Documentation, https://github.com/AVATEAM-IT-SYSTEMHAUS/mkdocs-kroki-plugin#readme
 Project-URL: Issues, https://github.com/AVATEAM-IT-SYSTEMHAUS/mkdocs-kroki-plugin/issues
@@ -9,7 +9,7 @@ Author-email: Timo Reymann <mail@timo-reymann.de>, Antonia Siegert <oniboni@mail
 License-Expression: MIT
 License-File: LICENSE
 Keywords: diagram,kroki,markdown,mkdocs,python
-Classifier: Development Status :: 4 - Beta
+Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: MkDocs
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Information Technology
@@ -17,14 +17,14 @@ Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Documentation
 Classifier: Topic :: Software Development :: Documentation
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: defusedxml>=0.7.1
 Requires-Dist: httpx>=0.24.0
 Requires-Dist: mkdocs<=1.6.1,>=1.5.0
@@ -300,30 +300,32 @@ graph LR
 
 #### Support Matrix
 
-| **Style**                   | PlantUML | C4 PlantUML | Mermaid | GraphViz | BlockDiag\* | Nomnoml | D2 | Structurizr |
-|-----------------------------|----------|-------------|---------|----------|-------------|---------|----|-------------|
-| **`box.fill`**              | ✅        | ✅           | ✅       | ✅        | ✅           | ✅       | ✅  | ✅           |
-| **`box.stroke`**            | ✅        | ✅           | ✅       | ✅        | ❌           | ✅       | ✅  | ✅           |
-| **`actor.fill`**            | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ✅           |
-| **`actor.stroke`**          | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ✅           |
-| **`note.fill`**             | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`note.stroke`**           | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`note.color`**            | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`package.fill`**          | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`package.stroke`**        | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`package.color`**         | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`text.fill`**             | ✅        | ✅           | ✅       | ✅        | ✅           | ❌       | ✅  | ✅           |
-| **`text.font-family`**      | ✅        | ✅           | ❌       | ✅        | ❌           | ✅       | ❌  | ❌           |
-| **`text.font-size`**        | ✅        | ✅           | ❌       | ❌        | ✅           | ✅       | ✅  | ✅           |
-| **`line.stroke`**           | ✅        | ✅           | ✅       | ✅        | ✅           | ❌       | ✅  | ✅           |
-| **`line.font-color`**       | ❌        | ❌           | ❌       | ✅        | ❌           | ❌       | ✅  | ❌           |
-| **`line.font-family`**      | ❌        | ❌           | ❌       | ✅        | ❌           | ❌       | ❌  | ❌           |
-| **`line.label-background`** | ❌        | ❌           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           |
-| **`background.fill`**       | ✅        | ✅           | ✅       | ✅        | ❌           | ✅       | ✅  | ❌           |
+| **Style**                   | PlantUML | C4 PlantUML | Mermaid | GraphViz | BlockDiag\* | Nomnoml | D2 | Structurizr | Lini |
+|-----------------------------|----------|-------------|---------|----------|-------------|---------|----|-------------|------|
+| **`box.fill`**              | ✅        | ✅           | ✅       | ✅        | ✅           | ✅       | ✅  | ✅           | ✅    |
+| **`box.stroke`**            | ✅        | ✅           | ✅       | ✅        | ❌           | ✅       | ✅  | ✅           | ✅    |
+| **`actor.fill`**            | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ✅           | ❌    |
+| **`actor.stroke`**          | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ✅           | ❌    |
+| **`note.fill`**             | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ✅    |
+| **`note.stroke`**           | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ✅    |
+| **`note.color`**            | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ✅    |
+| **`package.fill`**          | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ❌    |
+| **`package.stroke`**        | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ❌    |
+| **`package.color`**         | ✅        | ✅           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ❌    |
+| **`text.fill`**             | ✅        | ✅           | ✅       | ✅        | ✅           | ❌       | ✅  | ✅           | ✅    |
+| **`text.font-family`**      | ✅        | ✅           | ❌       | ✅        | ❌           | ✅       | ❌  | ❌           | ✅    |
+| **`text.font-size`**        | ✅        | ✅           | ❌       | ❌        | ✅           | ✅       | ✅  | ✅           | ✅    |
+| **`line.stroke`**           | ✅        | ✅           | ✅       | ✅        | ✅           | ❌       | ✅  | ✅           | ✅    |
+| **`line.font-color`**       | ❌        | ❌           | ❌       | ✅        | ❌           | ❌       | ✅  | ❌           | ✅    |
+| **`line.font-family`**      | ❌        | ❌           | ❌       | ✅        | ❌           | ❌       | ❌  | ❌           | ✅    |
+| **`line.label-background`** | ❌        | ❌           | ✅       | ❌        | ❌           | ❌       | ❌  | ❌           | ❌    |
+| **`background.fill`**       | ✅        | ✅           | ✅       | ✅        | ❌           | ✅       | ✅  | ❌           | ✅    |
+
+GraphViz also applies to its `dot` alias.
 
 \*BlockDiag includes: blockdiag, seqdiag, actdiag, nwdiag, packetdiag, rackdiag.
 
-Diagram types not listed (BPMN, ByteField, DBML, Ditaa, ERD, Excalidraw, Pikchr, SVGBob, Symbolator, TikZ, UMlet, Vega, VegaLite, WaveDrom, WireViz, diagrams.net) do not support source-level style injection.
+Diagram types not listed (BPMN, ByteField, DBML, Ditaa, ERD, Excalidraw, GoAT, Pikchr, SVGBob, Symbolator, TikZ, UMlet, Vega, VegaLite, WaveDrom, WireViz, diagrams.net) do not support source-level style injection.
 
 ### Theme-Aware Styles
 

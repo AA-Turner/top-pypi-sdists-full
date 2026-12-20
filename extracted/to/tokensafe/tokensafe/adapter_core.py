@@ -114,6 +114,9 @@ _SECRET_PATTERNS = [
     r"ghp_[0-9a-zA-Z]{30,}",
     r"xox[baprs]-[0-9a-zA-Z-]{10,}",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"\bbnyscpd_[A-Za-z0-9_-]{24,}\b",
+    r"\b(?:bot)?\d{8,12}:(?:AA[A-Za-z0-9_-]{32,33}|[A-Za-z0-9_-]{35})\b",
+    r"(?<![A-Za-z0-9_+/-])(?=AA[E-Z][A-Za-z0-9_-]{0,31}[a-z])(?=AA[E-Z][A-Za-z0-9_-]{0,31}[A-Z0-9])AA[E-Z][A-Za-z0-9_-]{31,32}(?![A-Za-z0-9_+/=-])",
 ]
 _DESTRUCTIVE_PATTERNS = [
     r"rm\s+(-[a-zA-Z]*\s+)*-?[rf]{2,}[a-zA-Z]*\s+(--\s+)?/(?:\s|$)",   # rm -rf /
@@ -412,9 +415,28 @@ def guard_pre_pr_command(command: str, agent: str, session_id: str = "", cwd: st
         if not check_access().get("allowed"):
             return None
         ws = resolve_workspace(ws)
-        cfg = load_config(ws)
+        wt_cfg = load_config(ws)
+        base_override: Optional[Dict[str, Any]] = None
+        if not wt_cfg.get("corrupt_policy"):
+            from tokensafe.review_github_app import _load_base_policy
+            from tokensafe.review_router import _push_base_ref
+
+            base_ref, has_upstream = _push_base_ref(ws, wt_cfg)
+            if base_ref and (has_upstream or base_ref != "HEAD"):
+                base_policy, _note = _load_base_policy(ws, base_ref)
+                if isinstance(base_policy, dict):
+                    # Base-ref policy wins over working-tree edits so a push
+                    # cannot self-downgrade `enforce` to `dry_run`.
+                    base_override = base_policy
+        cfg = load_config(ws, config_override=base_override) if base_override is not None else wt_cfg
         prev_state = load_loop_state(ws)
-        report = evaluate_review(ws, run_critic=False, source=f"hook_{agent}", for_push=True)
+        report = evaluate_review(
+            ws,
+            run_critic=False,
+            source=f"hook_{agent}",
+            for_push=True,
+            config_override=base_override,
+        )
         if cfg.get("mode") == "dry_run":
             return {
                 "decision": "allow",

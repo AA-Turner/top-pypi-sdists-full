@@ -38,6 +38,18 @@ class SandboxService(Protocol):
     async def list_sandbox_runs(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsResponse:
         raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
 
+    async def resolve_session(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+
+    async def create_sandbox_pool(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+
+    async def delete_sandbox_pool(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+
+    async def list_sandbox_pools(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+
 
 class SandboxServiceASGIApplication(ConnectASGIApplication[SandboxService]):
     def __init__(self, service: SandboxService | AsyncGenerator[SandboxService], *, interceptors: Iterable[Interceptor]=(), read_max_bytes: int | None = None, compressions: Iterable[Compression] | None = None) -> None:
@@ -113,6 +125,46 @@ class SandboxServiceASGIApplication(ConnectASGIApplication[SandboxService]):
                         idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
                     ),
                     function=svc.list_sandbox_runs,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/ResolveSession": Endpoint.unary(
+                    method=MethodInfo(
+                        name="ResolveSession",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse,
+                        idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+                    ),
+                    function=svc.resolve_session,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/CreateSandboxPool": Endpoint.unary(
+                    method=MethodInfo(
+                        name="CreateSandboxPool",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse,
+                        idempotency_level=IdempotencyLevel.UNKNOWN,
+                    ),
+                    function=svc.create_sandbox_pool,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/DeleteSandboxPool": Endpoint.unary(
+                    method=MethodInfo(
+                        name="DeleteSandboxPool",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse,
+                        idempotency_level=IdempotencyLevel.UNKNOWN,
+                    ),
+                    function=svc.delete_sandbox_pool,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/ListSandboxPools": Endpoint.unary(
+                    method=MethodInfo(
+                        name="ListSandboxPools",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse,
+                        idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+                    ),
+                    function=svc.list_sandbox_pools,
                 ),
             },
             interceptors=interceptors,
@@ -273,6 +325,90 @@ class SandboxServiceClient(ConnectClient):
             use_get=use_get,
         )
 
+    async def resolve_session(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+        use_get: bool = False,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse:
+        return await self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="ResolveSession",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse,
+                idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+            use_get=use_get,
+        )
+
+    async def create_sandbox_pool(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse:
+        return await self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="CreateSandboxPool",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse,
+                idempotency_level=IdempotencyLevel.UNKNOWN,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+        )
+
+    async def delete_sandbox_pool(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse:
+        return await self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="DeleteSandboxPool",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse,
+                idempotency_level=IdempotencyLevel.UNKNOWN,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+        )
+
+    async def list_sandbox_pools(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+        use_get: bool = False,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse:
+        return await self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="ListSandboxPools",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse,
+                idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+            use_get=use_get,
+        )
+
 
 class SandboxServiceSync(Protocol):
     def create_sandbox(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxResponse:
@@ -288,6 +424,14 @@ class SandboxServiceSync(Protocol):
     def resume_sandbox(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ResumeSandboxRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ResumeSandboxResponse:
         raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
     def list_sandbox_runs(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+    def resolve_session(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+    def create_sandbox_pool(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+    def delete_sandbox_pool(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse:
+        raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
+    def list_sandbox_pools(self, request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest, ctx: RequestContext) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse:
         raise ConnectError(Code.UNIMPLEMENTED, "Not implemented")
 
 
@@ -364,6 +508,46 @@ class SandboxServiceWSGIApplication(ConnectWSGIApplication):
                         idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
                     ),
                     function=service.list_sandbox_runs,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/ResolveSession": EndpointSync.unary(
+                    method=MethodInfo(
+                        name="ResolveSession",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse,
+                        idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+                    ),
+                    function=service.resolve_session,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/CreateSandboxPool": EndpointSync.unary(
+                    method=MethodInfo(
+                        name="CreateSandboxPool",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse,
+                        idempotency_level=IdempotencyLevel.UNKNOWN,
+                    ),
+                    function=service.create_sandbox_pool,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/DeleteSandboxPool": EndpointSync.unary(
+                    method=MethodInfo(
+                        name="DeleteSandboxPool",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse,
+                        idempotency_level=IdempotencyLevel.UNKNOWN,
+                    ),
+                    function=service.delete_sandbox_pool,
+                ),
+                "/cloudidl.sandbox.v1.SandboxService/ListSandboxPools": EndpointSync.unary(
+                    method=MethodInfo(
+                        name="ListSandboxPools",
+                        service_name="cloudidl.sandbox.v1.SandboxService",
+                        input=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+                        output=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse,
+                        idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+                    ),
+                    function=service.list_sandbox_pools,
                 ),
             },
             interceptors=interceptors,
@@ -517,6 +701,90 @@ class SandboxServiceClientSync(ConnectClientSync):
                 service_name="cloudidl.sandbox.v1.SandboxService",
                 input=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsRequest,
                 output=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxRunsResponse,
+                idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+            use_get=use_get,
+        )
+
+    def resolve_session(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+        use_get: bool = False,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse:
+        return self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="ResolveSession",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.ResolveSessionResponse,
+                idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+            use_get=use_get,
+        )
+
+    def create_sandbox_pool(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse:
+        return self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="CreateSandboxPool",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.CreateSandboxPoolResponse,
+                idempotency_level=IdempotencyLevel.UNKNOWN,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+        )
+
+    def delete_sandbox_pool(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse:
+        return self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="DeleteSandboxPool",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.DeleteSandboxPoolResponse,
+                idempotency_level=IdempotencyLevel.UNKNOWN,
+            ),
+            headers=headers,
+            timeout_ms=timeout_ms,
+        )
+
+    def list_sandbox_pools(
+        self,
+        request: sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+        *,
+        headers: Headers | Mapping[str, str] | None = None,
+        timeout_ms: int | None = None,
+        use_get: bool = False,
+    ) -> sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse:
+        return self.execute_unary(
+            request=request,
+            method=MethodInfo(
+                name="ListSandboxPools",
+                service_name="cloudidl.sandbox.v1.SandboxService",
+                input=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsRequest,
+                output=sandbox_dot_v1_dot_sandbox__service__pb2.ListSandboxPoolsResponse,
                 idempotency_level=IdempotencyLevel.NO_SIDE_EFFECTS,
             ),
             headers=headers,

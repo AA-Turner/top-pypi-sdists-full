@@ -14,8 +14,10 @@ from types import ModuleType
 
 import pytest
 
-from shipmill import answer, asking, decision_label, pool, script_commands, triage_states, walk
+from shipmill import answer, asking, decision_label, item_rules, pool, script_commands, triage_states, walk
 from shipmill.state import triage as package
+
+from . import source_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "github-issue-triage" / "scripts" / "triage_state.py"
@@ -45,8 +47,10 @@ def by_path(name: str, register: bool) -> ModuleType:
 
 def test_s148_5_the_logic_is_in_the_package_and_the_script_is_the_guard_and_the_shim() -> None:
     assert Path(inspect.getfile(package.main)) == SRC
-    for name in ("main", "classify_open", "held_by", "print_states", "fetch", "question", "retro_module"):
+    for name in ("main", "print_states", "fetch", "retro_module"):
         assert inspect.isfunction(getattr(package, name)) and getattr(package, name).__module__ == package.__name__
+    for name in ("classify_open", "held_by", "question"):  # #3114: the rules, a model module the read imports
+        assert inspect.isfunction(getattr(package, name)) and getattr(package, name).__module__ == item_rules.__name__
     text = SCRIPT.read_text(encoding="utf-8")
     tree = ast.parse(text, feature_version=(3, 10))
     assert len(text.splitlines()) < 40
@@ -62,7 +66,7 @@ def test_s148_5_a_script_loaded_by_its_path_gets_the_package_modules_names_as_th
 ) -> None:
     loaded = by_path(f"shipmill_test_triage_state_{register}", register)
     names = own_names(package)
-    assert {"STATES", "held_by", "classify_open", "StateRow", "gh_call", "re", "dt"} <= set(names)
+    assert {"STATES", "held_by", "classify_open", "Ahead", "gh_call", "re", "dt"} <= set(names)
     for name in names:
         assert getattr(loaded, name) is getattr(package, name), name
     assert own_names(loaded) == []  # the script's own names (sys, Path, the guard) went
@@ -79,13 +83,12 @@ def test_s148_5_triage_states_script_is_gone_and_the_callers_import_the_module()
     assert decision_label._triage() is package
     # the name the skill scripts load it by: a script run in this process shares the package's
     assert sys.modules["shipmill_triage_state"].STATES is package.STATES
-    src = ROOT / "src" / "shipmill"
     # a loader of it names its file as the last part of a path: `... / "triage_state.py")` or
     # `_TRIAGE = (..., "scripts", "triage_state.py")`; fleet's step name in a REPO_ERROR is no path
     loaders = [
-        p.relative_to(src).as_posix()
-        for p in src.rglob("*.py")
-        if re.search(r'(/ |"scripts", )"triage_state\.py"\)', p.read_text(encoding="utf-8"))
+        p.relative_to(source_tree.SRC).as_posix()
+        for p in source_tree.files()
+        if re.search(r'(/ |"scripts", )"triage_state\.py"\)', source_tree.source(p))
     ]
     assert loaders == []
 

@@ -1,15 +1,28 @@
 """Test to check intersection logic when no intersection area returned."""
 
+import contextlib
+import gzip
+import http.server
 import os
+import threading
+import zlib
+from unittest import mock
 
 import playa.miner as pm
 import pytest
 from playa.miner import LAParams
+from playa.miner import LTChar
 from playa.miner import LTTextBoxHorizontal
 
 import camelot
+from camelot.core import Table
 from camelot.utils import bbox_from_str
 from camelot.utils import bbox_intersection_area
+from camelot.utils import calculate_assignment_error
+from camelot.utils import compute_accuracy
+from camelot.utils import download_url
+from camelot.utils import flag_font_size
+from camelot.utils import get_table_index
 from camelot.utils import image_bbox_to_pdf
 from tests.doubles import TextlineStub
 
@@ -32,6 +45,37 @@ def test_bbox_intersection_text(testdir):
     pdftextelement2 = get_text_from_pdf(filename2)
 
     assert bbox_intersection_area(pdftextelement1, pdftextelement2) == 0.0
+
+
+def _char_stub(text, size):
+    """Stand-in for a PDFMiner LTChar: text plus its glyph box size.
+
+    ``spec=LTChar`` keeps the typeguard session happy with the
+    ``list[LTChar | LTAnno]`` annotation of flag_font_size.
+    """
+    char = mock.MagicMock(spec=LTChar)
+    char.get_text.return_value = text
+    char.height = float(size)
+    char.width = float(size)
+    return char
+
+
+def _chars(*runs):
+    return [_char_stub(ch, size) for text, size in runs for ch in text]
+
+
+@pytest.mark.parametrize("direction", ["horizontal", "vertical"])
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([("H", 10), ("2", 6), ("O", 10)], "H<s>2</s>O"),
+        ([("x", 10), ("2", 6), ("+y", 10), ("2", 6)], "x<s>2</s>+y<s>2</s>"),
+        ([("1", 6), ("st place", 10)], "<s>1</s>st place"),
+        ([("Area 10", 10), ("3", 6), (" km", 10)], "Area 10<s>3</s> km"),
+    ],
+)
+def test_flag_font_size_keeps_reading_order(runs, expected, direction):
+    assert flag_font_size(_chars(*runs), direction) == expected
 
 
 # --- Coverage for camelot.utils helpers refactored in #718 -------------------
@@ -149,6 +193,17 @@ def test_get_table_index_lazy_caches():
     assert table._rows_disjoint is True  # the disjoint fast-path triggered
 
 
+def test_get_table_index_column_without_width():
+    """A column without width, as text without width makes, has no overlap to divide."""
+    from camelot.core import Table
+    from camelot.utils import get_table_index
+
+    table = Table([(10.0, 10.0)], [(100.0, 90.0)])
+    textline = _make_textline(10.0, 92.0, 10.0, 98.0)
+    indices, _err = get_table_index(table, textline, direction="horizontal")
+    assert [(r_idx, c_idx) for r_idx, c_idx, _text in indices] == [(0, 0)]
+
+
 def test_get_table_index_rows_overlap_fallback():
     """Overlapping rows force the linear-scan fallback (still bit-identical)."""
     from camelot.core import Table
@@ -211,6 +266,15 @@ def test_bbox_from_str_rejects_malformed():
         bbox_from_str("a,b,c,d")
 
 
+@pytest.mark.parametrize("bad", ["nan,0,1,1", "0,0,100,NaN", "nan,nan,nan,nan"])
+def test_bbox_from_str_rejects_nan(bad):
+    # float("nan") parses, but a table area with it fails later with
+    # "cannot convert float NaN to integer" (lattice, hybrid) or finds nothing
+    # (stream, network).
+    with pytest.raises(ValueError, match="must be numbers"):
+        bbox_from_str(bad)
+
+
 def test_image_bbox_to_pdf_300_dpi_letter_page():
     pdf_bbox = image_bbox_to_pdf((300, 600, 1800, 1500), (2550, 3300), (612, 792))
 
@@ -265,3 +329,105 @@ def test_image_bbox_to_pdf_rejects_degenerate_input(
 ):
     with pytest.raises(ValueError, match=message):
         image_bbox_to_pdf(bbox, image_size, pdf_size)
+
+
+def _raw_deflate(data):
+    """Deflate with no zlib wrapper, as some servers send it."""
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return compressor.compress(data) + compressor.flush()
+
+
+@contextlib.contextmanager
+def _serve_once(body, extra_headers):
+    """Serve `body` as application/pdf on localhost and yield the URL."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/table.pdf"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("encode", "content_encoding"),
+    [
+        (lambda data: data, None),
+        (lambda data: data, "identity"),
+        (gzip.compress, "gzip"),
+        (gzip.compress, "x-gzip"),
+        (zlib.compress, "deflate"),
+        (_raw_deflate, "deflate"),
+    ],
+)
+def test_download_url_decodes_the_content_encoding(testdir, encode, content_encoding):
+    """A server may apply any coding download_url asked for in Accept-Encoding."""
+    with open(os.path.join(testdir, "foo.pdf"), "rb") as f:
+        expected = f.read()
+    headers = {} if content_encoding is None else {"Content-Encoding": content_encoding}
+    with _serve_once(encode(expected), headers) as url:
+        filepath = download_url(url)
+
+    with open(filepath, "rb") as f:
+        downloaded = f.read()
+    os.remove(filepath)
+    assert downloaded == expected
+    assert downloaded.startswith(b"%PDF-")
+
+
+def test_download_url_rejects_a_coding_it_did_not_ask_for():
+    """A server ignoring Accept-Encoding should say so, not write a bad PDF."""
+    with _serve_once(b"not really compressed", {"Content-Encoding": "br"}) as url:
+        with pytest.raises(NotImplementedError, match="Content-Encoding"):
+            download_url(url)
+
+
+def test_calculate_assignment_error_caps_unmatched_and_overflowing_text():
+    """Assignment error must stay in [0.0, 1.0], including for c_idx == -1 (#44)."""
+    table = Table(cols=[(100.0, 200.0), (200.0, 300.0)], rows=[(100.0, 80.0)])
+
+    # Textline completely left of every column gets c_idx == -1 in get_table_index.
+    # Previously c_idx == -1 indexed table.cols[-1], yielding error=19.0 and
+    # driving table.accuracy negative.
+    outside = TextlineStub(10.0, 85.0, 20.0, 95.0, "outside")
+    with pytest.warns(UserWarning, match="does not lie in column range"):
+        _, err = get_table_index(table, outside, "horizontal")
+    assert err == 1.0
+    assert calculate_assignment_error(outside, table, 0, -1) == 1.0
+    assert calculate_assignment_error(outside, table, -1, 0) == 1.0
+
+    # A zero-width textline placed outside a valid cell still caps at 1.0.
+    zero_width_outside = TextlineStub(50.0, 85.0, 50.0, 95.0, "z")
+    assert calculate_assignment_error(zero_width_outside, table, 0, 0) == 1.0
+
+    # Textline inside the assigned cell keeps zero error.
+    inside = TextlineStub(110.0, 85.0, 150.0, 95.0, "ok")
+    assert calculate_assignment_error(inside, table, 0, 0) == 0.0
+
+
+def test_compute_accuracy_stays_within_0_to_100():
+    """compute_accuracy must stay in [0.0, 100.0] even with out-of-range errors (#44)."""
+    assert compute_accuracy([[100, [19.0]]]) == 0.0
+    assert compute_accuracy([[100, [0.0, 0.0, 0.0, 19.0]]]) == pytest.approx(75.0)
+    assert compute_accuracy([[100, [-0.5]]]) == 100.0
+    # Guard against floating-point accumulation exceeding 100.0 (e.g. 67*3 cells).
+    assert compute_accuracy([[100, [0.0] * 201]]) <= 100.0
+    assert compute_accuracy([[100, []]]) == 0
+    with pytest.raises(ValueError, match="Sum of weights should be equal to 100"):
+        compute_accuracy([[50, [0.0]]])

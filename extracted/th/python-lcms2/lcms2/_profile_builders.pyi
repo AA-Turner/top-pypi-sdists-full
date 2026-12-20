@@ -63,6 +63,80 @@ class ProfileBuilders:
         name: str | None = None,
         device_domain: tuple | list | None = None,
         channel_names: Sequence[str] | None = None,
-    ) -> Profile: ...
+    ) -> Profile:
+        """CMYK output profile of a press, with total ink limit and black generation.
+
+        Builds a `lcms2.spaces.PrintCMYKSpace` and writes it as an output ('prtr') profile with
+        A2B and B2A tables for the perceptual, relative colorimetric and saturation intents.
+
+        Parameters
+        ----------
+        condition : str, optional
+            Print condition the ink model and defaults come from, ``"Coated CMYK"`` or
+            ``"Uncoated CMYK"`` (approximations of ISO 12647-2, not FOGRA data). Defaults to
+            ``"Coated CMYK"``.
+        tac : float, optional
+            Total ink limit in percent. Defaults to the condition's (330 coated, 300 uncoated).
+        gcr : float, optional
+            Grey component replacement, 0..1; 1 prints neutrals in black only. Defaults to the
+            condition's (0.5).
+        black_start : float, optional
+            Grey level, in percent black, where black generation starts. Defaults to the condition's.
+        black_max : float, optional
+            Most black ink in percent. Defaults to the condition's (95).
+        version : int, optional
+            ICC version, 2 or 4. Defaults to 4.
+        primaries
+            Measured absolute D50 Lab overriding entries of the condition: ``"paper"``, the solids
+            ``"c"``, ``"m"``, ``"y"``, ``"k"`` and the overprints ``"my"`` (red), ``"cy"`` (green),
+            ``"cm"`` (blue), ``"cmy"``. Defaults to None.
+        tvi
+            Tone value increase at 50 % for C, M, Y and K, in percent. Defaults to the condition's.
+        yule_nielsen : float, optional
+            Yule-Nielsen factor n (1 is Murray-Davies). Defaults to 1.0.
+        n_channels
+            Number of device channels. Defaults to the class attribute, and to the
+            length of `device_domain` when that lists one pair per channel.
+        to_xyz
+            Maps ``(..., n_channels)`` device values to ``(..., 3)`` XYZ.
+            Required unless a subclass overrides `to_xyz`.
+        from_xyz
+            Maps ``(..., 3)`` XYZ to ``(..., n_channels)`` device values.
+            Required unless a subclass overrides `from_xyz`.
+        name
+            Display name. Defaults to the registered name.
+        device_domain
+            Device value range written to ICC profiles: one ``(lo, hi)`` pair
+            shared by every channel, or one pair per channel. Defaults to the
+            class attribute, ``(0.0, 1.0)``.
+        channel_names
+            One name per channel, unique ignoring case. Defaults to the class attribute, and to the
+            conventional names of the ICC data colour space.
+        **model
+            Further `~lcms2.spaces.PrintCMYKSpace` settings: ``primaries`` (measured paper,
+            solid and overprint Lab), ``tvi``, ``yule_nielsen``.
+
+        Returns
+        -------
+        Profile
+            The output profile.
+
+        Raises
+        ------
+        ValueError
+            For an unknown condition or settings out of range.
+
+        See Also
+        --------
+        Profile.ink_limiting : An ink limiting CMYK to CMYK device link.
+        lcms2.spaces.PrintCMYKSpace : The ink model and separation.
+
+        Examples
+        --------
+        >>> from lcms2 import Profile
+        >>> p = Profile.cmyk(tac=300, gcr=1.0)
+        >>> p.device_class, bool(p.tac <= 300.5)
+        (<DeviceClass.OUTPUT: 'output'>, True)
+        """
     @classmethod
     def linearization(cls, curves: Sequence[Any], color_space: str = "RGB") -> Profile: ...

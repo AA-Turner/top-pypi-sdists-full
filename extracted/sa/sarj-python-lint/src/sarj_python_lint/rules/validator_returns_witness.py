@@ -23,8 +23,10 @@ from sarj_python_lint.rules._statement_blocks import statement_blocks
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence, Set as AbstractSet
+    from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rules._project_index import SourceUnit
 
 
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -62,6 +64,48 @@ _NONE_VALIDATOR_NAME: Final = re.compile(r"^_?(?:validate|check|ensure|verify|as
 _PREDICATE_VALIDATOR_NAME: Final = re.compile(r"^_?(?:validate|is_valid|check|verify)_")
 _SCRIPT_PATH: Final = re.compile(r"(?:^|/)(?:scripts?|tools|bin|release|benchmark)/")
 _LOGGER_ROOTS: Final = frozenset({"logger", "log", "logging"})
+_STDLIB_LEAF_MODULES: Final = frozenset(
+    {
+        "argparse",
+        "asyncio",
+        "base64",
+        "csv",
+        "datetime",
+        "decimal",
+        "gzip",
+        "hashlib",
+        "hmac",
+        "http",
+        "io",
+        "ipaddress",
+        "json",
+        "logging",
+        "math",
+        "os",
+        "pathlib",
+        "random",
+        "re",
+        "secrets",
+        "shutil",
+        "socket",
+        "sqlite3",
+        "ssl",
+        "subprocess",
+        "sys",
+        "tarfile",
+        "tempfile",
+        "threading",
+        "time",
+        "tomllib",
+        "traceback",
+        "urllib",
+        "uuid",
+        "warnings",
+        "zipfile",
+        "zlib",
+        "zoneinfo",
+    }
+)
 _MESSAGE: Final = (
     "Return a refined witness type from this validator instead of discarding its result and passing the raw value on."
 )
@@ -100,10 +144,192 @@ class _ValidatorSpec:
     single_param: bool
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _ValidatorCatalog:
-    module_functions: Mapping[tuple[str, str], _ValidatorSpec]
-    method_specs: Mapping[str, _ValidatorSpec]
+    project: ProjectIndexSet
+    _class_units: tuple[SourceUnit, ...] | None
+    module_units_loaded: set[str]
+    module_functions: dict[tuple[str, str], _ValidatorSpec]
+    method_specs: dict[str, _ValidatorSpec | None]
+    scanned_methods: set[str]
+    complete_methods: Mapping[str, _ValidatorSpec] | None = None
+    _project_top_modules: frozenset[str] | None = None
+
+    @property
+    def project_top_modules(self) -> frozenset[str]:
+        if self._project_top_modules is None:
+            self._project_top_modules = frozenset(
+                unit.module.partition(".")[0] for unit in self.project.source_units if unit.module
+            )
+        return self._project_top_modules
+
+    @property
+    def class_units(self) -> tuple[SourceUnit, ...]:
+        if self._class_units is None:
+            self._class_units = tuple(
+                unit
+                for unit in self.project.source_units
+                if not is_test_path(unit.path) and not is_test_support_path(unit.path)
+            )
+        return self._class_units
+
+    def module_function(self, module: str, name: str) -> _ValidatorSpec | None:
+        if module not in self.module_units_loaded:
+            self.module_units_loaded.add(module)
+            self._load_module_validators(module)
+        return self.module_functions.get((module, name))
+
+    def _load_module_validators(self, module: str) -> None:
+        unit = self.project.source_unit(module)
+        candidates = (
+            (unit,) if unit is not None else tuple(item for item in self.project.source_units if item.module == module)
+        )
+        for candidate in candidates:
+            if is_test_path(candidate.path) or is_test_support_path(candidate.path) or "def" not in candidate.source:
+                continue
+            if (tree := candidate.tree) is None:
+                continue
+            for node in tree.body:
+                if (
+                    isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                    and (spec := _classify_validator(node)) is not None
+                ):
+                    self.module_functions[module, node.name] = spec
+
+    def method_spec(self, name: str, *, local_tree: ast.Module | None = None) -> _ValidatorSpec | None:
+        if name.startswith(("__", "test")):
+            return None
+        if self.complete_methods is not None:
+            return self.complete_methods.get(name)
+        if name in self.method_specs:
+            return self.method_specs[name]
+        if local_tree is not None and _local_class_disqualifies_method(local_tree, name):
+            self.method_specs[name] = None
+            return None
+        if len(self.scanned_methods) >= _FULL_METHOD_SCAN_THRESHOLD:
+            self.complete_methods = _build_method_specs(self.class_units)
+            return self.complete_methods.get(name)
+        self.scanned_methods.add(name)
+        sole = _scoped_method_spec(self.project, self.class_units, name)
+        self.method_specs[name] = sole
+        return sole
+
+
+def _local_class_disqualifies_method(tree: ast.Module, name: str) -> bool:
+    local_methods = _named_class_methods(tree, name)
+    if not local_methods:
+        return False
+    verdicts: set[_ValidatorSpec | None] = set()
+    for member in local_methods:
+        if (verdict := _classify_validator(member)) is None:
+            return True
+        verdicts.add(verdict)
+        if len(verdicts) > 1:
+            return True
+    return False
+
+
+def _scoped_method_spec(
+    project: ProjectIndexSet, class_units: Sequence[SourceUnit], name: str
+) -> _ValidatorSpec | None:
+    def_pattern = re.compile(rf"\bdef\s+{re.escape(name)}\s*\(") if name.isascii() else None
+    def_bytes_pattern = re.compile(rf"\bdef\s+{re.escape(name)}\s*\(".encode("ascii")) if name.isascii() else None
+    is_named_validator = (
+        _NONE_VALIDATOR_NAME.match(name) is not None or _PREDICATE_VALIDATOR_NAME.match(name) is not None
+    )
+    if not is_named_validator:
+        return _unnamed_validator_method_spec(project, class_units, name, def_bytes_pattern, def_pattern)
+    matching_units = _units_matching_method_def(
+        project, class_units, (name, "def", "class"), def_bytes_pattern, def_pattern
+    )
+    return _unique_method_spec(matching_units, name) if matching_units else None
+
+
+def _unnamed_validator_method_spec(
+    project: ProjectIndexSet,
+    class_units: Sequence[SourceUnit],
+    name: str,
+    def_bytes_pattern: re.Pattern[bytes] | None,
+    def_pattern: re.Pattern[str] | None,
+) -> _ValidatorSpec | None:
+    validator_units = _units_matching_method_def(
+        project, class_units, (name, "def", "class", "raise", "True", "bool"), def_bytes_pattern, def_pattern
+    )
+    if not validator_units:
+        return None
+    verdicts: set[_ValidatorSpec | None] = set()
+    seen_paths: set[Path] = set()
+    if not _collect_method_verdicts(validator_units, name, verdicts, seen_paths) or not verdicts or None in verdicts:
+        return None
+    remaining_units = _units_matching_method_def(
+        project, class_units, (name, "def", "class"), def_bytes_pattern, def_pattern
+    )
+    if not _collect_method_verdicts(remaining_units, name, verdicts, seen_paths):
+        return None
+    return next(iter(verdicts)) if len(verdicts) == 1 else None
+
+
+def _collect_method_verdicts(
+    units: Sequence[SourceUnit],
+    name: str,
+    verdicts: set[_ValidatorSpec | None],
+    seen_paths: set[Path],
+) -> bool:
+    for unit in units:
+        if unit.path in seen_paths:
+            continue
+        seen_paths.add(unit.path)
+        if (tree := unit.tree) is None:
+            continue
+        for member in _named_class_methods(tree, name):
+            verdicts.add(_classify_validator(member))
+            if len(verdicts) > 1:
+                return False
+    return True
+
+
+def _units_matching_method_def(
+    project: ProjectIndexSet,
+    class_units: Sequence[SourceUnit],
+    tokens: tuple[str, ...],
+    def_bytes_pattern: re.Pattern[bytes] | None,
+    def_pattern: re.Pattern[str] | None,
+) -> list[SourceUnit]:
+    return [
+        unit
+        for unit in class_units
+        if project.unit_may_contain_all(unit, tokens)
+        and (
+            def_bytes_pattern is None
+            or def_pattern is None
+            or project.unit_may_match_regex(unit, def_bytes_pattern, def_pattern)
+        )
+    ]
+
+
+def _unique_method_spec(matching_units: Sequence[SourceUnit], name: str) -> _ValidatorSpec | None:
+    verdicts: set[_ValidatorSpec | None] = set()
+    for unit in matching_units:
+        if (tree := unit.tree) is None:
+            continue
+        for member in _named_class_methods(tree, name):
+            verdicts.add(_classify_validator(member))
+            if len(verdicts) > 1:
+                return None
+    return next(iter(verdicts)) if len(verdicts) == 1 else None
+
+
+def _named_class_methods(tree: ast.Module, name: str) -> list[_Function]:
+    return [
+        member
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        for member in node.body
+        if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef) and member.name == name
+    ]
+
+
+_FULL_METHOD_SCAN_THRESHOLD: Final = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +338,7 @@ class _BlockAnalysis:
     project: ProjectIndexSet
     catalog: _ValidatorCatalog
     local_validators: Mapping[str, _ValidatorSpec]
+    rebound_names: frozenset[str]
 
 
 @final
@@ -183,11 +410,13 @@ class ValidatorReturnsWitness(ProjectRule):
         if context.tree is None or _SCRIPT_PATH.search(PurePosixPath(str(context.path)).as_posix()):
             return []
         project = self.project_indexes or ProjectIndexSet.single(context.path, context.source)
-        catalog = self._validator_catalog(project)
-        local_validators = _local_validator_specs(context.tree)
-        if not catalog.module_functions and not catalog.method_specs and not local_validators:
-            return []
-        analysis = _BlockAnalysis(context, project, catalog, local_validators)
+        analysis = _BlockAnalysis(
+            context,
+            project,
+            self._validator_catalog(project),
+            _local_validator_specs(context.tree),
+            _rebound_names(context.tree),
+        )
         findings: list[Diagnostic] = []
         seen_lines: set[int] = set()
         for block in statement_blocks(context.tree):
@@ -201,43 +430,26 @@ class ValidatorReturnsWitness(ProjectRule):
                 return cached
             case _:
                 pass
-        catalog = _build_validator_catalog(project)
+        catalog = _ValidatorCatalog(project, None, set(), {}, {}, set())
         self._cached_catalog = (key, catalog)
         return catalog
 
 
-def _build_validator_catalog(project: ProjectIndexSet) -> _ValidatorCatalog:
-    module_functions: dict[tuple[str, str], _ValidatorSpec] = {}
+def _build_method_specs(class_units: Sequence[SourceUnit]) -> Mapping[str, _ValidatorSpec]:
     method_verdicts: dict[str, set[_ValidatorSpec | None]] = {}
-    for unit in project.source_units:
-        if unit.tree is None or is_test_path(unit.path) or is_test_support_path(unit.path):
+    for unit in class_units:
+        if not ProjectIndexSet.unit_may_contain_all(unit, ("class", "def")) or unit.tree is None:
             continue
-        _collect_unit_validators(unit.tree, unit.module, module_functions, method_verdicts)
+        for node in unit.tree.body:
+            if isinstance(node, ast.ClassDef):
+                _collect_class_validators(node.body, method_verdicts)
     unique_methods: dict[str, _ValidatorSpec] = {}
     for name, verdicts in method_verdicts.items():
         if len(verdicts) == 1:
             sole = next(iter(verdicts))
             if sole is not None:
                 unique_methods[name] = sole
-    return _ValidatorCatalog(module_functions, unique_methods)
-
-
-def _collect_unit_validators(
-    tree: ast.Module,
-    module_name: str | None,
-    module_functions: dict[tuple[str, str], _ValidatorSpec],
-    method_verdicts: dict[str, set[_ValidatorSpec | None]],
-) -> None:
-    for node in tree.body:
-        match node:
-            case ast.FunctionDef() | ast.AsyncFunctionDef() if module_name is not None:
-                spec = _classify_validator(node)
-                if spec is not None:
-                    module_functions[module_name, node.name] = spec
-            case ast.ClassDef(body=members):
-                _collect_class_validators(members, method_verdicts)
-            case _:
-                pass
+    return unique_methods
 
 
 def _collect_class_validators(
@@ -447,6 +659,19 @@ def _check_call_site(
         call.lineno, ValidatorReturnsWitness.code
     ):
         return None
+    if allowed_kinds == {"passthrough"}:
+        target_name = (
+            call.func.attr
+            if isinstance(call.func, ast.Attribute)
+            else (call.func.id if isinstance(call.func, ast.Name) else None)
+        )
+        if target_name is not None and _NONE_VALIDATOR_NAME.match(target_name) is None:
+            return None
+    possible_args = _possible_validated_arg_texts(call)
+    if not possible_args or not any(
+        _raw_passed_in_later_stmts(later, expr_text) for expr_text in (*possible_args, *extra_targets)
+    ):
+        return None
     spec = _resolve_validator_spec(call.func, analysis)
     if spec is None or spec.kind not in allowed_kinds:
         return None
@@ -463,6 +688,12 @@ def _check_call_site(
             Severity.ERROR,
         )
     return None
+
+
+def _possible_validated_arg_texts(call: ast.Call) -> tuple[str, ...]:
+    if call.args:
+        return (ast.unparse(call.args[0]),)
+    return tuple(dict.fromkeys(ast.unparse(kw.value) for kw in call.keywords if kw.arg is not None))
 
 
 def _extract_validated_arg(call: ast.Call, spec: _ValidatorSpec) -> ast.expr | None:
@@ -514,18 +745,47 @@ def _predicate_raise_guard_call(stmt: ast.stmt) -> ast.Call | None:
             return None
 
 
+def _rebound_names(tree: ast.Module) -> frozenset[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+    return frozenset(names)
+
+
 def _resolve_validator_spec(func: ast.expr, analysis: _BlockAnalysis) -> _ValidatorSpec | None:
     if isinstance(func, ast.Name) and (spec := analysis.local_validators.get(func.id)) is not None:
         return spec
+    unit = analysis.project.unit(analysis.context.path)
+    if unit is not None and (symbol := analysis.project.resolve(unit, func)) is not None:
+        spec = analysis.catalog.module_function(symbol.module, symbol.name)
+        if spec is not None or isinstance(func, ast.Attribute):
+            return spec
     if (
-        (unit := analysis.project.unit(analysis.context.path)) is not None
-        and (symbol := analysis.project.resolve(unit, func)) is not None
-        and (spec := analysis.catalog.module_functions.get((symbol.module, symbol.name))) is not None
+        isinstance(func, ast.Attribute)
+        and (unit is None or not _is_stdlib_leaf_receiver(func, unit, analysis))
+        and (spec := analysis.catalog.method_spec(func.attr, local_tree=analysis.context.tree)) is not None
     ):
         return spec
-    if isinstance(func, ast.Attribute) and (spec := analysis.catalog.method_specs.get(func.attr)) is not None:
-        return spec
     return None
+
+
+def _is_stdlib_leaf_receiver(func: ast.Attribute, unit: SourceUnit, analysis: _BlockAnalysis) -> bool:
+    root: ast.expr = func.value
+    while isinstance(root, ast.Attribute | ast.Call):
+        root = root.value if isinstance(root, ast.Attribute) else root.func
+    if (
+        not isinstance(root, ast.Name)
+        or root.id in analysis.rebound_names
+        or (imported := unit.imports.get(root.id)) is None
+    ):
+        return False
+    top = imported.module.partition(".")[0]
+    return top in _STDLIB_LEAF_MODULES and top not in analysis.catalog.project_top_modules
 
 
 def _raw_passed_in_later_stmts(later_stmts: Sequence[ast.stmt], arg_text: str) -> bool:

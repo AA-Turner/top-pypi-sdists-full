@@ -87,9 +87,7 @@ NATIVE_OBSERVATION_MODELS = tuple(
 # its images (``image_size``), the end-effector one names the model, the others take the chunk.
 _BUILDERS = {
     "libero": "build_libero_observation", "rldx_libero": "build_rldx_libero_observation",
-    "libero_history": "build_libero_history_observation",
     "robocasa": "build_robocasa_observation",
-    "robocasa_window": "build_robocasa_window_observation",
     "franka": "build_franka_observation",
     "rho_end_effector": "build_rho_end_effector_observation",
 }
@@ -103,11 +101,6 @@ _STATEFUL_SETTINGS = {
     "rho_end_effector": {
         "hold_description": "measured end-effector poses and last gripper commands",
         "feedback_description": "current RoboEval camera views and end-effector poses"},
-    # Long-WAM RoboCasa365's own evaluation is synchronous (upstream's SyncPolicy): the world
-    # waits while a plan is computed, then every planned action runs.
-    "robocasa_window": {"hold_description": "physics paused during inference (upstream_eval)",
-                        "feedback_description": "each camera's last 2.4 s and the state",
-                        "pause_for_inference": True},
 }
 # A model whose own evaluation is synchronous (Sim.pause_for_inference): physics waits for each
 # chunk instead of holding in real time.
@@ -115,7 +108,6 @@ _PAUSED = {"hold_description": "physics paused during inference (upstream_eval)"
            "pause_for_inference": True}
 # The live viewer's camera layout, by native observation.
 _VIEWER_CAMERAS = {"robocasa": "left | right | wrist",
-                   "robocasa_window": "left | right | wrist",
                    "rho_end_effector": "head | left wrist | right wrist"}
 # RoboLab DROID requests carry three views at 15 Hz: they get twice the usual reply timeout.
 _SLOW_OBSERVATIONS = frozenset({"franka"})

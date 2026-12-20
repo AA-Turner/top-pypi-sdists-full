@@ -44,7 +44,14 @@ from flyteplugins.union.remote._org import Org, OrgLimitRow
 from flyteplugins.union.remote._policy import Policy
 from flyteplugins.union.remote._queue import Queue
 from flyteplugins.union.remote._role import Role
-from flyteplugins.union.remote._sandbox import Sandbox, SandboxRun
+from flyteplugins.union.remote._sandbox import Sandbox, SandboxBaseDisk, SandboxRun
+from flyteplugins.union.remote._sandbox_pool import (
+    SandboxPool,
+    SandboxPoolExistsError,
+    SandboxPoolNotFoundError,
+    SandboxTemplateMissingError,
+    create_sandbox_template,
+)
 from flyteplugins.union.remote._ssh_debug import SSHDebug
 from flyteplugins.union.remote._system_logs import SystemLogs
 from flyteplugins.union.remote._user import User
@@ -71,9 +78,15 @@ __all__ = [
     "Role",
     "SSHDebug",
     "Sandbox",
+    "SandboxBaseDisk",
+    "SandboxPool",
+    "SandboxPoolExistsError",
+    "SandboxPoolNotFoundError",
     "SandboxRun",
+    "SandboxTemplateMissingError",
     "SystemLogs",
     "User",
     "VolumeExplore",
     "VolumeResolveError",
+    "create_sandbox_template",
 ]

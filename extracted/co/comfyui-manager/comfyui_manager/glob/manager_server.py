@@ -48,6 +48,7 @@ from ..common import manager_util, manager_security
 from ..common import cm_global
 from ..common import manager_downloader
 from ..common import context
+from ..common.git_compat import open_repo
 
 
 
@@ -1242,8 +1243,7 @@ async def task_worker():
         else:
             result_msg = msg
 
-        # Determine status
-        if result_msg == OperationResult.success.value:
+        if result_msg == OperationResult.success.value or result_msg.startswith("success-"):
             status = TaskExecutionStatus(
                 status_str=OperationResult.success, completed=True, messages=[]
             )
@@ -1425,7 +1425,7 @@ async def get_history(request):
 @routes.get("/v2/customnode/getmappings")
 async def fetch_customnode_mappings(request):
     """
-    provide unified (node -> node pack) mapping list
+    provide unified (node -> nodepack) mapping list
     """
     mode = request.rel_url.query.get("mode", "cache")
 
@@ -1927,7 +1927,12 @@ async def update_comfyui(request):
 @routes.get("/v2/comfyui_manager/comfyui_versions")
 async def comfyui_versions(request):
     try:
-        res, current, latest = core.get_comfyui_versions()
+        with open_repo(context.comfy_path) as repo:
+            try:
+                repo.get_remote(core.get_remote_name(repo)).fetch()
+            except Exception as e:
+                logging.error(f"[ComfyUI-Manager] Failed to fetch ComfyUI: {core.failure_reason(e)}")
+            res, current, latest = core.get_comfyui_versions(repo)
         return web.json_response(
             {"versions": res, "current": current},
             status=200,
@@ -2154,11 +2159,17 @@ async def get_version(request):
 
 
 async def _confirm_try_install(sender, custom_node_url, msg):
-    json_obj = await core.get_data_by_mode("default", "custom-node-list.json")
+    try:
+        json_obj = await core.get_data_by_mode("default", "custom-node-list.json")
 
-    sender = manager_util.sanitize_tag(sender)
-    msg = manager_util.sanitize_tag(msg)
-    target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+        sender = manager_util.sanitize_tag(sender)
+        msg = manager_util.sanitize_tag(msg)
+        target = core.lookup_customnode_by_url(json_obj, custom_node_url)
+    except Exception as e:
+        logging.error(
+            f"[ComfyUI Manager API] Failed to try install '{custom_node_url}' - {type(e).__name__}: {e}"
+        )
+        return
 
     if target is not None:
         PromptServer.instance.send_sync(
@@ -2167,12 +2178,14 @@ async def _confirm_try_install(sender, custom_node_url, msg):
         )
     else:
         logging.error(
-            f"[ComfyUI Manager API] Failed to try install - Unknown custom node url '{custom_node_url}'"
+            f"[ComfyUI Manager API] Failed to try install - Unknown nodepack url '{custom_node_url}'"
         )
 
 
 def confirm_try_install(sender, custom_node_url, msg):
-    asyncio.run(_confirm_try_install(sender, custom_node_url, msg))
+    asyncio.run_coroutine_threadsafe(
+        _confirm_try_install(sender, custom_node_url, msg), PromptServer.instance.loop
+    )
 
 
 cm_global.register_api("cm.try-install-custom-node", confirm_try_install)

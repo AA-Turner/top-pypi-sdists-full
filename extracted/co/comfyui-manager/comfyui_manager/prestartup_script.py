@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 import atexit
@@ -776,7 +775,7 @@ def execute_startup_script():
     def execute_lazy_delete(path):
         # Validate to prevent arbitrary paths from being deleted
         if path not in get_custom_node_paths():
-            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a custom node path, so the deletion has been canceled.")
+            logging.error(f"## ComfyUI-Manager: The scheduled '{path}' is not a nodepack path, so the deletion has been canceled.")
             return
 
         if not os.path.exists(path):
@@ -784,7 +783,7 @@ def execute_startup_script():
             return
 
         try:
-            shutil.rmtree(path)
+            manager_util.force_rmtree(path)
             logging.info(f"## ComfyUI-Manager: DELETE => '{path}'")
         except Exception as e:
             logging.error(f"## ComfyUI-Manager: Failed to delete '{path}' ({e})")
@@ -916,6 +915,25 @@ if script_executed:
         print("--------------------------------------------------------------------------\n")
 
         os.execv(sys.executable, cmds)
+
+
+def remove_temp_packs_that_fetches_left():
+    """Remove the temporary packs that fetches which are over left in ComfyUI and in the nodepacks, as when their process ended."""
+    folders = [os.path.dirname(folder_paths.__file__)]
+    for custom_nodes_dir in folder_paths.get_folder_paths('custom_nodes'):
+        for parent in (custom_nodes_dir, os.path.join(custom_nodes_dir, '.disabled')):
+            try:
+                with os.scandir(parent) as entries:
+                    folders += [entry.path for entry in entries]
+            except OSError:
+                pass
+
+    count, size = git_compat.remove_stale_temp_packs(folders)
+    if count:
+        print(f"[ComfyUI-Manager] Removed {count} temporary pack file(s) that fetches left behind ({size / 1024 ** 2:.1f} MB).", file=sys.stderr)
+
+
+threading.Thread(target=remove_temp_packs_that_fetches_left, daemon=True).start()
 
 
 def check_windows_event_loop_policy():

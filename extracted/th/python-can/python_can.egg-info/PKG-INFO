@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: python-can
-Version: 4.6.1
+Version: 4.7.0
 Summary: Controller Area Network interface module for Python
 Author: python-can contributors
 License-Expression: LGPL-3.0-only
 Project-URL: homepage, https://github.com/hardbyte/python-can
 Project-URL: documentation, https://python-can.readthedocs.io
 Project-URL: repository, https://github.com/hardbyte/python-can
-Project-URL: changelog, https://github.com/hardbyte/python-can/blob/develop/CHANGELOG.md
+Project-URL: changelog, https://python-can.readthedocs.io/en/main/changelog.html
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
@@ -20,8 +20,6 @@ Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -35,14 +33,14 @@ Classifier: Topic :: System :: Logging
 Classifier: Topic :: System :: Monitoring
 Classifier: Topic :: System :: Networking
 Classifier: Topic :: Utilities
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
-Requires-Dist: wrapt~=1.10
+Requires-Dist: wrapt<3,>=1.10
 Requires-Dist: packaging>=23.1
-Requires-Dist: typing_extensions>=3.10.0.0
-Provides-Extra: pywin32
-Requires-Dist: pywin32>=305; (platform_system == "Windows" and platform_python_implementation == "CPython") and extra == "pywin32"
+Requires-Dist: typing_extensions>=3.10.0.0; python_version < "3.12"
+Provides-Extra: usb2can
+Requires-Dist: pywin32>=305; (platform_system == "Windows" and platform_python_implementation == "CPython") and extra == "usb2can"
 Provides-Extra: seeedstudio
 Requires-Dist: pyserial>=3.0; extra == "seeedstudio"
 Provides-Extra: serial
@@ -58,10 +56,11 @@ Provides-Extra: cvector
 Requires-Dist: python-can-cvector; extra == "cvector"
 Provides-Extra: gs-usb
 Requires-Dist: gs-usb>=0.2.1; extra == "gs-usb"
+Requires-Dist: pyusb>=1.0.2; extra == "gs-usb"
 Provides-Extra: nixnet
 Requires-Dist: nixnet>=0.3.2; extra == "nixnet"
 Provides-Extra: pcan
-Requires-Dist: uptime~=3.0.1; extra == "pcan"
+Requires-Dist: uptime~=3.0.1; (platform_system != "Windows" and platform_system != "Linux") and extra == "pcan"
 Provides-Extra: remote
 Requires-Dist: python-can-remote; extra == "remote"
 Provides-Extra: sontheim
@@ -72,12 +71,22 @@ Provides-Extra: zlgcan
 Requires-Dist: zlgcan; extra == "zlgcan"
 Provides-Extra: candle
 Requires-Dist: python-can-candle>=1.2.2; extra == "candle"
+Provides-Extra: rp1210
+Requires-Dist: rp1210>=1.0.1; extra == "rp1210"
+Provides-Extra: damiao
+Requires-Dist: python-can-damiao; extra == "damiao"
+Provides-Extra: canhub
+Requires-Dist: python-can-hub; extra == "canhub"
+Provides-Extra: cansub
+Requires-Dist: python-can-cansub; extra == "cansub"
+Provides-Extra: flexible-serial
+Requires-Dist: python-can-flexible-serial>=0.2.4; extra == "flexible-serial"
 Provides-Extra: viewer
 Requires-Dist: windows-curses; (platform_system == "Windows" and platform_python_implementation == "CPython") and extra == "viewer"
 Provides-Extra: mf4
 Requires-Dist: asammdf>=6.0.0; extra == "mf4"
 Provides-Extra: multicast
-Requires-Dist: msgpack~=1.1.0; extra == "multicast"
+Requires-Dist: msgpack==1.*; extra == "multicast"
 Dynamic: license-file
 
 python-can
@@ -143,6 +152,8 @@ Library Version                 Python
   4.0+                          3.7+
   4.3+                          3.8+
   4.6+                          3.9+
+  4.7+                          3.11+
+  main branch                   3.11+
 ==============================  ===========
 
 

@@ -24,8 +24,11 @@ from sarj_python_lint.rules._suite_flow import previous_statements
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
     from typing import Literal
+
+    from sarj_python_lint._analysis_session import AnalysisSession
+    from sarj_python_lint.rules._project_index import SourceUnit
 
 
 type _TableUse = Literal["indexed", "sparse", "get-read", "qualified-index", "opaque"]
@@ -33,7 +36,20 @@ type _TableAccess = Literal["indexed", "get-read", "unobserved"]
 
 
 _WRAPPERS = frozenset({"typing.Final", "typing_extensions.Final", "typing.ClassVar", "typing_extensions.ClassVar"})
+_ANNOTATED = frozenset({"typing.Annotated", "typing_extensions.Annotated"})
 _LITERAL = frozenset({"typing.Literal", "typing_extensions.Literal"})
+_SAFE_ENUM_DECORATORS = frozenset({"enum.unique", "typing.final", "typing_extensions.final"})
+_SAFE_METHOD_DECORATORS = frozenset(
+    {
+        "builtins.property",
+        "builtins.classmethod",
+        "builtins.staticmethod",
+        "typing.override",
+        "typing_extensions.override",
+        "typing.final",
+        "typing_extensions.final",
+    }
+)
 _READONLY_CONSTRUCTORS = frozenset({"types.MappingProxyType", "frozendict.frozendict"})
 _MAPPINGS = _READONLY_CONSTRUCTORS | {
     "builtins.dict",
@@ -177,15 +193,26 @@ def _findings(node: ast.AnnAssign, facts: AnnotationOrigins) -> list[Diagnostic]
     return _redundant_total_get_findings(target, value, domain.enum_reference, domain.enum_name, facts)
 
 
+def _unwrap_annotation_wrappers(node: ast.expr | None, at: ast.expr, facts: AnnotationOrigins) -> ast.expr | None:
+    current = node
+    while isinstance(current, ast.Subscript):
+        qualified = facts.qualified(current.value, at)
+        if qualified in _WRAPPERS:
+            current = current.slice
+        elif qualified in _ANNOTATED and isinstance(current.slice, ast.Tuple) and current.slice.elts:
+            current = current.slice.elts[0]
+        else:
+            break
+    return current
+
+
 def _mapping_key(annotation: ast.expr, facts: AnnotationOrigins) -> ast.expr | None:
-    node = facts.context.annotation_semantics.parse(annotation)
-    while isinstance(node, ast.Subscript) and facts.qualified(node.value, annotation) in _WRAPPERS:
-        node = node.slice
+    node = _unwrap_annotation_wrappers(facts.context.annotation_semantics.parse(annotation), annotation, facts)
     match node:
         case ast.Subscript(value=kind, slice=ast.Tuple(elts=[key, _])) if facts.qualified(
             kind, annotation
         ) in _MAPPINGS or facts.builtin(kind, "dict", annotation):
-            return key
+            return _unwrap_annotation_wrappers(key, annotation, facts)
         case _:
             return None
 
@@ -224,7 +251,7 @@ class _KeyDomain:
 def _resolve_key_domain(key: ast.expr, at: ast.expr, entries: ast.Dict, facts: AnnotationOrigins) -> _KeyDomain | None:
     match key:
         case ast.Subscript():
-            missing = _missing_strings(key, at, entries, facts)
+            missing = _missing_literal_keys(key, at, entries, facts, facts)
             return _KeyDomain(missing=tuple(missing)) if missing else None
         case ast.Name() | ast.Attribute():
             pass
@@ -246,7 +273,7 @@ def _resolve_key_domain(key: ast.expr, at: ast.expr, entries: ast.Dict, facts: A
                     pass
             match value:
                 case ast.Subscript():
-                    missing = _missing_strings(value, value, entries, origin)
+                    missing = _missing_literal_keys(value, value, entries, origin, facts)
                     return _KeyDomain(missing=tuple(missing)) if missing else None
                 case _:
                     pass
@@ -282,13 +309,28 @@ def _declaration(reference: ast.AST | SymbolRef | None, facts: AnnotationOrigins
             return None
 
 
-def _missing_strings(node: ast.Subscript, at: ast.expr, entries: ast.Dict, facts: AnnotationOrigins) -> list[str]:
-    if facts.qualified(node.value, at) not in _LITERAL or not isinstance(node.slice, ast.Tuple):
+def _missing_literal_keys(
+    node: ast.Subscript,
+    at: ast.expr,
+    entries: ast.Dict,
+    literal_facts: AnnotationOrigins,
+    entry_facts: AnnotationOrigins,
+) -> list[str]:
+    if literal_facts.qualified(node.value, at) not in _LITERAL or not isinstance(node.slice, ast.Tuple):
         return []
+    items = node.slice.elts
+    if (missing_str := _missing_string_literals(items, entries)) is not None:
+        return missing_str
+    if (missing_int := _missing_int_literals(items, entries)) is not None:
+        return missing_int
+    return _missing_enum_literals(items, entries, literal_facts, entry_facts)
+
+
+def _missing_string_literals(items: Sequence[ast.expr], entries: ast.Dict) -> list[str] | None:
     domain: set[str] = set()
-    for item in node.slice.elts:
+    for item in items:
         if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
-            return []
+            return None
         domain.add(item.value)
     if len(domain) < _MIN_LITERAL_KEYS:
         return []
@@ -300,12 +342,67 @@ def _missing_strings(node: ast.Subscript, at: ast.expr, entries: ast.Dict, facts
     return sorted(map(repr, domain - covered))
 
 
+def _int_literal(node: ast.expr) -> int | None:
+    match node:
+        case ast.Constant(value=int() as number) if not isinstance(number, bool):
+            return number
+        case ast.UnaryOp(op=ast.USub() | ast.UAdd() as op, operand=ast.Constant(value=int() as number)) if (
+            not isinstance(number, bool)
+        ):
+            return -number if isinstance(op, ast.USub) else number
+        case _:
+            return None
+
+
+def _missing_int_literals(items: Sequence[ast.expr], entries: ast.Dict) -> list[str] | None:
+    domain: set[int] = set()
+    for item in items:
+        if (number := _int_literal(item)) is None:
+            return None
+        domain.add(number)
+    if len(domain) < _MIN_LITERAL_KEYS:
+        return []
+    covered: set[int] = set()
+    for key in entries.keys:
+        if key is None or (number := _int_literal(key)) is None or number not in domain:
+            return []
+        covered.add(number)
+    return [repr(value) for value in sorted(domain - covered)]
+
+
+def _missing_enum_literals(
+    items: Sequence[ast.expr],
+    entries: ast.Dict,
+    literal_facts: AnnotationOrigins,
+    entry_facts: AnnotationOrigins,
+) -> list[str]:
+    enum_ref: ast.AST | SymbolRef | None = None
+    requested: list[str] = []
+    for item in items:
+        if not isinstance(item, ast.Attribute):
+            return []
+        ref = _reference(item.value, item, literal_facts)
+        if ref is None or (enum_ref is not None and ref != enum_ref):
+            return []
+        enum_ref = ref
+        requested.append(item.attr)
+    if enum_ref is None:
+        return []
+    declaration = _declaration(enum_ref, literal_facts)
+    if declaration is None or not isinstance(declaration.node, ast.ClassDef):
+        return []
+    members = _enum_members(declaration.node, declaration.facts)
+    if members is None or any(name not in members for name in requested):
+        return []
+    subset = {name: members[name] for name in requested}
+    if len(set(subset.values())) < _MIN_LITERAL_KEYS:
+        return []
+    missing = _missing_enum_members(entries, subset, enum_ref, entry_facts)
+    return [] if missing is None else missing
+
+
 def _enum_members(enum: ast.ClassDef, facts: AnnotationOrigins) -> dict[str, str | int | ast.Call] | None:
-    if len(enum.bases) != 1 or enum.decorator_list or enum.keywords:
-        return None
-    [base] = enum.bases
-    qualified = facts.qualified(base, base)
-    if qualified not in _ENUM_BASES:
+    if (qualified := _enum_base_kind(enum, facts)) is None:
         return None
     members: dict[str, str | int | ast.Call] = {}
     for statement in enum.body:
@@ -322,19 +419,50 @@ def _enum_members(enum: ast.ClassDef, facts: AnnotationOrigins) -> dict[str, str
                 members[name] = member
             case ast.Expr(value=ast.Constant(value=str())) | ast.Pass():
                 continue
-            case ast.FunctionDef(name=name, decorator_list=[]) if not name.startswith("_") and name not in members:
+            case ast.FunctionDef() as method if _is_safe_enum_method(method, facts, members):
                 continue
             case _:
                 return None
     return members if len({isinstance(value, ast.Call) for value in members.values()}) <= 1 else None
 
 
+def _enum_base_kind(enum: ast.ClassDef, facts: AnnotationOrigins) -> str | None:
+    if enum.keywords or any(facts.qualified(dec, dec) not in _SAFE_ENUM_DECORATORS for dec in enum.decorator_list):
+        return None
+    if len(enum.bases) == 1:
+        [base] = enum.bases
+        qualified = facts.qualified(base, base)
+        return qualified if qualified in _ENUM_BASES else None
+    if len(enum.bases) == _MIN_LITERAL_KEYS:
+        first, second = enum.bases
+        if facts.qualified(second, second) == "enum.Enum":
+            if facts.builtin(first, "str", first):
+                return "enum.StrEnum"
+            if facts.builtin(first, "int", first):
+                return "enum.IntEnum"
+    return None
+
+
+def _is_safe_enum_method(func: ast.FunctionDef, facts: AnnotationOrigins, members: Mapping[str, object]) -> bool:
+    if func.name.startswith("_") or func.name in members:
+        return False
+    return all(
+        facts.qualified(dec, dec) in _SAFE_METHOD_DECORATORS
+        or (
+            isinstance(dec, ast.Name)
+            and dec.id in {"property", "classmethod", "staticmethod"}
+            and facts.builtin(dec, dec.id, dec)
+        )
+        for dec in func.decorator_list
+    )
+
+
 def _member_value(value: ast.expr, facts: AnnotationOrigins, base: str) -> str | int | ast.Call | None:
+    if (number := _int_literal(value)) is not None and base != "enum.StrEnum":
+        return number
     match value:
         case ast.Constant(value=str() as text) if base != "enum.IntEnum":
             return text
-        case ast.Constant(value=int() as number) if base != "enum.StrEnum":
-            return number
         case ast.Call(func=callee, args=[], keywords=[]) if facts.qualified(callee, callee) == "enum.auto":
             return value
         case _:
@@ -397,7 +525,7 @@ def _redundant_total_get_findings(
         call = facts.context.parents.get(parent)
         if not (isinstance(call, ast.Call) and call.func is parent and call.args):
             continue
-        if _expr_has_exact_enum_type(call.args[0], enum_reference, facts):
+        if _expr_has_exact_enum_type(call.args[0], entries, enum_reference, facts):
             diagnostics.append(
                 Diagnostic(
                     path=facts.context.path,
@@ -415,33 +543,43 @@ def _redundant_total_get_findings(
 
 
 def _expr_has_exact_enum_type(
-    expression: ast.expr, enum_reference: ast.AST | SymbolRef, facts: AnnotationOrigins
+    expression: ast.expr,
+    entries: ast.Dict,
+    enum_reference: ast.AST | SymbolRef,
+    facts: AnnotationOrigins,
 ) -> bool:
-    if not isinstance(expression, ast.Name):
+    if isinstance(expression, ast.Attribute):
+        return _reference(expression.value, expression, facts) == enum_reference and _covered_key(
+            expression, entries, facts
+        )
+    if (
+        not isinstance(expression, ast.Name)
+        or (binding := facts.provenance.runtime_binding(expression.id, expression)) is None
+    ):
         return False
-    scope = facts.provenance.scope(expression)
-    if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
+    owner = facts.provenance.scope(binding)
+    if not isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef):
         return False
-    bindings = facts.context.runtime_bindings.lookup(scope, expression.id)
-    if not bindings or len(bindings) != 1:
+    bindings = facts.context.runtime_bindings.lookup(owner, expression.id)
+    if not bindings or len(bindings) != 1 or (annotation := _binding_annotation(binding, facts)) is None:
         return False
-    binding = bindings[0]
-    annotation: ast.expr | None = None
-    match binding:
-        case ast.arg(annotation=ann):
-            annotation = ann
-        case ast.Name():
-            parent = facts.context.parents.get(binding)
-            if isinstance(parent, ast.AnnAssign) and parent.target is binding:
-                annotation = parent.annotation
-        case _:
-            pass
-    if annotation is None:
-        return False
-    parsed = facts.context.annotation_semantics.parse(annotation)
+    parsed = _unwrap_annotation_wrappers(facts.context.annotation_semantics.parse(annotation), annotation, facts)
     if not isinstance(parsed, ast.Name | ast.Attribute):
         return False
     return _reference(parsed, annotation, facts) == enum_reference
+
+
+def _binding_annotation(binding: ast.AST, facts: AnnotationOrigins) -> ast.expr | None:
+    match binding:
+        case ast.arg(annotation=ann):
+            return ann
+        case ast.Name():
+            parent = facts.context.parents.get(binding)
+            if isinstance(parent, ast.AnnAssign) and parent.target is binding:
+                return parent.annotation
+        case _:
+            pass
+    return None
 
 
 def _table_use(read: ast.Name | ast.Attribute, entries: ast.Dict, facts: AnnotationOrigins) -> _TableUse:
@@ -514,10 +652,9 @@ def _table_membership_guarded(node: ast.Subscript, facts: AnnotationOrigins) -> 
     context = facts.context
     child: ast.AST = node
     while (parent := context.parents.get(child)) is not None:
-        if _member_branch(parent, child, node):
-            return True
-        if isinstance(child, ast.stmt) and any(
-            _exits_unless_member(statement, node) for statement in previous_statements(child, parent)
+        if _member_branch(parent, child, node) or (
+            isinstance(child, ast.stmt)
+            and any(_exits_unless_member(statement, node) for statement in previous_statements(child, parent))
         ):
             return True
         if isinstance(parent, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
@@ -530,10 +667,15 @@ def _member_branch(parent: ast.AST, child: ast.AST, node: ast.Subscript) -> bool
     match parent:
         case ast.If(test=test, body=body) if child in body:
             return _tests_membership(test, node, ast.In)
+        case ast.If(test=test, orelse=orelse) if child in orelse:
+            return _tests_membership(test, node, ast.NotIn)
         case ast.IfExp(test=test, body=body) if child is body:
             return _tests_membership(test, node, ast.In)
+        case ast.IfExp(test=test, orelse=orelse) if child is orelse:
+            return _tests_membership(test, node, ast.NotIn)
         case ast.BoolOp(op=ast.And(), values=values):
-            position = next(index for index, value in enumerate(values) if value is child)
+            if (position := next((index for index, value in enumerate(values) if value is child), None)) is None:
+                return False
             return any(_tests_membership(value, node, ast.In) for value in values[:position])
         case _:
             return False
@@ -541,7 +683,7 @@ def _member_branch(parent: ast.AST, child: ast.AST, node: ast.Subscript) -> bool
 
 def _exits_unless_member(statement: ast.stmt, node: ast.Subscript) -> bool:
     match statement:
-        case ast.If(test=test, body=[*_, ast.Raise() | ast.Return()]):
+        case ast.If(test=test, body=[*_, ast.Raise() | ast.Return() | ast.Continue() | ast.Break()]):
             return _tests_membership(test, node, ast.NotIn)
         case _:
             return False
@@ -567,7 +709,7 @@ def _membership_guard(statement: ast.stmt, key: str) -> list[ast.expr]:
                 ops=[ast.NotIn()],
                 comparators=[ast.Set(elts=allowed) | ast.Tuple(elts=allowed) | ast.List(elts=allowed)],
             ),
-            body=[*_, ast.Raise() | ast.Return()],
+            body=[*_, ast.Raise() | ast.Return() | ast.Continue() | ast.Break()],
         ) if name == key:
             return allowed
         case _:
@@ -586,6 +728,8 @@ def _pattern_values(pattern: ast.pattern) -> list[ast.expr]:
 
 
 def _covered_key(key: ast.expr, entries: ast.Dict, facts: AnnotationOrigins) -> bool:
+    if (number := _int_literal(key)) is not None:
+        return any(entry is not None and _int_literal(entry) == number for entry in entries.keys)
     match key:
         case ast.Constant(value=str() as text):
             return any(isinstance(entry, ast.Constant) and entry.value == text for entry in entries.keys)
@@ -612,14 +756,20 @@ def _only_enumerated_by_importers(target: ast.Name, facts: AnnotationOrigins) ->
     symbol = SymbolRef(unit.module, target.id)
     uses: set[bool] = set()
     for consumer in project.source_units:
-        aliases = {name for name, ref in consumer.imports.items() if ref == symbol}
-        if not aliases or consumer.tree is None or is_test_path(consumer.path):
-            continue
-        origin = AnnotationOrigins(PythonFileContext(consumer.path, consumer.source, context.session))
-        reads = chain.from_iterable(origin.provenance.reads.get(name, ()) for name in aliases)
-        uses.update(
-            _sparse_method(read, origin.context.parents.get(read))
-            for read in reads
-            if _reference(read, read, origin) == symbol
-        )
+        uses.update(_consumer_sparse_uses(consumer, symbol, context.session))
     return uses == {True}
+
+
+def _consumer_sparse_uses(consumer: SourceUnit, symbol: SymbolRef, session: AnalysisSession) -> set[bool]:
+    if is_test_path(consumer.path) or symbol.name not in consumer.prefilter_text:
+        return set()
+    aliases = {name for name, ref in consumer.imports.items() if ref == symbol}
+    if not aliases or consumer.tree is None:
+        return set()
+    origin = AnnotationOrigins(PythonFileContext(consumer.path, consumer.source, session))
+    reads = chain.from_iterable(origin.provenance.reads.get(name, ()) for name in aliases)
+    return {
+        _sparse_method(read, origin.context.parents.get(read))
+        for read in reads
+        if _reference(read, read, origin) == symbol
+    }

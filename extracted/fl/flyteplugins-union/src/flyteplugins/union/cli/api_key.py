@@ -1,5 +1,6 @@
 import rich_click as click
 from flyte.cli import _common as common
+from rich.markup import escape
 from rich.panel import Panel
 
 
@@ -157,3 +158,71 @@ def delete_api_key(cfg: common.CLIConfig, client_id: str, yes: bool):
 
     except Exception as e:
         raise click.ClickException(f"Unable to delete api-key: {e}") from e
+
+
+@click.command("api-key")
+@click.argument("client-id", type=str)
+@click.option(
+    "--rotate-secret",
+    is_flag=True,
+    help="Issue a new secret and retire the current one.",
+)
+@click.option("--yes", is_flag=True, help="Skip confirmation prompt")
+@click.pass_obj
+def update_api_key(cfg: common.CLIConfig, client_id: str, rotate_secret: bool, yes: bool):
+    """
+    Update an API key.
+
+    With --rotate-secret, issues a new secret for the key and prints a new
+    FLYTE_API_KEY. The client ID, name and policy assignments stay the same.
+    Update every place that uses the old secret. An old secret used in the
+    last 10 minutes can keep working for up to 10 minutes after rotation.
+
+    Only keys on Zitadel can be rotated. CLIENT-ID can be the key's client ID
+    or its name.
+
+    Examples:
+
+        # Rotate the secret of an API key (with confirmation)
+        $ flyte update api-key ci-pipeline --rotate-secret
+
+        # Rotate without confirmation
+        $ flyte update api-key ci-pipeline --rotate-secret --yes
+    """
+    from flyteplugins.union.remote import ApiKey
+
+    if not rotate_secret:
+        raise click.UsageError("Nothing to update. Pass --rotate-secret to issue a new secret.")
+
+    # Api keys (aka oauth apps) are not scoped to project/domain.
+    cfg.init(project="", domain="")
+
+    try:
+        key = ApiKey.get(client_id=client_id)
+    except Exception as e:
+        raise click.ClickException(f"Unable to find api-key {client_id}: {e}") from e
+    label = f"'{key.display_name}' (client ID {key.client_id})"
+
+    if not yes:
+        click.confirm(
+            f"Rotate the secret of API key {label}? Update every place that uses the current secret.",
+            abort=True,
+        )
+
+    try:
+        rotated = ApiKey.rotate(client_id=key.client_id)
+    except Exception as e:
+        raise click.ClickException(f"Unable to rotate api-key {label}: {e}") from e
+
+    # Escape server-provided values: a key name with Rich markup (e.g. "[/]") would
+    # otherwise raise MarkupError here, after rotation succeeded, and hide the new key.
+    output = (
+        f"[green bold]Name:[/green bold] {escape(rotated.display_name)}\n"
+        f"[green bold]Client ID:[/green bold] {escape(rotated.client_id)}\n\n"
+        f"[yellow bold]⚠️  The following API key will only be shown once. Be sure to keep it safe![/yellow bold]\n"
+        "[yellow]Update every place that uses the previous secret. If it was used in the last\n"
+        "10 minutes, it can keep working for up to 10 minutes.[/yellow]\n\n"
+        f"Configure your headless CLI by setting the following environment variable:\n\n"
+        f'[cyan]export FLYTE_API_KEY="{rotated.encoded_credentials}"[/cyan]'
+    )
+    common.get_console().print(Panel.fit(output, title="[bold]API Key Secret Rotated[/bold]", border_style="green"))

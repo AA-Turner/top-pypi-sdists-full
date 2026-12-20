@@ -10,12 +10,15 @@ import ctypes
 import logging
 import sys
 import time
-from typing import Optional, Union
 
 from can import BitTiming, BitTimingFd, BusABC, CanProtocol, Message
 from can.exceptions import CanError, CanInitializationError, CanOperationError
 from can.typechecking import CanFilters
-from can.util import check_or_adjust_timing_clock, time_perfcounter_correlation
+from can.util import (
+    _warn_listen_only_deprecated,
+    check_or_adjust_timing_clock,
+    time_perfcounter_correlation,
+)
 
 from . import constants as canstat
 from . import structures
@@ -231,6 +234,13 @@ if __canlib is not None:
         errcheck=__check_status_initialization,
     )
 
+    canGetBusOutputControl = __get_canlib_function(
+        "canGetBusOutputControl",
+        argtypes=[c_canHandle, ctypes.POINTER(ctypes.c_uint)],
+        restype=canstat.c_canStatus,
+        errcheck=__check_status_initialization,
+    )
+
     canSetAcceptanceFilter = __get_canlib_function(
         "canSetAcceptanceFilter",
         argtypes=[c_canHandle, ctypes.c_uint, ctypes.c_uint, ctypes.c_int],
@@ -338,7 +348,7 @@ def init_kvaser_library():
             log.debug("Initializing Kvaser CAN library")
             canInitializeLibrary()
             log.debug("CAN library initialized")
-        except Exception:
+        except CANLIBError:
             log.warning("Kvaser canlib could not be initialized.")
 
 
@@ -375,8 +385,9 @@ class KvaserBus(BusABC):
     def __init__(
         self,
         channel: int,
-        can_filters: Optional[CanFilters] = None,
-        timing: Optional[Union[BitTiming, BitTimingFd]] = None,
+        can_filters: CanFilters | None = None,
+        timing: BitTiming | BitTimingFd | None = None,
+        listen_only: bool | None = None,
         **kwargs,
     ):
         """
@@ -417,6 +428,19 @@ class KvaserBus(BusABC):
 
         :param bool driver_mode:
             Silent or normal.
+            If ``listen_only`` is also given with a contradicting value,
+            :class:`ValueError` is raised.
+
+            .. deprecated:: 4.7.0
+                Use ``listen_only`` instead.
+        :param listen_only:
+            If True, open the channel in silent mode. In silent mode,
+            :meth:`send` raises :class:`~can.exceptions.CanOperationError`.
+            If False, open the channel in normal mode. If None (the default),
+            the driver mode of the channel is left unchanged. A channel without
+            init access is accepted only if it already is in the requested
+            mode; otherwise :class:`~can.exceptions.CanInitializationError` is
+            raised, for ``listen_only=False`` as well.
 
         :param bool single_handle:
             Use one Kvaser CANLIB bus handle for both reading and writing.
@@ -450,7 +474,16 @@ class KvaserBus(BusABC):
         tseg2 = kwargs.get("tseg2", 0)
         sjw = kwargs.get("sjw", 0)
         no_samp = kwargs.get("no_samp", 0)
-        driver_mode = kwargs.get("driver_mode", DRIVER_MODE_NORMAL)
+        if "driver_mode" in kwargs:
+            _warn_listen_only_deprecated("The 'driver_mode' argument", "'listen_only'")
+            silent = kwargs["driver_mode"] == DRIVER_MODE_SILENT
+            if listen_only is not None and listen_only != silent:
+                raise ValueError(
+                    f"driver_mode={kwargs['driver_mode']!r} contradicts "
+                    f"listen_only={listen_only!r}"
+                )
+            listen_only = silent
+        self._listen_only = bool(listen_only)
         single_handle = kwargs.get("single_handle", False)
         receive_own_messages = kwargs.get("receive_own_messages", False)
         exclusive = kwargs.get("exclusive", False)
@@ -563,8 +596,8 @@ class KvaserBus(BusABC):
         canIoCtlInit(
             self._read_handle,
             canstat.canIOCTL_SET_LOCAL_TXACK,
-            ctypes.byref(ctypes.c_byte(local_echo)),
-            1,
+            ctypes.byref(ctypes.c_uint(local_echo)),
+            ctypes.sizeof(ctypes.c_uint),
         )
 
         if self.single_handle:
@@ -579,14 +612,24 @@ class KvaserBus(BusABC):
                 flags_ = flags
             self._write_handle = canOpenChannel(channel, flags_)
 
-        can_driver_mode = (
-            canstat.canDRIVER_SILENT
-            if driver_mode == DRIVER_MODE_SILENT
-            else canstat.canDRIVER_NORMAL
-        )
-        canSetBusOutputControl(self._write_handle, can_driver_mode)
+        if listen_only is not None:
+            can_driver_mode = (
+                canstat.canDRIVER_SILENT if listen_only else canstat.canDRIVER_NORMAL
+            )
+            # the driver mode requires init access, which only the read handle
+            # can hold; without init access, the call has no effect
+            canSetBusOutputControl(self._read_handle, can_driver_mode)
+            # accept a channel without init access if it already is in the
+            # requested mode, e.g. because another application set it
+            driver_type = ctypes.c_uint(0)
+            canGetBusOutputControl(self._read_handle, ctypes.byref(driver_type))
+            if bool(driver_type.value & canstat.canDRIVER_SILENT) != listen_only:
+                mode = "silent" if listen_only else "normal"
+                raise CanInitializationError(
+                    f"Cannot set {mode} mode on channel {channel}, "
+                    f"probably because the channel was opened without init access"
+                )
 
-        self._is_filtered = False
         super().__init__(
             channel=channel,
             can_filters=can_filters,
@@ -615,7 +658,7 @@ class KvaserBus(BusABC):
                 kvReadTimer(self._read_handle, ctypes.byref(timer))
                 return time.time() - (timer.value * TIMESTAMP_FACTOR)
 
-        except Exception as exc:
+        except CANLIBError as exc:
             # timer is usually close to 0
             log.info(str(exc))
             return time.time() - (timer.value * TIMESTAMP_FACTOR)
@@ -628,15 +671,14 @@ class KvaserBus(BusABC):
             try:
                 for handle in (self._read_handle, self._write_handle):
                     canSetAcceptanceFilter(handle, can_id, can_mask, extended)
+                    # remove a filter an earlier call set for the other type
+                    canSetAcceptanceFilter(handle, 0, 0, 1 - extended)
             except (NotImplementedError, CANLIBError) as e:
-                self._is_filtered = False
                 log.error("Filtering is not supported - %s", e)
             else:
-                self._is_filtered = True
                 log.info("canlib is filtering on ID 0x%X, mask 0x%X", can_id, can_mask)
 
         else:
-            self._is_filtered = False
             log.info("Hardware filtering has been disabled")
             try:
                 for handle in (self._read_handle, self._write_handle):
@@ -703,12 +745,17 @@ class KvaserBus(BusABC):
                 timestamp=msg_timestamp + self._timestamp_offset,
             )
             # log.debug('Got message: %s' % rx_msg)
-            return rx_msg, self._is_filtered
+            # canlib filters 11-bit and 29-bit identifiers independently, so a
+            # single hardware filter lets the other identifier type through:
+            # BusABC.recv() always applies the software filter as well
+            return rx_msg, False
         else:
             # log.debug('read complete -> status not okay')
-            return None, self._is_filtered
+            return None, False
 
     def send(self, msg, timeout=None):
+        if self._listen_only:
+            raise CanOperationError("Cannot send in listen-only mode")
         # log.debug("Writing a message: {}".format(msg))
         flags = canstat.canMSG_EXT if msg.is_extended_id else canstat.canMSG_STD
         if msg.is_remote_frame:
@@ -792,7 +839,7 @@ class KvaserBus(BusABC):
             num_channels = ctypes.c_int(0)
             canGetNumberOfChannels(ctypes.byref(num_channels))
 
-            for channel in range(0, int(num_channels.value)):
+            for channel in range(int(num_channels.value)):
                 info = get_channel_info(channel)
 
                 config_list.append({"interface": "kvaser", "channel": channel, **info})
